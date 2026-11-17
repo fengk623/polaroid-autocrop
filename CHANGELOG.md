@@ -3,6 +3,16 @@
 All notable changes. Versions follow `VERSION`; release notes with measurements and known limits live in
 `docs/release-notes/`.
 
+## 0.8.0-alpha.5 — fix: quitting while thumbnails load no longer hangs
+- Thumbnails that QML loads in the background (library home page, grid, single view) were read on the UI thread with
+  a blocking call. At quit the UI thread waits for QML's image loader thread inside the engine's destructor, so a
+  request in flight at that moment never returned and FrameKeeper hung (macOS CI on PR #34: 83 minutes after the
+  self-test passed, until the job timed out). Requests are now queued and waited for in 50 ms steps, and give up
+  once the app is quitting; the engine's provider is told to stop before the engine is destroyed.
+- Test: self-test check "U020 a thumbnail request from the image loader thread gets the thumbnail, and gives up
+  when the app quits" — failed before the fix (still waiting 3005 ms after stop), passes after it (10 ms). Notes:
+  docs/release-notes/v0.8.0-alpha.5.md.
+
 ## 0.8.0-alpha.4 — U021 part 2: the two workspaces divide the work (UX-06)
 - Edit Photos edits: its left rail keeps the name of what is open, Save and importing scans, and "Libraries…" goes
   back; opening projects moved to the Library workspace ("Open Project…", "New Project" in its Manage section).

@@ -2,6 +2,7 @@
 
 #include "AppController.hpp"
 #include "Display.hpp"
+#include "ImageProvider.hpp"
 #include "Jobs.hpp"
 #include "util.hpp"
 
@@ -38,10 +39,12 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <set>
+#include <thread>
 
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -4024,6 +4027,61 @@ void SelfTest::runLibraryGrid() {
           meta(target, "editCount").toInt() == editsBefore + 1 &&
               !meta(target, "editedAt").toString().isEmpty(),
           QStringLiteral("edits %1 → %2").arg(editsBefore).arg(meta(target, "editCount").toInt()));
+
+    // Thumbnails asked for by QML's image loader thread (Image.asynchronous: home page, grid, single view)
+    // are read on the UI thread. When the QML engine is destroyed at quit, the UI thread waits for that
+    // loader thread; a request that waits for the UI thread without a way out then never returns and
+    // FrameKeeper hangs on quit (macOS CI, PR #34: the app stopped for 83 minutes after "self-test passed").
+    {
+        QString thumbId;
+        QImage direct;
+        for (const auto& s : app_->project().scans)
+            for (const auto& it : s.items)
+                if (direct.isNull()) {
+                    thumbId = QStringLiteral("print/") + toQ(it.itemId);
+                    direct = app_->thumbnail(thumbId);
+                }
+        ThumbProvider provider(app_);
+        // 1. the UI thread runs its event loop: the loader thread gets the same picture as a direct read
+        QImage served;
+        std::atomic<bool> servedDone{false};
+        std::thread reader([&] {
+            served = provider.requestImage(thumbId, nullptr, QSize());
+            servedDone = true;
+        });
+        waitFor([&] { return servedDone.load(); }, 5000);
+        reader.join();
+        const bool same = !direct.isNull() && served == direct;
+        // 2. the UI thread runs no events (as inside the engine's destructor): told to stop, the request
+        // gives up
+        std::atomic<bool> gaveUp{false};
+        std::thread waiting([&] {
+            provider.requestImage(thumbId, nullptr, QSize());
+            gaveUp = true;
+        });
+        QThread::msleep(200);
+        provider.stopServing();
+        QElapsedTimer t;
+        t.start();
+        while (!gaveUp.load() && t.elapsed() < 3000)
+            QThread::msleep(10);
+        const bool released = gaveUp.load();
+        const qint64 ms = t.elapsed();
+        // a request that did not give up is still waiting for the UI thread: serve it so the check itself can
+        // end
+        if (!released) waitFor([&] { return gaveUp.load(); }, 5000);
+        waiting.join();
+        check(QStringLiteral(
+                  "U020 a thumbnail request from the image loader thread gets the thumbnail, and gives "
+                  "up when the app quits (quitting while thumbnails load never hangs)"),
+              same && released,
+              QStringLiteral("same picture %1 (%2×%3), gave up %4 (%5 ms after stop)")
+                  .arg(same)
+                  .arg(direct.width())
+                  .arg(direct.height())
+                  .arg(released)
+                  .arg(ms));
+    }
 
     app_->discardCurrentRecovery();
     app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));

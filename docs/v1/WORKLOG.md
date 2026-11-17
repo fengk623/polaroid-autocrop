@@ -1045,3 +1045,29 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
   shrinks the window to 1100×700 for the measurement and allows one decode per scan on screen plus the selected
   one: seed 5 — 6 decoded of 12, 12 cells of 24; seed 3 — 4 of 12, 12 of 36. The Windows smoke step now sets
   `QT_FORCE_STDERR_LOGGING=1`, so a failing check is named in the log.
+
+## 2026-11-17
+
+### 11:23–11:50 — 0.8.0-alpha.5: quitting while thumbnails load hung (PR #34 macOS CI)
+- Req: UX-05 (U019/U020 background thumbnails), UX-12
+- State: #30–#33 merged on 2026-11-13; #34 and #35 open. #34's "App macos-arm64" job had been cancelled after 90
+  minutes: its log shows the MinIsWhite 8-bit self-test "passed" at 06:09:39 and nothing more until the timeout at
+  07:32 — the process never exited (the 16-bit run's start-up lines never appeared). #35 (a superset) passed the
+  same job in 12 minutes, so the hang is intermittent.
+- Cause (confirmed by a test that fails first): `ThumbProvider::requestImage` read thumbnails on the UI thread with
+  `Qt::BlockingQueuedConnection`. Since U019/U020, `Image { asynchronous: true }` (home page cover, grid cells,
+  single view) calls it on QML's image loader thread; at quit the engine's destructor waits for that thread on the
+  UI thread (`QQuickPixmapReader::~QQuickPixmapReader` → `wait()`, Qt 6.8 sources), so a request in flight then
+  never returns. Repeating the MinIsWhite scenario 25 times locally did not hang (needs a request in flight at the
+  exact moment) → deterministic check instead.
+- Red: new self-test check "U020 a thumbnail request from the image loader thread gets the thumbnail, and gives up
+  when the app quits" with a no-op `stopServing()`: `--scenario library` 32 passed, 1 failed — "gave up 0 (3005 ms
+  after stop)".
+- Fix: the request is queued and waited for in 50 ms steps and gives up once `stopServing()` was called; `main`
+  calls it from a guard declared after the engine (destroyed before it, on every way out). Files:
+  app/src/ImageProvider.{hpp,cpp}, app/src/main.cpp, app/src/SelfTest.cpp; AGENTS.md T27; VERSION 0.8.0-alpha.5;
+  CHANGELOG, release notes v0.8.0-alpha.5, USER-GUIDE version lines, COMPLETION, TRACEABILITY, PROGRESS.
+- Green: `--scenario library` 33 passed (same picture 279×332; gave up 10 ms after stop); full self-test (seed-3
+  fixture, English, Linux offscreen) 282 passed, 0 failed, 0 skipped. check-format, check-docs, check-claims,
+  check-i18n (803 strings), check-repo, check-guide, check-icons, check-no-network, check-licenses: all pass.
+- Pushed to #35 (its release workflow builds the owner's test packages). Result: done locally; CI pending.

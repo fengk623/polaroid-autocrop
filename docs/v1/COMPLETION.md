@@ -1,6 +1,6 @@
 # 26 项需求完成情况与证据汇总（U029，UX-12）
 
-截至 0.8.0-alpha.4（2026-11-13；首版 0.7.0-alpha.16，2026-10-31）。逐项明细、测试名与历史证据见 [TRACEABILITY.md](TRACEABILITY.md)，每一步的过程与失败记录见
+截至 0.8.0-alpha.5（2026-11-17；首版 0.7.0-alpha.16，2026-10-31）。逐项明细、测试名与历史证据见 [TRACEABILITY.md](TRACEABILITY.md)，每一步的过程与失败记录见
 [WORKLOG.md](WORKLOG.md)，现有功能的全量回归见 [REGRESSION.md](REGRESSION.md)。
 
 **状态的含义**：“已完成（自动验证）”= 代码已实现，并由核心测试、应用自检（离屏、真实输入事件）和三个平台的 CI 验证；
