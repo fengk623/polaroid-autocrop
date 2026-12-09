@@ -1071,3 +1071,29 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
   fixture, English, Linux offscreen) 282 passed, 0 failed, 0 skipped. check-format, check-docs, check-claims,
   check-i18n (803 strings), check-repo, check-guide, check-icons, check-no-network, check-licenses: all pass.
 - Pushed to #35 (its release workflow builds the owner's test packages). Result: done locally; CI pending.
+
+### 11:50–12:25 — PR #35 CI round 1 for 0.8.0-alpha.5; Windows download blocked by Chrome
+- CI run 44139934440 and release run 44139934203 (ed275c9): Linux and Windows jobs green at once; the three macOS
+  jobs were cancelled after 15 minutes in the queue — annotation "The job was not acquired by Runner of type hosted
+  even after multiple attempts" (GitHub macOS arm64 capacity, not the code) → re-ran the failed jobs: all green.
+  Release: Windows packaged self-test 282 passed, installer tests 29 passed; macOS packaged self-test 275 passed,
+  7 skipped (native menu-bar shortcuts, unreachable offscreen), DMG tests 17 passed.
+- PR #34's timed-out macOS app job re-run: success; #34 and #35 both "clean".
+- Owner: Chrome refused the Windows artifact ("此文件包含危险内容"; unsigned, new file without reputation) → allow it
+  in chrome://downloads or use Edge/Firefox; compare `Get-FileHash` with SHA256SUMS.txt. Code signing (owner: at the
+  final release) is the lasting remedy.
+- Acceptance guide for the owner written as a Claude doc (checklist A–G with a result column).
+- (Written down again on 2026-12-08: the first copy was committed only locally and was lost with that environment.)
+
+## 2026-12-08
+
+### 23:25– — 1.0.0-rc.1: all PRs in one version for the acceptance
+- Req: UX-12, FK-014
+- State: no repository activity since 2026-11-17; #34 and #35 open, CI green, "clean"; alpha.5 packages valid until
+  2027-02-15; the owner's checklist not filled in yet.
+- Owner (2026-12-08 23:25): put all PRs into one version, then a complete acceptance guide — the source files and
+  devices it needs (one Windows desktop, one Windows laptop, one Mac mini), each step down to the screen and the
+  button, a table to fill in, and what comes after the acceptance.
+- Done: VERSION 1.0.0-rc.1 (no code change from 0.8.0-alpha.5), CHANGELOG, release notes v1.0.0-rc.1 (changes since
+  the last public release v0.6.0-alpha.1), USER-GUIDE version lines, COMPLETION, PROGRESS. Plan: push to #35, CI,
+  merge #34 → #35, publish v1.0.0-rc.1 from `main` (release workflow, publish), then the acceptance guide.

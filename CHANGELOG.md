@@ -3,6 +3,12 @@
 All notable changes. Versions follow `VERSION`; release notes with measurements and known limits live in
 `docs/release-notes/`.
 
+## 1.0.0-rc.1 — release candidate: all 26 items in one version
+- No code change from 0.8.0-alpha.5. The owner asked (2026-12-08) for all PRs in one version before the real-machine
+  acceptance: #34 and #35 are merged into `main` and this version is published as a GitHub pre-release, so the test
+  packages come from the Releases page instead of a PR's workflow artifacts.
+- Notes: docs/release-notes/v1.0.0-rc.1.md (what changed since the last public release, v0.6.0-alpha.1).
+
 ## 0.8.0-alpha.5 — fix: quitting while thumbnails load no longer hangs
 - Thumbnails that QML loads in the background (library home page, grid, single view) were read on the UI thread with
   a blocking call. At quit the UI thread waits for QML's image loader thread inside the engine's destructor, so a
