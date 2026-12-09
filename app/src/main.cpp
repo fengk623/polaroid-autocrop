@@ -128,7 +128,16 @@ int main(int argc, char* argv[]) {
 
     qmlRegisterSingletonInstance("FrameKeeper.Core", 1, 0, "App", &controller);
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("fk"), new fkapp::ThumbProvider(&controller));
+    auto* thumbs = new fkapp::ThumbProvider(&controller); // owned by the engine
+    engine.addImageProvider(QStringLiteral("fk"), thumbs);
+    // Destroyed before the engine (declared after it), on every way out of main: a thumbnail request still
+    // waiting for the UI thread gives up, so the engine's image loader thread can stop — the engine's
+    // destructor waits for that thread on the UI thread (a hang on quit while library thumbnails loaded, PR
+    // #34).
+    struct StopThumbs {
+        fkapp::ThumbProvider* p;
+        ~StopThumbs() { p->stopServing(); }
+    } stopThumbs{thumbs};
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(2); },
         Qt::QueuedConnection);

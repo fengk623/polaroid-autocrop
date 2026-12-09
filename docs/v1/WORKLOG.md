@@ -1024,6 +1024,20 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
   the filter row would have been 30 px too wide with the "shown" count and the scan / folder chips → chips on a row
   of their own, the search field fills what is left, the count only on wide views; English and Chinese 9 passed,
   0 problems. Core suite 250 passed.
+
+### 01:40–02:20 — U021 part 2 (UX-06): the two workspaces divide the work
+- PR #34 (U020) opened; #32 and #33 green on all platforms after U018's Windows fix.
+- Shared selection and "back to the same print" were done in U020. Here: Edit Photos' rail loses "Open…" (now
+  "Libraries…" back to the Library workspace); the Library rail's Manage section gains "Open Project…" and
+  "New Project"; a project opened or created from the Library workspace opens in Edit Photos; the freeze list's
+  A02/A03 entry points updated; every command remains in the File menu.
+- Self-test: three "U021 …" checks. First run 31/1: the state-kept check used "detect again" as its running job,
+  and detecting again replaces the edited print by design (new prints, new selection) [my check's design] → an
+  export is the running job; 32/32.
+- With this all 26 items are built and verified automatically; the next step is the owner's real-machine test
+  with the packages of PR #35's release workflow.
+
+### 02:20–02:50 — PR #34 (U020) CI round 1: one Windows packaged-test failure
 - PR #34 CI round 1: the Windows release job's packaged self-test failed one check (only the count was in the log:
   the packaged GUI program's lines go to the debugger) → the job log reproduced locally with the release workflow's
   own scan (`fkfixture --seed 5`): its quarter-size copies have two prints each, 24 prints fit on a 1440×900
@@ -1031,3 +1045,55 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
   shrinks the window to 1100×700 for the measurement and allows one decode per scan on screen plus the selected
   one: seed 5 — 6 decoded of 12, 12 cells of 24; seed 3 — 4 of 12, 12 of 36. The Windows smoke step now sets
   `QT_FORCE_STDERR_LOGGING=1`, so a failing check is named in the log.
+
+## 2026-11-17
+
+### 11:23–11:50 — 0.8.0-alpha.5: quitting while thumbnails load hung (PR #34 macOS CI)
+- Req: UX-05 (U019/U020 background thumbnails), UX-12
+- State: #30–#33 merged on 2026-11-13; #34 and #35 open. #34's "App macos-arm64" job had been cancelled after 90
+  minutes: its log shows the MinIsWhite 8-bit self-test "passed" at 06:09:39 and nothing more until the timeout at
+  07:32 — the process never exited (the 16-bit run's start-up lines never appeared). #35 (a superset) passed the
+  same job in 12 minutes, so the hang is intermittent.
+- Cause (confirmed by a test that fails first): `ThumbProvider::requestImage` read thumbnails on the UI thread with
+  `Qt::BlockingQueuedConnection`. Since U019/U020, `Image { asynchronous: true }` (home page cover, grid cells,
+  single view) calls it on QML's image loader thread; at quit the engine's destructor waits for that thread on the
+  UI thread (`QQuickPixmapReader::~QQuickPixmapReader` → `wait()`, Qt 6.8 sources), so a request in flight then
+  never returns. Repeating the MinIsWhite scenario 25 times locally did not hang (needs a request in flight at the
+  exact moment) → deterministic check instead.
+- Red: new self-test check "U020 a thumbnail request from the image loader thread gets the thumbnail, and gives up
+  when the app quits" with a no-op `stopServing()`: `--scenario library` 32 passed, 1 failed — "gave up 0 (3005 ms
+  after stop)".
+- Fix: the request is queued and waited for in 50 ms steps and gives up once `stopServing()` was called; `main`
+  calls it from a guard declared after the engine (destroyed before it, on every way out). Files:
+  app/src/ImageProvider.{hpp,cpp}, app/src/main.cpp, app/src/SelfTest.cpp; AGENTS.md T27; VERSION 0.8.0-alpha.5;
+  CHANGELOG, release notes v0.8.0-alpha.5, USER-GUIDE version lines, COMPLETION, TRACEABILITY, PROGRESS.
+- Green: `--scenario library` 33 passed (same picture 279×332; gave up 10 ms after stop); full self-test (seed-3
+  fixture, English, Linux offscreen) 282 passed, 0 failed, 0 skipped. check-format, check-docs, check-claims,
+  check-i18n (803 strings), check-repo, check-guide, check-icons, check-no-network, check-licenses: all pass.
+- Pushed to #35 (its release workflow builds the owner's test packages). Result: done locally; CI pending.
+
+### 11:50–12:25 — PR #35 CI round 1 for 0.8.0-alpha.5; Windows download blocked by Chrome
+- CI run 44139934440 and release run 44139934203 (ed275c9): Linux and Windows jobs green at once; the three macOS
+  jobs were cancelled after 15 minutes in the queue — annotation "The job was not acquired by Runner of type hosted
+  even after multiple attempts" (GitHub macOS arm64 capacity, not the code) → re-ran the failed jobs: all green.
+  Release: Windows packaged self-test 282 passed, installer tests 29 passed; macOS packaged self-test 275 passed,
+  7 skipped (native menu-bar shortcuts, unreachable offscreen), DMG tests 17 passed.
+- PR #34's timed-out macOS app job re-run: success; #34 and #35 both "clean".
+- Owner: Chrome refused the Windows artifact ("此文件包含危险内容"; unsigned, new file without reputation) → allow it
+  in chrome://downloads or use Edge/Firefox; compare `Get-FileHash` with SHA256SUMS.txt. Code signing (owner: at the
+  final release) is the lasting remedy.
+- Acceptance guide for the owner written as a Claude doc (checklist A–G with a result column).
+- (Written down again on 2026-12-08: the first copy was committed only locally and was lost with that environment.)
+
+## 2026-12-08
+
+### 23:25– — 1.0.0-rc.1: all PRs in one version for the acceptance
+- Req: UX-12, FK-014
+- State: no repository activity since 2026-11-17; #34 and #35 open, CI green, "clean"; alpha.5 packages valid until
+  2027-02-15; the owner's checklist not filled in yet.
+- Owner (2026-12-08 23:25): put all PRs into one version, then a complete acceptance guide — the source files and
+  devices it needs (one Windows desktop, one Windows laptop, one Mac mini), each step down to the screen and the
+  button, a table to fill in, and what comes after the acceptance.
+- Done: VERSION 1.0.0-rc.1 (no code change from 0.8.0-alpha.5), CHANGELOG, release notes v1.0.0-rc.1 (changes since
+  the last public release v0.6.0-alpha.1), USER-GUIDE version lines, COMPLETION, PROGRESS. Plan: push to #35, CI,
+  merge #34 → #35, publish v1.0.0-rc.1 from `main` (release workflow, publish), then the acceptance guide.

@@ -3,6 +3,36 @@
 All notable changes. Versions follow `VERSION`; release notes with measurements and known limits live in
 `docs/release-notes/`.
 
+## 1.0.0-rc.1 — release candidate: all 26 items in one version
+- No code change from 0.8.0-alpha.5. The owner asked (2026-12-08) for all PRs in one version before the real-machine
+  acceptance: #34 and #35 are merged into `main` and this version is published as a GitHub pre-release, so the test
+  packages come from the Releases page instead of a PR's workflow artifacts.
+- Notes: docs/release-notes/v1.0.0-rc.1.md (what changed since the last public release, v0.6.0-alpha.1).
+- Chinese wording made consistent (translations only): "project" is 工程 everywhere (the menus said 项目 while the
+  library's buttons and the user guide said 工程: 新建工程, 打开工程…, 关闭工程, …); the export geometry option is 拉正
+  (was 拉直, while its description and the export notes said 拉正); the right panel's relink tab is 回导 (was 导回,
+  while its button says 回导到这张相片…). Found while writing the owner's button-by-button acceptance guide.
+
+## 0.8.0-alpha.5 — fix: quitting while thumbnails load no longer hangs
+- Thumbnails that QML loads in the background (library home page, grid, single view) were read on the UI thread with
+  a blocking call. At quit the UI thread waits for QML's image loader thread inside the engine's destructor, so a
+  request in flight at that moment never returned and FrameKeeper hung (macOS CI on PR #34: 83 minutes after the
+  self-test passed, until the job timed out). Requests are now queued and waited for in 50 ms steps, and give up
+  once the app is quitting; the engine's provider is told to stop before the engine is destroyed.
+- Test: self-test check "U020 a thumbnail request from the image loader thread gets the thumbnail, and gives up
+  when the app quits" — failed before the fix (still waiting 3005 ms after stop), passes after it (10 ms). Notes:
+  docs/release-notes/v0.8.0-alpha.5.md.
+
+## 0.8.0-alpha.4 — U021 part 2: the two workspaces divide the work (UX-06)
+- Edit Photos edits: its left rail keeps the name of what is open, Save and importing scans, and "Libraries…" goes
+  back; opening projects moved to the Library workspace ("Open Project…", "New Project" in its Manage section).
+  A project opened or created there opens in Edit Photos. Every command is still in the File menu.
+- Switching workspaces is a change of view: zoom, position, selection, unsaved changes and running jobs stay.
+- With U018–U020 all 26 items of the v1.0 requirements are built and verified automatically
+  (`docs/v1/COMPLETION.md`); real-machine acceptance (HV-01…HV-10) is next.
+- Tests: three "U021 …" self-test checks (the A1 flow from a new library to an edited print and back; state kept
+  across workspaces; management in the Library workspace). Notes: docs/release-notes/v0.8.0-alpha.4.md.
+
 ## 0.8.0-alpha.3 — U020: inside a library — grid and single view, sorting, filters, ratings and labels (UX-05)
 - Entering a library shows its prints; "All Libraries" goes back to the home page. A grid (only the cells on screen
   exist and ask for thumbnails) or one print at a time (E, ← / →); lists of prints and of scans with their counts;
