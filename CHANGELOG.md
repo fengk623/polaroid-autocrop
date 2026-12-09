@@ -8,6 +8,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   acceptance: #34 and #35 are merged into `main` and this version is published as a GitHub pre-release, so the test
   packages come from the Releases page instead of a PR's workflow artifacts.
 - Notes: docs/release-notes/v1.0.0-rc.1.md (what changed since the last public release, v0.6.0-alpha.1).
+- Chinese wording made consistent (translations only): "project" is 工程 everywhere (the menus said 项目 while the
+  library's buttons and the user guide said 工程: 新建工程, 打开工程…, 关闭工程, …); the export geometry option is 拉正
+  (was 拉直, while its description and the export notes said 拉正); the right panel's relink tab is 回导 (was 导回,
+  while its button says 回导到这张相片…). Found while writing the owner's button-by-button acceptance guide.
 
 ## 0.8.0-alpha.5 — fix: quitting while thumbnails load no longer hangs
 - Thumbnails that QML loads in the background (library home page, grid, single view) were read on the UI thread with
