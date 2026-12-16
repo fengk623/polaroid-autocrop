@@ -250,11 +250,13 @@ void SelfTest::runFilmstrip() {
     QQuickItem* gripItem = findItem(QStringLiteral("libraryFilmstripGrip"));
     auto dragBy = [&](double dy) {
         if (!gripItem) return;
-        const QPointF at(gripItem->width() / 2, gripItem->height() / 2);
-        mouse(gripItem, at, QEvent::MouseButtonPress);
+        // in scene coordinates taken at the press: the grip moves with the strip's top edge while dragged
+        QQuickItem* root = window_->contentItem();
+        const QPointF at = gripItem->mapToScene(QPointF(gripItem->width() / 2, gripItem->height() / 2));
+        mouse(root, at, QEvent::MouseButtonPress);
         for (int i = 1; i <= 6; ++i)
-            mouse(gripItem, at + QPointF(0, dy * i / 6), QEvent::MouseMove);
-        mouse(gripItem, at + QPointF(0, dy), QEvent::MouseButtonRelease);
+            mouse(root, at + QPointF(0, dy * i / 6), QEvent::MouseMove);
+        mouse(root, at + QPointF(0, dy), QEvent::MouseButtonRelease);
         spinFor(300);
     };
     const double h0 = strip ? strip->height() : 0;
