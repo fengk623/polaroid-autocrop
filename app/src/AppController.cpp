@@ -1853,7 +1853,31 @@ void AppController::libraryMove(const QString& id, const QString& where) {
         pos = static_cast<size_t>(at + 1);
     else if (where == QLatin1String("last"))
         pos = ids.size();
-    for (const auto& [eid, n] : fk::reorderManually(ids, toStd(id), pos)) {
+    const std::string self = toStd(id);
+    std::vector<std::string> moved;
+    for (const auto& [eid, n] : fk::reorderManually(ids, self, pos))
+        moved.push_back(eid);
+    // ST-U041-2: the order covers the whole list, not only what the filter and the scope show (numbering the
+    // shown entries alone sent the hidden ones, still without a number, to the end): the moved entry goes
+    // next to its new neighbour among the shown ones, every other entry keeps its place
+    const QVariantMap v = libraryView_.isEmpty() ? kLibraryViewDefaults : libraryView_;
+    const auto all =
+        fk::libraryEntries(project_, v.value("show").toString() != QLatin1String("scans"), {}, {});
+    std::vector<std::string> order;
+    for (size_t i : fk::sortLibraryEntries(all, fk::librarySortKeyFrom(toStd(v.value("sort").toString())),
+                                           v.value("descending").toBool()))
+        if (all[i].id != self) order.push_back(all[i].id);
+    const auto me = std::find(moved.begin(), moved.end(), self);
+    auto place = order.end();
+    if (me + 1 != moved.end())
+        place = std::find(order.begin(), order.end(), *(me + 1));
+    else if (me != moved.begin())
+        if (auto prev = std::find(order.begin(), order.end(), *(me - 1)); prev != order.end())
+            place = prev + 1;
+    order.insert(place, self);
+    int64_t n = 0;
+    for (const std::string& eid : order) {
+        ++n;
         fk::LibraryMeta* m = nullptr;
         if (fk::ScanRecord* s = findScan(eid))
             m = &s->library;
@@ -2294,6 +2318,7 @@ void AppController::importScans(const QVariantList& urls) {
     if (!canEdit()) return;
     std::string first;
     int added = 0;
+    QStringList already; // ST-U041-1: skipped because the project or library has them (said, not silent)
     for (const QVariant& u : urls) {
         const QString path = localPath(u);
         const QString suffix = QFileInfo(path).suffix().toLower();
@@ -2304,8 +2329,10 @@ void AppController::importScans(const QVariantList& urls) {
         }
         const std::string sp = toStd(QFileInfo(path).absoluteFilePath());
         if (std::any_of(project_.scans.begin(), project_.scans.end(),
-                        [&](const fk::ScanRecord& s) { return fk::samePathText(s.path, sp); }))
+                        [&](const fk::ScanRecord& s) { return fk::samePathText(s.path, sp); })) {
+            if (!already.contains(QFileInfo(path).fileName())) already << QFileInfo(path).fileName();
             continue;
+        }
         fk::ScanRecord s;
         s.scanId = fk::newUuid();
         s.path = sp;
@@ -2326,6 +2353,12 @@ void AppController::importScans(const QVariantList& urls) {
         if (first.empty()) first = s.scanId;
         ++added;
     }
+    if (already.size() == 1)
+        notify(isLibrary() ? tr("%1 is in this library already.").arg(already.first())
+                           : tr("%1 is in this project already.").arg(already.first()));
+    else if (already.size() > 1)
+        notify(isLibrary() ? tr("%n scan(s) were in this library already.", nullptr, already.size())
+                           : tr("%n scan(s) were in this project already.", nullptr, already.size()));
     if (!added) return;
     dirty_ = true;
     rebuildModels();

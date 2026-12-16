@@ -979,6 +979,10 @@
   "Exported": "已导出",
   "Low confidence": "低置信度",
   "Sort: %1": "排序：%1",
-  "Search": "搜索"
+  "Search": "搜索",
+  "%1 is in this library already.": "%1 已在此图库中。",
+  "%1 is in this project already.": "%1 已在此工程中。",
+  "%n scan(s) were in this library already.": "已有 %n 个扫描件在此图库中。",
+  "%n scan(s) were in this project already.": "已有 %n 个扫描件在此工程中。"
  }
 }

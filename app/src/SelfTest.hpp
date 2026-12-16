@@ -110,6 +110,10 @@ class SelfTest : public QObject {
     /// = apply and go to the next item (grid, single view, edit filmstrip), the HUD with its count, the key's
     /// scope (selection in the grid, the current item elsewhere), the information panel's order and rows.
     void runRatings();
+    /// F17 U041 (SelfTestLibraryFlows.cpp): exploratory Library-workflow checks — importing what the library
+    /// already has, the same file twice, long non-ASCII names, the manual order changed under a filter and
+    /// kept after reopening, a filter that hides everything and Clear.
+    void runLibraryFlows();
     /// UX-06 part 2 (U021): the A1 flow from a new library to an edited print and back to it; switching
     /// workspaces keeps zoom, position, selection, unsaved changes and running jobs; opening and creating
     /// projects live in the Library workspace and a project opens in Edit Photos.
