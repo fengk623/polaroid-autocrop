@@ -842,11 +842,15 @@ Status saveProject(const Project& p, const std::filesystem::path& path) {
 void resolveScanPaths(Project& p, const std::filesystem::path& projectDir) {
     for (auto& s : p.scans) {
         std::error_code ec;
-        if (std::filesystem::exists(pathFromUtf8(s.path), ec)) {
+        // A-L-L12: only a path that is absolute here is looked at as it is. A Mac path (/Users/…) means the
+        // current drive on Windows and a Windows path (C:\…) a name in the working folder on macOS: either
+        // can find another file of the same name; the relative path finds the scan
+        const std::filesystem::path recorded = pathFromUtf8(s.path);
+        if (recorded.is_absolute() && std::filesystem::exists(recorded, ec)) {
             s.missing = false;
             // cheap here (no reading): a different size is a different file; content is verified by
             // verifyScans
-            const uint64_t size = std::filesystem::file_size(pathFromUtf8(s.path), ec);
+            const uint64_t size = std::filesystem::file_size(recorded, ec);
             if (!ec && s.fingerprint.size != 0 && size != s.fingerprint.size) {
                 s.changed = true;
                 s.changeReason = "size";

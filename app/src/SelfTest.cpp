@@ -1,6 +1,7 @@
 #include "SelfTest.hpp"
 
 #include "AppController.hpp"
+#include "AppNap.hpp"
 #include "Display.hpp"
 #include "ImageProvider.hpp"
 #include "Jobs.hpp"
@@ -8099,6 +8100,18 @@ void SelfTest::runDetectSafety() {
     }
     const QString p = ids[0], q = ids[1];
 
+    // A-L-L13 (U051): while this instance holds the library's lock, macOS App Nap is kept off (the heartbeat
+    // must not be delayed past the stale limit); where there is no App Nap nothing is held
+    {
+        const bool ours = app_->libraryLockInfo().value("ours").toBool();
+        check(QStringLiteral("A-L-L13 a held library keeps App Nap off (macOS)"),
+              ours && libraryActivityHeld() == appNapExists(),
+              QStringLiteral("lock ours %1, activity held %2, App Nap on this system %3")
+                  .arg(ours)
+                  .arg(libraryActivityHeld())
+                  .arg(appNapExists()));
+    }
+
     // H2: rating, colour label, manual order and an export of a print survive detecting the scan again
     app_->setLibraryMeta(p, {{"rating", 4}, {"colorLabel", QStringLiteral("green")}, {"manualOrder", 3}});
     app_->exportImageAreas({p});
@@ -8292,6 +8305,39 @@ void SelfTest::runDetectSafety() {
                   .arg(before.size()));
     }
 
+    // A-L-L1 (U051): a preview opening that ends while the scan is detected again leaves it "detecting"
+    // (the detect lane runs one job at a time: the opening ends first, the detection waits behind it)
+    {
+        JobRunner* jobs = app_->jobRunner();
+        app_->saveProject();
+        app_->newProject();
+        app_->waitIdle(300000);
+        app_->openLibrary(folder);
+        app_->selectScan(rollId);
+        const QString opening = app_->currentScan().value("state").toString();
+        bool shown = false;
+        auto ic = connect(app_, &AppController::scanImageChanged, this,
+                          [&](const QString& id) { shown = shown || id == rollId; });
+        jobs->setTestDelayMs(4000); // the detection queued now starts 4 s late
+        app_->detectScan(rollId);
+        jobs->setTestDelayMs(0);
+        waitFor([&] { return shown; }, 120000); // the opening's picture
+        const QString during = app_->currentScan().value("state").toString();
+        disconnect(ic);
+        app_->waitIdle(300000);
+        settle();
+        const QString after = app_->currentScan().value("state").toString();
+        check(
+            QStringLiteral("A-L-L1 a preview that finishes during detection leaves the scan detecting until "
+                           "the detection ends"),
+            opening == QLatin1String("loading") && shown && during == QLatin1String("detecting") &&
+                after == QLatin1String("ready"),
+            QStringLiteral("while opening %1, picture shown %2, state then %3, after the detection %4")
+                .arg(opening)
+                .arg(shown)
+                .arg(during, after));
+    }
+
     // M12: an export that skips prints of a missing scan names them
     app_->importScans({roll2});
     app_->waitIdle(300000);
@@ -8411,6 +8457,8 @@ void SelfTest::runDetectSafety() {
     app_->newProject();
     fk::releaseLibraryLock(fk::pathFromUtf8(toStd(folder)), other);
     app_->setSetting(QStringLiteral("exportFormat"), formatBefore);
+    check(QStringLiteral("A-L-L13 closing the library ends the App Nap activity"), !libraryActivityHeld(),
+          QStringLiteral("activity held %1").arg(libraryActivityHeld()));
     disconnect(nc);
 }
 

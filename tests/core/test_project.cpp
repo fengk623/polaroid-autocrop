@@ -1474,3 +1474,40 @@ TEST(SourceIdentity, AShortReadIsAnErrorNotAPartialFingerprint) {
     }
 }
 #endif
+
+// ------------------------------------------- A-L-L12: a path that is absolute only on another OS
+
+TEST(Project, AForeignAbsolutePathIsNotResolvedAgainstTheCurrentFolderOrDrive) {
+    // A Mac path (/Users/…) on Windows means "the current drive"; a Windows path (C:\…) on macOS/Linux is a
+    // relative name in the working folder. Neither is where the scan is: the project's relative path is.
+    TempDir t;
+    std::filesystem::create_directories(t / "scans");
+    std::ofstream(t / "scans" / "a.tif", std::ios::binary) << "the scan";
+    const std::filesystem::path before = std::filesystem::current_path();
+    std::filesystem::current_path(t.path());
+#if defined(_WIN32)
+    // the temporary folder without its drive: "\Users\…\decoy\a.tif" read on the current drive
+    const std::string root = pathToUtf8(t.path().root_name());
+    std::string foreign = pathToUtf8(t / "decoy" / "a.tif").substr(root.size());
+    std::replace(foreign.begin(), foreign.end(), '\\', '/');
+    std::filesystem::create_directories(t / "decoy");
+    std::ofstream(t / "decoy" / "a.tif", std::ios::binary) << "another file of the same name";
+#else
+    const std::string foreign = "C:\\Users\\someone\\a.tif"; // one file name here
+    std::ofstream(t / foreign, std::ios::binary) << "another file of the same name";
+#endif
+    ASSERT_FALSE(std::filesystem::path(foreign).is_absolute());
+    ASSERT_TRUE(std::filesystem::exists(std::filesystem::path(foreign))) << "the decoy is where it is read";
+    Project p = newProject("paths");
+    ScanRecord s;
+    s.scanId = newUuid();
+    s.path = foreign;
+    s.relPath = "scans/a.tif";
+    p.scans.push_back(s);
+    resolveScanPaths(p, t.path());
+    std::filesystem::current_path(before);
+    ASSERT_FALSE(p.scans[0].missing);
+    EXPECT_EQ(p.scans[0].path,
+              normalizePathText(pathToUtf8(std::filesystem::weakly_canonical(t / "scans" / "a.tif"))))
+        << "resolved through its relative path, not the file the foreign path names here";
+}

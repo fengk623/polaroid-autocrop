@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 include(cmake/ProductInfo.cmake)
 project(FrameKeeper VERSION ${FK_VERSION_NUMERIC} LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJCXX) # app/src/AppNap.mm (A-L-L13)
+endif()
 
 option(FK_BUILD_APP "Build the Qt Quick desktop app" ON)
 option(FK_BUILD_TOOLS "Build fkcli and fkfixture" ON)

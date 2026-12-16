@@ -670,6 +670,8 @@ class AppController : public QObject {
     bool lockHeld_ = false;       ///< the open library's lock is ours
     fk::LibraryLock staleLock_;   ///< the abandoned lock the user is being asked about
     QTimer* lockTimer_ = nullptr; ///< heartbeat (kLibraryLockHeartbeatSeconds)
+    /// Holds or gives up the library lock's heartbeat: the timer and, on macOS, the App Nap activity.
+    void setLockHeld(bool held);
     /// Releases our lock and forgets the open library (newProject does it before anything replaces it).
     void closeLibrary();
     /// Opens `folder`; `content` (a recovery snapshot) replaces the saved catalog, unsaved.

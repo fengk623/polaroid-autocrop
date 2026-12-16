@@ -18,6 +18,9 @@ inline constexpr int kLibraryBackupsKept = 10;             ///< rotating catalog
 inline constexpr int kLibraryBackupIntervalSeconds = 3600; ///< at most one history entry per hour of work
 inline constexpr int kLibraryLockHeartbeatSeconds = 60;    ///< the app refreshes its lock this often
 inline constexpr int kLibraryLockStaleSeconds = 180;       ///< a lock not refreshed for this long is stale
+/// A-L-L13: a lock whose process still runs on this computer stays held this long without a heartbeat (macOS
+/// App Nap or a debugger can delay a live instance's beats); a reused process id cannot keep it for ever
+inline constexpr int kLibraryLockSuspendedGraceSeconds = 1800;
 inline constexpr int kUnreadableLockSettleSeconds = 10; ///< an unreadable lock this old is not being written
 
 /// A folder the library was imported from (left-hand folder list, U020). A reference: removing one never
