@@ -116,7 +116,7 @@ QtObject {
     readonly property int thumbSizeMin: 100
     readonly property int thumbSizeMax: 320
     readonly property int thumbSizeDefault: 176
-    readonly property int cellCaption: 28     // a grid cell's title and subtitle rows under the thumbnail
+    readonly property int cellCaption: 21     // §4.6 (U034b): a grid cell's 18 px footer + 3 px label bar under its square picture area
     readonly property int loupeInset: 24      // the single view's picture at fit keeps this from the edges
     readonly property int loupeChevronW: 40   // edge chevrons' hit area
     readonly property int loupeChevronH: 64

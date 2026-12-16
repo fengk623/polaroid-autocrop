@@ -111,6 +111,7 @@ struct LibraryRow {
     QString id, scanId, kind; // kind: "print" or "scan"
     QString title, subtitle, thumb, pick, colorLabel;
     QStringList textLabels;
+    QStringList badges; // pro-polish §4.6: low, edited, exported, relinked, final (filmstrip order)
     int rating = 0, prints = 0;
     bool current = false, selected = false, missing = false, excluded = false;
     friend bool operator==(const LibraryRow&, const LibraryRow&) = default;
@@ -158,7 +159,8 @@ class LibraryGridModel : public QAbstractListModel {
         CurrentRole,
         SelectedRole,
         MissingRole,
-        ExcludedRole
+        ExcludedRole,
+        BadgesRole
     };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(rows_.size()); }
