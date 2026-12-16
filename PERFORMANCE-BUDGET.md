@@ -93,5 +93,41 @@ measured on such a machine yet). The serial "after" rows of `loadRegion` came ou
 run; the code path is the same loop, and the reason was not investigated (no claim is made for it). Not measured:
 macOS (ARMv8 SHA2 path), Windows, real scans, uncompressed scans (decoded serially by design).
 
+### 3.3 Edit canvas: paint and frame time per interaction frame (U038c)
+Machine: cloud Linux VM (Linux 6.18, 2 vCPU Intel Xeon 2.1 GHz, 7.8 GB RAM, shared with other builds), Qt 6.8.3,
+offscreen QPA, **software Qt Quick renderer** (no GPU). Input: fkfixture 1200 DPI A4 16-bit RGB LZW, 4 prints,
+10205 × 14031 (954 MB; `fkfixture --dpi 1200 --count 4 --bits 16 --seed 3`). Command:
+`FK_BENCH_WINDOW=WxH [QT_SCALE_FACTOR=2] FrameKeeper --self-test DIR --scan scan.tif --scenario canvasperf`
+(`scenario-canvasperf.json`). 40 mouse moves per case, each waiting for the frame it causes. **Paint** =
+`ScanCanvas::paint` alone (QPainter, the same code on every OS); **frame** = mouse event → frame swapped (adds the
+software renderer's compositing, which a GPU backend replaces with a texture upload). Median / p90 in ms.
+Before = `cad44d9` (QQuickPaintedItem repainting everything every frame); after = U038c (cached layer).
+
+| Window (canvas device px) | Case | Paint before | Paint after | Frame before | Frame after |
+| --- | --- | --- | --- | --- | --- |
+| 1440 × 900 @1× (868 × 677) | drag a handle, fit (4.6 %) | 10.6 / 12.5 | 1.7 / 2.0 | 16.5 / 18.4 | 7.1 / 7.4 |
+| | pan, fit (clamped: repaint only) | 11.5 / 12.1 | 0.2 / 0.3 | 17.6 / 18.3 | 6.2 / 6.2 |
+| | drag a handle, 100 % (full resolution) | 2.4 / 2.7 | 1.2 / 1.3 | 8.3 / 8.7 | 7.0 / 7.2 |
+| | pan, 100 % | 1.9 / 2.2 | 0.5 / 0.6 | 7.9 / 8.3 | 6.5 / 6.7 |
+| | drag a handle, Full Print (fit to the print) | not measured | 5.4 / 5.9 | not measured | 11.1 / 11.7 |
+| 2560 × 1440 @2× (3976 × 2434 = 9.7 Mpx) | drag a handle, fit | 58.6 / 62.6 | 8.1 / 8.9 | 75.4 / 78.8 | 19.7 / 21.0 |
+| | pan, fit | 50.5 / 60.1 | 3.4 / 4.0 | 66.4 / 76.9 | 15.7 / 17.7 |
+| | drag a handle, 100 % | 25.0 / 27.7 | 5.7 / 7.0 | 38.7 / 42.2 | 15.8 / 17.5 |
+| | pan, 100 % | 23.4 / 25.6 | 5.4 / 5.7 | 37.7 / 39.3 | 17.8 / 19.3 |
+| | drag a handle, Full Print | not measured | 16.7 / 21.7 | not measured | 28.9 / 34.1 |
+
+What changed: the frame (surround, scan image, full-resolution patch, composite, dim mask, compare divider, the
+overlays of every print not being dragged) is drawn once into a device-resolution image and reused while nothing it
+shows changes; a drag frame blits it and draws the dragged print's overlays only, inside the screen area they cover
+(`update(rect)`); a pan by whole device pixels shifts it and draws the strips that came into view. Quad outlines are
+stroked as four lines (QPainter's scanline path) instead of a polygon (its general path filler was ≈ 20 ms per
+outline of a print filling a 2× view). Not changed: geometry (core geometry only), display colour management, the
+overlay colours. Remaining: on a GPU backend QQuickPaintedItem still uploads its image (the dirty rectangle only
+during a drag); a scene-graph canvas (audit-perf #9) would remove that and was not needed on this measurement. Real
+machines (GPU renderer, 4K/5K displays) are not measured (HV).
+
+Gate: self-test "U038c the canvas paints a drag frame within 16 ms" (p90 of 30 drag frames at fit, CI's 300 DPI scan
+in a 1440 × 900 window, and no layer rebuild during the drag). 16 ms is one 60 Hz frame; measured here ≈ 2 ms.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

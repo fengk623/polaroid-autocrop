@@ -71,6 +71,15 @@ MenuBar {
         Item2 { text: qsTr("Compare Split"); keys: "Y"; enabled: canvas.mode === "composite"; onTriggered: canvas.compare = !canvas.compare }
         Item2 { text: qsTr("Original ↔ Composite"); keys: "\\"; enabled: canvas.mode === "composite"; onTriggered: canvas.showOriginal = !canvas.showOriginal }
         Item2 { action: Action { text: qsTr("Show/Hide Overlays"); shortcut: "Ctrl+Shift+H"; onTriggered: canvas.showOverlays = !canvas.showOverlays } }
+        // F17 A19 (U038c): the image surround (also right-click on the canvas, Settings)
+        Menu2 {
+            objectName: "menuCanvasSurround"
+            title: qsTr("Canvas Surround")
+            Repeater {
+                model: Theme.surroundChoices
+                Item2 { required property var modelData; text: modelData.text; keys: (App.settings.canvasSurround || "medium") === modelData.value ? "✓" : ""; onTriggered: App.setSetting("canvasSurround", modelData.value) }
+            }
+        }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() } }
         Item2 { action: Action { text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() } }

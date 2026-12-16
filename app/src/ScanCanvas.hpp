@@ -10,6 +10,7 @@
 #include <QQuickPaintedItem>
 #include <QTimer>
 #include <QTransform>
+#include <QVariantMap>
 
 #include <optional>
 
@@ -39,7 +40,18 @@ class ScanCanvas : public QQuickPaintedItem {
     Q_PROPERTY(bool hasImage READ hasImage NOTIFY badgeChanged) ///< a scan is shown
     Q_PROPERTY(bool spaceHeld READ spaceHeld WRITE setSpaceHeld NOTIFY toolChanged)
     Q_PROPERTY(QRectF navigatorView READ navigatorView NOTIFY viewChanged)
-    Q_PROPERTY(QColor surroundColor READ surroundColor WRITE setSurroundColor NOTIFY appChanged)
+    Q_PROPERTY(QColor surroundColor READ surroundColor WRITE setSurroundColor NOTIFY surroundChanged)
+    // U038c: canvas chrome from the QML Theme (CanvasArea.qml), both themes; the overlay colours stay the
+    // CONTRACT-ui-core §4 values
+    Q_PROPERTY(
+        QColor chromeFill READ chromeFill WRITE setChromeFill NOTIFY chromeChanged) ///< label capsule, knob
+    Q_PROPERTY(
+        QColor chromeText READ chromeText WRITE setChromeText NOTIFY chromeChanged) ///< label text, chevrons
+    Q_PROPERTY(QColor chromeLine READ chromeLine WRITE setChromeLine NOTIFY chromeChanged) ///< knob outline
+    Q_PROPERTY(
+        QColor accentColor READ accentColor WRITE setAccentColor NOTIFY chromeChanged) ///< selected handle
+    Q_PROPERTY(
+        QColor markColor READ markColor WRITE setMarkColor NOTIFY chromeChanged) ///< handles, divider, ! mark
     /// FK-011 (self-test): the display profile the full-resolution patch on screen was converted for.
     Q_PROPERTY(QString detailProfile READ detailProfile NOTIFY badgeChanged)
 
@@ -72,6 +84,16 @@ class ScanCanvas : public QQuickPaintedItem {
     QRectF navigatorView() const; ///< visible part of the content, relative 0..1
     QColor surroundColor() const { return surround_; }
     void setSurroundColor(const QColor& c);
+    QColor chromeFill() const { return chromeFill_; }
+    void setChromeFill(const QColor& c) { setChrome(chromeFill_, c); }
+    QColor chromeText() const { return chromeText_; }
+    void setChromeText(const QColor& c) { setChrome(chromeText_, c); }
+    QColor chromeLine() const { return chromeLine_; }
+    void setChromeLine(const QColor& c) { setChrome(chromeLine_, c); }
+    QColor accentColor() const { return accentColor_; }
+    void setAccentColor(const QColor& c) { setChrome(accentColor_, c); }
+    QColor markColor() const { return markColor_; }
+    void setMarkColor(const QColor& c) { setChrome(markColor_, c); }
 
     Q_INVOKABLE void fit();
     Q_INVOKABLE void zoomTo(double percent);
@@ -86,6 +108,12 @@ class ScanCanvas : public QQuickPaintedItem {
     Q_INVOKABLE QPointF mapFromScan(double x, double y) const { return toScreen({x, y}); }
     /// Renders the current view into an image (self-test snapshots).
     Q_INVOKABLE QImage grab();
+    /// The same view drawn without the cached scan layer (self-test: the cache changes no pixel).
+    Q_INVOKABLE QImage grabUncached();
+    /// U038c measurement hook: paints since the last reset — count, lastMs, maxMs, totalMs, and how many of
+    /// them rebuilt the scan layer (layerBuilds) or scrolled it (layerScrolls).
+    Q_INVOKABLE QVariantMap paintStats() const;
+    Q_INVOKABLE void resetPaintStats();
 
     void paint(QPainter* p) override;
 
@@ -98,6 +126,11 @@ class ScanCanvas : public QQuickPaintedItem {
     void viewChanged();
     void badgeChanged();
     void handleChanged();
+    void chromeChanged();
+    void surroundChanged();
+    /// right button pressed at `pos`; `overPrint`: on a print's outer boundary (F17 A19: else the surround
+    /// menu)
+    void contextMenuRequested(QPointF pos, bool overPrint);
     void itemClicked(const QString& itemId);
 
   protected:
@@ -157,15 +190,53 @@ class ScanCanvas : public QQuickPaintedItem {
     void setHandle(std::optional<Handle> h);
     void cancelDrag(); ///< an interrupted drag changes nothing
     const fk::Shape* currentShape(bool outer) const;
-    void drawOverlays(QPainter* p);
+    // U038c: the frame (surround, scan image, full-resolution patch, composite, dim mask, compare divider and
+    // the overlays of every print not being dragged) is drawn once into `layer_` at device resolution and
+    // kept while its inputs (LayerKey) stay the same: a handle-drag frame blits it and draws the dragged
+    // print's overlays only; a pan by whole device pixels shifts it and draws the uncovered strips.
+    struct LayerKey {
+        QSize size;
+        double dpr = 0, scale = 0;
+        QPointF offset;
+        int rotation = 0;
+        qint64 proxy = 0, detail = 0, composite = 0;
+        QRectF detailRect;
+        QString mode, item;
+        bool showOriginal = false, compare = false;
+        double comparePos = 0;
+        std::optional<fk::Shape> outer, inner;
+        QRgb surround = 0;
+        QByteArray overlays; ///< overlaySignature()
+        bool sameExceptOffset(const LayerKey& o) const;
+    };
+    LayerKey layerKey() const;
+    QByteArray overlaySignature() const;
+    void updateLayer(const LayerKey& k);
+    void paintScanLayer(QPainter* p); ///< the scan image and what dims or replaces it, in item coordinates
+    void paintLayer(QPainter* p);     ///< what the layer caches: the scan layer, divider, the still overlays
+    void drawCompareDivider(QPainter* p);
+    void paintContent(QPainter* p);
+    /// screen rectangle that the overlays of one print can cover (outline, halo, ticks, label, marks)
+    QRectF overlayBounds(const fk::Shape& outer, const fk::Shape& inner) const;
+    enum class OverlaySet { all, allButDragged, dragged };
+    void drawOverlays(QPainter* p, OverlaySet which);
     void drawShape(QPainter* p, const fk::Shape& s, const QPen& pen, bool ticks) const;
     void zoomAround(double newScale, QPointF anchor);
+    void setChrome(QColor& slot, const QColor& c) {
+        if (slot == c) return;
+        slot = c;
+        Q_EMIT chromeChanged();
+        update();
+    }
 
     AppController* app_ = nullptr;
     QString mode_ = QStringLiteral("scan"), tool_ = QStringLiteral("select");
     bool overlays_ = true, compare_ = false, showOriginal_ = false, space_ = false, atFit_ = true;
     double comparePos_ = 0.5;
-    QColor surround_{0x5B, 0x5C, 0x5F};
+    QColor surround_{0x4D, 0x4D, 0x4D};
+    // set from Theme by CanvasArea.qml; these defaults are the dark theme's values
+    QColor chromeFill_{0x2A, 0x2A, 0x2A, 217}, chromeText_{0xED, 0xED, 0xED}, chromeLine_{0x3A, 0x3A, 0x3A},
+        accentColor_{0x35, 0xB5, 0xA8}, markColor_{0xFF, 0xFF, 0xFF};
 
     // content
     QString scanId_;
@@ -196,6 +267,17 @@ class ScanCanvas : public QQuickPaintedItem {
     std::string dragItem_;
     bool dragOuter_ = true;
     bool constrain_ = false; ///< Shift held during the drag (UX-03)
+
+    QImage layer_;
+    LayerKey layerKey_;
+    bool layerValid_ = false;
+    quint64 layerBytes_ = 0;
+
+    // U038c paint statistics (measurement only)
+    struct PaintStats {
+        int count = 0, layerBuilds = 0, layerScrolls = 0;
+        double lastMs = 0, maxMs = 0, totalMs = 0;
+    } stats_;
 };
 
 } // namespace fkapp
