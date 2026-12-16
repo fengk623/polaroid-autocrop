@@ -56,12 +56,14 @@ Rectangle {
             spacing: Theme.gap
             ToolBtn { iconName: "import"; tip: qsTr("Import Scans…"); shortcutText: cmd.mod + "I"; onClicked: cmd.importScans() }
             ToolBtn {
-                iconName: "export"; tip: qsTr("Export Image Areas…"); shortcutText: cmd.mod + "E"
+                // the selection (File ▸ Export Image Areas…, Ctrl/⌘+E, exports every print): named apart
+                objectName: "exportSelectedButton"
+                iconName: "export"; tip: qsTr("Export Selected Image Areas…")
                 enabled: App.counts.prints > 0
                 onClicked: cmd.exportImageAreas()
             }
             ToolBtn {
-                iconName: "relink"; tip: qsTr("Relink Graded Files…"); shortcutText: cmd.mod + "⌥I"
+                iconName: "relink"; tip: qsTr("Relink Graded Files…"); shortcutText: cmd.altMod + "I"
                 enabled: App.counts.prints > 0
                 onClicked: cmd.relink()
             }
@@ -121,7 +123,7 @@ Rectangle {
             }
             ToolBtn {
                 objectName: "overlaysButton"
-                iconName: "eye"; tip: qsTr("Show/Hide Overlays"); shortcutText: cmd.mod + "⇧H"
+                iconName: "eye"; tip: qsTr("Show/Hide Overlays"); shortcutText: cmd.shiftMod + "H"
                 active: canvas.showOverlays
                 onClicked: canvas.showOverlays = !canvas.showOverlays
             }
@@ -173,17 +175,18 @@ Rectangle {
                     font.features: { "tnum": 1 }
                     color: Theme.textPrimary
                 }
-                Menu {
+                FkMenu {
                     id: zoomMenu
                     y: zoomField.height
-                    MenuItem { text: qsTr("Fit"); onTriggered: canvas.fit() }
+                    minWidth: 120
+                    FkMenuItem { text: qsTr("Fit"); onTriggered: canvas.fit() }
                     Repeater {
                         model: [25, 50, 100, 200, 400, 800]
-                        MenuItem { required property int modelData; text: modelData + " %"; onTriggered: canvas.zoomTo(modelData) }
+                        FkMenuItem { required property int modelData; text: modelData + " %"; onTriggered: canvas.zoomTo(modelData) }
                     }
                 }
             }
-            ToolBtn { visible: bar.level < 3; iconName: "zoomOut"; tip: qsTr("Zoom Out"); shortcutText: cmd.mod + "−"; onClicked: canvas.zoomStep(-1) }
+            ToolBtn { visible: bar.level < 3; iconName: "zoomOut"; tip: qsTr("Zoom Out"); shortcutText: cmd.mod + "-"; onClicked: canvas.zoomStep(-1) }
             ToolBtn { visible: bar.level < 3; iconName: "zoomIn"; tip: qsTr("Zoom In"); shortcutText: cmd.mod + "="; onClicked: canvas.zoomStep(1) }
         }
     }

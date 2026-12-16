@@ -55,8 +55,12 @@ Item {
     })
 
     Shape {
+        objectName: "iconShape"
         width: 24
         height: 24
+        // L12: anti-aliased (the default renderer drew jagged lines at 1×)
+        preferredRendererType: Shape.CurveRenderer
+        antialiasing: true
         transform: Scale { xScale: root.size / 24; yScale: root.size / 24 }
         ShapePath {
             strokeColor: root.color

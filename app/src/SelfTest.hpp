@@ -149,6 +149,9 @@ class SelfTest : public QObject {
     void mouse(QQuickItem* item, QPointF local, QEvent::Type type,
                Qt::KeyboardModifiers mods = Qt::NoModifier);
     QQuickItem* findItemIf(const std::function<bool(QQuickItem*)>& pred) const;
+    /// A right click / a pointer move with no button held (hover) through the window system interface.
+    void rightClick(QQuickItem* item, QPointF local);
+    void hover(QQuickItem* item, QPointF local);
     int inputTs_ = 0;
     void runTaskSafety(const QString& exportDir, const QString& projectPath);
     int scenarioMinIsWhite();

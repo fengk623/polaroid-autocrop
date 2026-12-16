@@ -21,9 +21,14 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: Theme.sectionHeader
         hoverEnabled: true
+        focusPolicy: Qt.TabFocus // M2
         onClicked: sec.expanded = !sec.expanded
         Accessible.name: sec.title
-        background: Rectangle { color: header.hovered ? Theme.hoverOverlay : "transparent" }
+        background: Rectangle {
+            color: header.hovered ? Theme.hoverOverlay : "transparent"
+            border.color: Theme.accent
+            border.width: header.visualFocus ? 2 : 0 // L14: the keyboard focus is shown
+        }
         contentItem: RowLayout {
             spacing: 6
             Item { width: 2 }

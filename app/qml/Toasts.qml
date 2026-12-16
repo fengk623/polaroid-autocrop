@@ -6,15 +6,18 @@ import QtQuick.Controls.Basic
 Column {
     id: toasts
     spacing: 6
-    property var items: []
-    // actions are keyed by a serial number, not the row: rows move up when an earlier toast goes away
+    // M7: actions are kept by the toast's own id (rows shift when an earlier toast goes)
+    property int nextId: 1
     function push(text, kind, action, actionText) {
-        const key = ++serial
-        if (action) actions[key] = action
-        model.append({ text: text, kind: kind, actionText: actionText || "", stamp: Date.now(), key: key })
+        const id = nextId++
+        if (action) actions[id] = action
+        model.append({ text: text, kind: kind, actionText: actionText || "", toastId: id })
+    }
+    function dismiss(index) {
+        delete actions[model.get(index).toastId]
+        model.remove(index)
     }
     property var actions: ({})
-    property int serial: 0
     ListModel { id: model }
     Repeater {
         model: model
@@ -23,24 +26,25 @@ Column {
             required property string text
             required property string kind
             required property string actionText
+            required property int toastId
             required property int index
-            required property int key
-            width: Math.min(560, row.implicitWidth + 24)
+            objectName: "toast"
+            width: Math.min(toasts.width, row.implicitWidth + 24) // L4: never wider than the column
             height: row.implicitHeight + 16
             radius: 6
             color: Theme.surfacePanel
             border.color: kind === "error" ? Theme.error : (kind === "warning" ? Theme.warning : Theme.lineSection)
             anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
-            Timer { running: t.kind !== "error"; interval: 6000; onTriggered: model.remove(t.index) }
+            Timer { running: t.kind !== "error"; interval: 6000; onTriggered: toasts.dismiss(t.index) }
             RowLayout {
                 id: row
                 anchors.centerIn: parent
-                width: Math.min(536, implicitWidth)
+                width: Math.min(t.width - 24, implicitWidth)
                 spacing: 8
                 Icon { name: t.kind === "error" || t.kind === "warning" ? "warning" : "info"; size: 16; color: t.kind === "error" ? Theme.error : (t.kind === "warning" ? Theme.warning : Theme.accent) }
-                Text { Layout.maximumWidth: 420; text: t.text; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary }
-                FkButton { visible: t.actionText.length > 0; text: t.actionText; implicitHeight: 24; onClicked: { const a = toasts.actions[t.key]; delete toasts.actions[t.key]; if (a) a(); model.remove(t.index) } }
-                ToolBtn { iconName: "close"; tip: qsTr("Close"); implicitWidth: 22; implicitHeight: 22; onClicked: model.remove(t.index) }
+                Text { Layout.maximumWidth: Math.min(420, toasts.width - 120); text: t.text; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary }
+                FkButton { objectName: "toastAction"; visible: t.actionText.length > 0; text: t.actionText; implicitHeight: 24; onClicked: { const a = toasts.actions[t.toastId]; toasts.dismiss(t.index); if (a) a() } }
+                ToolBtn { objectName: "toastClose"; iconName: "close"; tip: qsTr("Close"); implicitWidth: 22; implicitHeight: 22; onClicked: toasts.dismiss(t.index) }
             }
         }
     }

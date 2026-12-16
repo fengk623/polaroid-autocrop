@@ -18,7 +18,9 @@ ApplicationWindow {
     font.pixelSize: Theme.fontBody
 
     readonly property bool isMac: App.platform === "macos"
+    // M4: a read-only field (a scrub field before its double-click) has the focus but takes no typing
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.hasOwnProperty("cursorPosition")
+                                   && !activeFocusItem.readOnly
     // UX-05/06 (U019): "library" (home page) or "edit" (the canvas); remembered between sessions
     readonly property string workspace: App.settings.workspace === "library" ? "library" : "edit"
     // single-key editing shortcuts only act where their canvas is shown
@@ -27,6 +29,33 @@ ApplicationWindow {
     property bool homeShown: false
     readonly property bool showHome: !App.isLibrary || homeShown
     readonly property bool libraryKeys: !typing && workspace === "library" && !showHome
+    // M1: the canvas takes the keys when Edit Photos is shown (the hidden library grid kept them: arrows changed
+    // the print, Space did not pan); the library view takes them back when it is shown (LibraryView)
+    onWorkspaceChanged: if (workspace === "edit") Qt.callLater(() => canvasArea.canvas.forceActiveFocus())
+    // M14: a modal dialog is open (the native macOS menu's key equivalents are not blocked by Qt's popups)
+    readonly property bool modalOpen: modalDialogs.some((d) => d.visible)
+
+    // M6: context menus, tooltips and scroll bars of the Basic style draw from the palette: the app's theme
+    palette {
+        window: Theme.surfacePanel
+        windowText: Theme.textPrimary
+        base: Theme.controlFill
+        alternateBase: Theme.surfaceWell
+        text: Theme.textPrimary
+        button: Theme.controlFill
+        buttonText: Theme.textPrimary
+        brightText: Theme.textPrimary
+        highlight: Theme.selectionFill
+        highlightedText: Theme.textPrimary
+        toolTipBase: Theme.surfacePanel
+        toolTipText: Theme.textPrimary
+        placeholderText: Theme.textTertiary
+        light: Theme.selectionFill
+        midlight: Theme.selectionFill
+        mid: Theme.textTertiary
+        dark: Theme.textSecondary
+        link: Theme.accent
+    }
 
     Binding {
         target: Theme
@@ -40,6 +69,9 @@ ApplicationWindow {
     QtObject {
         id: cmd
         readonly property string mod: win.isMac ? "⌘" : "Ctrl+"
+        // L1: as the menus write them (the Mac order is ⌥⌘ / ⇧⌘; Windows and Linux spell the words)
+        readonly property string altMod: win.isMac ? "⌥⌘" : "Ctrl+Alt+"
+        readonly property string shiftMod: win.isMac ? "⇧⌘" : "Ctrl+Shift+"
         function importScans() { scanDialog.open() }
         function importFolder() { folderDialog.purpose = "import"; folderDialog.open() }
         // FK-001: every way of replacing the open project goes through win.replaceProject (save / don't save / cancel)
@@ -146,7 +178,7 @@ ApplicationWindow {
     // a selected handle owns the arrows (Shift = 10 px nudge), also with Shift (UX-03)
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }
-    Shortcut { sequence: "Escape"; enabled: win.editKeys; onActivated: canvasArea.canvas.tool = "select" }
+    Shortcut { sequence: "Escape"; enabled: win.editKeys && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
     // UX-05/06 (U019): G = Library, D = Edit Photos (as in Lightroom)
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: App.setSetting("workspace", "edit") }
@@ -196,11 +228,13 @@ ApplicationWindow {
 
     // ---------------------------------------------------------------- menus
     Loader {
+        objectName: "macMenuLoader"
         active: win.isMac
         source: "MacMenuBar.qml"
         onLoaded: { item.cmd = cmd; item.canvas = canvasArea.canvas; item.win = win }
     }
     menuBar: Loader {
+        objectName: "menuBarLoader"
         active: !win.isMac
         source: "AppMenuBar.qml"
         onLoaded: { item.cmd = cmd; item.canvas = canvasArea.canvas; item.win = win }
@@ -209,13 +243,19 @@ ApplicationWindow {
     // ---------------------------------------------------------------- layout
     // UX-06: the centre column keeps Theme.centreMin; when the window is too narrow for the rails' widths, both
     // rails narrow (towards their minimums, in proportion to what they can give) without changing the stored widths
-    readonly property var railWidths: {
-        const showL = App.settings.showLeftRail, showR = App.settings.showRightRail
-        const L = showL ? App.settings.leftRailWidth : 0, R = showR ? App.settings.rightRailWidth : 0
-        const room = width - 2 * Theme.edgeStrip - (showL ? 1 : 0) - (showR ? 1 : 0) - Theme.centreMin
+    readonly property var railWidths: fitRails(
+        App.settings.showLeftRail ? (leftGrip.dragWidth >= 0 ? leftGrip.dragWidth : App.settings.leftRailWidth) : 0,
+        App.settings.showRightRail ? (rightGrip.dragWidth >= 0 ? rightGrip.dragWidth : App.settings.rightRailWidth) : 0,
+        2 * Theme.edgeStrip)
+    // M10: the Library workspace keeps the centre's minimum the same way (its rails: libraries, information)
+    readonly property var libraryRailWidths: fitRails(App.settings.leftRailWidth, showHome ? 0 : App.settings.rightRailWidth, 0)
+    /// The widths of the left and right rails (0 = not shown) that leave the centre Theme.centreMin; `fixed` is
+    /// what else the row holds besides the rails' 1 px lines.
+    function fitRails(L, R, fixed) {
+        const room = width - fixed - (L > 0 ? 1 : 0) - (R > 0 ? 1 : 0) - Theme.centreMin
         const excess = L + R - room
         if (excess <= 0) return [L, R]
-        const gl = showL ? L - Theme.leftRailMin : 0, gr = showR ? R - Theme.rightRailMin : 0
+        const gl = L > 0 ? L - Theme.leftRailMin : 0, gr = R > 0 ? R - Theme.rightRailMin : 0
         if (gl + gr <= 0) return [L, R]
         const k = Math.min(1, excess / (gl + gr))
         return [Math.round(L - gl * k), Math.round(R - gr * k)]
@@ -235,7 +275,7 @@ ApplicationWindow {
             cmd: cmd
             home: win.showHome
             onHomeRequested: (h) => win.homeShown = h
-            Layout.preferredWidth: App.settings.leftRailWidth
+            Layout.preferredWidth: win.libraryRailWidths[0]
             Layout.fillHeight: true
         }
         Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
@@ -266,7 +306,7 @@ ApplicationWindow {
         Rectangle { visible: !win.showHome; Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
         LibraryInfo {
             visible: !win.showHome
-            Layout.preferredWidth: App.settings.rightRailWidth
+            Layout.preferredWidth: win.libraryRailWidths[1]
             Layout.fillHeight: true
         }
     }
@@ -296,7 +336,7 @@ ApplicationWindow {
                 Layout.preferredWidth: win.railWidths[0]
                 Layout.fillHeight: true
             }
-            RailGrip { visible: leftRail.visible; target: "leftRailWidth"; current: win.railWidths[0]; minW: Theme.leftRailMin; maxW: Theme.leftRailMax; defW: Theme.leftRailDefault; sign: 1 }
+            RailGrip { id: leftGrip; objectName: "leftRailGrip"; visible: leftRail.visible; target: "leftRailWidth"; current: win.railWidths[0]; minW: Theme.leftRailMin; maxW: Theme.leftRailMax; defW: Theme.leftRailDefault; sign: 1 }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -317,7 +357,7 @@ ApplicationWindow {
                     }
                 }
             }
-            RailGrip { visible: rightRail.visible; target: "rightRailWidth"; current: win.railWidths[1]; minW: Theme.rightRailMin; maxW: Theme.rightRailMax; defW: Theme.rightRailDefault; sign: -1 }
+            RailGrip { id: rightGrip; objectName: "rightRailGrip"; visible: rightRail.visible; target: "rightRailWidth"; current: win.railWidths[1]; minW: Theme.rightRailMin; maxW: Theme.rightRailMax; defW: Theme.rightRailDefault; sign: -1 }
             RightRail {
                 id: rightRail
                 objectName: "rightRail"
@@ -581,9 +621,10 @@ ApplicationWindow {
         function onLibraryLockStale(host, user, lastSeen) { staleLockDialog.show(host, user, lastSeen) }
         function onRelinkRowUpdated(row) { relinkDialog.updateRow(row) }
         function onExportFinished(folder, written, failed) {
-            toasts.push(failed > 0 ? qsTr("%1 written, %2 failed.").arg(written).arg(failed) : qsTr("%n file(s) written.", "", written),
+            // M8: in the workspace that is shown (the library has an Export button too)
+            (win.workspace === "library" ? libraryToasts : toasts).push(failed > 0 ? qsTr("%1 written, %2 failed.").arg(written).arg(failed) : qsTr("%n file(s) written.", "", written),
                         failed > 0 ? "warning" : "info", function() { App.revealInFileManager(folder) },
-                        win.isMac ? qsTr("Reveal") : qsTr("Show"))
+                        qsTr("Show"))
         }
     }
 

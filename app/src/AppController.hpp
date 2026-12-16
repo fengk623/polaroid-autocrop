@@ -44,13 +44,15 @@ class AppController : public QObject {
     Q_PROPERTY(QObject* jobs READ jobsObj CONSTANT)
     Q_PROPERTY(QString currentScanId READ currentScanId NOTIFY selectionChanged)
     Q_PROPERTY(QString currentItemId READ currentItemId NOTIFY selectionChanged)
-    Q_PROPERTY(QVariantMap currentScan READ currentScan NOTIFY currentChanged)
-    Q_PROPERTY(QVariantMap currentItem READ currentItem NOTIFY currentChanged)
+    // P3: QML reads cached copies, rebuilt once per change (and announced only when they differ); C++ callers
+    // of currentScan() / currentItem() / counts() still get them computed afresh
+    Q_PROPERTY(QVariantMap currentScan READ currentScanView NOTIFY currentScanChanged)
+    Q_PROPERTY(QVariantMap currentItem READ currentItemView NOTIFY currentItemChanged)
     Q_PROPERTY(QStringList selectedItemIds READ selectedItemIds NOTIFY selectionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QStringList templates READ templates NOTIFY templatesChanged)
-    Q_PROPERTY(QVariantMap counts READ counts NOTIFY projectChanged)
+    Q_PROPERTY(QVariantMap counts READ countsView NOTIFY countsChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY currentChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY currentChanged)
     /// F17 H2: a re-detection that would remove prints, waiting for the user (empty when none).
@@ -87,6 +89,11 @@ class AppController : public QObject {
     QString currentItemId() const { return QString::fromStdString(curItem_); }
     QVariantMap currentScan() const;
     QVariantMap currentItem() const;
+    QVariantMap currentScanView() const { return currentScanView_; }
+    QVariantMap currentItemView() const { return currentItemView_; }
+    QVariantMap countsView() const { return countsView_; }
+    /// Diagnostics (self-test P3): how often currentItem() was built (each build plans the export).
+    int currentItemBuilds() const { return currentItemBuilds_; }
     QStringList selectedItemIds() const;
     bool busy() const { return jobs_->busy(); }
     QVariantMap settings() const;
@@ -304,6 +311,9 @@ class AppController : public QObject {
 
     // ---- misc ----
     Q_INVOKABLE void revealInFileManager(const QString& path);
+    /// M5: a shortcut as the platform writes it ("Ctrl+N", "⌘N"); a StandardKey (a number in QML) is shown as
+    /// its letter binding when it has one.
+    Q_INVOKABLE QString shortcutText(const QVariant& shortcut) const;
     Q_INVOKABLE QString defaultExportFolder() const;
     Q_INVOKABLE QString fileUrl(const QString& path) const;
     Q_INVOKABLE void notify(const QString& text, const QString& kind = QStringLiteral("info"));
@@ -391,6 +401,9 @@ class AppController : public QObject {
     void redetectReviewChanged();
     /// F17 H4: a scan was removed; QML offers Undo.
     void scanRemoved(const QString& name);
+    void currentScanChanged();
+    void currentItemChanged();
+    void countsChanged();
 
   private:
     struct ScanRuntime {
@@ -615,6 +628,11 @@ class AppController : public QObject {
     ItemListModel* items_;
     QSettings* qs_;
     QVariantMap settings_;
+    // ---- P3: what QML reads ----
+    QVariantMap currentScanView_, currentItemView_, countsView_;
+    mutable int currentItemBuilds_ = 0;
+    void refreshCurrentViews();
+    void refreshCounts();
 };
 
 } // namespace fkapp

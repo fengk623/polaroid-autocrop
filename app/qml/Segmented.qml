@@ -24,6 +24,7 @@ Rectangle {
                 height: row.height
                 width: Math.max(44, label.implicitWidth + 20)
                 hoverEnabled: true
+                focusPolicy: Qt.TabFocus // M2
                 Accessible.name: modelData.text
                 ToolTip.visible: hovered && (modelData.tip || "").length > 0
                 ToolTip.text: modelData.tip || ""

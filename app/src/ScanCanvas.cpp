@@ -939,6 +939,13 @@ void ScanCanvas::hoverMoveEvent(QHoverEvent* e) {
 }
 
 bool ScanCanvas::event(QEvent* e) {
+    // M3: Esc mid-drag cancels the drag; the window's Escape shortcut (Select tool) is tried before key
+    // delivery and must not take it
+    if (e->type() == QEvent::ShortcutOverride && dragging_ &&
+        static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
+        e->accept();
+        return true;
+    }
     if (e->type() == QEvent::NativeGesture) {
         auto* g = static_cast<QNativeGestureEvent*>(e);
         if (g->gestureType() == Qt::ZoomNativeGesture) {
