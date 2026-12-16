@@ -536,13 +536,17 @@ ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, Geo
 
 double maskWeight(const Shape& s, const MaskParams& p, double x, double y) {
     const Vec2 q{x, y};
-    double d = signedDistance(s, q);
+    return maskWeightAt(signedDistance(s, q), contains(s, q), p);
+}
+
+double maskWeightAt(double signedDist, bool inside, const MaskParams& p) {
+    double d = signedDist;
     if (p.mode == MaskMode::preserve_edge || p.preserveEdgePx > 0) d -= std::max(0.0, p.preserveEdgePx);
     if (p.mode == MaskMode::feather && p.featherPx > 0) {
         if (d <= 0) return 0.0;
         return std::min(1.0, d / p.featherPx);
     }
-    if (p.preserveEdgePx <= 0) return contains(s, q) ? 1.0 : 0.0; // exact pixel-centre containment
+    if (p.preserveEdgePx <= 0) return inside ? 1.0 : 0.0; // exact pixel-centre containment
     return d >= 0 ? 1.0 : 0.0;
 }
 

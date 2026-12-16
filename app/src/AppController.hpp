@@ -29,6 +29,9 @@
 
 /// U038b's app-side performance work is in this build (self-test checks that need its test hooks).
 #define FK_U038B 1
+/// U038e: the composite preview keeps a core fk::CompositePreview per print (a mask change only blends
+/// again).
+#define FK_U038E 1
 
 namespace fkapp {
 
@@ -394,6 +397,11 @@ class AppController : public QObject {
     /// Diagnostics (self-test, audit-perf #6): composite previews made from cached inputs (no scan or
     /// graded-file read).
     int compositeInputReuses() const { return compositeInputReuses_; }
+    /// Test hook (self-test, U038e): composite previews read and resample everything again with
+    /// fk::compositeToBuffer, as before U038e (the reference for the pixel-identity check and the timings).
+    void setTestFullCompositePreview(bool full) { fullCompositePreviewForTest_ = full; }
+    /// Diagnostics (self-test, U038e): seconds the last composite preview spent compositing (blend or full).
+    double lastCompositeSeconds() const { return lastCompositeSeconds_; }
     JobRunner* jobRunner() { return jobs_; }
     bool waitIdle(int timeoutMs);
     // ---- memory budget (FK-005) ----
@@ -700,6 +708,8 @@ class AppController : public QObject {
                                          const fk::EditVersion& ev, const fk::Result<fk::Sidecar>& record,
                                          const fk::IccStore& icc);
     int compositeInputReuses_ = 0;
+    bool fullCompositePreviewForTest_ = false;
+    double lastCompositeSeconds_ = 0;
     /// Audit M11: what the library cards read from disk, per folder, until the next librariesChanged.
     struct LibraryCardDisk {
         bool exists = false;

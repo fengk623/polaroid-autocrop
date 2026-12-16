@@ -150,9 +150,28 @@ LZW strips; the library is N names of a quarter-size 8-bit copy, 4 prints each, 
 | Selection click (mean of 20) | 7.7 / 47.8 ms | 6.6 / 18.7 ms | — |
 | Recovery snapshot, UI thread | 88 / 296 ms | 0.6 / 1.7 ms (copy; written on the io lane in 64 / 163 ms) | — |
 
-Not done: the audit's < 0.2 s mask re-blend needs cached samples inside the core renderer (a new core API; U038b
-may not change `core/`), so the mask change still composites once at preview size. Not measured: macOS, Windows,
-real scans, a GPU renderer.
+Not done in U038b: the audit's < 0.2 s mask re-blend needs cached samples inside the core renderer (a new core
+API; U038b may not change `core/`), so the mask change still composited once at preview size — done in U038e below.
+Not measured: macOS, Windows, real scans, a GPU renderer.
+
+U038e (2026-12-16, same VM and command with `FK_BENCH_LIBRARY=1`, i.e. without the library part; one run, holding
+the build lock; build d1942f7): the composite preview keeps a core `fk::CompositePreview` per print, so a mask
+change only blends again (RFC-0007 §Composite preview re-blend). 400 dpi print, preview 1414 × 1709 (scale 1),
+three feather widths 0.3 / 0.6 / 0.15 mm:
+
+| Wait | Before (U038b, row above) | After (U038e) | Note |
+| --- | --- | --- | --- |
+| Composite preview after a mask change, request → preview shown | 1221–1424 ms | 208–223 ms | the rest is the edge-change measure, display conversion and job hand-off (not profiled separately) |
+| Compositing inside that request | ≈ 693 ms (full composite, measured in the same run with the test hook) | 35–51 ms (blend only) | self-test check: < 0.3 s and pixel-identical to the full composite |
+| First composite preview of the print (reads, verifies, samples) | ≈ 2.1 s | 1139 ms | not a goal of U038e; this run's machine load differs from U038b's |
+
+Same build, `--scenario perf` on a 300 dpi fixture (`--dpi 300 --count 3 --seed 3 --bits 16`), preview 1103 × 1317:
+blend 24 ms (request 134 ms) vs full composite 498 ms (request 746 ms), same pixels. The audit's < 0.2 s goal is met
+by the blend; the whole request is ≈ 0.21 s on this 2-vCPU VM. Memory (computed from the buffer sizes, not
+measured): the kept preview holds at most 27 bytes per preview pixel for a 16-bit RGB scan (scan 6, distance 8,
+flag 1, resampled graded values 12; 21 on the exact path), ≤ 65 MB for the 400 dpi print, counted in the cache
+budget and dropped on memory pressure, instead of the decoded graded file plus the scan-only buffer (two 16-bit
+RGB images, ≈ 25–30 MB). Not measured: macOS, Windows, real scans.
 
 U038d (2026-12-16, same VM, same command, one run each, before = `unit/U030-polish` 61c433c with only the
 counters and checks added): the scan list and filmstrip of the edit workspace (alive behind the library) loaded

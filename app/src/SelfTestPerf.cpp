@@ -427,6 +427,7 @@ void SelfTest::runPerformance() {
                 .arg(cachedMs, 0, 'f', 0)
                 .arg(fullMs, 0, 'f', 0)
                 .arg(!cached.isNull() && cached == again));
+        compositeBlendCheck(itemId, QStringLiteral("this run's scan"), 0.3); // U038e
     }
 
     // #5: a library opens without reading its thumbnails on the UI thread; a click updates one cell
@@ -781,7 +782,7 @@ int SelfTest::scenarioTimings() {
             spinUntil([&] { return ready >= 1; }, 1800000);
             const double firstMs = msSince(t);
             app_->waitIdle(600000);
-            QJsonArray maskMs;
+            QJsonArray maskMs, blendMs;
             const double widths[3] = {0.3, 0.6, 0.15};
             for (const double w : widths) {
                 const int before = ready;
@@ -792,10 +793,24 @@ int SelfTest::scenarioTimings() {
                 spinUntil([&] { return ready > before; }, 1800000);
                 maskMs.append(msSince(t));
                 app_->waitIdle(600000);
+#ifdef FK_U038E
+                blendMs.append(app_->lastCompositeSeconds() * 1000.0);
+#endif
             }
             disconnect(rc);
-            observe(QStringLiteral("composite-preview"),
-                    QJsonObject{{"firstMs", firstMs}, {"afterMaskChangeMs", maskMs}, {"ready", ready}});
+            QJsonObject o{{"firstMs", firstMs}, {"afterMaskChangeMs", maskMs}, {"ready", ready}};
+#ifdef FK_U038E
+            o["blendMs"] = blendMs;
+            // the same mask change with everything read and resampled again (as before U038e)
+            const CompositeBlend cb = compositeBlendCheck(itemId, QStringLiteral("the 400 dpi print"), 0.3);
+            o["checkBlendMs"] = cb.blendMs;
+            o["checkFullCompositeMs"] = cb.fullMs;
+            o["checkFullRequestMs"] = cb.fullRequestMs;
+            o["checkBlendRequestMs"] = cb.blendRequestMs;
+            o["checkIdentical"] = cb.identical;
+            o["previewSize"] = QStringLiteral("%1x%2").arg(cb.size.width()).arg(cb.size.height());
+#endif
+            observe(QStringLiteral("composite-preview"), o);
         }
     }
 
@@ -882,7 +897,69 @@ int SelfTest::scenarioTimings() {
         app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
         settle(300);
     }
-    return 0;
+    return allOk_ ? 0 : 1;
+}
+
+SelfTest::CompositeBlend SelfTest::compositeBlendCheck(const QString& itemId, const QString& what,
+                                                       double budgetS) {
+    // U038e (audit-perf #6): a mask change re-blends from the samples kept for the print — the same pixels as
+    // everything read and resampled again (fk::compositeToBuffer, the path before U038e), within the budget
+    CompositeBlend r;
+#ifdef FK_U038E
+    int ready = 0;
+    auto rc = connect(app_, &AppController::compositePreviewReady, this, [&](const QString& id) {
+        if (id == itemId) ++ready;
+    });
+    auto once = [&](double width, bool full, double& requestMs) {
+        const int before = ready;
+        app_->setTestFullCompositePreview(full);
+        app_->setItemMaskMode(itemId, QStringLiteral("feather"));
+        app_->setItemMaskWidth(itemId, width);
+        QElapsedTimer t;
+        t.start();
+        app_->requestCompositePreview(itemId);
+        spinUntil([&] { return ready > before; }, 600000);
+        requestMs = msSince(t);
+        app_->waitIdle(600000);
+        app_->setTestFullCompositePreview(false);
+        return app_->lastCompositeSeconds();
+    };
+    double ignored = 0;
+    once(0.2, false, ignored); // the samples are kept for the print
+    const double blendS = once(0.45, false, r.blendRequestMs);
+    const QImage blended = app_->compositePreview(toStd(itemId));
+    const double fullS = once(0.2, true, ignored); // another mask first: the next preview is not the same
+    (void)fullS;
+    r.fullMs = once(0.45, true, r.fullRequestMs) * 1000.0;
+    const QImage full = app_->compositePreview(toStd(itemId));
+    disconnect(rc);
+    r.blendMs = blendS * 1000.0;
+    r.size = blended.size();
+    r.identical = !blended.isNull() && blended == full;
+    check(
+        QStringLiteral(
+            "U038e audit-perf #6: a mask change on %1 re-blends in under %2 s, pixel for pixel the "
+            "same as everything read and resampled again")
+            .arg(what)
+            .arg(budgetS),
+        r.identical && blendS < budgetS,
+        QStringLiteral("%1×%2 preview: blend %3 ms (request %4 ms) vs full composite %5 ms (request %6 ms), "
+                       "same pixels %7")
+            .arg(r.size.width())
+            .arg(r.size.height())
+            .arg(r.blendMs, 0, 'f', 1)
+            .arg(r.blendRequestMs, 0, 'f', 0)
+            .arg(r.fullMs, 0, 'f', 1)
+            .arg(r.fullRequestMs, 0, 'f', 0)
+            .arg(r.identical));
+#else
+    (void)itemId;
+    (void)what;
+    (void)budgetS;
+    check(QStringLiteral("U038e audit-perf #6: a mask change re-blends"), false,
+          QStringLiteral("not available in this build"));
+#endif
+    return r;
 }
 
 } // namespace fkapp

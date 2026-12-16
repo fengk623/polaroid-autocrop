@@ -6,6 +6,7 @@
 #include "fk/geometry.hpp"
 #include "fk/image_io.hpp"
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -106,6 +107,41 @@ Result<ExportReport> compositeItem(ImageSource& scan, const CompositeRequest& re
 /// Same pipeline into memory, in the scan's depth and space (preview, tests). `scale` < 1 renders smaller.
 Result<ImageBuffer> compositeToBuffer(ImageSource& scan, const CompositeRequest& req, double scale,
                                       const CancelToken& cancel);
+
+/// Audit-perf #6 (U038e): a composite preview that blends again for another mask without reading and
+/// resampling the scan and the graded image again. prepare() samples once, on the preview grid, everything
+/// the blend reads that no mask or stroke changes: the scan as compositeToBuffer stores it, and — wherever a
+/// mask or stroke can reach (the image area grown by the 4 px stroke limit) — the graded image as the blend
+/// reads it, the signed distance to the image area and whether the pixel centre lies inside it. render() only
+/// blends. render(mask, strokes) is byte-identical to compositeToBuffer(scan, req with that mask and those
+/// strokes, scale); `req.mask` and `req.strokes` are ignored by prepare(). Anything else in `req` (graded
+/// image, its profile and adjustment, outer / inner geometry, frame, output mode, upright) or `scale`
+/// changing needs a new prepare(): the caller keys the object by those inputs. render() is const and may run
+/// on any thread, also concurrently; `req.edited` need not outlive prepare().
+class CompositePreview {
+  public:
+    static Result<CompositePreview> prepare(ImageSource& scan, const CompositeRequest& req, double scale,
+                                            const CancelToken& cancel);
+    Result<ImageBuffer> render(const MaskParams& mask, const std::vector<MaskStroke>& strokes,
+                               const CancelToken& cancel) const;
+    /// Whether this preview was prepared from these inputs: everything prepare() reads except the scan file
+    /// (the graded image by identity, size and depth — the caller keeps it alive and unchanged, or keys it by
+    /// file stamp), so a render for `req`'s mask equals compositeToBuffer(scan, req, scale). The mask and the
+    /// strokes never matter.
+    bool matches(const CompositeRequest& req, double scale) const;
+    /// The scan alone on the preview grid (compositeToBuffer with a mask that never takes the graded image).
+    const ImageBuffer& scanOnly() const;
+    /// Bytes held (all accounted as MemCategory::image).
+    uint64_t bytes() const;
+    CompositePreview(CompositePreview&&) noexcept;
+    CompositePreview& operator=(CompositePreview&&) noexcept;
+    ~CompositePreview();
+
+  private:
+    struct Data;
+    explicit CompositePreview(std::unique_ptr<Data> d);
+    std::unique_ptr<Data> d_;
+};
 
 // ---- synthetic frame (RFC-0008) ----------------------------------------------------------------------
 enum class FrameSpecMode : int { equal = 0, canvas_ratio = 1, sides = 2 };
