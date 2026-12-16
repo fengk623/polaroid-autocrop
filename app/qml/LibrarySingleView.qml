@@ -19,9 +19,8 @@ Rectangle {
     signal stepRequested(int delta)
     signal openRequested()
 
-    // the surround chosen for the image (U038c's canvasSurround; the theme's default until that is set)
-    readonly property color surround: typeof Theme.surroundColor === "function"
-                                      ? Theme.surroundColor(App.settings.canvasSurround) : Theme.surfaceCanvas
+    // the surround chosen for the image, the same as the edit canvas's (U038c, F17 A19)
+    readonly property color surround: Theme.surroundColor(App.settings.canvasSurround)
     color: surround
 
     readonly property int index: { App.libraryView; return App.libraryGrid.indexOf(currentId) }
