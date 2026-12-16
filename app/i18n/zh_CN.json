@@ -341,6 +341,7 @@
   "Instax Wide": "Instax Wide",
   "Internal error": "内部错误",
   "Invalid TIFF tile size": "TIFF 图块尺寸无效",
+  "Invalid TIFF tile size (the file is damaged)": "TIFF 图块尺寸无效（文件已损坏）",
   "Invalid boundary": "边界无效",
   "Invalid image buffer parameters": "图像缓冲区参数无效",
   "Invalid signature encoding": "签名编码无效",
