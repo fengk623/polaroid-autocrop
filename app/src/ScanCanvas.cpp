@@ -7,6 +7,7 @@
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QtMath>
 
@@ -442,17 +443,24 @@ void ScanCanvas::requestDetail() {
     const QString scan = scanId_;
     detailPending_ = true;
     updateBadge();
-    app_->requestDetail(r, ow, oh, gen, [this, scan](QImage img, QRectF rect, quint64 g) {
-        if (scan != scanId_) return; // superseded: another scan is shown
-        detail_ = std::move(img);
-        detailProfile_ = currentDisplayProfile().id; // delivered only when made for the current profile
-        reportBytes();
-        detailRect_ = rect;
-        detailGen_ = g;
-        if (g == generation_) detailPending_ = false;
-        updateBadge();
-        update();
-    });
+    // audit R4: the canvas may be gone when the patch arrives (a guarded pointer, never a raw `this`); a
+    // newer request of this canvas cancels the one it supersedes (audit-perf #3)
+    QPointer<ScanCanvas> self(this);
+    app_->requestDetail(
+        r, ow, oh, gen,
+        [self, scan](QImage img, QRectF rect, quint64 g) {
+            if (!self || scan != self->scanId_) return; // destroyed, or superseded: another scan is shown
+            self->detail_ = std::move(img);
+            self->detailProfile_ =
+                currentDisplayProfile().id; // delivered only when made for the current profile
+            self->reportBytes();
+            self->detailRect_ = rect;
+            self->detailGen_ = g;
+            if (g == self->generation_) self->detailPending_ = false;
+            self->updateBadge();
+            self->update();
+        },
+        this);
 }
 
 void ScanCanvas::updateBadge() {

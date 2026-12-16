@@ -46,16 +46,10 @@ QHash<int, QByteArray> ScanListModel::roleNames() const {
 }
 
 void ScanListModel::setRows(std::vector<ScanRow> rows) {
-    const bool sameShape = rows.size() == rows_.size() && [&] {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].scanId != rows_[i].scanId) return false;
-        return true;
-    }();
-    if (sameShape) {
-        rows_ = std::move(rows);
-        if (!rows_.empty()) Q_EMIT dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1));
+    if (updateRowsInPlace(
+            *this, rows_, rows, [](const ScanRow& a, const ScanRow& b) { return a.scanId == b.scanId; },
+            [this](int r) { return index(r); }))
         return;
-    }
     beginResetModel();
     rows_ = std::move(rows);
     endResetModel();
@@ -131,16 +125,13 @@ QHash<int, QByteArray> ItemListModel::roleNames() const {
 }
 
 void ItemListModel::setRows(std::vector<ItemRow> rows) {
-    const bool sameShape = rows.size() == rows_.size() && [&] {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].itemId != rows_[i].itemId || rows[i].scanCell != rows_[i].scanCell) return false;
-        return true;
-    }();
-    if (sameShape) {
-        rows_ = std::move(rows);
-        if (!rows_.empty()) Q_EMIT dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1));
+    if (updateRowsInPlace(
+            *this, rows_, rows,
+            [](const ItemRow& a, const ItemRow& b) {
+                return a.itemId == b.itemId && a.scanCell == b.scanCell;
+            },
+            [this](int r) { return index(r); }))
         return;
-    }
     beginResetModel();
     rows_ = std::move(rows);
     endResetModel();
@@ -213,16 +204,10 @@ QHash<int, QByteArray> LibraryGridModel::roleNames() const {
 }
 
 void LibraryGridModel::setRows(std::vector<LibraryRow> rows) {
-    const bool sameShape = rows.size() == rows_.size() && [&] {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].id != rows_[i].id) return false;
-        return true;
-    }();
-    if (sameShape) {
-        rows_ = std::move(rows);
-        if (!rows_.empty()) Q_EMIT dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1));
+    if (updateRowsInPlace(
+            *this, rows_, rows, [](const LibraryRow& a, const LibraryRow& b) { return a.id == b.id; },
+            [this](int r) { return index(r); }))
         return;
-    }
     beginResetModel();
     rows_ = std::move(rows);
     endResetModel();

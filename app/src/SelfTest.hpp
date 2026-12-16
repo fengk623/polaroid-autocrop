@@ -161,6 +161,13 @@ class SelfTest : public QObject {
     int scenarioUpright();
     /// FK-005: memory after each stage of a batch (`--scan <dir>`, FK_BENCH_SCANS=N).
     int scenarioMemory();
+    /// U038b: what the user waits for (import, project open, scan switches, full view, composite preview,
+    /// a library of FK_BENCH_LIBRARY scans) in <dir>/scenario-timings.json (SelfTestPerf.cpp).
+    int scenarioTimings();
+    /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
+    void runPerformance();
+    /// A library of `n` scans in `dir` (n names of one small scan, cached thumbnails copied); its folder.
+    QString makeLibrary(int n, const QString& dir);
     QJsonArray observations_;
 
     AppController* app_;

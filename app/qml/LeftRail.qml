@@ -108,6 +108,8 @@ Rectangle {
                             required property int itemCount
                             required property int needReview
                             required property bool current
+                            // audit-perf #3: a project opens its scans when shown; the row asks for its thumbnail
+                            Component.onCompleted: App.libraryRequestThumb(scanId)
                             width: ListView.view.width
                             height: 52
                             hoverEnabled: true

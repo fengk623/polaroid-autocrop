@@ -41,6 +41,7 @@ Rectangle {
             id: cell
             objectName: "filmstripCell"
             required property string itemId
+            required property string scanId
             required property string label
             required property string scanName
             required property string thumb
@@ -54,6 +55,8 @@ Rectangle {
             required property bool finalExported
             required property bool current
             required property bool selected
+            // audit-perf #3: a project opens its scans when shown; a print's thumbnail asks for its scan
+            Component.onCompleted: App.libraryRequestThumb(scanId)
             width: Math.min(162, Math.max(72, img.implicitWidth > 0 ? img.implicitWidth * 108 / Math.max(1, img.implicitHeight) : 88))
             height: list.height
             hoverEnabled: true

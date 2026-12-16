@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Display.hpp"
+#include "ImageProvider.hpp"
 #include "Jobs.hpp"
 #include "Models.hpp"
 
@@ -25,6 +26,9 @@
 #include <mutex>
 #include <optional>
 #include <set>
+
+/// U038b's app-side performance work is in this build (self-test checks that need its test hooks).
+#define FK_U038B 1
 
 namespace fkapp {
 
@@ -199,6 +203,9 @@ class AppController : public QObject {
     Q_INVOKABLE void discardCurrentRecovery();
     /// Writes the recovery snapshot now (normally a few seconds after the last change).
     Q_INVOKABLE void writeRecovery();
+    /// What the timer does a few seconds after the last change: the project is copied here and written on
+    /// the io lane (audit-perf #10).
+    void writeRecoveryInBackground();
     /// The current work's snapshot file: the one this session last wrote or recovered, else the one it would
     /// write — named by the document's id and its file (audit H3).
     Q_INVOKABLE QString currentRecoveryFile() const;
@@ -346,9 +353,18 @@ class AppController : public QObject {
     void commitShape(const std::string& itemId, bool outer, const fk::Shape& s);
     /// Full-resolution view: renders scan rect `r` (scan px) at `outW`×`outH` on the io lane.
     using DetailFn = std::function<void(QImage, QRectF, quint64)>;
-    void requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done);
+    /// Audit-perf #3: a newer request of the same `requester` (a canvas) cancels the one it supersedes.
+    void requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done,
+                       const QObject* requester = nullptr);
     QImage compositePreview(const std::string& itemId) const;
     QImage thumbnail(const QString& id) const;
+    /// U038b: the open library's cached thumbnails that are read on the image loader thread.
+    const DiskThumbIndex& diskThumbs() const { return diskThumbs_; }
+    /// Test hook (self-test R6): the whole-file fingerprint of the next imports fails as on an I/O error.
+    void setTestFingerprintFailure(bool fail) { failFingerprintForTest_ = fail; }
+    /// Diagnostics (self-test, audit-perf #6): composite previews made from cached inputs (no scan or
+    /// graded-file read).
+    int compositeInputReuses() const { return compositeInputReuses_; }
     JobRunner* jobRunner() { return jobs_; }
     bool waitIdle(int timeoutMs);
     // ---- memory budget (FK-005) ----
@@ -481,7 +497,22 @@ class AppController : public QObject {
     };
     std::vector<RemovedScan> removedScans_;
     QElapsedTimer readOnlyNotice_;
-    void loadPreview(const std::string& scanId);
+    /// Opens a scan for display (proxy, thumbnails) on the detect lane. `priority`: the scan on screen 1,
+    /// thumbnails only −1 (audit-perf #3); `forDisplay`: only the canvas wants it, so leaving the scan
+    /// cancels it (thumbnails wanted too: kept, at low priority).
+    void loadPreview(const std::string& scanId, int priority = 0, bool forDisplay = true);
+    struct OpenJob {
+        int id = 0;
+        bool forDisplay = true;
+        bool superseded = false; ///< cancelled because another scan was shown
+    };
+    std::map<std::string, OpenJob> openJobs_;  ///< scan → its opening in flight
+    std::map<std::string, int> detectJobs_;    ///< scan → its detection in flight
+    std::map<const QObject*, int> detailJobs_; ///< requester → its full-resolution request in flight
+    /// The scan on screen changed from `before`: its opening (display only) is cancelled, its jobs go back
+    /// to normal priority, and the new scan's jobs go first.
+    void reprioritiseOnScreen(const std::string& before);
+    bool failFingerprintForTest_ = false;
     fk::ExportRequest baseExportRequest(const fk::ItemRecord& it, bool fullPrint,
                                         bool allowDepthReduction = false) const;
     /// FK-010: the core's plan of the real output of `it` with the current settings, worded for the UI.
@@ -592,7 +623,14 @@ class AppController : public QObject {
     /// the print's Outer and upright): stale ones are never used.
     QString thumbFile(const fk::ScanRecord& s, const fk::ItemRecord* it) const;
     void saveDiskThumbs(const std::string& scanId);
-    void loadDiskThumbs(const std::string& scanId);
+    /// Audit-perf #5: which cached thumbnails the open library has (one folder listing on the io lane);
+    /// they are read when shown, on the image loader thread, never all at open on the UI thread.
+    void indexDiskThumbs();
+    DiskThumbIndex diskThumbs_;
+    bool diskThumbsIndexed_ = false;
+    bool openingLibrary_ = false;
+    std::set<std::string> pendingThumbRequests_;    ///< asked for before the listing ended
+    std::map<QString, QStringList> diskThumbFiles_; ///< id → its cached files (older ones are replaced)
     /// Recovery snapshots are keyed by the library id for a library (an imported library keeps the
     /// project's id, so the project and the library would share a key) and by the project id otherwise,
     /// plus a hash of the document's canonical path (audit H3: Save As copies, Finder copies and a library's
@@ -607,6 +645,29 @@ class AppController : public QObject {
     /// The snapshot this session last wrote or recovered: removed with the current one when the work is
     /// saved or discarded (the key changes on Save As).
     QString recoveryWritten_;
+    /// Audit-perf #10: snapshots are written on the io lane, in order; a discard waits for a write in
+    /// flight and stops the ones not yet written.
+    struct RecoveryWriter {
+        std::mutex m;          ///< one write at a time; a discard waits for the write in flight
+        quint64 written = 0;   ///< newest snapshot written
+        quint64 discarded = 0; ///< snapshots up to this one are no longer wanted (saved, discarded)
+    };
+    std::shared_ptr<RecoveryWriter> recoveryWriter_;
+    /// Writes snapshot `seq` unless a newer one was written or it was discarded meanwhile (any thread).
+    static bool writeRecoveryFile(RecoveryWriter& w, quint64 seq, const QString& dir, const QString& file,
+                                  const std::string& text);
+    quint64 recoverySeq_ = 0;
+    void recoveryWritten(const QString& file);
+    /// The snapshot's text: a small header around fk::projectToJson (no second parse).
+    static std::string recoveryText(const QString& projectPath, const QString& libraryFolder,
+                                    const std::string& name, const std::string& projectJson);
+    // ---- audit-perf #6: the composite preview's inputs that do not depend on the mask ----
+    struct CompositeInputs;
+    std::map<std::string, std::shared_ptr<const CompositeInputs>> compositeInputs_; ///< current print only
+    static std::string compositeInputKey(const fk::ScanRecord& s, const fk::ItemRecord& it,
+                                         const fk::EditVersion& ev, const fk::Result<fk::Sidecar>& record,
+                                         const fk::IccStore& icc);
+    int compositeInputReuses_ = 0;
     /// Audit M11: what the library cards read from disk, per folder, until the next librariesChanged.
     struct LibraryCardDisk {
         bool exists = false;

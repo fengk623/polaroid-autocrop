@@ -5,6 +5,7 @@
 #include <QAbstractListModel>
 #include <QStringList>
 
+#include <functional>
 #include <vector>
 
 namespace fkapp {
@@ -14,6 +15,7 @@ struct ScanRow {
     int itemCount = 0;
     int needReview = 0;
     bool current = false;
+    friend bool operator==(const ScanRow&, const ScanRow&) = default;
 };
 
 struct ItemRow {
@@ -22,6 +24,7 @@ struct ItemRow {
     bool reviewed = false, excluded = false, exported = false, relinked = false, composited = false,
          finalExported = false, current = false, selected = false, scanCell = false;
     int edits = 0;
+    friend bool operator==(const ItemRow&, const ItemRow&) = default;
 };
 
 class ScanListModel : public QAbstractListModel {
@@ -105,7 +108,31 @@ struct LibraryRow {
     QStringList textLabels;
     int rating = 0, prints = 0;
     bool current = false, selected = false, missing = false, excluded = false;
+    friend bool operator==(const LibraryRow&, const LibraryRow&) = default;
 };
+
+/// Audit-perf #5: rows of the same ids in the same order are updated in place, and only the rows that differ
+/// are announced (a rating click changes one cell, not every delegate). Returns false when the ids differ
+/// (the caller resets the model).
+template <class Row, class SameId>
+bool updateRowsInPlace(QAbstractListModel& model, std::vector<Row>& rows, std::vector<Row>& next,
+                       SameId sameId, const std::function<QModelIndex(int)>& index) {
+    if (rows.size() != next.size()) return false;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (!sameId(rows[i], next[i])) return false;
+    std::vector<Row> old = std::move(rows);
+    rows = std::move(next);
+    int first = -1;
+    for (size_t i = 0; i <= rows.size(); ++i) {
+        const bool changed = i < rows.size() && !(rows[i] == old[i]);
+        if (changed && first < 0) first = static_cast<int>(i);
+        if (!changed && first >= 0) {
+            Q_EMIT model.dataChanged(index(first), index(static_cast<int>(i) - 1));
+            first = -1;
+        }
+    }
+    return true;
+}
 
 class LibraryGridModel : public QAbstractListModel {
     Q_OBJECT
