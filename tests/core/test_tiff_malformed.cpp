@@ -288,12 +288,12 @@ TEST(TiffMalformed, AbsurdDimensionsAreRejectedBeforeAllocating) {
         const Outcome o = exercise(p);
         // libtiff writes these tags as SHORT, so the patch stores min(value, 65535): a 16 x 65535 header over
         // two strips is still accepted by libtiff (left open in the U046 report); only zero sizes must fail.
-        // Left open (U046 report): the whole-image read still sizes its buffer from such a header (25.8 GB
-        // reserved for 65535 x 65535 x 3 x 16 bit); not asserted here until the reader checks plausibility.
+        // the whole-image read checks the header against the file's size before sizing its buffer (a
+        // 65535 x 65535 x 3 x 16-bit header over a few kB reserved 25.8 GB before, ST-U046-2)
         if (d.w == 0 || d.h == 0) {
             EXPECT_FALSE(o.readFile);
         }
-        (void)g;
+        EXPECT_LT(g.peak(), 256ull << 20);
     }
 }
 

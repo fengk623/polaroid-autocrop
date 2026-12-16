@@ -6,7 +6,7 @@ Read this first after any interruption. Newest entry on top.
 - 2026-12-16: F17 pro polish integrated on `unit/U030-polish` (draft PR #42 → main) as 1.0.0-rc.2: units U030–U048,
   PRs #36–#61. Local: core 310/310, self-test 520/520, text scenario in zh_CN 1×/2× and en 1.5×. Next: CI on #42, the
   owner merges #42, the release workflow makes the test packages, then the owner's acceptance on his machines.
-  Open: one medium (BUGLOG ST-U046, a damaged TIFF header that reserves memory before failing); the large-scan
+  The large-scan
   scenario (U044) ran at integration: 6/6, numbers in PERFORMANCE-BUDGET.md §3.5.
 - v1.0 work runs unit by unit (docs/v1/PLAN.md, docs/v1/UNITS.md); the per-step log is docs/v1/WORKLOG.md.
 - 2026-12-08: all 26 items built and verified automatically. The owner asked for all PRs in one version before the

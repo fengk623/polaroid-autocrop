@@ -15,8 +15,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   46.9 → 25.9 s, same pixels; canvas drag frame 58.6 → 8.1 ms at 2×; a 1000-scan library opens in 418 ms instead
   of 2525 ms; no thumbnail read on the UI thread; a mask change re-blends the composite preview in ≈ 0.21 s instead
   of 1.2–1.4 s, same pixels.
-- Bugs: 93 rows in docs/v1/BUGLOG.md (10 high, 41 medium, 34 low, 8 other), 79 fixed, each with a check that failed
-  first; one medium open (a damaged TIFF header claiming 65535 × 65535 px reserves memory before failing).
+- Bugs: 94 rows in docs/v1/BUGLOG.md (10 high, 42 medium, 34 low, 8 other), 80 fixed, each with a check that failed
+  first.
 - Compatibility: rc.1 projects, libraries and lock files open unchanged; rc.2's files read back in rc.1
   (docs/v1/COMPAT-rc1.md). Notes: docs/release-notes/v1.0.0-rc.2.md.
 

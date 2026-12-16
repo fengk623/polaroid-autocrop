@@ -42,7 +42,14 @@ Result<Proxy> buildProxy(ImageSource& src, int longSide, const CancelToken& canc
         src, wanted,
         [&](ImageSource& reader, int part, int parts, const std::function<bool()>& stopped) -> Status {
             const auto bounds = detail::splitRange(p.height, parts, 1);
-            auto band = AccountedBuffer::allocate(MemCategory::band, in.rowBytes() * static_cast<size_t>(s));
+            // ST-U046-2: at most 64 MB of source rows at a time, and never more rows than the image has (a
+            // 65535 px wide header made a 1024-row band of 402 MB); the box sums are the same either way
+            const int64_t chunk = std::max<int64_t>(
+                1,
+                std::min<int64_t>({static_cast<int64_t>(s), in.height,
+                                   static_cast<int64_t>((64u << 20) / std::max<size_t>(1, in.rowBytes()))}));
+            auto band =
+                AccountedBuffer::allocate(MemCategory::band, in.rowBytes() * static_cast<size_t>(chunk));
             if (!band) return band.error();
             std::vector<double> acc(static_cast<size_t>(p.width) * 3);
             for (int64_t py = bounds[part]; py < bounds[part + 1]; ++py) {
@@ -50,10 +57,12 @@ Result<Proxy> buildProxy(ImageSource& src, int longSide, const CancelToken& canc
                 if (stopped()) return {};
                 const int64_t y0 = py * s;
                 const int64_t rows = std::min<int64_t>(s, in.height - y0);
-                FK_TRY(reader.readRows(y0, rows, 0, in.width, band->data(), in.rowBytes()));
                 std::fill(acc.begin(), acc.end(), 0.0);
                 for (int64_t r = 0; r < rows; ++r) {
-                    const uint8_t* row = band->data() + static_cast<size_t>(r) * in.rowBytes();
+                    if (r % chunk == 0)
+                        FK_TRY(reader.readRows(y0 + r, std::min<int64_t>(chunk, rows - r), 0, in.width,
+                                               band->data(), in.rowBytes()));
+                    const uint8_t* row = band->data() + static_cast<size_t>(r % chunk) * in.rowBytes();
                     for (int64_t x = 0; x < in.width; ++x) {
                         double v[3];
                         for (int c = 0; c < (gray ? 1 : 3); ++c) {
