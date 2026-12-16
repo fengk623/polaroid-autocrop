@@ -522,7 +522,9 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         Q_EMIT projectChanged();
     }
     Q_EMIT settingsChanged();
-    if (key.startsWith(QLatin1String("export")) || key == QLatin1String("geometryMode"))
+    // the workspace too: which library steps Undo / Redo may take follows it (ST-U049-3)
+    if (key.startsWith(QLatin1String("export")) || key == QLatin1String("geometryMode") ||
+        key == QLatin1String("workspace"))
         Q_EMIT currentChanged();
 }
 
@@ -689,6 +691,8 @@ void AppController::resetProjectRuntime() {
     rt_.clear();
     undo_.clear();
     scanUndo_.clear(); // M7: a reopened project's Undo turned its scan back to a rotation of the old session
+    libraryUndo_.clear();
+    libraryRedo_.clear();
     edgeChange_.clear();
     masksUsed_.clear();
     maskEditStart_.clear();
@@ -1418,6 +1422,7 @@ bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values)
     fk::LibraryMeta next;
     if (!mergeLibraryMeta(*m, values, next)) return false;
     if (next == *m) return true;
+    pushLibraryStep({{toStd(id), *m, next}});
     *m = next;
     touch(false);
     return true;
@@ -1827,6 +1832,12 @@ int AppController::libraryApplyKey(const QVariantMap& values, const QString& sco
     } else if (scope == QLatin1String("selection")) {
         ids = selectedItemIds();
         if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
+        // ST-U049-2: only the selected prints the grid shows — a print the filter (or the scope) hides is
+        // out of sight, so a key never changes it unseen
+        if (libraryGrid_) {
+            const QStringList shown = libraryGrid_->ids();
+            ids.removeIf([&](const QString& id) { return !shown.contains(id); });
+        }
     } else if (!curItem_.empty()) {
         ids << toQ(curItem_);
     }
@@ -1846,12 +1857,17 @@ int AppController::libraryApplyKey(const QVariantMap& values, const QString& sco
         if (at >= 0 && at + 1 < order.size()) next = order.at(at + 1);
     }
     std::vector<std::pair<fk::LibraryMeta*, fk::LibraryMeta>> changes;
+    std::vector<LibraryMetaChange> step;
     for (const QString& id : ids) {
         fk::LibraryMeta* m = metaOf(project_, toStd(id));
         fk::LibraryMeta merged;
         if (!m || !mergeLibraryMeta(*m, values, merged)) return 0;
-        if (!(merged == *m)) changes.emplace_back(m, merged);
+        if (!(merged == *m)) {
+            changes.emplace_back(m, merged);
+            step.push_back({toStd(id), *m, merged});
+        }
     }
+    if (!step.empty()) pushLibraryStep(std::move(step)); // ST-U049-3: one undo step for the whole key
     for (auto& [m, merged] : changes)
         *m = merged;
     if (!changes.empty()) touch(false); // one rebuild for the whole selection
@@ -2399,6 +2415,11 @@ void AppController::importScans(const QVariantList& urls) {
 
 void AppController::importFolder(const QVariant& url) {
     const QString dir = localPath(url);
+    if (!QFileInfo(dir).isDir()) { // ST-U049-4: gone (moved, renamed, an unplugged drive) — not "no scans"
+        notify(tr("The folder %1 does not exist.").arg(QDir::toNativeSeparators(dir)),
+               QStringLiteral("warning"));
+        return;
+    }
     QVariantList files;
     QDirIterator it(dir,
                     {QStringLiteral("*.tif"), QStringLiteral("*.tiff"), QStringLiteral("*.TIF"),
@@ -3242,14 +3263,49 @@ bool AppController::canUndo() const {
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.undo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.undo.empty());
+           (sc != scanUndo_.end() && !sc->second.undo.empty()) || libraryStepFor(libraryUndo_);
 }
 bool AppController::canRedo() const {
     if (readOnly_) return false;
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.redo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.redo.empty());
+           (sc != scanUndo_.end() && !sc->second.redo.empty()) || libraryStepFor(libraryRedo_);
+}
+
+void AppController::pushLibraryStep(std::vector<LibraryMetaChange> changes) {
+    if (changes.empty()) return;
+    const QString ws = settings_.value(QStringLiteral("workspace")).toString() == QLatin1String("edit")
+                           ? QStringLiteral("edit")
+                           : QStringLiteral("library");
+    libraryUndo_.push_back({++undoSeq_, ws, std::move(changes)});
+    if (libraryUndo_.size() > 100) libraryUndo_.erase(libraryUndo_.begin());
+    libraryRedo_.clear();
+}
+
+const AppController::LibraryStep* AppController::libraryStepFor(const std::vector<LibraryStep>& steps) const {
+    if (steps.empty()) return nullptr;
+    const LibraryStep& s = steps.back();
+    const QString ws = settings_.value(QStringLiteral("workspace")).toString() == QLatin1String("edit")
+                           ? QStringLiteral("edit")
+                           : QStringLiteral("library");
+    if (s.workspace == ws) return &s;
+    for (const auto& c : s.changes)
+        if ((!curItem_.empty() && c.id == curItem_) || (!curScan_.empty() && c.id == curScan_)) return &s;
+    return nullptr;
+}
+
+void AppController::applyLibraryStep(const LibraryStep& step, bool forward) {
+    for (const auto& c : step.changes) {
+        fk::LibraryMeta* m = metaOf(project_, c.id);
+        if (!m) continue; // removed since (its scan): nothing to put back
+        const fk::LibraryMeta& v = forward ? c.after : c.before;
+        m->rating = v.rating;
+        m->pick = v.pick;
+        m->colorLabel = v.colorLabel;
+        m->textLabels = v.textLabels;
+    }
+    touch(false);
 }
 
 // One history per scan view: the current print's steps and the scan's steps (UX-04 rotation) interleave by
@@ -3263,6 +3319,14 @@ void AppController::undo() {
     const quint64 si = it && ui != undo_.end() && !ui->second.undo.empty() ? ui->second.undo.back().seq : 0;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.undo.empty() ? us->second.undo.back().seq : 0;
+    // ST-U049-3: a rating, pick or label step, when it is the newest
+    if (const LibraryStep* ls = libraryStepFor(libraryUndo_); ls && ls->seq > std::max(si, ss)) {
+        LibraryStep step = libraryUndo_.back();
+        libraryUndo_.pop_back();
+        applyLibraryStep(step, false);
+        libraryRedo_.push_back(std::move(step));
+        return;
+    }
     if (ss > si) {
         auto& u = us->second;
         u.redo.push_back({sc->rotation, ss});
@@ -3295,6 +3359,13 @@ void AppController::redo() {
         it && ui != undo_.end() && !ui->second.redo.empty() ? ui->second.redo.back().seq : none;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.redo.empty() ? us->second.redo.back().seq : none;
+    if (const LibraryStep* ls = libraryStepFor(libraryRedo_); ls && ls->seq < std::min(si, ss)) {
+        LibraryStep step = libraryRedo_.back();
+        libraryRedo_.pop_back();
+        applyLibraryStep(step, true);
+        libraryUndo_.push_back(std::move(step));
+        return;
+    }
     if (ss < si) {
         auto& u = us->second;
         u.undo.push_back({sc->rotation, ss});

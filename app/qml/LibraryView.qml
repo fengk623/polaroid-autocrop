@@ -19,6 +19,10 @@ Rectangle {
     readonly property bool scansList: v.show === "scans"
     readonly property string currentId: scansList ? App.currentScanId : App.currentItemId
     property int rev: 0 // the single view's picture is read again when its scan's images change
+    // ST-U049-1: where the current entry was in the shown list the last time the list had it
+    readonly property int listIndex: { App.libraryView; App.libraryGrid.count; return App.libraryGrid.indexOf(currentId) }
+    property int lastIndex: -1
+    onListIndexChanged: if (listIndex >= 0) lastIndex = listIndex
     Connections {
         target: App
         function onScanImageChanged(id) { view.rev++ }
@@ -462,8 +466,11 @@ Rectangle {
                 scansList: view.scansList
                 rev: view.rev
                 typing: view.typing
+                // ST-U049-1: a key may make the filter hide the print shown; the list then no longer has it, so the
+                // step goes on from the place it had (the print after it took that place), not from the start
                 onStepRequested: (d) => {
-                    const id = App.libraryGrid.idAt(App.libraryGrid.indexOf(view.currentId) + d)
+                    const at = App.libraryGrid.indexOf(view.currentId)
+                    const id = App.libraryGrid.idAt(at >= 0 ? at + d : view.lastIndex + (d > 0 ? d - 1 : d))
                     if (id.length) App.librarySelect(id)
                 }
                 onOpenRequested: view.open(view.currentId, view.scansList ? "scan" : "print")
