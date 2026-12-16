@@ -26,6 +26,25 @@ Row {
             id: star
             required property int index
             objectName: "ratingStar"
+            // A-Q-L13: each star a named button on Tab when the stars can be set; Enter / Space as a click
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("%n star(s)", "", starIndex)
+            activeFocusOnTab: root.interactive
+            Keys.onPressed: (e) => {
+                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
+                    root.picked(root.value === star.starIndex ? 0 : star.starIndex)
+                    e.accepted = true
+                }
+            }
+            Rectangle { // the keyboard focus
+                visible: star.activeFocus
+                anchors.fill: parent
+                anchors.margins: -1
+                radius: 2
+                color: "transparent"
+                border.width: 2
+                border.color: Theme.accent
+            }
             readonly property int starIndex: index + 1
             readonly property bool filled: starIndex <= root.shown
             visible: root.showEmpty || filled

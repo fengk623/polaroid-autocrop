@@ -60,7 +60,7 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Full Print") + "   2"; onTriggered: canvas.mode = "print" }
         P.MenuItem { enabled: bar.idle; text: qsTr("Image Area") + "   3"; onTriggered: canvas.mode = "image" }
         P.MenuItem { enabled: bar.idle; text: qsTr("Composite") + "   4"; onTriggered: canvas.mode = "composite" }
-        P.MenuItem { text: qsTr("Compare Split") + "   Y"; enabled: bar.idle && (canvas.mode === "composite"); onTriggered: canvas.compare = !canvas.compare }
+        P.MenuItem { text: qsTr("Compare Split") + "   Y"; enabled: bar.idle && canvas.mode === "composite" && App.currentItem.relinked === true; onTriggered: canvas.compare = !canvas.compare }
         P.MenuItem { text: qsTr("Original ↔ Composite") + "   \\"; enabled: bar.idle && (canvas.mode === "composite"); onTriggered: canvas.showOriginal = !canvas.showOriginal }
         P.MenuItem { enabled: bar.idle; text: qsTr("Show/Hide Overlays"); shortcut: "Ctrl+Shift+H"; onTriggered: canvas.showOverlays = !canvas.showOverlays }
         // F17 A19 (U038c): the image surround (also right-click on the canvas, Settings)
