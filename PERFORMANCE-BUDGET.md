@@ -151,9 +151,17 @@ LZW strips; the library is N names of a quarter-size 8-bit copy, 4 prints each, 
 | Recovery snapshot, UI thread | 88 / 296 ms | 0.6 / 1.7 ms (copy; written on the io lane in 64 / 163 ms) | — |
 
 Not done: the audit's < 0.2 s mask re-blend needs cached samples inside the core renderer (a new core API; U038b
-may not change `core/`), so the mask change still composites once at preview size. The scan list and filmstrip
-still load their thumbnails synchronously (36 / 72 of 98 / 211 disk reads ran on the UI thread). Not measured:
-macOS, Windows, real scans, a GPU renderer.
+may not change `core/`), so the mask change still composites once at preview size. Not measured: macOS, Windows,
+real scans, a GPU renderer.
+
+U038d (2026-12-16, same VM, same command, one run each, before = `unit/U030-polish` 61c433c with only the
+counters and checks added): the scan list and filmstrip of the edit workspace (alive behind the library) loaded
+their thumbnails synchronously: 36 / 72 of 78 / 141 cached-thumbnail decodes of the 300 / 1000 runs ran on the UI
+thread (counts are cumulative over the run; U038b's run had 36 / 72 of 98 / 211). After (asynchronous Images,
+picture kept until the next revision is ready, pixmap cache): 0 of 73 / 130 decodes and 0 of 190 / 300 provider
+thumbnail requests on the UI thread; library open 199 / 518 → 180 / 507 ms (within run-to-run noise). The
+self-test "U038d … stepping through them in the edit workspace" (6 scans, two passes): 65 provider requests (24
+decodes) on the UI thread before, 0 after.
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

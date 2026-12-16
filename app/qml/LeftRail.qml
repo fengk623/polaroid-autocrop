@@ -134,11 +134,15 @@ Rectangle {
                                     Layout.preferredHeight: 40
                                     color: Theme.surfaceWell
                                     Image {
+                                        objectName: "scanListThumb"
                                         anchors.fill: parent
                                         source: row.thumb
                                         fillMode: Image.PreserveAspectFit
-                                        cache: false
-                                        asynchronous: false
+                                        // U038d (audit-perf #5): read and scaled on the image loader thread; the picture stays until the
+                                        // next revision is ready, and a cell scrolled back into view takes it from the pixmap cache at once
+                                        asynchronous: true
+                                        retainWhileLoading: true
+                                        cache: true
                                     }
                                 }
                                 ColumnLayout {
