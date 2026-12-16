@@ -6400,9 +6400,9 @@ void SelfTest::runDetectSafety() {
     };
 
     app_->newProject();
-    QMetaObject::invokeMethod(
-        window_, "replaceProject", Q_ARG(QVariant, QStringLiteral("newLibrary")),
-        Q_ARG(QVariant, QVariantMap{{"parent", d}, {"name", QStringLiteral("Detect safety")}}));
+    const QVariant target = QVariantMap{{"parent", d}, {"name", QStringLiteral("Detect safety")}};
+    QMetaObject::invokeMethod(window_, "replaceProject", Q_ARG(QVariant, QStringLiteral("newLibrary")),
+                              Q_ARG(QVariant, target));
     QCoreApplication::processEvents();
     app_->waitIdle(300000);
     const QString folder = app_->libraryFolder();
