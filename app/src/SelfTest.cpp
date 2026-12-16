@@ -6520,6 +6520,98 @@ void SelfTest::runDetectSafety() {
         QMetaObject::invokeMethod(window_, "closeDialogs");
     }
 
+    // H2: a print that is not found again is removed only after asking (Cancel / Keep them / Remove)
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        const QString r = before.last();
+        // its Outer moved by hand onto bare scanner glass: no detection overlaps it any more
+        app_->setOuter(
+            r, QVariantMap{{"kind", QStringLiteral("quad")},
+                           {"points", QVariantList{QVariantList{4.0, 4.0}, QVariantList{40.0, 4.0},
+                                                   QVariantList{40.0, 40.0}, QVariantList{4.0, 40.0}}}});
+        app_->setLibraryMeta(r, {{"rating", 2}});
+        auto detectAndAsk = [&] {
+            app_->detectScan(rollId);
+            app_->waitIdle(300000);
+            settle();
+            return dialogShown("redetectReviewDialog");
+        };
+        const bool asked = detectAndAsk();
+        const QVariantMap review = app_->redetectReview();
+        const bool untouchedWhileAsked = idsOf(QStringLiteral("roll.tif")) == before;
+        app_->resolveRedetection(rollId, QStringLiteral("cancel"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const bool cancelKept = idsOf(QStringLiteral("roll.tif")) == before;
+        check(QStringLiteral("U039b H2 a print not found again is removed only after asking; the question "
+                             "names how many and what they carry; Cancel keeps every print"),
+              asked && untouchedWhileAsked && cancelKept && review.value("removed").toInt() == 1 &&
+                  review.value("message").toString().contains(QStringLiteral("roll.tif")) &&
+                  review.value("userData").toBool(),
+              QStringLiteral("asked %1, untouched %2, kept on cancel %3 · %4")
+                  .arg(asked)
+                  .arg(untouchedWhileAsked)
+                  .arg(cancelKept)
+                  .arg(review.value("message").toString()));
+        const bool askedKeep = detectAndAsk();
+        app_->resolveRedetection(rollId, QStringLiteral("keep"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const QStringList kept = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral("U039b H2 Keep them keeps the print not found again and adds the new detection"),
+              askedKeep && kept.size() == before.size() + 1 && kept.contains(r) &&
+                  itemOf(r)->library.rating == 2 && itemOf(p) && itemOf(p)->library.rating == 4,
+              QStringLiteral("prints %1 → %2, kept %3")
+                  .arg(before.size())
+                  .arg(kept.size())
+                  .arg(kept.contains(r)));
+        const bool askedRemove = detectAndAsk();
+        app_->resolveRedetection(rollId, QStringLiteral("remove"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const QStringList removed = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral("U039b H2 Remove removes only the print not found again"),
+              askedRemove && removed.size() == before.size() && !removed.contains(r) && removed.contains(p) &&
+                  removed.contains(q) && app_->redetectReview().isEmpty(),
+              QStringLiteral("prints %1, removed %2").arg(removed.size()).arg(!removed.contains(r)));
+        // a boundary edited by hand is replaced only when that was chosen
+        app_->detectScan(rollId, QString(), true);
+        app_->waitIdle(300000);
+        settle();
+        const fk::ItemRecord* qi = itemOf(q);
+        check(
+            QStringLiteral("U039b H2 detecting again with \"replace hand-edited boundaries\" replaces them, "
+                           "keeping the print"),
+            qi && qi->outerSource != fk::BoundarySource::manual,
+            qi ? QString::fromLatin1(fk::boundarySourceName(qi->outerSource)) : QStringLiteral("print gone"));
+    }
+
+    // H4: a removed scan comes back with its prints and their data (Undo in the notice)
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        QString removedName;
+        auto rc =
+            connect(app_, &AppController::scanRemoved, this, [&](const QString& n) { removedName = n; });
+        const bool removed = app_->removeScan(rollId) && !scanNamed(QStringLiteral("roll.tif"));
+        disconnect(rc);
+        const bool offered = app_->canUndoRemoveScan();
+        const bool back = app_->undoRemoveScan();
+        app_->waitIdle(300000);
+        settle();
+        const fk::ItemRecord* pi = itemOf(p);
+        check(QStringLiteral("U039b H4 a removed scan can be put back with its prints, ratings and exports"),
+              removed && removedName == QLatin1String("roll.tif") && offered && back &&
+                  idsOf(QStringLiteral("roll.tif")) == before && pi && pi->library.rating == 4 &&
+                  pi->edits.size() == 1 && !app_->canUndoRemoveScan(),
+              QStringLiteral("removed %1 (%2), offered %3, back %4, prints %5/%6")
+                  .arg(removed)
+                  .arg(removedName)
+                  .arg(offered)
+                  .arg(back)
+                  .arg(idsOf(QStringLiteral("roll.tif")).size())
+                  .arg(before.size()));
+    }
+
     // M12: an export that skips prints of a missing scan names them
     app_->importScans({roll2});
     app_->waitIdle(300000);
@@ -6625,6 +6717,11 @@ void SelfTest::runDetectSafety() {
                   [&] { app_->setItemMaskMode(mp, QStringLiteral("hard_edge")); });
         unchanged(QStringLiteral("a rating"), [&] { app_->setLibraryMeta(mp, {{"rating", 1}}); });
         unchanged(QStringLiteral("detecting again"), [&] { app_->detectScan(rollId); });
+        unchanged(QStringLiteral("detecting all scans"), [&] { app_->detectAllScans(); });
+        unchanged(QStringLiteral("putting back a removed scan"), [&] { app_->undoRemoveScan(); });
+        check(QStringLiteral("U039b M6 read-only library: no undo offered, the scan list offers no removal"),
+              !app_->canUndo() && !app_->canRedo() && !app_->canUndoRemoveScan(),
+              QStringLiteral("undo %1, redo %2").arg(app_->canUndo()).arg(app_->canRedo()));
         // last: on code without the guard it removes the scan the other checks use
         unchanged(QStringLiteral("removing a scan"), [&] { app_->removeScan(rollId); });
     } else {

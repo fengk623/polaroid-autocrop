@@ -15,6 +15,7 @@
 #include "fk/memory.hpp"
 #include "fk/metadata.hpp"
 #include "fk/project.hpp"
+#include "fk/redetect.hpp"
 #include "fk/relink.hpp"
 #include "fk/version.hpp"
 
@@ -146,6 +147,16 @@ static_assert(std::is_same_v<decltype(&fk::rotateScanView), void (*)(fk::ScanRec
 static_assert(
     std::is_same_v<decltype(&fk::exportTurns), int (*)(const fk::ScanRecord&, const fk::ItemRecord&, bool)>);
 static_assert(std::is_same_v<decltype(&fk::updateCountWarning), void (*)(fk::ScanRecord&)>);
+// F17 H2 (U039b): identity-preserving re-detection (fk/redetect.hpp)
+static_assert(std::is_same_v<decltype(&fk::shapeIoU), double (*)(const fk::Shape&, const fk::Shape&)>);
+static_assert(std::is_same_v<decltype(&fk::planRedetection),
+                             fk::RedetectPlan (*)(const std::vector<fk::ItemRecord>&,
+                                                  const std::vector<fk::DetectedItem>&, double)>);
+static_assert(
+    std::is_same_v<decltype(&fk::mergeRedetection),
+                   fk::RedetectResult (*)(const std::vector<fk::ItemRecord>&,
+                                          const std::vector<fk::DetectedItem>&, const fk::RedetectOptions&)>);
+static_assert(fk::kRedetectMinIoU == 0.5);
 // FK-014 (0.7.0-alpha.15): compatibility fields and the version order
 static_assert(std::is_same_v<decltype(fk::Project::savedBy), std::string> &&
               std::is_same_v<decltype(fk::ProjectSettings::unknownJson), std::string> &&

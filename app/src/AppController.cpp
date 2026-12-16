@@ -414,8 +414,9 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         previewGen_.clear();
     }
     qs_->setValue(QStringLiteral("app/") + key, value);
-    // project-level settings travel with the project (docs/project-format.md)
-    auto& ps = project_.settings;
+    // project-level settings travel with the project (docs/project-format.md); a read-only project keeps
+    // its own (F17 M6): the value applies to this session only
+    fk::ProjectSettings ps = project_.settings;
     bool projectKey = true;
     if (key == QLatin1String("expectedCount"))
         ps.expectedCount = value.toInt();
@@ -435,11 +436,13 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         ps.colorPolicy = toStd(value.toString());
     else if (key == QLatin1String("privacy"))
         ps.privacy = toStd(value.toString());
-    else if (kOutputKeys.contains(key))
-        syncOutputSettings();
-    else
+    else if (kOutputKeys.contains(key)) {
+        if (!readOnly_) syncOutputSettings();
+        ps.outputJson = project_.settings.outputJson;
+    } else
         projectKey = false;
-    if (projectKey && !project_.scans.empty()) {
+    if (projectKey && !readOnly_) project_.settings = ps;
+    if (projectKey && !readOnly_ && !project_.scans.empty()) {
         dirty_ = true;
         Q_EMIT projectChanged();
     }
@@ -1750,7 +1753,7 @@ void AppController::touch(bool structural) {
 }
 
 void AppController::importScans(const QVariantList& urls) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     std::string first;
     int added = 0;
     for (const QVariant& u : urls) {
@@ -1812,31 +1815,103 @@ void AppController::importFolder(const QVariant& url) {
     importScans(files);
 }
 
-void AppController::removeScan(const QString& scanId) {
+bool AppController::canEdit() {
+    if (!readOnly_) return true;
+    // one notice for a burst of refused edits (a held key, a batch)
+    if (!readOnlyNotice_.isValid() || readOnlyNotice_.elapsed() > 3000) {
+        notify(isLibrary() ? tr("This library is open read-only here; nothing was changed.")
+                           : tr("This project is open read-only; nothing was changed."),
+               QStringLiteral("warning"));
+        readOnlyNotice_.start();
+    }
+    return false;
+}
+
+bool AppController::removeScan(const QString& scanId) {
+    if (!canEdit()) return false;
     const std::string id = toStd(scanId);
     auto& v = project_.scans;
-    if (const fk::ScanRecord* gone = findScan(id))
-        for (const auto& it : gone->items)
-            invalidateItem(it.itemId);
+    const auto pos =
+        std::find_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; });
+    if (pos == v.end()) return false;
+    // F17 H4: kept so that Undo can put it back with its prints, history and detected boundaries
+    RemovedScan gone{*pos, static_cast<size_t>(pos - v.begin()), projectGen_, {}, {}};
+    for (const auto& it : pos->items) {
+        if (auto u = undo_.find(it.itemId); u != undo_.end()) gone.undo[it.itemId] = u->second;
+        if (auto dd = detected_.find(it.itemId); dd != detected_.end()) gone.detected[it.itemId] = dd->second;
+        invalidateItem(it.itemId);
+    }
+    const QString name = QFileInfo(toQ(pos->path)).fileName();
     ++scanGen_[id];
     forgetScanCaches(id);
     v.erase(std::remove_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; }),
             v.end());
     rt_.erase(id);
+    if (pendingRedetect_.erase(id)) Q_EMIT redetectReviewChanged();
+    removedScans_.push_back(std::move(gone));
+    if (removedScans_.size() > 10) removedScans_.erase(removedScans_.begin());
     if (curScan_ == id) {
         curScan_.clear();
         curItem_.clear();
         if (!v.empty()) curScan_ = v.front().scanId;
     }
+    selection_.erase(std::remove_if(selection_.begin(), selection_.end(),
+                                    [&](const std::string& i) { return item(i) == nullptr; }),
+                     selection_.end());
     dirty_ = true;
+    if (recoveryTimer_) recoveryTimer_->start();
     rebuildModels();
     Q_EMIT projectChanged();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
     if (!curScan_.empty()) Q_EMIT scanImageChanged(toQ(curScan_));
+    Q_EMIT scanRemoved(name);
+    return true;
+}
+
+bool AppController::canUndoRemoveScan() const {
+    return !readOnly_ && std::any_of(removedScans_.begin(), removedScans_.end(),
+                                     [&](const RemovedScan& r) { return r.project == projectGen_; });
+}
+
+bool AppController::undoRemoveScan() {
+    if (!canEdit()) return false;
+    // scans removed from an earlier project never come back into this one
+    removedScans_.erase(std::remove_if(removedScans_.begin(), removedScans_.end(),
+                                       [&](const RemovedScan& r) { return r.project != projectGen_; }),
+                        removedScans_.end());
+    if (removedScans_.empty()) return false;
+    RemovedScan r = std::move(removedScans_.back());
+    removedScans_.pop_back();
+    const std::string id = r.scan.scanId;
+    const QString name = QFileInfo(toQ(r.scan.path)).fileName();
+    if (findScan(id) || std::any_of(project_.scans.begin(), project_.scans.end(),
+                                    [&](const fk::ScanRecord& s) { return s.path == r.scan.path; })) {
+        notify(tr("%1 is in the project again already.").arg(name), QStringLiteral("warning"));
+        return false;
+    }
+    auto& v = project_.scans;
+    v.insert(v.begin() + static_cast<std::ptrdiff_t>(std::min(r.position, v.size())), r.scan);
+    for (auto& [itemId, u] : r.undo)
+        undo_[itemId] = std::move(u);
+    for (auto& [itemId, dd] : r.detected)
+        detected_[itemId] = std::move(dd);
+    ++scanGen_[id];
+    rt_[id].state = r.scan.missing   ? QStringLiteral("missing")
+                    : r.scan.changed ? QStringLiteral("changed")
+                                     : QStringLiteral("pending");
+    if (r.scan.changed) rt_[id].error = scanChangeText(r.scan.changeReason);
+    dirty_ = true;
+    if (recoveryTimer_) recoveryTimer_->start();
+    rebuildModels();
+    Q_EMIT projectChanged();
+    selectScan(toQ(id));
+    notify(tr("%1 is back in the project with its prints.").arg(name));
+    return true;
 }
 
 void AppController::relocateMissing(const QVariant& folderUrl) {
+    if (!canEdit()) return;
     const QString folder = localPath(folderUrl);
     const QString projDir = projectPath_.isEmpty() ? folder : QFileInfo(projectPath_).absolutePath();
     const int n = fk::relocateScans(project_, toPath(projDir), toPath(folder));
@@ -1856,8 +1931,7 @@ void AppController::relocateMissing(const QVariant& folderUrl) {
 // ---- detection / preview jobs
 // ------------------------------------------------------------------------------
 
-namespace {
-struct DetectResult {
+struct AppController::DetectResult {
     bool ok = false;
     QString error;
     fk::ImageInfo info;
@@ -1872,11 +1946,12 @@ struct DetectResult {
     std::string fullSha256; ///< computed while opening a scan whose fingerprint had none (older projects)
     fk::MetadataSet meta;
 };
-} // namespace
 
-void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl) {
+void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
+                                bool replaceManual) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
+    if (pendingRedetect_.erase(scanId)) Q_EMIT redetectReviewChanged(); // a newer detection replaces it
     rt_[scanId].state = QStringLiteral("detecting");
     rebuildModels();
     const std::string path = s->path;
@@ -1938,7 +2013,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             res->proxyScale = proxy->scale;
             res->ok = true;
         },
-        [this, res, scanId, snap](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, replaceManual](const JobOutcome& o) -> JobDone {
             fk::ScanRecord* s = findScan(scanId);
             if (!s || !sameProject(snap)) return JobApply::outdated; // scan removed or project replaced
             ScanRuntime& r = rt_[scanId];
@@ -1968,77 +2043,239 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                        QStringLiteral("warning"));
                 return JobApply::outdated;
             }
-            s->info = res->info;
-            s->info.icc.clear();
-            s->iccSha256 = res->iccSha;
-            s->fingerprint = res->fp;
-            s->detectedAt = fk::isoDateTimeNowUtc();
-            s->dpiUsed = res->det.dpiUsed;
-            s->proxyScale = res->proxyScale;
-            s->warnings = res->det.warnings;
-            // replacing items drops their history (the user confirmed re-detection in the UI)
-            for (const auto& it : s->items)
-                undo_.erase(it.itemId);
-            for (const auto& it : s->items)
-                invalidateItem(it.itemId);
-            s->items.clear();
-            ++scanGen_[scanId];
-            int idx = 1;
-            // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise),
-            // in mm when the DPI is reliable
-            const fk::MaskChoice newMask =
-                fk::naturalBlend(maskModeOf(settings_.value("newPrintMask").toString()), dpiReliable(*s));
-            for (const auto& d : res->det.items) {
-                fk::ItemRecord it = fk::itemFromDetection(d, idx++);
-                it.composite.mask = newMask;
-                it.composite.maskSet = true;
-                detected_[it.itemId] = {it.outer, it.inner};
-                s->items.push_back(it);
+            if (readOnly_) { // the library was taken over while detecting
+                r.state = QStringLiteral("ready");
+                rebuildModels();
+                notify(
+                    tr("%1: detection finished, but the project is now open read-only; nothing was changed.")
+                        .arg(QFileInfo(toQ(s->path)).fileName()),
+                    QStringLiteral("warning"));
+                return JobApply::outdated;
             }
-            fk::updateCountWarning(*s); // the count setting may have changed while detection ran (UX-01)
-            // FK-011: a proxy converted for a display profile that is no longer current is not shown
-            const bool staleDisplay = res->displayProfile != currentDisplayProfile().id;
-            r.display = staleDisplay ? QImage() : res->display;
-            r.meta = res->meta;
-            r.metaKnown = true;
-            r.proxyScale = res->proxyScale;
-            if (!staleDisplay) r.thumb = boxDownscale(res->display, kThumbLong);
-            r.state = QStringLiteral("ready");
-            r.error.clear();
-            ++r.rev;
-            refreshItemThumbs(scanId);
-            if (staleDisplay && curScan_ == scanId) loadPreview(scanId);
-            dirty_ = true;
-            if (curScan_ == scanId && !s->items.empty() && item(curItem_) == nullptr)
-                curItem_ = s->items.front().itemId;
-            rebuildModels();
-            Q_EMIT projectChanged();
-            Q_EMIT selectionChanged();
-            Q_EMIT currentChanged();
-            Q_EMIT scanImageChanged(toQ(scanId));
-            const QString name = QFileInfo(toQ(s->path)).fileName();
-            for (const auto& w : s->warnings) {
-                const QString q = toQ(w);
-                if (q.startsWith(QLatin1String("count_mismatch")))
-                    notify(tr("%1: found %2 prints, expected %3 — please review.")
-                               .arg(name)
-                               .arg(s->items.size())
-                               .arg(s->expectedCount),
-                           QStringLiteral("warning"));
-                else if (q.startsWith(QLatin1String("possible_missed")))
-                    notify(
-                        tr("%1: found %2 prints; %3 more objects may be prints that were not found — please "
-                           "review.")
-                            .arg(name)
-                            .arg(s->items.size())
-                            .arg(q.section(QLatin1Char(' '), 1).toInt()),
-                        QStringLiteral("warning"));
-                else if (q == QLatin1String("no_prints_found"))
-                    notify(tr("%1: no prints found.").arg(name), QStringLiteral("warning"));
+            fk::RedetectOptions opt;
+            opt.replaceManual = replaceManual;
+            // F17 H2: prints that are not found again are removed only when the user says so
+            const fk::RedetectResult plan = fk::mergeRedetection(s->items, res->det.items, opt);
+            if (!plan.removedIds.empty()) {
+                pendingRedetect_[scanId] = {res,
+                                            opt,
+                                            projectGen_,
+                                            plan.removedIds,
+                                            plan.removedData,
+                                            static_cast<int>(res->det.items.size())};
+                r.state = QStringLiteral("ready");
+                rebuildModels();
+                Q_EMIT redetectReviewChanged();
+                return JobApply::applied;
             }
+            applyDetection(scanId, *res, opt);
             return JobApply::applied;
         },
         scanWorkBytes(*s));
+}
+
+void AppController::applyDetection(const std::string& scanId, const DetectResult& res,
+                                   const fk::RedetectOptions& o) {
+    fk::ScanRecord* s = findScan(scanId);
+    if (!s) return;
+    ScanRuntime& r = rt_[scanId];
+    s->info = res.info;
+    s->info.icc.clear();
+    s->iccSha256 = res.iccSha;
+    s->fingerprint = res.fp;
+    s->detectedAt = fk::isoDateTimeNowUtc();
+    s->dpiUsed = res.det.dpiUsed;
+    s->proxyScale = res.proxyScale;
+    s->warnings = res.det.warnings;
+    // F17 H2: prints found again keep their id and everything recorded for them (mergeRedetection); the
+    // boundaries a detection replaced are one undo step of that print
+    const std::vector<fk::ItemRecord> before = s->items;
+    fk::RedetectResult m = fk::mergeRedetection(before, res.det.items, o);
+    for (const auto& id : m.removedIds) {
+        invalidateItem(id);
+        undo_.erase(id);
+        detected_.erase(id);
+        relinkChecks_.erase(id);
+    }
+    const std::set<std::string> changed(m.changedIds.begin(), m.changedIds.end());
+    for (const auto& pair : m.plan.matched) {
+        const fk::ItemRecord& was = before[pair.oldIndex];
+        const fk::DetectedItem& d = res.det.items[pair.foundIndex];
+        detected_[was.itemId] = {d.outer, d.inner};
+        if (!changed.count(was.itemId)) continue;
+        auto& u = undo_[was.itemId];
+        u.undo.push_back(snap(was));
+        u.undo.back().seq = ++undoSeq_;
+        if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
+        u.redo.clear();
+        invalidateItem(was.itemId);
+    }
+    // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise), in mm when
+    // the DPI is reliable
+    const fk::MaskChoice newMask =
+        fk::naturalBlend(maskModeOf(settings_.value("newPrintMask").toString()), dpiReliable(*s));
+    const std::set<std::string> added(m.addedIds.begin(), m.addedIds.end());
+    const QString now = toQ(fk::isoDateTimeNowUtc());
+    for (auto& it : m.items) {
+        if (added.count(it.itemId)) {
+            it.composite.mask = newMask;
+            it.composite.maskSet = true;
+            detected_[it.itemId] = {it.outer, it.inner};
+        } else if (changed.count(it.itemId) && isLibrary()) { // U020: the library sorts by edit time
+            it.library.editedAt = toStd(now);
+            ++it.library.editCount;
+        }
+    }
+    s->items = std::move(m.items);
+    ++scanGen_[scanId];
+    fk::updateCountWarning(*s); // the count setting may have changed while detection ran (UX-01)
+    selection_.erase(std::remove_if(selection_.begin(), selection_.end(),
+                                    [&](const std::string& id) { return item(id) == nullptr; }),
+                     selection_.end());
+    // FK-011: a proxy converted for a display profile that is no longer current is not shown
+    const bool staleDisplay = res.displayProfile != currentDisplayProfile().id;
+    r.display = staleDisplay ? QImage() : res.display;
+    r.meta = res.meta;
+    r.metaKnown = true;
+    r.proxyScale = res.proxyScale;
+    if (!staleDisplay) r.thumb = boxDownscale(res.display, kThumbLong);
+    r.state = QStringLiteral("ready");
+    r.error.clear();
+    ++r.rev;
+    refreshItemThumbs(scanId);
+    if (staleDisplay && curScan_ == scanId) loadPreview(scanId);
+    dirty_ = true;
+    if (recoveryTimer_) recoveryTimer_->start();
+    if (curScan_ == scanId && !s->items.empty() && item(curItem_) == nullptr)
+        curItem_ = s->items.front().itemId;
+    rebuildModels();
+    Q_EMIT projectChanged();
+    Q_EMIT selectionChanged();
+    Q_EMIT currentChanged();
+    Q_EMIT scanImageChanged(toQ(scanId));
+    const QString name = QFileInfo(toQ(s->path)).fileName();
+    if (!m.removedIds.empty() || o.keepUnmatched) {
+        const int kept = static_cast<int>(m.plan.unmatchedOld.size() - m.removedIds.size());
+        if (kept > 0)
+            notify(tr("%1: %n print(s) not found again were kept as they were.", nullptr, kept).arg(name));
+        if (!m.removedIds.empty())
+            notify(tr("%1: %n print(s) not found again were removed.", nullptr,
+                      static_cast<int>(m.removedIds.size()))
+                       .arg(name));
+    }
+    for (const auto& w : s->warnings) {
+        const QString q = toQ(w);
+        if (q.startsWith(QLatin1String("count_mismatch")))
+            notify(tr("%1: found %2 prints, expected %3 — please review.")
+                       .arg(name)
+                       .arg(s->items.size())
+                       .arg(s->expectedCount),
+                   QStringLiteral("warning"));
+        else if (q.startsWith(QLatin1String("possible_missed")))
+            notify(tr("%1: found %2 prints; %3 more objects may be prints that were not found — please "
+                      "review.")
+                       .arg(name)
+                       .arg(s->items.size())
+                       .arg(q.section(QLatin1Char(' '), 1).toInt()),
+                   QStringLiteral("warning"));
+        else if (q == QLatin1String("no_prints_found"))
+            notify(tr("%1: no prints found.").arg(name), QStringLiteral("warning"));
+    }
+}
+
+QString AppController::dataLossText(const fk::ItemDataSummary& d) const {
+    QStringList parts;
+    if (d.rated > 0) parts << tr("ratings of %n print(s)", nullptr, d.rated);
+    if (d.picked > 0) parts << tr("pick or reject flags of %n print(s)", nullptr, d.picked);
+    if (d.labelled > 0) parts << tr("labels of %n print(s)", nullptr, d.labelled);
+    if (d.ordered > 0) parts << tr("the manual order of %n print(s)", nullptr, d.ordered);
+    if (d.exported > 0) parts << tr("exports of %n print(s)", nullptr, d.exported);
+    if (d.relinked > 0) parts << tr("relinked graded files of %n print(s)", nullptr, d.relinked);
+    if (d.finals > 0) parts << tr("final outputs of %n print(s)", nullptr, d.finals);
+    if (d.strokes > 0) parts << tr("mask strokes of %n print(s)", nullptr, d.strokes);
+    if (d.manual > 0) parts << tr("hand-edited boundaries of %n print(s)", nullptr, d.manual);
+    if (parts.isEmpty()) return tr("their detected boundaries only (no ratings, labels, exports or relinks)");
+    return parts.join(tr(", "));
+}
+
+QVariantMap AppController::scanDataInfo(const QString& scanId) const {
+    fk::ItemDataSummary d;
+    int scans = 0, withPrints = 0;
+    QString name;
+    for (const auto& s : project_.scans) {
+        if (!scanId.isEmpty() && toQ(s.scanId) != scanId) continue;
+        ++scans;
+        if (!s.items.empty()) ++withPrints;
+        d += fk::summarizeItemData(s.items);
+        if (!scanId.isEmpty()) name = QFileInfo(toQ(s.path)).fileName();
+    }
+    return {{"name", name},
+            {"scans", scans},
+            {"scansWithPrints", withPrints},
+            {"prints", d.prints},
+            {"rated", d.rated},
+            {"picked", d.picked},
+            {"labelled", d.labelled},
+            {"ordered", d.ordered},
+            {"exported", d.exported},
+            {"relinked", d.relinked},
+            {"finals", d.finals},
+            {"strokes", d.strokes},
+            {"manual", d.manual},
+            {"userData", d.hasUserData()},
+            {"lossText", dataLossText(d)}};
+}
+
+QVariantMap AppController::redetectReview() const {
+    for (const auto& [id, pr] : pendingRedetect_) {
+        const fk::ScanRecord* s = findScan(id);
+        if (!s || pr.project != projectGen_) continue;
+        const QString name = QFileInfo(toQ(s->path)).fileName();
+        const int removed = static_cast<int>(pr.removedIds.size());
+        return {{"scanId", toQ(id)},
+                {"name", name},
+                {"found", pr.found},
+                {"prints", static_cast<int>(s->items.size())},
+                {"removed", removed},
+                {"userData", pr.removedData.hasUserData()},
+                {"message",
+                 tr("Detecting “%1” again found %2 print(s). %n of its current prints were not found again. "
+                    "Removing them loses %3.",
+                    nullptr, removed)
+                     .arg(name)
+                     .arg(pr.found)
+                     .arg(dataLossText(pr.removedData))}};
+    }
+    return {};
+}
+
+void AppController::resolveRedetection(const QString& scanId, const QString& choice) {
+    const std::string id = toStd(scanId);
+    auto f = pendingRedetect_.find(id);
+    if (f == pendingRedetect_.end()) return;
+    PendingRedetect pr = std::move(f->second);
+    pendingRedetect_.erase(f);
+    Q_EMIT redetectReviewChanged();
+    const fk::ScanRecord* s = findScan(id);
+    if (!s || pr.project != projectGen_) return;
+    const QString name = QFileInfo(toQ(s->path)).fileName();
+    if (choice != QLatin1String("remove") && choice != QLatin1String("keep")) {
+        notify(tr("%1: the new detection was not applied; the prints are unchanged.").arg(name));
+        return;
+    }
+    if (!canEdit()) return;
+    fk::RedetectOptions o = pr.options;
+    o.keepUnmatched = choice == QLatin1String("keep");
+    // the prints may have changed while the user was asked: never remove others than those named
+    if (!o.keepUnmatched &&
+        fk::mergeRedetection(s->items, pr.result->det.items, o).removedIds != pr.removedIds) {
+        notify(
+            tr("%1: the prints changed meanwhile; nothing was removed. Detect again to see the new result.")
+                .arg(name),
+            QStringLiteral("warning"));
+        return;
+    }
+    applyDetection(id, *pr.result, o);
 }
 
 void AppController::loadPreview(const std::string& scanId) {
@@ -2139,8 +2376,8 @@ void AppController::loadPreview(const std::string& scanId) {
         scanWorkBytes(*s));
 }
 
-void AppController::detectScan(const QString& scanId, const QString& templateName) {
-    if (readOnly_) return;
+void AppController::detectScan(const QString& scanId, const QString& templateName, bool replaceManual) {
+    if (!canEdit()) return;
     std::shared_ptr<fk::Template> tmpl;
     if (!templateName.isEmpty()) {
         auto t = fk::loadTemplate(toPath(
@@ -2151,10 +2388,11 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
         }
         tmpl = std::make_shared<fk::Template>(*t);
     }
-    startDetect(toStd(scanId), tmpl);
+    startDetect(toStd(scanId), tmpl, replaceManual);
 }
 
 void AppController::setScanCount(const QString& scanId, bool autoCount, int expectedCount) {
+    if (!canEdit()) return;
     fk::ScanRecord* s = findScan(toStd(scanId));
     if (!s) return;
     const int expected = expectedCount >= 1 && expectedCount <= 12 ? expectedCount : s->expectedCount;
@@ -2165,9 +2403,13 @@ void AppController::setScanCount(const QString& scanId, bool autoCount, int expe
     touch(true);                 // unsaved change (recovery snapshot follows)
 }
 
-void AppController::detectSelectedScans(const QString& templateName) {
+void AppController::detectAllScans(const QString& templateName, bool replaceManual) {
+    if (!canEdit()) return;
+    std::vector<std::string> ids;
     for (const auto& s : project_.scans)
-        detectScan(toQ(s.scanId), templateName);
+        ids.push_back(s.scanId);
+    for (const auto& id : ids)
+        detectScan(toQ(id), templateName, replaceManual);
 }
 
 // ---- selection
@@ -2296,12 +2538,14 @@ void AppController::pushUndo(fk::ItemRecord& it) {
 }
 
 bool AppController::canUndo() const {
+    if (readOnly_) return false;
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.undo.empty() && item(curItem_)) ||
            (sc != scanUndo_.end() && !sc->second.undo.empty());
 }
 bool AppController::canRedo() const {
+    if (readOnly_) return false;
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.redo.empty() && item(curItem_)) ||
@@ -2311,6 +2555,7 @@ bool AppController::canRedo() const {
 // One history per scan view: the current print's steps and the scan's steps (UX-04 rotation) interleave by
 // `seq`. Undo takes the most recent; redo the most recently undone.
 void AppController::undo() {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(curItem_);
     fk::ScanRecord* sc = findScan(curScan_);
     auto ui = undo_.find(curItem_);
@@ -2340,6 +2585,7 @@ void AppController::undo() {
 }
 
 void AppController::redo() {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(curItem_);
     fk::ScanRecord* sc = findScan(curScan_);
     auto ui = undo_.find(curItem_);
@@ -2371,7 +2617,7 @@ void AppController::redo() {
 }
 
 void AppController::rotateScan(const QString& scanId, int delta) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     const std::string id = toStd(scanId);
     fk::ScanRecord* s = findScan(id);
     if (!s || ((delta % 4) + 4) % 4 == 0) return;
@@ -2391,7 +2637,7 @@ void AppController::afterScanRotation(const std::string& scanId) {
 }
 
 void AppController::commitShape(const std::string& itemId, bool outer, const fk::Shape& s) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     fk::ScanRecord* scan = nullptr;
     fk::ItemRecord* it = findItemMut(itemId, &scan);
     if (!it || !fk::isValid(s)) return;
@@ -2458,6 +2704,7 @@ void AppController::setInnerKind(const QString& itemId, const QString& kind) {
 }
 
 void AppController::resetToDetected(const QString& itemId) {
+    if (!canEdit()) return;
     fk::ScanRecord* scan = nullptr;
     fk::ItemRecord* it = findItemMut(toStd(itemId), &scan);
     auto d = detected_.find(toStd(itemId));
@@ -2505,6 +2752,7 @@ void AppController::snapOuter(const QString& itemId) {
 }
 
 void AppController::rotateUpright(const QString& itemId, int delta) {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     if (!it) return;
     pushUndo(*it);
@@ -2516,7 +2764,7 @@ void AppController::rotateUpright(const QString& itemId, int delta) {
 // ---- UX-08: per-print mask ----------------------------------------------------------------------------
 
 void AppController::setMask(const std::string& itemId, const fk::MaskChoice& m, bool undoStep) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(itemId);
     if (!it || (it->composite.maskSet && it->composite.mask == m)) return;
     if (undoStep) pushUndo(*it);
@@ -2566,6 +2814,10 @@ void AppController::setItemMaskWidthLive(const QString& itemId, double width) {
 }
 
 void AppController::endMaskEdit(const QString& itemId, bool commit) {
+    if (readOnly_) { // nothing changed during the drag (setMask refused it)
+        maskEditStart_.erase(toStd(itemId));
+        return;
+    }
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     auto f = maskEditStart_.find(toStd(itemId));
     if (!it || f == maskEditStart_.end()) return;
@@ -2612,6 +2864,7 @@ int AppController::applyMaskToItems(const QString& fromItemId, const QStringList
 }
 
 void AppController::setReviewed(const QString& itemId, bool reviewed) {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     if (!it || it->reviewed == reviewed) return;
     pushUndo(*it);
@@ -2620,6 +2873,7 @@ void AppController::setReviewed(const QString& itemId, bool reviewed) {
 }
 
 void AppController::setExcluded(const QString& itemId, bool excluded) {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     if (!it || it->excluded == excluded) return;
     it->excluded = excluded;
@@ -2627,6 +2881,7 @@ void AppController::setExcluded(const QString& itemId, bool excluded) {
 }
 
 void AppController::toggleExcludedSelection() {
+    if (!canEdit()) return;
     for (const auto& id : selection_)
         if (fk::ItemRecord* it = findItemMut(id)) it->excluded = !it->excluded;
     touch(false);
@@ -3459,12 +3714,29 @@ struct ExportOutcome {
 
 } // namespace
 
+int AppController::reportMissingScans(const std::vector<std::string>& itemIds) {
+    QStringList names;
+    for (const auto& id : itemIds) {
+        const fk::ItemRecord* it = item(id);
+        const fk::ScanRecord* s = scanOf(id);
+        if (it && s && s->missing)
+            names << tr("%1 (%2)").arg(toQ(it->label), QFileInfo(toQ(s->path)).fileName());
+    }
+    if (!names.isEmpty())
+        notify(tr("%n print(s) not exported because the scan file is missing: %1", nullptr,
+                  static_cast<int>(names.size()))
+                   .arg(names.join(tr(", "))),
+               QStringLiteral("error"));
+    return static_cast<int>(names.size());
+}
+
 void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepthReduction) {
     const auto ids = resolveItems(itemIds);
     if (ids.empty()) return;
     const QString folder = defaultExportFolder();
     QDir().mkpath(folder);
     std::vector<ExportJobItem> work;
+    const int skipped = reportMissingScans(ids); // F17 M12: never skipped silently
     for (const auto& id : ids) {
         const fk::ItemRecord* it = item(id);
         const fk::ScanRecord* s = scanOf(id);
@@ -3554,8 +3826,8 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 outcomes->push_back(o);
             }
         },
-        [this, outcomes, folder, snap](const JobOutcome& jo) -> JobDone {
-            int ok = 0, failed = 0;
+        [this, outcomes, folder, snap, skipped](const JobOutcome& jo) -> JobDone {
+            int ok = 0, failed = skipped, unrecorded = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {
                 if (!o.ok) {
@@ -3565,13 +3837,25 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     continue;
                 }
                 // export records describe the geometry that was exported, so they stay valid after later
-                // edits; they are never written into a project opened after the export started
-                if (fk::ItemRecord* it = sameProj ? findItemMut(o.itemId) : nullptr) {
+                // edits; they are never written into a project opened after the export started, nor into a
+                // read-only one (F17 M6)
+                if (sameProj && readOnly_) {
+                    ++readOnlyWritten;
+                } else if (fk::ItemRecord* it = sameProj ? findItemMut(o.itemId) : nullptr) {
                     it->edits.push_back(o.ev);
                     if (o.record) project_.exportRecords.push_back(*o.record);
                     ++ok;
+                } else if (sameProj) {
+                    ++unrecorded; // F17 M12: the print was removed while the export ran
+                    notify(tr("Written but not recorded (its print was removed meanwhile): %1")
+                               .arg(QDir::toNativeSeparators(toQ(o.ev.path))),
+                           QStringLiteral("warning"));
                 }
             }
+            if (readOnlyWritten)
+                notify(tr("%n file(s) written but not recorded: the project is open read-only.", nullptr,
+                          readOnlyWritten),
+                       QStringLiteral("warning"));
             if (jo.cancelled)
                 notify(tr("Export cancelled; finished files were kept."), QStringLiteral("warning"));
             if (!sameProj) {
@@ -3581,8 +3865,10 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 return JobApply::outdated;
             }
             if (ok) touch(false);
-            Q_EMIT exportFinished(folder, ok, failed);
-            if (failed) return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(ok + failed)};
+            const int written = ok + unrecorded + readOnlyWritten;
+            Q_EMIT exportFinished(folder, written, failed);
+            if (failed)
+                return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(written + failed)};
             return JobApply::applied;
         },
         workBytes);
@@ -3594,6 +3880,7 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
     const QString folder = defaultExportFolder();
     QDir().mkpath(folder);
     std::vector<ExportJobItem> work;
+    const int skipped = reportMissingScans(ids); // F17 M12: never skipped silently
     for (const auto& id : ids) {
         const fk::ItemRecord* it = item(id);
         const fk::ScanRecord* s = scanOf(id);
@@ -3651,8 +3938,8 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                 outcomes->push_back(o);
             }
         },
-        [this, outcomes, folder, snap](const JobOutcome&) -> JobDone {
-            int ok = 0, failed = 0;
+        [this, outcomes, folder, snap, skipped](const JobOutcome&) -> JobDone {
+            int ok = 0, failed = skipped;
             for (const auto& o : *outcomes) {
                 if (o.ok)
                     ++ok;
@@ -4108,6 +4395,7 @@ QVariantMap AppController::loadIccProfile(const QVariant& url) {
 }
 
 void AppController::applyRelink(const QVariantList& rows) {
+    if (!canEdit()) return;
     int n = 0, changed = 0, unoriented = 0, noProfile = 0;
     for (const QVariant& v : rows) {
         const QVariantMap r = v.toMap();
@@ -4436,7 +4724,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
             }
         },
         [this, outcomes, folder, snap](const JobOutcome&) -> JobDone {
-            int ok = 0, failed = 0;
+            int ok = 0, failed = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {
                 if (!o.ok) {
@@ -4445,6 +4733,10 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     continue;
                 }
                 if (o.mask) masksUsed_[o.itemId].second = *o.mask;
+                if (sameProj && readOnly_) { // F17 M6: written, never recorded in a read-only project
+                    ++readOnlyWritten;
+                    continue;
+                }
                 if (fk::ItemRecord* it = sameProj ? findItemMut(o.itemId) : nullptr) {
                     it->finalExport = o.fullPath;
                     it->composite.lastOutput = o.fullPath;
@@ -4466,9 +4758,15 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                 }
             }
             if (!sameProj) return JobApply::outdated; // files kept; not recorded in a newer project
+            if (readOnlyWritten)
+                notify(tr("%n file(s) written but not recorded: the project is open read-only.", nullptr,
+                          readOnlyWritten),
+                       QStringLiteral("warning"));
             if (ok) touch(false);
-            Q_EMIT exportFinished(folder, ok, failed);
-            if (failed) return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(ok + failed)};
+            Q_EMIT exportFinished(folder, ok + readOnlyWritten, failed);
+            if (failed)
+                return {JobApply::failed,
+                        tr("%1 of %2 exports failed").arg(failed).arg(ok + readOnlyWritten + failed)};
             return JobApply::applied;
         },
         workBytes);

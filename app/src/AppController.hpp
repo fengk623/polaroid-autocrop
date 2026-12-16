@@ -10,7 +10,9 @@
 #include "fk/composite.hpp"
 #include "fk/library.hpp"
 #include "fk/project.hpp"
+#include "fk/redetect.hpp"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QObject>
 #include <QRectF>
@@ -51,6 +53,10 @@ class AppController : public QObject {
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY projectChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY currentChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY currentChanged)
+    /// F17 H2: a re-detection that would remove prints, waiting for the user (empty when none).
+    Q_PROPERTY(QVariantMap redetectReview READ redetectReview NOTIFY redetectReviewChanged)
+    /// F17 H4: the last removed scan can be put back.
+    Q_PROPERTY(bool canUndoRemoveScan READ canUndoRemoveScan NOTIFY projectChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString buildCommit READ buildCommit CONSTANT)
     Q_PROPERTY(QString buildId READ buildId CONSTANT)
@@ -186,9 +192,25 @@ class AppController : public QObject {
     Q_INVOKABLE void writeRecovery();
     Q_INVOKABLE void importScans(const QVariantList& urls);
     Q_INVOKABLE void importFolder(const QVariant& url);
-    Q_INVOKABLE void removeScan(const QString& scanId);
-    Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {});
-    Q_INVOKABLE void detectSelectedScans(const QString& templateName = {});
+    /// F17 H4: removes a scan and all its work from the project (never its file); refused read-only. The
+    /// UI asks first (scanDataInfo); undoRemoveScan puts the last removed scan back.
+    Q_INVOKABLE bool removeScan(const QString& scanId);
+    Q_INVOKABLE bool undoRemoveScan();
+    bool canUndoRemoveScan() const;
+    /// F17 H1/H2/H4: what a scan's prints carry (all scans when `scanId` is empty): {name, scans,
+    /// scansWithPrints, prints, rated, picked, labelled, ordered, exported, relinked, finals, strokes,
+    /// manual, userData, lossText}.
+    Q_INVOKABLE QVariantMap scanDataInfo(const QString& scanId) const;
+    /// F17 H2: prints found again keep their id and data; boundaries edited by hand are kept unless
+    /// `replaceManual`; prints not found again are removed only after resolveRedetection.
+    Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {},
+                                bool replaceManual = false);
+    /// Every scan of the project.
+    Q_INVOKABLE void detectAllScans(const QString& templateName = {}, bool replaceManual = false);
+    /// F17 H2: the answer to redetectReview: "remove" (apply, the prints not found again are removed),
+    /// "keep" (apply, they stay) or "cancel" (the scan keeps its prints as they were).
+    Q_INVOKABLE void resolveRedetection(const QString& scanId, const QString& choice);
+    QVariantMap redetectReview() const;
     /// UX-01: the scan's count — automatic (no count warning) or the expected number of prints (1–12, kept
     /// while automatic). Updates the count warning at once; does not detect again.
     Q_INVOKABLE void setScanCount(const QString& scanId, bool autoCount, int expectedCount);
@@ -355,6 +377,9 @@ class AppController : public QObject {
     /// The known libraries or what their cards show changed (U019).
     void librariesChanged();
     void libraryViewChanged();
+    void redetectReviewChanged();
+    /// F17 H4: a scan was removed; QML offers Undo.
+    void scanRemoved(const QString& name);
 
   private:
     struct ScanRuntime {
@@ -402,7 +427,36 @@ class AppController : public QObject {
     void restore(fk::ItemRecord& it, const Snapshot& s);
     void rebuildModels();
     void refreshItemThumbs(const std::string& scanId);
-    void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl);
+    void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
+                     bool replaceManual = false);
+    /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
+    bool canEdit();
+    // ---- F17 H2: identity-preserving re-detection ----
+    struct DetectResult;
+    struct PendingRedetect {
+        std::shared_ptr<DetectResult> result;
+        fk::RedetectOptions options;
+        quint64 project = 0;
+        std::vector<std::string> removedIds; ///< what the user is asked about
+        fk::ItemDataSummary removedData;
+        int found = 0;
+    };
+    std::map<std::string, PendingRedetect> pendingRedetect_;
+    /// Applies a finished detection to the scan's prints (mergeRedetection) and updates scan and runtime.
+    void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o);
+    QString dataLossText(const fk::ItemDataSummary& d) const;
+    /// F17 M12: names the prints of `itemIds` whose scan file is missing (an error notice); returns how many.
+    int reportMissingScans(const std::vector<std::string>& itemIds);
+    // ---- F17 H4: undo of a removed scan ----
+    struct RemovedScan {
+        fk::ScanRecord scan;
+        size_t position = 0;
+        quint64 project = 0;
+        std::map<std::string, UndoState> undo;
+        std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected;
+    };
+    std::vector<RemovedScan> removedScans_;
+    QElapsedTimer readOnlyNotice_;
     void loadPreview(const std::string& scanId);
     fk::ExportRequest baseExportRequest(const fk::ItemRecord& it, bool fullPrint,
                                         bool allowDepthReduction = false) const;

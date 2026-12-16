@@ -72,12 +72,18 @@ ApplicationWindow {
         // target-first relink: with a print id only that print is considered (UX-07)
         function relink(target) { relinkFileDialog.target = target || ""; relinkFileDialog.open() }
         function exportFinal(ids) { finalDialog.openFor(ids === undefined ? App.selectedItemIds : ids) }
+        // F17 H1: the question is about the scan being detected (its prints), never the current one
         function detectAgain(scanId, tmpl) {
-            if (App.currentScan.itemCount > 0) { pendingDetect = { scan: scanId, tmpl: tmpl || "", all: false }; redetectConfirm.open() }
-            else App.detectScan(scanId, tmpl || "")
+            const info = App.scanDataInfo(scanId)
+            if (info.prints > 0) redetectConfirm.ask({ scan: scanId, tmpl: tmpl || "", all: false, info: info })
+            else App.detectScan(scanId, tmpl || "", false)
         }
-        function detectAll(tmpl) { pendingDetect = { scan: "", tmpl: tmpl || "", all: true }; redetectConfirm.open() }
-        property var pendingDetect: ({})
+        function detectAll(tmpl) { redetectConfirm.ask({ scan: "", tmpl: tmpl || "", all: true, info: App.scanDataInfo("") }) }
+        // F17 H4: removing a scan asks first and says what goes with it (refused read-only)
+        function removeScan(scanId) {
+            if (App.readOnly) { App.removeScan(scanId); return }
+            removeScanConfirm.ask(scanId, App.scanDataInfo(scanId))
+        }
         function saveTemplate() { nameDialog.title = qsTr("Save template"); nameDialog.label = qsTr("Template name"); nameDialog.text = ""; nameDialog.open() }
         function cancelJob(id) { App.cancelJob(id) }
         function toggleLeft() { App.setSetting("showLeftRail", !App.settings.showLeftRail) }
@@ -447,7 +453,18 @@ ApplicationWindow {
     }
     FkDialog {
         id: redetectConfirm
-        title: qsTr("Detect again?")
+        objectName: "redetectConfirm"
+        property var pending: ({})
+        function ask(p) { pending = p; replaceManualCheck.checked = false; open() }
+        readonly property var info: pending.info || ({})
+        readonly property string message: !pending.info ? ""
+            : (pending.all
+               ? qsTr("All %n scan(s) of the project are detected again.", "", info.scans || 0) + " "
+                 + qsTr("Prints found again keep their ratings, labels, exports and relinks; their detected boundaries are replaced.")
+               : qsTr("“%1” is detected again.").arg(info.name) + " "
+                 + qsTr("Its %n print(s) keep their ratings, labels, exports and relinks when they are found again; their detected boundaries are replaced.", "", info.prints || 0))
+              + " " + qsTr("If a print is not found again, you are asked before it is removed.")
+        title: pending.all ? qsTr("Detect all scans again?") : qsTr("Detect again?")
         contentItem: ColumnLayout {
             spacing: 10
             Text {
@@ -455,19 +472,96 @@ ApplicationWindow {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontBody
                 color: Theme.textPrimary
-                text: qsTr("Detected and edited boundaries of this scan will be replaced. Exported files stay on disk but lose their link to the new prints.")
+                text: redetectConfirm.message
+            }
+            FkCheck {
+                id: replaceManualCheck
+                objectName: "replaceManualCheck"
+                visible: (redetectConfirm.info.manual || 0) > 0
+                text: qsTr("Also replace the boundaries edited by hand (%n print(s))", "", redetectConfirm.info.manual || 0)
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 FkButton { text: qsTr("Cancel"); onClicked: redetectConfirm.close() }
                 FkButton {
                     primary: true
-                    text: qsTr("Detect again")
+                    text: redetectConfirm.pending.all ? qsTr("Detect all") : qsTr("Detect again")
                     onClicked: {
+                        const p = redetectConfirm.pending
+                        const replace = replaceManualCheck.visible && replaceManualCheck.checked
                         redetectConfirm.close()
-                        if (cmd.pendingDetect.all) App.detectSelectedScans(cmd.pendingDetect.tmpl)
-                        else App.detectScan(cmd.pendingDetect.scan, cmd.pendingDetect.tmpl)
+                        if (p.all) App.detectAllScans(p.tmpl, replace)
+                        else App.detectScan(p.scan, p.tmpl, replace)
                     }
+                }
+            }
+        }
+    }
+    // F17 H2: a re-detection that did not find some prints again: they go only when the user says so
+    FkDialog {
+        id: redetectReviewDialog
+        objectName: "redetectReviewDialog"
+        property string scanId: ""
+        property string choice: ""
+        readonly property var review: App.redetectReview
+        readonly property string message: review.message || ""
+        function refresh() {
+            const r = App.redetectReview // read now: the binding above may update after this handler
+            if (r.scanId && !visible) { scanId = r.scanId; choice = ""; open() }
+            else if (!r.scanId && visible) close() // answered elsewhere (or the project was replaced)
+        }
+        function answer(c) { choice = c; close() }
+        onClosed: {
+            const id = scanId, c = choice || "cancel"
+            scanId = ""; choice = ""
+            if (id.length) App.resolveRedetection(id, c)
+            Qt.callLater(refresh)
+        }
+        title: qsTr("Some prints were not found again")
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
+                text: redetectReviewDialog.message
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                FkButton { text: qsTr("Cancel"); onClicked: redetectReviewDialog.answer("cancel") }
+                FkButton { objectName: "redetectKeep"; text: qsTr("Keep them"); onClicked: redetectReviewDialog.answer("keep") }
+                FkButton {
+                    objectName: "redetectRemove"
+                    primary: true
+                    text: qsTr("Remove %n print(s)", "", redetectReviewDialog.review.removed || 0)
+                    onClicked: redetectReviewDialog.answer("remove")
+                }
+            }
+        }
+    }
+    FkDialog {
+        id: removeScanConfirm
+        objectName: "removeScanConfirm"
+        property string scanId: ""
+        property var info: ({})
+        function ask(id, i) { scanId = id; info = i; open() }
+        readonly property string message: !info.name ? ""
+            : qsTr("“%1” and its %n print(s) leave the project; the scan file is not touched.", "", info.prints || 0).arg(info.name)
+              + ((info.prints || 0) > 0 ? " " + qsTr("Removed with it: %1.").arg(info.lossText) : "")
+              + " " + qsTr("You can undo this right after.")
+        title: qsTr("Remove from project?")
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
+                text: removeScanConfirm.message
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                FkButton { text: qsTr("Cancel"); onClicked: removeScanConfirm.close() }
+                FkButton {
+                    objectName: "removeScanAccept"
+                    primary: true
+                    text: qsTr("Remove")
+                    onClicked: { removeScanConfirm.close(); App.removeScan(removeScanConfirm.scanId) }
                 }
             }
         }
@@ -476,6 +570,11 @@ ApplicationWindow {
     Connections {
         target: App
         function onNotification(text, kind) { (win.workspace === "library" ? libraryToasts : toasts).push(text, kind) }
+        function onRedetectReviewChanged() { redetectReviewDialog.refresh() }
+        function onScanRemoved(name) {
+            (win.workspace === "library" ? libraryToasts : toasts).push(qsTr("Removed %1 from the project.").arg(name), "info",
+                                                                     function() { App.undoRemoveScan() }, qsTr("Undo"))
+        }
         function onRelinkResults(rows) { relinkDialog.show(rows) }
         function onOpenRequested(url) { win.replaceProject("openUrl", url) }
         function onBackupAvailable(path, backupName, backupTime) { backupDialog.show(path, backupName, backupTime) }
@@ -655,7 +754,7 @@ ApplicationWindow {
     function showSettings() { settingsDialog.open() }
     readonly property var commands: cmd // self-test: the same commands as the menus
     readonly property var modalDialogs: [relinkDialog, exportDialog, finalDialog, settingsDialog, aboutDialog,
-                                         nameDialog, redetectConfirm, replaceConfirm, backupDialog, recoveryDialog,
+                                         nameDialog, redetectConfirm, redetectReviewDialog, removeScanConfirm, replaceConfirm, backupDialog, recoveryDialog,
                                          libraryDialog, staleLockDialog, renameDialog]
     function closeDialogs() {
         for (const d of modalDialogs)

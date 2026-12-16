@@ -8,6 +8,11 @@ RFC: `rfc/0002-geometry.md`, `rfc/0011-ui-architecture.md`, `CONTRACT-ui-core.md
   relinked green. Each state also has a distinct line style or icon (never colour alone).
 - Edit Outer and Inner independently: drag corners, drag edges, rotate, numeric entry; ellipse: drag centre/radii.
 - Undo/redo for every edit; edits are saved to the project; "reset to detected".
+- F17 H1/H2 (U039b): detecting a scan again keeps every print found again (id, ratings, labels, order, exports,
+  relinks, outputs, strokes); boundaries edited by hand stay unless the user chooses to replace them; prints not
+  found again are removed only after the user confirms a question naming how many and what they carry. The
+  confirmation before detecting names the scan being detected (or, for all scans, how many). RFC-0004
+  §Re-detection; tests `Redetect.*`, self-test "U039b H1 …", "U039b H2 …".
 - Safety margin (outward expansion of Outer, px or mm).
 - Low-confidence items must be reviewed (marked "reviewed") before they can be exported; batch export
   lists unreviewed low-confidence items and skips them unless the user confirms.

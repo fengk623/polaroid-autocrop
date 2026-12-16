@@ -32,6 +32,7 @@ set(FK_CORE_SOURCES
   src/export.cpp
   src/composite.cpp
   src/project.cpp
+  src/redetect.cpp
   src/library.cpp
   src/library_view.cpp
 )
