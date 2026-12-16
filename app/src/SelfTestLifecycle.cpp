@@ -282,12 +282,18 @@ void SelfTest::runLifecycle() {
             return filesIn(exportDir, QStringLiteral("*_%1_v*.jpg").arg(kind)).size();
         };
         app_->setSetting(QStringLiteral("finalFormat"), QStringLiteral("jpg"));
+        QStringList errors; // what the user is told when an output is not written
+        auto ec =
+            connect(app_, &AppController::notification, this, [&](const QString& text, const QString& kind) {
+                if (kind == QLatin1String("error")) errors << text;
+            });
         for (const QString mode : {QStringLiteral("real"), QStringLiteral("synthetic")}) {
             const QString kind =
                 mode == QLatin1String("real") ? QStringLiteral("FINAL") : QStringLiteral("FRAMED");
             app_->setSetting(QStringLiteral("finalMode"), mode);
             const QStringList actions = app_->prepareFinal({id}).value("actions").toStringList();
             const int before = finals(kind);
+            errors.clear();
             // the relink's lower-depth consent given, the output's not: nothing is reduced
             app_->exportFinal({id}, {{QStringLiteral("accept_lower_depth"), true}});
             app_->waitIdle(300000);
@@ -304,12 +310,14 @@ void SelfTest::runLifecycle() {
                                      "without consent"),
                 relinked && actions.contains(QStringLiteral("reduce_output_depth")) && unconsented == 0 &&
                     consented == 1,
-                QStringLiteral("relinked %1, actions %2, without consent %3, with consent %4")
+                QStringLiteral("relinked %1, actions %2, without consent %3, with consent %4 · %5")
                     .arg(relinked)
                     .arg(actions.join(QLatin1Char(',')))
                     .arg(unconsented)
-                    .arg(consented));
+                    .arg(consented)
+                    .arg(errors.join(QStringLiteral(" | ")).left(300)));
         }
+        disconnect(ec);
         app_->setSetting(QStringLiteral("finalFormat"), QStringLiteral("tif"));
         app_->setSetting(QStringLiteral("finalMode"), QStringLiteral("real"));
         app_->saveProject();

@@ -32,7 +32,9 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 #if defined(__GLIBC__)
@@ -4369,6 +4371,47 @@ void AppController::applyRelink(const QVariantList& rows) {
 // ---- final output -------------------------------------------------------------------------------------
 
 namespace {
+/// `img` (grey+alpha or RGB+alpha, 8 or 16 bits) composited onto an opaque colour (16-bit RGB): the alpha
+/// channel is gone.
+fk::Result<fk::ImageBuffer> flattenOnto(const fk::ImageBuffer& img, const std::array<uint16_t, 3>& color) {
+    const int ch = img.channels(), out = ch - 1, bits = img.bits();
+    auto r = fk::ImageBuffer::create(img.width(), img.height(), out, bits);
+    if (!r) return r.error();
+    const double maxV = bits == 16 ? 65535.0 : 255.0;
+    double bg[3];
+    for (int c = 0; c < 3; ++c)
+        bg[c] = color[c] / 65535.0 * maxV;
+    const double grey = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
+    auto get = [bits](const uint8_t* p, int64_t i) -> double {
+        if (bits == 16) {
+            uint16_t v;
+            std::memcpy(&v, p + i * 2, 2);
+            return v;
+        }
+        return p[i];
+    };
+    auto put = [bits](uint8_t* p, int64_t i, double v) {
+        if (bits == 16) {
+            const auto u = static_cast<uint16_t>(std::lround(std::clamp(v, 0.0, 65535.0)));
+            std::memcpy(p + i * 2, &u, 2);
+        } else {
+            p[i] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0, 255.0)));
+        }
+    };
+    for (int64_t y = 0; y < img.height(); ++y) {
+        const uint8_t* s = img.row(y);
+        uint8_t* d = r->row(y);
+        for (int64_t x = 0; x < img.width(); ++x) {
+            const double a = get(s, x * ch + out) / maxV;
+            for (int c = 0; c < out; ++c) {
+                const double b = out == 1 ? grey : bg[c];
+                put(d, x * out + c, get(s, x * ch + c) * a + b * (1.0 - a));
+            }
+        }
+    }
+    return std::move(*r);
+}
+
 /// The depth a final output is written in from material of `srcBits` (format and "final bits" settings).
 int finalOutputBits(const QVariantMap& st, int srcBits) {
     const QString fmt = st.value("finalFormat").toString();
@@ -4605,6 +4648,17 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     if (!framed) {
                         fail(errText(framed.error()));
                         continue;
+                    }
+                    // JPEG has no alpha: a graded file with transparency (a round image area) is laid onto
+                    // the frame colour, as the real-frame JPEG fills outside a round image (ST, U039c)
+                    if (wo.format == fk::FileFormat::jpeg &&
+                        (framed->channels() == 2 || framed->channels() == 4)) {
+                        auto flat = flattenOnto(*framed, spec.color);
+                        if (!flat) {
+                            fail(errText(flat.error()));
+                            continue;
+                        }
+                        framed = std::move(*flat);
                     }
                     // audit H5: 16-bit never silently becomes 8-bit (JPEG, "final bits 8")
                     wo.bits = finalOutputBits(st, framed->bits());
