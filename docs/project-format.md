@@ -94,8 +94,10 @@ a `\` path written by earlier Windows versions still resolves everywhere. On Win
 scan, an edit and a library source is stored in one form (U039a, A-L-M9: `/` separators, upper-case drive
 letter, no trailing separator; `normalizePathText`); `C:\…` written by earlier versions is read into that form,
 and paths are compared without regard to the separator or ASCII case. macOS and Linux paths are unchanged.
-Save: write `name.fkproj.tmp-<rand>` → flush+fsync → rename over `name.fkproj`; previous file copied to
-`name.fkproj.bak` first. Load failure → offer `.bak`.
+Save: write `name.fkproj.fk-tmp-<rand>` → flush, close and fsync, each checked (any failure keeps the previous
+file, U039a A-L-M2) → rename over `name.fkproj`; previous file copied to `name.fkproj.bak` first. Load failure →
+offer `.bak`. Temp files of ours (`*.fk-tmp-` + 8 of `[a-z0-9]`) untouched for 24 h are removed from a folder
+the first time this process writes into it (A-P-R3).
 
 ## 2. Migrations and compatibility
 `v1` is the first and only schema so far: every version has added keys, none has changed or removed one in a way

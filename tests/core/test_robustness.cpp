@@ -156,3 +156,47 @@ TEST(Lanczos, LargeDownscalesUseTheWholeKernel) {
         EXPECT_NEAR(v, referenceSample(img, w, h, 205.3, 20.0, k), 1e-5) << "kscale " << k;
     }
 }
+
+// ---------------------------------------------------------------- A-P-R3: temp files left by a crash
+
+TEST(TempFiles, OnlyOurOwnStaleTempFilesAreRemoved) {
+    TempDir t;
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(48);
+    auto make = [&](const std::string& name, bool stale) {
+        std::ofstream(t / name) << "x";
+        if (stale) fs::last_write_time(t / name, old);
+    };
+    make("catalog.fkproj.fk-tmp-abc12345", true);             // ours, stale → removed
+    make("scan_P01_EDIT_v001.tif.fk-tmp-zz99aa00", true);     // ours, stale → removed
+    make("catalog.fkproj.fk-tmp-abc12346", false);            // ours, being written now → kept
+    make("notes.fk-tmp-ABC12345", true);                      // not our token alphabet → kept
+    make("notes.fk-tmp-abc1234", true);                       // 7 characters → kept
+    make(".fk-tmp-abc12345", true);                           // no name before the mark → kept
+    make("scan.tif", true);                                   // a user's file → kept
+    fs::create_directory(t / ".L.fklibrary.fk-tmp-abc12345"); // a folder → kept
+    std::ofstream(t / ".L.fklibrary.fk-tmp-abc12345" / "inside.fk-tmp-abc12345") << "x";
+    fs::last_write_time(t / ".L.fklibrary.fk-tmp-abc12345" / "inside.fk-tmp-abc12345", old);
+    EXPECT_EQ(detail::removeStaleTempFiles(t.path(), detail::kStaleTempAge), 2);
+    EXPECT_FALSE(fs::exists(t / "catalog.fkproj.fk-tmp-abc12345"));
+    EXPECT_FALSE(fs::exists(t / "scan_P01_EDIT_v001.tif.fk-tmp-zz99aa00"));
+    for (const char* kept : {"catalog.fkproj.fk-tmp-abc12346", "notes.fk-tmp-ABC12345",
+                             "notes.fk-tmp-abc1234", ".fk-tmp-abc12345", "scan.tif"})
+        EXPECT_TRUE(fs::exists(t / kept)) << kept;
+    EXPECT_TRUE(fs::exists(t / ".L.fklibrary.fk-tmp-abc12345" / "inside.fk-tmp-abc12345")) << "not recursive";
+}
+
+TEST(TempFiles, WritingIntoAFolderClearsItsStaleTempFiles) {
+    TempDir t;
+    std::ofstream(t / "p.fkproj.fk-tmp-0123abcd") << "{ half";
+    fs::last_write_time(t / "p.fkproj.fk-tmp-0123abcd",
+                        fs::file_time_type::clock::now() - std::chrono::hours(30));
+    std::ofstream(t / "p.fkproj.fk-tmp-0123abce") << "{ half";
+    WriteOptions o;
+    o.bits = 8;
+    o.compression = Compression::none;
+    auto sink = createSink(t / "out.tif", o);
+    ASSERT_TRUE(sink.ok());
+    EXPECT_FALSE(fs::exists(t / "p.fkproj.fk-tmp-0123abcd"));
+    EXPECT_TRUE(fs::exists(t / "p.fkproj.fk-tmp-0123abce")) << "a recent one may belong to a running writer";
+    (*sink)->abort();
+}

@@ -577,6 +577,7 @@ Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& final
     const auto dir = finalPath.parent_path().empty() ? std::filesystem::path(".") : finalPath.parent_path();
     if (!std::filesystem::is_directory(dir, ec))
         return makeError(Errc::not_found, "Output folder does not exist", pathToUtf8(dir));
+    detail::removeStaleTempFilesOnce(dir); // A-P-R3: ours, left by a crash, untouched for a day
     switch (opt.format) {
     case FileFormat::tiff:
         return makeTiffSink(finalPath, opt, false);
