@@ -46,8 +46,11 @@ inline double lanczos3(double x) {
     return 3.0 * std::sin(px) * std::sin(px / 3.0) / (px * px);
 }
 
-constexpr int kMaxTapsX = 64;  // the column cap of the reference implementation
-constexpr int kMaxTapsY = 256; // more rows than this (kscale > 42) falls back to the reference
+// More taps than this on either axis (kscale > 42) falls back to the reference, which takes the whole kernel
+// at every scale (A-P-R9). Columns used to be capped at 64 like the old reference; that cut the kernel beyond
+// kscale ≈ 10.5.
+constexpr int kMaxTapsX = 256;
+constexpr int kMaxTapsY = 256;
 
 struct Axis {
     int64_t i0 = 0;
@@ -142,11 +145,11 @@ void Lanczos3::sample(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits
     Axis ax, ay;
     const double cx = x - 0.5, cy = y - 0.5; // pixel-index space
     if (ch < 1 || ch > 4 || (bits != 8 && bits != 16) ||
-        !axisWeights(cy, kscale_, support_, stepSin_, stepCos_, kMaxTapsY, false, ay)) {
+        !axisWeights(cy, kscale_, support_, stepSin_, stepCos_, kMaxTapsY, false, ay) ||
+        !axisWeights(cx, kscale_, support_, stepSin_, stepCos_, kMaxTapsX, false, ax)) {
         lanczosSampleReference(buf, w, h, ch, bits, x, y, kscale_, out);
         return;
     }
-    axisWeights(cx, kscale_, support_, stepSin_, stepCos_, kMaxTapsX, true, ax);
     switch (bits * 10 + ch) {
     case 81:
         return accumulate<8, 1>(buf, w, h, ax, ay, out);
