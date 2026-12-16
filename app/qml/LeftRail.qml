@@ -175,7 +175,7 @@ Rectangle {
                                 FkMenuItem { text: qsTr("Detect again"); onTriggered: cmd.detectAgain(row.scanId) }
                                 FkMenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); onTriggered: App.rotateScan(row.scanId, -1) }
                                 FkMenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); onTriggered: App.rotateScan(row.scanId, 1) }
-                                FkMenuItem { text: App.platform === "macos" ? qsTr("Show in Finder") : qsTr("Show in Explorer"); onTriggered: App.revealInFileManager(row.path) }
+                                FkMenuItem { objectName: "revealScan"; text: App.platform === "macos" ? qsTr("Show in Finder") : qsTr("Show in Explorer"); onTriggered: App.revealInFileManager(row.path) }
                                 FkMenuItem { text: qsTr("Remove from project"); onTriggered: App.removeScan(row.scanId) }
                             }
                         }

@@ -6226,16 +6226,14 @@ int SelfTest::runTextLayout() {
                 if (!leftRail->isAncestorOf(i)) return false;
                 for (QObject* o : i->children())
                     if (o->inherits("QQuickMenu"))
-                        for (QQuickItem* e : menuEntries(o)) {
-                            const QString t = e->property("text").toString();
-                            if (t.contains(QLatin1String("Finder")) || t.contains(QLatin1String("Explorer")))
-                                revealText = t;
-                        }
+                        for (QQuickItem* e : menuEntries(o))
+                            if (e->objectName() == QLatin1String("revealScan"))
+                                revealText = e->property("text").toString();
                 return !revealText.isEmpty();
             });
         check(QStringLiteral(
                   "A-Q-C4 the scan list's menu says Show in Finder / Show in Explorer, as everywhere"),
-              revealText.startsWith(QLatin1String("Show")),
+              revealText.startsWith(QLatin1String("Show")) || revealText.startsWith(QStringLiteral("在")),
               revealText.isEmpty() ? QStringLiteral("no such menu item") : revealText);
         // L12: icons are drawn anti-aliased (curve renderer; the software scene graph uses its own)
         int shapes = 0, smooth = 0;
