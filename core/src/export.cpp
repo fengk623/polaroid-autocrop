@@ -43,6 +43,16 @@ std::string fileExtension(FileFormat f) {
     return "tif";
 }
 
+std::string exportStem(const std::string& scanPathUtf8) {
+    std::string stem = pathToUtf8(pathFromUtf8(scanPathUtf8).stem());
+    if (stem.size() <= kMaxExportStemBytes) return stem;
+    size_t n = kMaxExportStemBytes;
+    while (n > 0 && (static_cast<unsigned char>(stem[n]) & 0xC0) == 0x80) // never cut a UTF-8 sequence
+        --n;
+    stem.resize(n);
+    return stem;
+}
+
 std::string itemLabel(int index) {
     char b[16];
     std::snprintf(b, sizeof(b), "P%02d", index);

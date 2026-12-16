@@ -6931,6 +6931,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("editflows")) { // U040: edit-workflow flows and their edge cases
+        runEditFlows();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("workspace")) { // U031: workspace switch, activity, top bar, toasts
         runWorkspaceActivity();
     } else if (name == QLatin1String("dialogs")) { // U036: dialog buttons, home page keys, Tab
@@ -7857,6 +7860,7 @@ int SelfTest::run() {
     runPanels();
     runTextLayout();
     runLifecycle();
+    runEditFlows(); // U040
     runWorkspaceActivity();
     runPerformance(); // U038b
     runDialogsHome();

@@ -137,6 +137,10 @@ class SelfTest : public QObject {
     /// profile, files opened by the system, per-project state and settings, file system work off the UI
     /// thread (SelfTestLifecycle.cpp).
     void runLifecycle();
+    /// F17 U040 (SelfTestEditFlows.cpp): edit-workflow flows end to end on their edge cases — Reset to
+    /// Detected after reopening, non-ASCII folders, very long scan names, exporting into a folder with
+    /// earlier exports.
+    void runEditFlows();
     /// F17 U031 (A4, A5, A8): the workspace switch always on screen (also with the edit left rail hidden),
     /// one activity indicator per workspace with a popover that cancels jobs, every removed top-bar action in
     /// a menu with the same shortcut, the breadcrumb, toasts (three at most, 4 s / 8 s / until closed)
