@@ -6588,14 +6588,19 @@ void SelfTest::runDetectSafety() {
                   same && !app_->dirty() && static_cast<int>(app_->project().scans.size()) == scans,
                   QStringLiteral("catalog unchanged %1, unsaved %2").arg(same).arg(app_->dirty()));
         };
-        unchanged(QStringLiteral("removing a scan"), [&] { app_->removeScan(rollId); });
-        unchanged(QStringLiteral("excluding a print"), [&] { app_->setExcluded(mp, !itemOf(mp)->excluded); });
+        unchanged(QStringLiteral("excluding a print"), [&] {
+            if (const fk::ItemRecord* it = itemOf(mp)) app_->setExcluded(mp, !it->excluded);
+        });
         unchanged(QStringLiteral("excluding the selection"), [&] { app_->toggleExcludedSelection(); });
-        unchanged(QStringLiteral("marking reviewed"), [&] { app_->setReviewed(mp, !itemOf(mp)->reviewed); });
+        unchanged(QStringLiteral("marking reviewed"), [&] {
+            if (const fk::ItemRecord* it = itemOf(mp)) app_->setReviewed(mp, !it->reviewed);
+        });
         unchanged(QStringLiteral("turning a print upright"), [&] { app_->rotateUpright(mp, 1); });
         unchanged(QStringLiteral("resetting to the detected boundaries"), [&] { app_->resetToDetected(mq); });
-        unchanged(QStringLiteral("changing the print count"),
-                  [&] { app_->setScanCount(rollId, !scanNamed(QStringLiteral("roll.tif"))->autoCount, 5); });
+        unchanged(QStringLiteral("changing the print count"), [&] {
+            if (const fk::ScanRecord* sr = scanNamed(QStringLiteral("roll.tif")))
+                app_->setScanCount(rollId, !sr->autoCount, 5);
+        });
         unchanged(QStringLiteral("relocating missing scans"),
                   [&] { app_->relocateMissing(QUrl::fromLocalFile(d)); });
         unchanged(QStringLiteral("undo"), [&] { app_->undo(); });
@@ -6620,6 +6625,8 @@ void SelfTest::runDetectSafety() {
                   [&] { app_->setItemMaskMode(mp, QStringLiteral("hard_edge")); });
         unchanged(QStringLiteral("a rating"), [&] { app_->setLibraryMeta(mp, {{"rating", 1}}); });
         unchanged(QStringLiteral("detecting again"), [&] { app_->detectScan(rollId); });
+        // last: on code without the guard it removes the scan the other checks use
+        unchanged(QStringLiteral("removing a scan"), [&] { app_->removeScan(rollId); });
     } else {
         check(QStringLiteral("U039b M6 setup: the library opens read-only while another FrameKeeper has it"),
               false, QStringLiteral("read-only %1").arg(app_->readOnly()));
