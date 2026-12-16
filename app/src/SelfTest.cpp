@@ -1180,8 +1180,10 @@ void SelfTest::runDataProtection() {
                 QQmlListReference entries(menus.at(m), "items");
                 for (qsizetype k = 0; k < entries.count(); ++k) {
                     QObject* o = entries.at(k);
-                    if (!o || QString::fromLatin1(o->metaObject()->className())
-                                  .contains(QLatin1String("Separator")))
+                    // separators (MenuItem.separator) do nothing and keep their default
+                    if (!o || o->property("separator").toBool() ||
+                        QString::fromLatin1(o->metaObject()->className())
+                            .contains(QLatin1String("Separator")))
                         continue;
                     ++macItems;
                     if (o->property("enabled").toBool()) ++macOn;
@@ -4463,17 +4465,22 @@ void SelfTest::runWorkspaces() {
     app_->setOuterNumeric(itemId, 0, before.x() + 3, before.y() + 2);
     const QPointF edited = corner0();
     const bool dirtyBefore = app_->dirty();
+    // the job may also finish during the switch: then it must have finished (files written), not been dropped
+    int written = 0;
+    auto exportDone = connect(app_, &AppController::exportFinished, this,
+                              [&](const QString&, int w, int) { written += w; });
     app_->exportImageAreas({itemId}); // a job running while the workspace changes (detecting again would
                                       // replace the edited print, by design)
     const int jobsBefore = app_->replaceInfo().value("jobs").toInt();
     press(Qt::Key_G, QStringLiteral("g"));
-    const int jobsInLibrary = app_->replaceInfo().value("jobs").toInt();
+    const int jobsInLibrary = app_->replaceInfo().value("jobs").toInt() + (written > 0 ? 1 : 0);
     press(Qt::Key_D, QStringLiteral("d"));
     settle();
     const bool same =
         canvas && qAbs(canvas->property("zoomPercent").toDouble() - zoom) < 0.01 &&
         (canvas->property("navigatorView").toRectF().center() - view.center()).manhattanLength() < 0.01;
     app_->waitIdle(300000);
+    disconnect(exportDone);
     check(QStringLiteral(
               "U021 switching workspaces keeps the zoom, the position, the selection, unsaved changes and "
               "running jobs"),
