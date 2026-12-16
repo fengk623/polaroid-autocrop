@@ -50,25 +50,30 @@ Row {
             visible: root.showEmpty || filled
             width: root.size
             height: root.size
-            // W-2 (#73): one fixed icon per state, shown or hidden — never one icon recoloured from filled to empty
-            // (on Windows the curve renderer kept the filled star's brighter outline on an empty star)
-            Icon {
-                objectName: "ratingStarEmpty"
+            // W-2 (#73): one fixed icon per state, made when that state is shown — never one icon recoloured from
+            // filled to empty (on Windows the curve renderer kept the filled star's brighter outline on an empty
+            // star). Only the shown one exists: hidden Shapes cost time in every cell that has stars.
+            Loader {
                 anchors.centerIn: parent
-                visible: !star.filled
-                name: "starOutline"
-                size: root.size
-                stroke: root.size >= Theme.iconButton ? 1.5 : 1.4
-                color: Theme.ratingStarEmpty
+                active: !star.filled && root.showEmpty
+                sourceComponent: Icon {
+                    objectName: "ratingStarEmpty"
+                    name: "starOutline"
+                    size: root.size
+                    stroke: root.size >= Theme.iconButton ? 1.5 : 1.4
+                    color: Theme.ratingStarEmpty
+                }
             }
-            Icon {
-                objectName: "ratingStarFilled"
+            Loader {
                 anchors.centerIn: parent
-                visible: star.filled
-                name: "star"
-                size: root.size
-                stroke: root.size >= Theme.iconButton ? 1.5 : 1.4
-                color: Theme.ratingStarFilled
+                active: star.filled
+                sourceComponent: Icon {
+                    objectName: "ratingStarFilled"
+                    name: "star"
+                    size: root.size
+                    stroke: root.size >= Theme.iconButton ? 1.5 : 1.4
+                    color: Theme.ratingStarFilled
+                }
             }
             MouseArea {
                 id: ma

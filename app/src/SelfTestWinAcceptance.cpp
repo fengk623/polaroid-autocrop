@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
@@ -485,49 +486,41 @@ void SelfTest::runWinAcceptance() {
         app_->librarySelect(idAt(0));
         settleFor(200);
         QQuickItem* info = findItem(QStringLiteral("libraryInfo"));
-        // per star: (empty icon, filled icon) and what each looked like at the start
-        struct StarIcons {
-            QQuickItem* star = nullptr;
-            QQuickItem* empty = nullptr;
-            QQuickItem* filled = nullptr;
-        };
-        auto collect = [&] {
-            QList<StarIcons> out;
-            for (QQuickItem* s : named(info, QStringLiteral("ratingStar")))
-                out << StarIcons{s, named(s, QStringLiteral("ratingStarEmpty")).value(0),
-                                 named(s, QStringLiteral("ratingStarFilled")).value(0)};
-            return out;
-        };
+        // every icon drawn for a star, with the look it had when first seen: an icon object never changes
+        QHash<QQuickItem*, QString> look;
         QStringList bad;
         int states = 0;
-        QList<StarIcons> first;
         for (const int r : {3, 5, 0, 2, 0}) {
             app_->libraryApplyKey(QVariantMap{{QStringLiteral("rating"), r}}, QStringLiteral("current"),
                                   false);
             settleFor(150);
-            const auto stars = collect();
-            if (first.isEmpty()) first = stars;
+            const auto stars = named(info, QStringLiteral("ratingStar"));
             for (int i = 0; i < stars.size(); ++i) {
-                const StarIcons& s = stars[i];
                 ++states;
-                const bool filled = s.star->property("filled").toBool();
-                if (!s.empty || !s.filled) {
-                    bad << QStringLiteral("star %1 has no fixed empty/filled icons").arg(i + 1);
+                const bool filled = stars[i]->property("filled").toBool();
+                QList<QQuickItem*> shown;
+                for (const QString& n :
+                     {QStringLiteral("ratingStarEmpty"), QStringLiteral("ratingStarFilled")})
+                    for (QQuickItem* ic : named(stars[i], n))
+                        if (shownNow(ic)) shown << ic;
+                if (shown.size() != 1) {
+                    bad << QStringLiteral("rating %1 star %2: %3 fixed icons shown")
+                               .arg(r)
+                               .arg(i + 1)
+                               .arg(shown.size());
                     continue;
                 }
-                const bool sameObjects =
-                    i < first.size() && first[i].empty == s.empty && first[i].filled == s.filled;
-                const bool right = s.empty->isVisible() == !filled && s.filled->isVisible() == filled &&
-                                   s.empty->property("name").toString() == QLatin1String("starOutline") &&
-                                   s.filled->property("name").toString() == QLatin1String("star");
-                if (!sameObjects || !right)
-                    bad << QStringLiteral(
-                               "rating %1 star %2: filled %3, empty icon shown %4, filled icon shown %5")
+                QQuickItem* ic = shown.front();
+                const QString now = ic->objectName() + QLatin1Char(' ') + ic->property("name").toString() +
+                                    QLatin1Char(' ') + ic->property("color").value<QColor>().name();
+                const bool right = (ic->objectName() == QLatin1String("ratingStarFilled")) == filled;
+                if (!look.contains(ic)) look.insert(ic, now);
+                if (!right || look.value(ic) != now)
+                    bad << QStringLiteral("rating %1 star %2: filled %3, shows %4 (first %5)")
                                .arg(r)
                                .arg(i + 1)
                                .arg(filled)
-                               .arg(s.empty->isVisible())
-                               .arg(s.filled->isVisible());
+                               .arg(now, look.value(ic));
             }
         }
         bad.removeDuplicates();
