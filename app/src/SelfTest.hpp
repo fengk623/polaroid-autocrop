@@ -115,6 +115,10 @@ class SelfTest : public QObject {
     /// click shows that print, it follows the view), the current ring with its gap round the thumbnail, stars
     /// and label bar with the option only, the height dragged at the top hairline (96–200 px, stored).
     void runFilmstrip();
+    /// F17 U041 (SelfTestLibraryFlows.cpp): exploratory Library-workflow checks — importing what the library
+    /// already has, the same file twice, long non-ASCII names, the manual order changed under a filter and
+    /// kept after reopening, a filter that hides everything and Clear.
+    void runLibraryFlows();
     /// UX-06 part 2 (U021): the A1 flow from a new library to an edited print and back to it; switching
     /// workspaces keeps zoom, position, selection, unsaved changes and running jobs; opening and creating
     /// projects live in the Library workspace and a project opens in Edit Photos.

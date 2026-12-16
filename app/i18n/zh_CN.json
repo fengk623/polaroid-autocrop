@@ -983,7 +983,11 @@
   "Sort: %1": "排序：%1",
   "Search": "搜索",
   "Show Badges": "显示状态标记",
-  "Tint Cells with Colour Labels": "按颜色标签为单元格着色"
+  "Tint Cells with Colour Labels": "按颜色标签为单元格着色",
+  "%1 is in this library already.": "%1 已在此图库中。",
+  "%1 is in this project already.": "%1 已在此工程中。",
+  "%n scan(s) were in this library already.": "已有 %n 个扫描件在此图库中。",
+  "%n scan(s) were in this project already.": "已有 %n 个扫描件在此工程中。"
  },
  "HomePage": {
   "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"

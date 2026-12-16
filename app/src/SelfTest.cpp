@@ -7084,6 +7084,9 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("ratings")) { // U033: ratings, labels, flags, HUD, info panel alone
         runRatings();
+    } else if (name == QLatin1String("libraryflows")) { // U041: library-workflow bugs alone
+        runLibraryFlows();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("loupe")) { // U034: the library bar, empty states and single view alone
         runLibraryLoupe();
         rc = allOk_ ? 0 : 1;
@@ -7987,6 +7990,7 @@ int SelfTest::run() {
     runLibraryLoupe();
     runLibraryCell();
     runFilmstrip();
+    runLibraryFlows();
     runWorkspaces();
     runFreezeRegression();
     runLayout();
