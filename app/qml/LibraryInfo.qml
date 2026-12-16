@@ -205,6 +205,7 @@ Rectangle {
                 Section {
                     objectName: "infoInformationSection"
                     title: qsTr("Information")
+                    sectionKey: "libraryInfo.information"
                     Row2 { label: qsTr("File name"); value: rail.info.fileName || "" }
                     Row2 { label: qsTr("Library"); value: rail.info.library || "" }
                     Row2 { label: qsTr("Copyright"); value: rail.info.copyright || "" }

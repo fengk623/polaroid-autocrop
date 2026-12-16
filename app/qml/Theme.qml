@@ -138,9 +138,9 @@ QtObject {
     // §4.4 controls
     readonly property int hit: 28
     readonly property int sectionHeader: 28
-    readonly property int rowInset: 14
+    readonly property int rowInset: 12
     readonly property int controlH: 24
-    readonly property int rowPitch: 30
+    readonly property int rowPitch: 28
     readonly property int numFieldW: 64
     readonly property int comboMinW: 120
     readonly property int buttonH: 28

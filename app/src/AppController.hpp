@@ -275,6 +275,12 @@ class AppController : public QObject {
 
     // ---- settings ----
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
+    /// A setting's default (F17 A23: a number field's double-click reset and its "changed" dot).
+    Q_INVOKABLE QVariant settingDefault(const QString& key) const;
+    /// F17 A6/A7 (U032): panel layout state under `ui/v1/<key>` (section open/closed, solo mode per rail):
+    /// stored at once, no settingsChanged (nothing else depends on it). `fallback` gives the type.
+    Q_INVOKABLE QVariant uiState(const QString& key, const QVariant& fallback) const;
+    Q_INVOKABLE void setUiState(const QString& key, const QVariant& value);
     Q_INVOKABLE void setExportFolder(const QVariant& url);
     Q_INVOKABLE void cancelJob(int id);
 

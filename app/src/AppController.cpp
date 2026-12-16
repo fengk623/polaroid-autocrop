@@ -374,6 +374,24 @@ QVariantMap AppController::settings() const {
     return settings_;
 }
 
+QVariant AppController::settingDefault(const QString& key) const {
+    return settingDefaults().value(key);
+}
+
+QVariant AppController::uiState(const QString& key, const QVariant& fallback) const {
+    QVariant v = qs_->value(QStringLiteral("ui/v1/") + key, fallback);
+    // INI and registry storage return text ("false"): keep the fallback's type (as storedOrDefault)
+    if (fallback.isValid() && v.metaType() != fallback.metaType()) {
+        QVariant c = v;
+        v = c.convert(fallback.metaType()) ? c : fallback;
+    }
+    return v;
+}
+
+void AppController::setUiState(const QString& key, const QVariant& value) {
+    qs_->setValue(QStringLiteral("ui/v1/") + key, value);
+}
+
 QVariant AppController::storedSetting(const QString& key) const {
     qs_->sync();
     return qs_->value(QStringLiteral("app/") + key);

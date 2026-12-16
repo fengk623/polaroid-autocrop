@@ -1,6 +1,7 @@
-// Workflow steps (UX-06): Import · Detect / review · Export image area · Relink · Composite / final, for the
-// current print. Done steps are filled, the next one is ringed and named below; a click goes where the step is
-// done (import dialog, right-rail tab, Composite view). Status is shown by shape and text, not by colour alone.
+// Workflow steps (UX-06; F17 spec §4.5: one 20 px row of dots): Import · Detect / review · Export image area ·
+// Relink · Composite / final, for the current print. Done = filled dot with a check, next = accent ring, not done
+// = thin ring (status by shape, not by colour alone). "Next: …" is in each dot's tooltip and the accessible
+// names; a click goes where the step is done (import dialog, right-rail tab, Composite view).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -30,6 +31,9 @@ Item {
     }
     readonly property string summary: next >= 5 ? qsTr("All steps done for this print")
                                                 : qsTr("Next: %1 (step %2 of 5)").arg(names[next]).arg(next + 1)
+    function status(i) {
+        return done[i] ? qsTr("done") : i === next ? qsTr("next step") : qsTr("not done")
+    }
 
     function go(i) {
         if (i === 0) cmd.importScans()
@@ -39,81 +43,67 @@ Item {
         else { App.setSetting("rightTab", 2); canvas.mode = "composite" }
     }
 
-    implicitHeight: col.implicitHeight + 8
-    ColumnLayout {
-        id: col
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: 12
-        anchors.rightMargin: 10
-        spacing: 4
-        RowLayout {
-            spacing: 0
-            Layout.fillWidth: true
-            Repeater {
-                model: 5
-                RowLayout {
-                    id: step
-                    required property int index
-                    spacing: 0
-                    Layout.fillWidth: index > 0
-                    Rectangle { // connector to the previous step
-                        visible: step.index > 0
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 6
-                        Layout.leftMargin: 3
-                        Layout.rightMargin: 3
-                        implicitHeight: 1
-                        color: w.done[step.index - 1] ? Theme.accent : Theme.lineSection
+    Accessible.role: Accessible.Grouping
+    Accessible.name: summary
+    implicitHeight: 20
+    implicitWidth: row.implicitWidth
+    RowLayout {
+        id: row
+        anchors.fill: parent
+        spacing: 0
+        Repeater {
+            model: 5
+            RowLayout {
+                id: step
+                required property int index
+                spacing: 0
+                Rectangle { // connector to the previous step
+                    visible: step.index > 0
+                    implicitWidth: 8
+                    implicitHeight: 1
+                    color: w.done[step.index - 1] ? Theme.accent : Theme.lineSection
+                }
+                AbstractButton {
+                    objectName: "workflowStep" + (step.index + 1)
+                    implicitWidth: 20
+                    implicitHeight: 20
+                    hoverEnabled: true
+                    focusPolicy: Qt.TabFocus
+                    Accessible.name: qsTr("Step %1: %2").arg(step.index + 1).arg(w.names[step.index]) + " — "
+                                     + w.status(step.index) + ". " + w.summary
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.text: qsTr("Step %1: %2").arg(step.index + 1).arg(w.names[step.index]) + " — "
+                                  + w.status(step.index) + "\n" + w.summary
+                    ToolTip.delay: 400
+                    onClicked: w.go(step.index)
+                    background: Rectangle {
+                        radius: width / 2
+                        color: parent.hovered ? Theme.hoverOverlay : "transparent"
+                        border.color: Theme.accent
+                        border.width: parent.visualFocus ? 2 : 0
                     }
-                    AbstractButton {
-                        objectName: "workflowStep" + (step.index + 1)
-                        implicitWidth: 20
-                        implicitHeight: 20
-                        hoverEnabled: true
-                        focusPolicy: Qt.TabFocus
-                        Accessible.name: w.names[step.index] + " — " + (w.done[step.index] ? qsTr("done")
-                                         : step.index === w.next ? qsTr("next step") : qsTr("not done"))
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Step %1: %2").arg(step.index + 1).arg(w.names[step.index])
-                                      + " — " + (w.done[step.index] ? qsTr("done") : step.index === w.next ? qsTr("next step") : qsTr("not done"))
-                        ToolTip.delay: 400
-                        onClicked: w.go(step.index)
-                        background: Rectangle {
+                    contentItem: Item {
+                        Rectangle {
+                            objectName: "workflowDot"
+                            anchors.centerIn: parent
+                            width: w.done[step.index] ? 12 : 10
+                            height: width
                             radius: width / 2
                             color: w.done[step.index] ? Theme.accent : "transparent"
-                            border.width: parent.visualFocus ? 2 : (step.index === w.next ? 2 : 1)
-                            border.color: parent.visualFocus || step.index === w.next ? Theme.accent : Theme.lineSection
+                            border.width: w.done[step.index] ? 0 : (step.index === w.next ? 2 : 1)
+                            border.color: step.index === w.next ? Theme.accent : Theme.textTertiary
                         }
-                        contentItem: Item {
-                            Icon {
-                                visible: w.done[step.index]
-                                anchors.centerIn: parent
-                                name: "check"
-                                size: 14
-                                stroke: 2
-                                color: Theme.textOnAccent
-                            }
-                            Text {
-                                visible: !w.done[step.index]
-                                anchors.centerIn: parent
-                                text: step.index + 1
-                                font.pixelSize: Theme.fontCaption
-                                font.weight: step.index === w.next ? Font.DemiBold : Font.Normal
-                                color: step.index === w.next ? Theme.textPrimary : Theme.textTertiary
-                            }
+                        Icon {
+                            visible: w.done[step.index]
+                            anchors.centerIn: parent
+                            name: "check"
+                            size: 10
+                            stroke: 2
+                            color: Theme.textOnAccent
                         }
                     }
                 }
             }
-        }
-        Text {
-            objectName: "workflowSummary"
-            Layout.fillWidth: true
-            elide: Text.ElideRight
-            text: w.summary
-            font.pixelSize: Theme.fontCaption
-            color: Theme.textSecondary
         }
     }
 }

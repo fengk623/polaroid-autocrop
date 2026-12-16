@@ -13,7 +13,20 @@ Rectangle {
     readonly property var it: App.currentItem
     readonly property var mk: (it && it.mask) ? it.mask : ({}) // UX-08: the current print's mask
     readonly property bool hasItem: it.id !== undefined
-    readonly property int lw: 96
+    // F17 A9 (spec §4.5): the label column fits the widest label in the current language (+ 8), 84–132; a
+    // longer label wraps (FK-009). The list names every FieldRow label of this rail.
+    readonly property var labelTexts: [qsTr("Film type"), qsTr("Confidence"), qsTr("Size"), qsTr("Tilt"), qsTr("Top left"),
+        qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left"), qsTr("Shape"), qsTr("Print upright"), qsTr("Outward"),
+        qsTr("Format"), qsTr("Bit depth"), qsTr("Compression"), qsTr("Quality"), qsTr("Geometry"), qsTr("Folder"),
+        qsTr("Profile"), qsTr("Preset"), qsTr("Edge"), qsTr("Feather"), qsTr("Inset"), qsTr("Mode"), qsTr("Unit"),
+        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Colour")]
+    readonly property int widestLabel: {
+        let m = 0
+        for (const t of labelTexts) m = Math.max(m, labelMetrics.advanceWidth(t))
+        return Math.ceil(m)
+    }
+    readonly property int lw: Math.max(84, Math.min(132, widestLabel + 8))
+    FontMetrics { id: labelMetrics; font.pixelSize: Theme.fontBody }
 
     function reasonText(r) {
         const map = {
@@ -44,6 +57,7 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: Theme.railHeader
             Text {
+                id: railTitle
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
@@ -53,27 +67,36 @@ Rectangle {
                 color: Theme.textPrimary
             }
             Text {
-                anchors.right: parent.right
-                anchors.rightMargin: 10
+                anchors.left: parent.left
+                anchors.leftMargin: 12 + railTitle.implicitWidth + 8 // after the title
+                anchors.right: steps.left
+                anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
-                visible: rail.hasItem
+                visible: rail.hasItem && width > 24
                 text: rail.it.scanName || ""
-                width: parent.width * 0.55
-                horizontalAlignment: Text.AlignRight
                 elide: Text.ElideMiddle
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textTertiary
             }
+            // UX-06: where this print is in the workflow (one 20 px row of dots, spec §4.5); a click goes to the
+            // step
+            WorkflowSteps {
+                id: steps
+                objectName: "workflowSteps"
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                cmd: rail.cmd
+                canvas: rail.canvas
+            }
         }
-        // UX-06: where this print is in the workflow; a click goes to the step
-        WorkflowSteps {
-            objectName: "workflowSteps"
-            Layout.fillWidth: true
-            cmd: rail.cmd
-            canvas: rail.canvas
-        }
+        // F17 A9: the tabs span the rail directly under the header
         Segmented {
-            Layout.alignment: Qt.AlignHCenter
+            objectName: "rightTabs"
+            fill: true
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.rowInset
+            Layout.rightMargin: Theme.rowInset
             Layout.bottomMargin: 8
             value: App.settings.rightTab
             model: [{ text: qsTr("Boundaries"), value: 0 }, { text: qsTr("Export"), value: 1 }, { text: qsTr("Relink"), value: 2 }]
@@ -111,8 +134,10 @@ Rectangle {
                     spacing: 0
                     Section {
                         title: qsTr("Outer")
+                        sectionKey: "right.boundaries.outer"
                         note: rail.it.outerSource === "manual" ? qsTr("edited") : (rail.it.outerSource === "template" ? qsTr("template") : qsTr("detected"))
-                        resettable: rail.it.outerSource === "manual" || rail.it.innerSource === "manual"
+                        resettable: true
+                        modified: rail.it.outerSource === "manual" || rail.it.innerSource === "manual"
                         resetTip: qsTr("Reset Outer and Inner to detected")
                         onReset: App.resetToDetected(rail.it.id)
                         FieldRow {
@@ -175,8 +200,9 @@ Rectangle {
                                 label: [qsTr("Top left"), qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left")][index]
                                 labelWidth: rail.lw
                                 readonly property var pt: rail.hasItem && rail.it.outer && rail.it.outer.points ? rail.it.outer.points[index] : [0, 0]
-                                NumField { unit: "x"; decimals: 1; value: pt[0]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, v, pt[1]) }
-                                NumField { unit: "y"; decimals: 1; value: pt[1]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, pt[0], v) }
+                                // A23: drag to adjust (the corner moves on release: one undo step), double-click to type
+                                NumField { objectName: "cornerX" + index; unit: "x"; decimals: 1; scrubbable: true; value: pt[0]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, v, pt[1]) }
+                                NumField { objectName: "cornerY" + index; unit: "y"; decimals: 1; scrubbable: true; value: pt[1]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, pt[0], v) }
                             }
                         }
                         RowLayout {
@@ -187,6 +213,7 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Inner")
+                        sectionKey: "right.boundaries.inner"
                         note: rail.it.innerSource === "manual" ? qsTr("edited") : qsTr("detected")
                         FieldRow {
                             label: qsTr("Shape"); labelWidth: rail.lw
@@ -204,6 +231,8 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Geometry")
+                        sectionKey: "right.boundaries.geometry"
+                        defaultExpanded: false // spec §4.5: the Boundaries tab opens with Outer and Inner
                         FieldRow {
                             label: qsTr("Print upright"); labelWidth: rail.lw
                             ToolBtn { iconName: "rotateLeft"; tip: qsTr("Turn This Print Upright Left"); shortcutText: cmd.mod + "["; onClicked: App.rotateUpright(rail.it.id, -1) }
@@ -215,10 +244,19 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Safety margin")
+                        sectionKey: "right.boundaries.safetyMargin"
+                        defaultExpanded: false
                         note: qsTr("next detection")
+                        modified: safetyRow.modified
+                        resettable: true
+                        resetTip: qsTr("Reset the safety margin")
+                        onReset: safetyRow.resetToDefault()
                         FieldRow {
+                            id: safetyRow
+                            objectName: "safetyMarginRow"
                             label: qsTr("Outward"); labelWidth: rail.lw
-                            NumField { unit: "px"; decimals: 1; from: 0; to: 50; step: 0.5; value: App.settings.safetyMargin; onCommitted: (v) => App.setSetting("safetyMargin", v) }
+                            settingKeys: ["safetyMargin"]
+                            NumField { objectName: "safetyMarginField"; unit: "px"; decimals: 1; from: 0; to: 50; step: 0.5; scrubbable: true; value: App.settings.safetyMargin; onCommitted: (v) => App.setSetting("safetyMargin", v) }
                         }
                     }
                 }
@@ -227,6 +265,7 @@ Rectangle {
                     spacing: 0
                     Section {
                         title: qsTr("Export image area")
+                        sectionKey: "right.export.imageArea"
                         FieldRow {
                             label: qsTr("Format"); labelWidth: rail.lw
                             FkCombo {
@@ -258,6 +297,7 @@ Rectangle {
                         FieldRow {
                             visible: App.settings.exportFormat === "jpg"
                             label: qsTr("Quality"); labelWidth: rail.lw
+                            settingKeys: ["jpegQuality"]
                             NumField { decimals: 0; from: 50; to: 100; value: App.settings.jpegQuality; onCommitted: (v) => App.setSetting("jpegQuality", Math.round(v)) }
                         }
                         FieldRow {
@@ -309,6 +349,7 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Colour")
+                        sectionKey: "right.export.colour"
                         FieldRow {
                             label: qsTr("Profile"); labelWidth: rail.lw
                             FkCombo {
@@ -331,6 +372,7 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Metadata & privacy")
+                        sectionKey: "right.export.metadata"
                         FieldRow {
                             label: qsTr("Preset"); labelWidth: rail.lw
                             FkCombo {
@@ -376,6 +418,7 @@ Rectangle {
                     spacing: 0
                     Section {
                         title: qsTr("Relink")
+                        sectionKey: "right.relink.relink"
                         note: rail.it.relinked ? qsTr("relinked") : (rail.it.edits && rail.it.edits.length ? qsTr("exported") : qsTr("not exported"))
                         Repeater {
                             model: rail.it.edits || []
@@ -420,6 +463,7 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Composite")
+                        sectionKey: "right.relink.composite"
                         Text {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -441,6 +485,7 @@ Rectangle {
                     // UX-08: this print's mask (saved with the print); preview and final output use the same mask
                     Section {
                         title: qsTr("Mask")
+                        sectionKey: "right.relink.mask"
                         note: rail.mk.own === false ? qsTr("project setting") : ""
                         FieldRow {
                             label: qsTr("Edge"); labelWidth: rail.lw
@@ -457,6 +502,11 @@ Rectangle {
                         FieldRow {
                             visible: (rail.mk.mode || "hard_edge") !== "hard_edge"
                             label: rail.mk.mode === "feather" ? qsTr("Feather") : qsTr("Inset"); labelWidth: rail.lw
+                            objectName: "maskWidthRow"
+                            // A23: double-click the label = the natural default width (one undo step)
+                            resettable: true
+                            modified: rail.mk.isDefault === false
+                            onReset: App.resetItemMask(rail.it.id)
                             NumField {
                                 objectName: "maskWidthField"
                                 unit: rail.mk.unit || "px"
@@ -466,6 +516,7 @@ Rectangle {
                                 value: rail.mk.width || 0
                                 // UX-09: drag left/right to adjust, double-click to type
                                 scrubbable: true
+                                liveScrub: true
                                 onCommitted: (v) => App.setItemMaskWidth(rail.it.id, v)
                                 onScrubStarted: App.beginMaskEdit(rail.it.id)
                                 onScrubbed: (v) => App.setItemMaskWidthLive(rail.it.id, v)
@@ -518,6 +569,7 @@ Rectangle {
                     }
                     Section {
                         title: qsTr("Final output")
+                        sectionKey: "right.relink.final"
                         // FK-009: the two choices are too wide beside a label in a 280–300 px rail: label above them
                         Text {
                             text: qsTr("Frame")
@@ -570,16 +622,18 @@ Rectangle {
                             FieldRow {
                                 visible: App.settings.frameMode === "sides"
                                 label: qsTr("Top / bottom"); labelWidth: rail.lw
-                                NumField { decimals: 1; from: 0; to: 5000; value: App.settings.frameTop; onCommitted: (v) => App.setSetting("frameTop", v) }
-                                NumField { decimals: 1; from: 0; to: 5000; value: App.settings.frameBottom; onCommitted: (v) => App.setSetting("frameBottom", v) }
+                                settingKeys: ["frameTop", "frameBottom"]
+                                NumField { decimals: 1; from: 0; to: 5000; scrubbable: true; value: App.settings.frameTop; onCommitted: (v) => App.setSetting("frameTop", v) }
+                                NumField { decimals: 1; from: 0; to: 5000; scrubbable: true; value: App.settings.frameBottom; onCommitted: (v) => App.setSetting("frameBottom", v) }
                             }
                             FieldRow {
                                 visible: App.settings.frameMode !== "canvas_ratio"
                                 label: App.settings.frameMode === "equal" ? qsTr("Width") : qsTr("Left / right")
                                 labelWidth: rail.lw
-                                NumField { decimals: 1; from: 0; to: 5000; value: App.settings.frameMode === "equal" ? App.settings.frameTop : App.settings.frameLeft
+                                settingKeys: App.settings.frameMode === "equal" ? ["frameTop"] : ["frameLeft", "frameRight"]
+                                NumField { decimals: 1; from: 0; to: 5000; scrubbable: true; value: App.settings.frameMode === "equal" ? App.settings.frameTop : App.settings.frameLeft
                                            onCommitted: (v) => App.setSetting(App.settings.frameMode === "equal" ? "frameTop" : "frameLeft", v) }
-                                NumField { visible: App.settings.frameMode === "sides"; decimals: 1; from: 0; to: 5000; value: App.settings.frameRight; onCommitted: (v) => App.setSetting("frameRight", v) }
+                                NumField { visible: App.settings.frameMode === "sides"; decimals: 1; from: 0; to: 5000; scrubbable: true; value: App.settings.frameRight; onCommitted: (v) => App.setSetting("frameRight", v) }
                             }
                             FieldRow {
                                 visible: App.settings.frameMode === "canvas_ratio"
@@ -594,7 +648,8 @@ Rectangle {
                             FieldRow {
                                 visible: App.settings.frameMode === "canvas_ratio"
                                 label: qsTr("Min margin"); labelWidth: rail.lw
-                                NumField { decimals: 1; from: 0; to: 5000; value: App.settings.frameMinMargin; onCommitted: (v) => App.setSetting("frameMinMargin", v) }
+                                settingKeys: ["frameMinMargin"]
+                                NumField { decimals: 1; from: 0; to: 5000; scrubbable: true; value: App.settings.frameMinMargin; onCommitted: (v) => App.setSetting("frameMinMargin", v) }
                             }
                             FieldRow {
                                 label: qsTr("Colour"); labelWidth: rail.lw

@@ -43,6 +43,7 @@ Rectangle {
                     // UX-06 part 2 (U021): what is being edited and its files; opening and managing libraries and
                     // projects lives in the Library workspace (and the File menu)
                     title: App.isLibrary ? qsTr("Library") : qsTr("Project & Files")
+                    sectionKey: "editLeft.project"
                     note: App.dirty ? qsTr("unsaved") : ""
                     // one line: the name, then where it is saved (full path in the tooltip); "unsaved" is the note
                     RowLayout {
@@ -78,6 +79,7 @@ Rectangle {
                 Section {
                     id: scansSec
                     title: qsTr("Scans")
+                    sectionKey: "editLeft.scans"
                     note: App.counts.scans > 0 ? qsTr("%1 scans · %2 prints").arg(App.counts.scans).arg(App.counts.prints) : ""
                     Text {
                         visible: App.scans.count === 0
@@ -192,6 +194,7 @@ Rectangle {
 
                 Section {
                     title: qsTr("Detection")
+                    sectionKey: "editLeft.detection"
                     note: App.currentScan.dpiUsed > 0 ? qsTr("%1 dpi").arg(Math.round(App.currentScan.dpiUsed)) : ""
                     // UX-01: the current scan's count (or, without a scan, the default for new scans).
                     // Automatic: the number is greyed out and shows the prints found; the manual value is kept.
@@ -266,7 +269,8 @@ Rectangle {
 
                 Section {
                     title: qsTr("Templates")
-                    expanded: false
+                    sectionKey: "editLeft.templates"
+                    defaultExpanded: false
                     note: App.templates.length ? App.templates.length.toString() : ""
                     Text {
                         Layout.fillWidth: true
@@ -293,6 +297,7 @@ Rectangle {
 
                 Section {
                     title: qsTr("Batch")
+                    sectionKey: "editLeft.batch"
                     note: qsTr("%1 prints · %2 excluded · %3 to review").arg(App.counts.prints).arg(App.counts.excluded).arg(App.counts.needReview)
                     FkButton { text: qsTr("Export all image areas…"); iconName: "export"; enabled: App.counts.prints > 0; onClicked: cmd.exportImageAreas([]) }
                     FkButton { text: qsTr("Relink graded files…"); iconName: "relink"; enabled: App.counts.prints > 0; onClicked: cmd.relink() }

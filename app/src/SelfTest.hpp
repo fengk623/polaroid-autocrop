@@ -6,6 +6,7 @@
 #include <QEvent>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QPointF>
 #include <QString>
@@ -151,6 +152,20 @@ class SelfTest : public QObject {
     /// colours meet WCAG contrast (text ≥ 4.5:1, state borders and marks ≥ 3:1) on the surfaces they are
     /// used on, in both themes.
     void runThemeTokens();
+    /// F17 A6/A7/A9/A23 (U032, SelfTestPanels.cpp): rail sections keep their state across a settings reload,
+    /// solo mode and expand/collapse all (mouse with modifiers, header menu, keyboard), the right rail's
+    /// full-width tabs and one-row steps, number fields reset by a double-click on the label in one undo
+    /// step, the changed dot, the wheel only with the focus.
+    void runPanels();
+    /// F17 A9: the right rail's label column from the widest label of the current language (also in the
+    /// text scenario, which CI runs in Chinese).
+    void runLabelColumn();
+    QList<QQuickItem*> railSections(const QString& railKey) const;
+    QQuickItem* sectionByKey(const QString& key) const;
+    QQuickItem* sectionHeader(QQuickItem* section) const;
+    void scrollIntoView(QQuickItem* item);
+    /// Every rail section open (true) or back to its default state (false).
+    void expandSections(bool expanded);
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.
