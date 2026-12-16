@@ -4,10 +4,13 @@
 // robust line, then translate it outward until every accepted edge point is inside — containment by
 // construction — plus the safety margin. Inner edges: frame→image transition, robust fit, no shift.
 #include "detect_internal.hpp"
+#include "parallel_read.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <mutex>
 #include <numbers>
 
 namespace fk::detail {
@@ -361,33 +364,60 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
     const int bps = info.bytesPerSample();
     const double normv = info.bitsPerSample == 16 ? 65535.0 : 255.0;
     constexpr int64_t kBand = 64;
-    auto band = AccountedBuffer::allocate(MemCategory::band, info.rowBytes() * kBand);
-    if (!band) return band.error();
-    size_t ni = 0;
-    while (ni < needs.size()) {
-        if (cancel.cancelled()) return cancelledError();
+    // bands of the serial pass: [first need, end need) starting at the first needed row
+    std::vector<std::pair<size_t, size_t>> bands;
+    for (size_t ni = 0; ni < needs.size();) {
         const int64_t y0 = needs[ni].y;
         const int64_t rows = std::min<int64_t>(kBand, info.height - y0);
-        FK_TRY(src.readRows(y0, rows, 0, info.width, band->data(), info.rowBytes()));
-        while (ni < needs.size() && needs[ni].y < y0 + rows) {
-            const Need& nd = needs[ni++];
-            const uint8_t* px = band->data() + static_cast<size_t>(nd.y - y0) * info.rowBytes() +
-                                static_cast<size_t>(nd.x) * ch * bps;
-            float v[3];
-            for (int c = 0; c < (gray ? 1 : 3); ++c) {
-                if (bps == 1)
-                    v[c] = static_cast<float>(px[c] / normv);
-                else {
-                    uint16_t t;
-                    std::memcpy(&t, px + c * 2, 2);
-                    v[c] = static_cast<float>(t / normv);
-                }
-            }
-            if (gray) v[1] = v[2] = v[0];
-            std::memcpy(samples[nd.sample].v, v, sizeof(v));
-        }
-        report(progress, static_cast<double>(ni) / needs.size(), "refine");
+        size_t e = ni;
+        while (e < needs.size() && needs[e].y < y0 + rows)
+            ++e;
+        bands.emplace_back(ni, e);
+        ni = e;
     }
+    // Same bands, split into contiguous groups read in parallel with one reader each (perf audit #4); every
+    // sample is written by exactly one band, so the samples are identical to the serial pass.
+    const uint64_t decodeBytes = static_cast<uint64_t>(bands.size()) * kBand * info.rowBytes();
+    const int wanted = detail::decodeThreadsFor(decodeBytes);
+    std::mutex progressMutex;
+    size_t needsDone = 0;
+    auto passSt = detail::runPartsInParallel(
+        src, wanted,
+        [&](ImageSource& reader, int part, int parts, const std::function<bool()>& stopped) -> Status {
+            const auto groups = detail::splitRange(static_cast<int64_t>(bands.size()), parts, 1);
+            auto band = AccountedBuffer::allocate(MemCategory::band, info.rowBytes() * kBand);
+            if (!band) return band.error();
+            for (int64_t b = groups[part]; b < groups[part + 1]; ++b) {
+                if (cancel.cancelled()) return cancelledError();
+                if (stopped()) return {};
+                const auto [first, last] = bands[static_cast<size_t>(b)];
+                const int64_t y0 = needs[first].y;
+                const int64_t rows = std::min<int64_t>(kBand, info.height - y0);
+                FK_TRY(reader.readRows(y0, rows, 0, info.width, band->data(), info.rowBytes()));
+                for (size_t ni = first; ni < last; ++ni) {
+                    const Need& nd = needs[ni];
+                    const uint8_t* px = band->data() + static_cast<size_t>(nd.y - y0) * info.rowBytes() +
+                                        static_cast<size_t>(nd.x) * ch * bps;
+                    float v[3];
+                    for (int c = 0; c < (gray ? 1 : 3); ++c) {
+                        if (bps == 1)
+                            v[c] = static_cast<float>(px[c] / normv);
+                        else {
+                            uint16_t t;
+                            std::memcpy(&t, px + c * 2, 2);
+                            v[c] = static_cast<float>(t / normv);
+                        }
+                    }
+                    if (gray) v[1] = v[2] = v[0];
+                    std::memcpy(samples[nd.sample].v, v, sizeof(v));
+                }
+                std::lock_guard<std::mutex> lk(progressMutex);
+                needsDone += last - first;
+                report(progress, static_cast<double>(needsDone) / needs.size(), "refine");
+            }
+            return {};
+        });
+    if (!passSt) return passSt.error();
 
     // ---- 4. analysis per item ----
     for (size_t i = 0; i < items.size(); ++i) {
