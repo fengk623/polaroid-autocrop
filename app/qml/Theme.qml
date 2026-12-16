@@ -65,6 +65,8 @@ QtObject {
     readonly property color accent: dark ? "#35B5A8" : "#0B6F66"
     readonly property color textOnAccent: dark ? "#0B1A19" : "#FFFFFF"
     readonly property color focusRing: accent
+    // ST-U042-2: the edge of an unchecked check box, ≥ 3:1 on panels and headers (WCAG 1.4.11)
+    readonly property color checkStroke: dark ? "#808080" : "#767676"
     readonly property int focusRingWidth: 2
     readonly property int focusRingOffset: 1
     readonly property color error: dark ? "#FF8E80" : "#B3261E"

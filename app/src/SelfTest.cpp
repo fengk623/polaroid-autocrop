@@ -6150,6 +6150,8 @@ void SelfTest::runThemeTokens() {
         for (const char* bg : {"surfacePanel", "surfacePanelHeader", "cellFill"})
             pairs.push_back({text, bg, 4.5});
     pairs.push_back({"textOnAccent", "accent", 4.5});
+    for (const char* bg : {"surfacePanel", "surfacePanelHeader"})
+        pairs.push_back({"checkStroke", bg, 3.0}); // ST-U042-2: an unchecked check box's edge
     for (const char* bg : {"cellSelected", "surfaceGrid"})
         pairs.push_back({"cellSelectedBorder", bg, 3.0});
     for (const char* bg : {"cellCurrent", "cellCurrentGap", "surfaceGrid", "surfacePanel",
@@ -6595,6 +6597,8 @@ int SelfTest::runTextLayout() {
             QMetaObject::invokeMethod(window_, open);
             settle();
             inspect(QStringLiteral("%1 1100×640 dialog %2").arg(theme, QString::fromLatin1(open)));
+            snapshot(
+                QStringLiteral("U042-%1-%2").arg(theme, QString::fromLatin1(open))); // review in zh_CN / 2×
             QMetaObject::invokeMethod(window_, "closeDialogs");
         }
         QObject* commands = window_->property("commands").value<QObject*>();
@@ -6603,6 +6607,33 @@ int SelfTest::runTextLayout() {
             window_->setProperty("homeShown", true);
             settle();
             inspect(QStringLiteral("%1 1100×640 home page").arg(theme));
+            snapshot(QStringLiteral("U042-%1-home").arg(theme));
+            { // ST-U042-4: a library card's meta line ("Not saved yet", "3 scans · 9 prints") stays inside
+              // the card
+                QStringList out;
+                int cards = 0;
+                findItemIf([&](QQuickItem* i) {
+                    if (i->objectName() != QLatin1String("libraryCardMeta") || !i->isVisible()) return false;
+                    QQuickItem* body = i->parentItem();
+                    while (body && body->objectName() != QLatin1String("libraryCardBody"))
+                        body = body->parentItem();
+                    if (!body) return false;
+                    ++cards;
+                    const QRectF m = i->mapRectToScene(QRectF(0, 0, i->width(), i->height()));
+                    const QRectF b = body->mapRectToScene(QRectF(0, 0, body->width(), body->height()));
+                    if (m.bottom() > b.bottom() + 0.5)
+                        out << QStringLiteral("'%1' ends %2 px below its card")
+                                   .arg(i->property("text").toString())
+                                   .arg(m.bottom() - b.bottom(), 0, 'f', 1);
+                    return false;
+                });
+                if (cards > 0)
+                    check(QStringLiteral(
+                              "ST-U042-4 home page: a library card's meta line stays inside the card (%1)")
+                              .arg(theme),
+                          out.isEmpty(),
+                          out.isEmpty() ? QStringLiteral("%1 cards").arg(cards) : out.join("; "));
+            }
             const QString lib = QDir(dir_).filePath(QStringLiteral("text-library-%1").arg(theme));
             QDir(lib).removeRecursively();
             QDir().mkpath(lib);
@@ -6613,6 +6644,71 @@ int SelfTest::runTextLayout() {
                 settle();
                 inspect(QStringLiteral("%1 1100×640 library grid").arg(theme));
                 if (theme == QLatin1String("dark")) snapshot(QStringLiteral("U020-library-1100"));
+                if (theme == QLatin1String("dark") &&
+                    app_->settings().value("language").toString() == QLatin1String("zh_CN")) {
+                    // ST-U042-1: one word per workspace for a print — 相纸 in the library (rail, grid, info,
+                    // home cards), 相片 in Edit Photos — also where both use the same English string
+                    QStringList wrong;
+                    auto scan = [&](const char* root, const QString& bad) {
+                        QQuickItem* r = findItem(QString::fromLatin1(root));
+                        if (!r) { // the home page may be unloaded while a library is open
+                            if (qstrcmp(root, "homePage") != 0)
+                                wrong << QStringLiteral("%1: not found").arg(QLatin1String(root));
+                            return;
+                        }
+                        std::function<void(QQuickItem*)> walk = [&](QQuickItem* it) {
+                            if (it->inherits("QQuickText")) {
+                                QString t = it->property("text").toString();
+                                // the film type and the paper's edge are 相纸 in both workspaces
+                                t.remove(QStringLiteral("相纸类型")).remove(QStringLiteral("相纸边缘"));
+                                if (t.contains(bad))
+                                    wrong << QStringLiteral("%1: %2").arg(QLatin1String(root), t);
+                            }
+                            for (QQuickItem* c : it->childItems())
+                                walk(c);
+                        };
+                        walk(r);
+                    };
+                    for (const char* root : {"libraryRail", "libraryView", "libraryInfo", "homePage"})
+                        scan(root, QStringLiteral("相片"));
+                    for (const char* root : {"leftRail", "rightRail"})
+                        scan(root, QStringLiteral("相纸"));
+                    check(QStringLiteral("ST-U042-1 zh_CN: a print is 相纸 in the library and 相片 in Edit "
+                                         "Photos, also for a string both workspaces share"),
+                          wrong.isEmpty(), wrong.join(QStringLiteral("; ")));
+                }
+                if (theme == QLatin1String("dark")) {
+                    // ST-U042-3: the colour label without a mouse — purple and "no label" have no key, so the
+                    // swatches take Tab focus (with a ring) and Space sets the label
+                    QQuickItem* picker = findItem(QStringLiteral("infoColor"));
+                    QList<QQuickItem*> sw;
+                    if (picker)
+                        findItemIf([&](QQuickItem* i) {
+                            if (i->objectName() == QLatin1String("labelSwatch") && picker->isAncestorOf(i))
+                                sw << i;
+                            return false;
+                        });
+                    QString got, ring;
+                    if (sw.size() == 6) {
+                        const bool tabbable = sw[5]->activeFocusOnTab();
+                        sw[5]->forceActiveFocus(Qt::TabFocusReason);
+                        settle();
+                        ring = QString::number(sw[5]->property("ringWidth").toInt());
+                        key(Qt::Key_Space, Qt::NoModifier, true, QStringLiteral(" "));
+                        key(Qt::Key_Space, Qt::NoModifier, false, QStringLiteral(" "));
+                        settle();
+                        got = picker->property("value").toString() + (tabbable ? "" : " (not on Tab)");
+                        sw[0]->forceActiveFocus(Qt::TabFocusReason);
+                        key(Qt::Key_Space, Qt::NoModifier, true, QStringLiteral(" "));
+                        key(Qt::Key_Space, Qt::NoModifier, false, QStringLiteral(" "));
+                        settle();
+                        got += QStringLiteral(" then ") + picker->property("value").toString();
+                    }
+                    check(QStringLiteral("ST-U042-3 the colour label swatches take Tab focus with a ring and "
+                                         "Space sets purple / no label"),
+                          got == QLatin1String("purple then none") && ring == QLatin1String("2"),
+                          QStringLiteral("%1 swatches; %2; focus ring %3").arg(sw.size()).arg(got, ring));
+                }
                 { // A-Q-M10: the widest rails at the minimum window: the centre keeps its minimum, its bars
                   // fit
                     app_->setSetting(QStringLiteral("leftRailWidth"), 380);
@@ -6650,6 +6746,7 @@ int SelfTest::runTextLayout() {
                 app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("single"));
                 settle();
                 inspect(QStringLiteral("%1 1100×640 library single").arg(theme));
+                snapshot(QStringLiteral("U042-%1-library-single").arg(theme));
                 app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("grid"));
                 app_->setLibraryView(QStringLiteral("show"), QStringLiteral("scans"));
                 settle();
@@ -6720,6 +6817,36 @@ int SelfTest::runTextLayout() {
                                     .arg(lowest, 0, 'f', 0)
                                     .arg(window_->height())
                                     .arg(cut.isEmpty() ? QString() : QStringLiteral(", ") + cut);
+                { // ST-U042-2: an unchecked check box is visible: its box edge ≥ 3:1 against the dialog panel
+                    QQmlEngine* engine = qmlEngine(window_);
+                    QObject* th =
+                        engine ? engine->singletonInstance<QObject*>("FrameKeeper", "Theme") : nullptr;
+                    const QColor panel = th ? th->property("surfacePanel").value<QColor>() : QColor();
+                    QStringList boxes;
+                    bool low = false;
+                    int n = 0;
+                    findItemIf([&](QQuickItem* i) {
+                        if (!i->inherits("QQuickCheckBox") || !i->isVisible() ||
+                            i->property("checked").toBool())
+                            return false;
+                        QQuickItem* ind = i->property("indicator").value<QQuickItem*>();
+                        QObject* border = ind ? ind->property("border").value<QObject*>() : nullptr;
+                        if (!border) return false;
+                        const QColor edge = border->property("color").value<QColor>();
+                        const double r = edge.alpha() == 0 ? 1.0 : contrastRatio(edge, panel);
+                        ++n;
+                        if (r < 3.0) low = true;
+                        if (boxes.size() < 3)
+                            boxes << QStringLiteral("%1 %2:1").arg(edge.name()).arg(r, 0, 'f', 2);
+                        return false;
+                    });
+                    check(QStringLiteral("ST-U042-2 an unchecked check box's edge is ≥ 3:1 on the panel (%1)")
+                              .arg(theme),
+                          n > 0 && !low && panel.isValid(),
+                          QStringLiteral("%1 boxes on %2: %3")
+                              .arg(n)
+                              .arg(panel.name(), boxes.join(QStringLiteral(", "))));
+                }
                 if (theme == QLatin1String("dark")) snapshot(QStringLiteral("A-Q-M12-export-dialog"));
             } else {
                 dialogFits = false;

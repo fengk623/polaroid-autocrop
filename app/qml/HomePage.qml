@@ -86,8 +86,11 @@ Rectangle {
             keyNavigationEnabled: true
             highlightFollowsCurrentItem: false
             cellWidth: 232
-            // cover 16:10 inside the card's padding, then the name and the meta line
-            cellHeight: Math.round((cellWidth - 2 * Theme.spacingMd - 2 * Theme.spacingMd) * 10 / 16) + 72
+            // cover 16:10 inside the card's padding, then the name row and the meta line (ST-U042-4: measured, so
+            // a Chinese caption line or a larger font never pushes the meta line out of the card)
+            cellHeight: Math.round((cellWidth - 4 * Theme.spacingMd) * 10 / 16) + 4 * Theme.spacingMd
+                        + 3 * Theme.spacingXs + Theme.spacing2xs + Theme.controlH + Math.ceil(metaProbe.implicitHeight)
+            Text { id: metaProbe; visible: false; text: "国Ag"; font.pixelSize: Theme.fontCaption }
             model: App.libraryCards
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }

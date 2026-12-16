@@ -29,12 +29,21 @@ Row {
             height: root.size + 8
             Accessible.role: Accessible.Button
             Accessible.name: modelData.text
-            Rectangle { // current: accent ring with a gap
+            // ST-U042-3: purple and "no label" have no key, so a swatch takes Tab focus; Space / Enter sets it
+            activeFocusOnTab: root.interactive
+            readonly property int ringWidth: sw.current || sw.activeFocus ? 2 : 0
+            Keys.onPressed: (e) => {
+                if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
+                    root.picked(sw.labelValue)
+                    e.accepted = true
+                }
+            }
+            Rectangle { // current: accent ring with a gap; keyboard focus: the focus ring (dashed look: textPrimary)
                 anchors.fill: parent
                 radius: width / 2
                 color: "transparent"
-                border.width: sw.current ? 2 : 0
-                border.color: Theme.accent
+                border.width: sw.ringWidth
+                border.color: sw.activeFocus && !sw.current ? Theme.textPrimary : Theme.accent
             }
             Rectangle {
                 visible: sw.labelValue !== "none"
