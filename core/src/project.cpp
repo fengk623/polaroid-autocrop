@@ -399,7 +399,7 @@ json itemJson(const ItemRecord& it) {
         }
         edits.push_back({{"editVersionId", e.editVersionId},
                          {"version", e.version},
-                         {"path", e.path},
+                         {"path", normalizePathText(e.path)},
                          {"sidecar", e.sidecar},
                          {"exportedAt", e.exportedAt},
                          {"fileSha256", e.fileSha256},
@@ -528,7 +528,7 @@ json scanJson(const ScanRecord& s) {
     for (const auto& it : s.items)
         items.push_back(itemJson(it));
     json out{{"scanId", s.scanId},
-             {"path", s.path},
+             {"path", normalizePathText(s.path)}, // A-L-M9: the stored form, also for paths set in memory
              {"relPath", s.relPath},
              {"fingerprint", fpJson(s.fingerprint)},
              {"info",

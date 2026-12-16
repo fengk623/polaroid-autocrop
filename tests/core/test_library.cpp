@@ -536,7 +536,8 @@ TEST(Library, OldProjectsAreImportedAsACopyAndTheProjectIsNeverTouched) {
     ASSERT_EQ(lib->catalog.scans.size(), 2u);
     for (size_t i = 0; i < 2; ++i) {
         EXPECT_EQ(lib->catalog.scans[i].scanId, p.scans[i].scanId);
-        EXPECT_EQ(lib->catalog.scans[i].path, p.scans[i].path) << "absolute paths kept";
+        EXPECT_EQ(lib->catalog.scans[i].path, normalizePathText(p.scans[i].path))
+            << "absolute paths kept (stored form)";
         EXPECT_EQ(lib->catalog.scans[i].fingerprint, p.scans[i].fingerprint);
         EXPECT_FALSE(lib->catalog.scans[i].missing);
         ASSERT_EQ(lib->catalog.scans[i].items.size(), 2u);

@@ -104,7 +104,7 @@ std::string manifestToJson(const LibraryManifest& m) {
     j["cover"] = m.cover;
     j["sources"] = json::array();
     for (const auto& s : m.sources)
-        j["sources"].push_back({{"path", s.path}, {"relPath", s.relPath}});
+        j["sources"].push_back({{"path", normalizePathText(s.path)}, {"relPath", s.relPath}});
     j["sort"] = json::object();
     if (!m.sortJson.empty()) {
         try {
