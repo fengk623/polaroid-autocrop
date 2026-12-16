@@ -8,6 +8,7 @@ SpinBox {
     implicitWidth: 104
     font.pixelSize: Theme.fontBody
     editable: true
+    hoverEnabled: true
     contentItem: TextInput {
         text: s.textFromValue(s.value, s.locale)
         font: s.font
@@ -24,14 +25,14 @@ SpinBox {
         height: s.height
         width: 26
         radius: Theme.radius
-        color: s.up.pressed ? Theme.pressedOverlay : "transparent"
+        color: s.up.pressed ? Theme.pressedOverlay : (s.up.hovered ? Theme.hoverOverlay : "transparent") // A-Q-L14
         Icon { anchors.centerIn: parent; name: "plus"; size: 12; color: Theme.textSecondary }
     }
     down.indicator: Rectangle {
         height: s.height
         width: 26
         radius: Theme.radius
-        color: s.down.pressed ? Theme.pressedOverlay : "transparent"
+        color: s.down.pressed ? Theme.pressedOverlay : (s.down.hovered ? Theme.hoverOverlay : "transparent")
         Icon { anchors.centerIn: parent; name: "zoomOut"; size: 12; color: Theme.textSecondary }
     }
     background: Rectangle {

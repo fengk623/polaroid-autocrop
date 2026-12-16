@@ -53,6 +53,15 @@ Rectangle {
                     sectionKey: "libraryLeft.libraries"
                     Rectangle {
                         objectName: "allLibraries"
+                        // A-Q-L13: a named button on Tab; Enter / Space as a click
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("All Libraries")
+                        activeFocusOnTab: true
+                        border.width: activeFocus ? 2 : 0
+                        border.color: Theme.accent
+                        Keys.onPressed: (e) => {
+                            if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { rail.homeRequested(true); e.accepted = true }
+                        }
                         // one row is selected: the one whose content is on screen (the home page here)
                         readonly property bool highlighted: rail.home
                         Layout.fillWidth: true
@@ -76,6 +85,15 @@ Rectangle {
                         delegate: Rectangle {
                             required property var modelData
                             objectName: "libraryRow"
+                            // A-Q-L13: a named button on Tab; Enter / Space as a click
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.name + (modelData.exists ? "" : " " + qsTr("(missing)"))
+                            activeFocusOnTab: true
+                            border.width: activeFocus ? 2 : 0
+                            border.color: Theme.accent
+                            Keys.onPressed: (e) => {
+                                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { if (e.key === Qt.Key_Space) { if (modelData.current) rail.homeRequested(false) } else if (modelData.exists) rail.cmd.enterLibrary(modelData.folder); e.accepted = true }
+                            }
                             // the open library is selected while its grid is shown; on the home page it keeps
                             // only its bold name and the dot (one selected row, not two)
                             readonly property bool highlighted: modelData.current && !rail.home
@@ -136,6 +154,15 @@ Rectangle {
                             implicitHeight: 26
                             radius: Theme.radius
                             objectName: "libraryFolderRow"
+                            // A-Q-L13: a named button on Tab; Enter / Space as a click
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.name
+                            activeFocusOnTab: true
+                            border.width: activeFocus ? 2 : 0
+                            border.color: Theme.accent
+                            Keys.onPressed: (e) => {
+                                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { App.setLibraryView("folder", modelData.path); rail.homeRequested(false); e.accepted = true }
+                            }
                             readonly property bool highlighted: !rail.home && App.libraryView.folder === modelData.path
                             color: highlighted ? Theme.selectionFill : (fma.containsMouse ? Theme.hoverOverlay : "transparent")
                             RowLayout {

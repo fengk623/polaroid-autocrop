@@ -2692,6 +2692,8 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                 notify(tr("%1: %2").arg(QFileInfo(toQ(s->path)).fileName(), res->error),
                        QStringLiteral("error"));
                 rebuildModels();
+                // A-Q-L3: the canvas reads its status again (it showed "Loading…" for a scan that failed)
+                if (curScan_ == scanId) Q_EMIT scanImageChanged(toQ(scanId));
                 return {JobApply::failed, res->error};
             }
             if (!sameScan(snap)) {
@@ -3020,6 +3022,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                     sr->changeReason = res->changeReason;
                 }
                 rebuildModels();
+                if (curScan_ == scanId) Q_EMIT scanImageChanged(toQ(scanId)); // A-Q-L3: the canvas status
                 return {JobApply::failed, res->error};
             }
             if (fk::ScanRecord* sr = findScan(scanId);

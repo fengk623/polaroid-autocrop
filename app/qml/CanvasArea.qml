@@ -197,9 +197,11 @@ Item {
     }
     // loading / error card
     Rectangle {
+        objectName: "canvasStatusCard"
         visible: App.scans.count > 0 && scanCanvas.status.length > 0
         anchors.centerIn: parent
-        width: Math.min(parent.width - 40, statusText.implicitWidth + 40)
+        // A-Q-L3: never wider than the canvas; a long message ("Cannot read scan: …" with a file name) wraps
+        width: Math.min(parent.width - 40, Math.max(statusText.implicitWidth, actions.implicitWidth) + 40)
         height: col.implicitHeight + 24
         radius: 6
         color: Theme.badgeFill
@@ -209,12 +211,17 @@ Item {
             spacing: 8
             Text {
                 id: statusText
+                objectName: "canvasStatusText"
                 text: scanCanvas.status
                 font.pixelSize: Theme.fontBody
                 color: Theme.textPrimary
                 Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: col.parent.width - 40
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                horizontalAlignment: Text.AlignHCenter
             }
             RowLayout {
+                id: actions
                 visible: App.currentScan.state === "missing" || App.currentScan.state === "error" || App.currentScan.state === "changed"
                 Layout.alignment: Qt.AlignHCenter
                 FkButton { text: qsTr("Relocate…"); onClicked: cmd.relocate() }

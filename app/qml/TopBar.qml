@@ -173,6 +173,7 @@ Rectangle {
             AbstractButton {
                 id: zoomField
                 objectName: "zoomField"
+                focusPolicy: Qt.TabFocus // as ToolBtn: a click leaves the keyboard focus where it was
                 implicitWidth: 56
                 implicitHeight: Theme.controlH
                 anchors.verticalCenter: parent.verticalCenter
@@ -182,7 +183,25 @@ Rectangle {
                 ToolTip.delay: 600
                 hoverEnabled: true
                 onClicked: zoomMenu.open()
-                background: Rectangle { radius: Theme.radius; color: Theme.controlFill }
+                // A-Q-L14: hover, pressed and keyboard focus as FkButton
+                background: Rectangle {
+                    radius: Theme.radius
+                    color: Theme.controlFill
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.radius
+                        color: zoomField.down ? Theme.pressedOverlay : (zoomField.hovered ? Theme.hoverOverlay : "transparent")
+                    }
+                    Rectangle {
+                        visible: zoomField.visualFocus
+                        anchors.fill: parent
+                        anchors.margins: -2
+                        radius: Theme.radius + 2
+                        color: "transparent"
+                        border.color: Theme.accent
+                        border.width: 2
+                    }
+                }
                 contentItem: Text {
                     text: Math.round(canvas.zoomPercent * 10) / 10 + " %"
                     horizontalAlignment: Text.AlignHCenter

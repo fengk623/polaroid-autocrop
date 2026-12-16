@@ -243,9 +243,12 @@ Rectangle {
                         label: qsTr("Method")
                         FkCombo {
                             id: methodCombo
+                            objectName: "methodCombo"
                             Layout.fillWidth: true
                             model: [{ text: qsTr("Automatic"), value: "" }].concat(App.templates.map(t => ({ text: qsTr("Template: %1").arg(t), value: t })))
                             value: ""
+                            // A-Q-L8: the choice is kept by value (a template saved or deleted rebuilds the list)
+                            onPicked: (v) => value = v
                         }
                     }
                     Repeater {

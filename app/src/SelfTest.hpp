@@ -245,6 +245,13 @@ class SelfTest : public QObject {
     QString makeLibrary(int n, const QString& dir);
     /// U047: checks for the defects the review of the F17 change found (SelfTestReview.cpp, ST-U047-n).
     void runReview();
+    /// U050: the deferred low-severity QML defects (SelfTestLows.cpp, BUGLOG A-Q-L*, ST-1, ST-INT-10):
+    /// behaviour (full run, `--scenario lows`) and text fit (text scenario, full run).
+    void runLows();
+    void runLowsStates();
+    void runLowsAccessibility(const QString& base);
+    void runLowsThumbRevision(const QString& base);
+    void runLowsText();
     QJsonArray observations_;
 
     AppController* app_;
