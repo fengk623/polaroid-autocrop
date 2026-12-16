@@ -1030,17 +1030,7 @@ void ScanCanvas::nudge(int dx, int dy) {
 void ScanCanvas::mousePressEvent(QMouseEvent* e) {
     forceActiveFocus(Qt::MouseFocusReason);
     pressPos_ = lastPos_ = e->position();
-    if (e->button() == Qt::RightButton) {
-        // F17 A19: the canvas context menu (QML) — the surround choice when no print is under the pointer
-        bool overPrint = false;
-        if (app_ && hasImage()) {
-            const fk::Vec2 q = toScan(e->position());
-            for (const fk::ItemRecord* it : app_->canvasScan().items)
-                overPrint = overPrint || fk::contains(it->outer, q);
-        }
-        Q_EMIT contextMenuRequested(e->position(), overPrint);
-        return;
-    }
+    if (e->button() == Qt::RightButton) return; // the context menu opens on release (mouseReleaseEvent)
     if (e->button() == Qt::MiddleButton || tool_ == QLatin1String("hand") || space_) {
         panning_ = true;
         setCursor(Qt::ClosedHandCursor);
@@ -1107,6 +1097,20 @@ void ScanCanvas::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void ScanCanvas::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::RightButton) {
+        // F17 A19: the canvas context menu (QML) — the surround choice when no print is under the pointer.
+        // On release, so the release cannot pick the menu item that opened under the pointer; a right
+        // click during a left drag or pan ends nothing.
+        if (dragging_ || panning_ || compareDrag_) return;
+        bool overPrint = false;
+        if (app_ && hasImage()) {
+            const fk::Vec2 q = toScan(e->position());
+            for (const fk::ItemRecord* it : app_->canvasScan().items)
+                overPrint = overPrint || fk::contains(it->outer, q);
+        }
+        Q_EMIT contextMenuRequested(e->position(), overPrint);
+        return;
+    }
     if (dragging_ && app_) {
         constrain_ = e->modifiers() & Qt::ShiftModifier;
         applyDrag(e->position());

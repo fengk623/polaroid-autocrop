@@ -4,6 +4,7 @@
 #include "Display.hpp"
 #include "ImageProvider.hpp"
 #include "Jobs.hpp"
+#include "ScanCanvas.hpp"
 #include "util.hpp"
 
 #include "fk/hash.hpp"
@@ -7511,10 +7512,14 @@ void SelfTest::runCanvasChrome() {
             QCoreApplication::processEvents();
             waitFor([] { return false; }, 150);
         };
-        auto menuOpen = [&] {
-            QObject* m = window_->contentItem()->findChild<QObject*>(QStringLiteral("surroundMenu"));
-            return m && m->property("opened").toBool();
-        };
+        QObject* surroundMenu = window_->findChild<QObject*>(QStringLiteral("surroundMenu"));
+        if (!surroundMenu)
+            surroundMenu = window_->contentItem()->findChild<QObject*>(QStringLiteral("surroundMenu"));
+        auto menuOpen = [&] { return surroundMenu && surroundMenu->property("opened").toBool(); };
+        QStringList asked; // what the canvas reported: contextMenuRequested over a print or not
+        auto spy = connect(qobject_cast<ScanCanvas*>(canvas), &ScanCanvas::contextMenuRequested, this,
+                           [&](QPointF, bool overPrint) { asked << (overPrint ? "print" : "empty"); });
+        app_->setSetting(QStringLiteral("canvasSurround"), QStringLiteral("medium"));
         const auto empty = outsideScan();
         bool emptyOpens = false, printOpens = true;
         if (empty) {
@@ -7529,11 +7534,14 @@ void SelfTest::runCanvasChrome() {
             key(Qt::Key_Escape, Qt::NoModifier, false);
             waitFor([&] { return !menuOpen(); }, 1000);
         }
+        disconnect(spy);
+        const QString surroundAfter = app_->settings().value("canvasSurround").toString();
         check(QStringLiteral(
                   "U038c right-click on an empty canvas area offers the surround, on a print it does not"),
-              emptyOpens && !printOpens,
-              QStringLiteral("empty area: %1 · on a print: %2")
-                  .arg(emptyOpens ? "menu" : "nothing", printOpens ? "menu" : "nothing"));
+              emptyOpens && !printOpens && surroundAfter == QLatin1String("medium"),
+              QStringLiteral("empty area: %1 · on a print: %2 · canvas reported %3 · surround after %4")
+                  .arg(emptyOpens ? "menu" : "nothing", printOpens ? "menu" : "nothing",
+                       asked.join(QStringLiteral(", ")), surroundAfter));
         app_->setSetting(QStringLiteral("canvasSurround"),
                          savedSurround.isEmpty() ? QStringLiteral("medium") : savedSurround);
     }
@@ -7543,6 +7551,7 @@ void SelfTest::runCanvasChrome() {
         QStringList detail;
         bool ok = true;
         std::map<QString, std::pair<QColor, QColor>> drawn; // theme → (capsule, handle)
+        std::map<QString, QColor> fills;                    // theme → badgeFill
         QMetaObject::invokeMethod(canvas, "fit");
         for (const QString which : {QStringLiteral("dark"), QStringLiteral("light")}) {
             app_->setSetting(QStringLiteral("theme"), which);
@@ -7562,19 +7571,11 @@ void SelfTest::runCanvasChrome() {
                 if (const QPointF q = at(c); q.x() + q.y() < tl.x() + tl.y()) tl = q;
             const QPointF capsule = tl + QPointF(6 + 3, 6 + 9);
             const QImage with = grab("grab");
-            canvas->setProperty("showOverlays", false);
-            const QImage without = grab("grab");
-            canvas->setProperty("showOverlays", true);
             const qreal d = with.devicePixelRatio();
             auto px = [&](const QImage& img, QPointF p) {
                 return img.pixelColor(qRound(p.x() * d), qRound(p.y() * d));
             };
             const QColor fill = theme->property("badgeFill").value<QColor>();
-            const QColor under = px(without, capsule);
-            const double a = fill.alphaF();
-            const QColor wantCapsule = QColor::fromRgbF(fill.redF() * a + under.redF() * (1 - a),
-                                                        fill.greenF() * a + under.greenF() * (1 - a),
-                                                        fill.blueF() * a + under.blueF() * (1 - a));
             const QColor gotCapsule = px(with, capsule);
             const QColor wantHandle = theme->property("accent").value<QColor>();
             const QColor gotHandle = px(with, corner);
@@ -7582,18 +7583,34 @@ void SelfTest::runCanvasChrome() {
                                canvas->property("chromeText").value<QColor>() ==
                                    theme->property("textPrimary").value<QColor>() &&
                                canvas->property("accentColor").value<QColor>() == wantHandle;
-            const bool good = selected && props && colourDistance(gotCapsule, wantCapsule) <= 3 &&
-                              colourDistance(gotHandle, wantHandle) <= 2;
-            ok = ok && good;
+            ok = ok && selected && props && colourDistance(gotHandle, wantHandle) <= 2;
             drawn[which] = {gotCapsule, gotHandle};
-            detail << QStringLiteral("%1: capsule %2 (want %3), selected handle %4 (want %5)%6")
-                          .arg(which, hex(gotCapsule), hex(wantCapsule), hex(gotHandle), hex(wantHandle),
-                               props ? QString() : QStringLiteral(", properties not bound"));
+            fills[which] = fill;
+            detail << QStringLiteral("%1: capsule %2 (fill %3 at %4 %), selected handle %5 (want %6)%7%8")
+                          .arg(which, hex(gotCapsule), hex(fill))
+                          .arg(qRound(fill.alphaF() * 100))
+                          .arg(hex(gotHandle), hex(wantHandle),
+                               props ? QString() : QStringLiteral(", properties not bound"),
+                               selected ? QString() : QStringLiteral(", no handle selected"));
             key(Qt::Key_Escape, Qt::NoModifier, true);
             key(Qt::Key_Escape, Qt::NoModifier, false);
         }
-        ok = ok && drawn.size() == 2 && drawn["dark"].first != drawn["light"].first &&
-             drawn["dark"].second != drawn["light"].second;
+        // the capsule is the theme's fill at its alpha over the same picture in both themes (whatever lies
+        // under it — paper, an outline): the two drawn colours differ by alpha × (dark fill − light fill)
+        bool capsuleOk = drawn.size() == 2;
+        if (capsuleOk) {
+            const QColor gd = drawn["dark"].first, gl = drawn["light"].first, fd = fills["dark"],
+                         fl = fills["light"];
+            const double a = fd.alphaF();
+            auto off = [&](int g1, int g2, int f1, int f2) { return std::abs((g1 - g2) - a * (f1 - f2)); };
+            const double worst = std::max({off(gd.red(), gl.red(), fd.red(), fl.red()),
+                                           off(gd.green(), gl.green(), fd.green(), fl.green()),
+                                           off(gd.blue(), gl.blue(), fd.blue(), fl.blue())});
+            capsuleOk = std::abs(fl.alphaF() - a) < 0.01 && worst <= 3.0 && gd != gl;
+            detail << QStringLiteral("capsule dark − light off the fills' difference by %1 levels")
+                          .arg(worst, 0, 'f', 1);
+        }
+        ok = ok && capsuleOk && drawn["dark"].second != drawn["light"].second;
         check(QStringLiteral("U038c canvas chrome uses theme colours in both themes"), ok,
               detail.join(QStringLiteral(" · ")));
         app_->setSetting(QStringLiteral("theme"), savedTheme);
