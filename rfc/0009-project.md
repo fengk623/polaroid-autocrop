@@ -61,3 +61,10 @@ Tests: core `SourceIdentity.*` ×5 (replaced at same path — the former known i
 the full hash; renamed/moved found by content with a same-name decoy; stamp; graded re-check), self-test FK-007 ×6
 on a copy of the scan (whole-file hash at import; re-graded file used and hash updated; replaced picture refused with
 the reason; middle-byte change refused with the reason; changed scan shown as changed after reopening).
+
+## Path form on Windows (U039a, A-L-M9)
+Scan, edit and library-source paths are stored as `normalizePathText` gives them (Windows: `/` separators,
+upper-case drive letter, no trailing separator, no `\\?\` prefix; macOS/Linux unchanged) when they are read,
+resolved by `relPath` or relocated, and compared with `samePathText` (separator- and ASCII-case-insensitive on
+Windows). Before, `C:\x\scans` and `C:/x/scans` were two folders: duplicate imports, an empty folder filter and
+duplicate folder entries.

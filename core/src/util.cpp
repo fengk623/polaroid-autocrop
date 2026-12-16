@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <mutex>
@@ -16,6 +17,51 @@ std::string pathToUtf8(const std::filesystem::path& p) {
 
 std::filesystem::path pathFromUtf8(const std::string& s) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+
+namespace {
+PathStyle resolved(PathStyle s) {
+    if (s != PathStyle::native) return s;
+#if defined(_WIN32)
+    return PathStyle::windows;
+#else
+    return PathStyle::posix;
+#endif
+}
+char asciiLower(char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+} // namespace
+
+std::string normalizePathText(std::string_view utf8, PathStyle style) {
+    if (resolved(style) == PathStyle::posix) return std::string(utf8);
+    std::string s(utf8);
+    std::replace(s.begin(), s.end(), '\\', '/');
+    if (s.rfind("//?/UNC/", 0) == 0)
+        s = "//" + s.substr(8);
+    else if (s.rfind("//?/", 0) == 0)
+        s = s.substr(4);
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        // repeated separators collapse; a leading "//" (a UNC path) stays
+        if (s[i] == '/' && !out.empty() && out.back() == '/' && i != 1) continue;
+        out += s[i];
+    }
+    if (out.size() >= 2 && out[1] == ':' && out[0] >= 'a' && out[0] <= 'z')
+        out[0] = static_cast<char>(out[0] - 'a' + 'A');
+    const auto isRoot = [&] { return out == "/" || out == "//" || (out.size() == 3 && out[1] == ':'); };
+    while (out.size() > 1 && out.back() == '/' && !isRoot())
+        out.pop_back();
+    return out;
+}
+
+bool samePathText(std::string_view a, std::string_view b, PathStyle style) {
+    const std::string na = normalizePathText(a, style), nb = normalizePathText(b, style);
+    if (resolved(style) == PathStyle::posix) return na == nb;
+    return na.size() == nb.size() && std::equal(na.begin(), na.end(), nb.begin(), [](char x, char y) {
+               return asciiLower(x) == asciiLower(y);
+           });
 }
 
 namespace {

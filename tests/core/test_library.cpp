@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -864,4 +865,25 @@ TEST(LibraryView, ManualOrderNumbersEveryEntryAfterAMove) {
     EXPECT_EQ(r[1], (std::pair<std::string, int64_t>{"d", 2}));
     EXPECT_EQ(r[3], (std::pair<std::string, int64_t>{"c", 4}));
     EXPECT_EQ(reorderManually({"a", "b"}, "a", 99).back().first, "a") << "past the end = last";
+}
+
+// A-L-M9: `C:\x\scans` and `C:/x/scans` are one folder on Windows
+TEST(LibraryView, FolderFilterIgnoresSeparatorForm) {
+    TempDir t;
+    Project p = viewProject(t);
+    const std::string folder = pathToUtf8(t / "roll2");
+    const size_t expected = libraryEntries(p, false, {}, folder).size();
+    ASSERT_EQ(expected, 1u);
+    std::string slashed = folder, native = pathToUtf8(fs::path(folder).make_preferred());
+    std::replace(slashed.begin(), slashed.end(), '\\', '/');
+#if defined(_WIN32)
+    for (auto& s : p.scans) // what relinking by relPath stored before (backslashes)
+        s.path = pathToUtf8(fs::path(s.path).make_preferred());
+    std::replace(native.begin(), native.end(), '/', '\\');
+#endif
+    EXPECT_EQ(libraryEntries(p, false, {}, slashed).size(), expected) << "Qt's form";
+    EXPECT_EQ(libraryEntries(p, false, {}, native).size(), expected) << "the native form";
+    const auto all = libraryEntries(p, false);
+    for (const auto& e : all)
+        EXPECT_EQ(e.folder, normalizePathText(e.folder)) << "one form for the folder list";
 }

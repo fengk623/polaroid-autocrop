@@ -454,7 +454,7 @@ ItemRecord itemFrom(const json& j) {
         EditVersion ev;
         ev.editVersionId = e.value("editVersionId", "");
         ev.version = e.value("version", 0);
-        ev.path = e.value("path", "");
+        ev.path = normalizePathText(e.value("path", ""));
         ev.sidecar = e.value("sidecar", "");
         ev.exportedAt = e.value("exportedAt", "");
         ev.fileSha256 = e.value("fileSha256", "");
@@ -549,7 +549,7 @@ json scanJson(const ScanRecord& s) {
 ScanRecord scanFrom(const json& j) {
     ScanRecord s;
     s.scanId = j.at("scanId").get<std::string>();
-    s.path = j.value("path", "");
+    s.path = normalizePathText(j.value("path", "")); // A-L-M9: one stored form
     s.relPath = j.value("relPath", "");
     s.fingerprint = fpFrom(j.value("fingerprint", json::object()));
     const auto& in = j.value("info", json::object());
@@ -845,7 +845,7 @@ void resolveScanPaths(Project& p, const std::filesystem::path& projectDir) {
             for (const std::string& rel : {s.relPath, slashed}) {
                 const auto cand = projectDir / pathFromUtf8(rel);
                 if (std::filesystem::exists(cand, ec)) {
-                    s.path = pathToUtf8(std::filesystem::weakly_canonical(cand, ec));
+                    s.path = normalizePathText(pathToUtf8(std::filesystem::weakly_canonical(cand, ec)));
                     s.missing = false;
                     found = true;
                     break;
@@ -919,7 +919,7 @@ int relocateScans(Project& p, const std::filesystem::path& projectDir, const std
             }
         }
         if (!hit.empty()) {
-            s.path = pathToUtf8(hit);
+            s.path = normalizePathText(pathToUtf8(hit));
             s.missing = false;
             s.changed = false;
             s.changeReason.clear();

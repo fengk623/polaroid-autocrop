@@ -1,6 +1,7 @@
 // Libraries (RFC-0018, PRD F16, docs/project-format.md §Libraries).
 #include "fk/library.hpp"
 
+#include "file_safety.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
 #include "fk/product_info.hpp"
@@ -145,7 +146,8 @@ Result<LibraryManifest> manifestFromJson(const std::string& text, OpenMode* mode
         m.name = j.value("name", "");
         m.cover = j.value("cover", "");
         for (const auto& s : j.value("sources", json::array()))
-            if (s.is_object()) m.sources.push_back({s.value("path", ""), s.value("relPath", "")});
+            if (s.is_object())
+                m.sources.push_back({normalizePathText(s.value("path", "")), s.value("relPath", "")});
         if (j.contains("sort") && j["sort"].is_object() && !j["sort"].empty()) m.sortJson = j["sort"].dump();
         m.createdAt = j.value("createdAt", "");
         m.openedAt = j.value("openedAt", "");
@@ -284,8 +286,8 @@ int64_t fileAgeEpoch(const fs::path& p) {
 /// 1 = written, 0 = it already exists, −1 = another error (errno text in `why`).
 int createExclusive(const fs::path& p, const std::string& content, std::string& why) {
 #if defined(_WIN32)
-    const int fd =
-        _wopen(p.wstring().c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    const int fd = _wopen(detail::win32Path(p).c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                          _S_IREAD | _S_IWRITE);
     if (fd < 0) {
         if (errno == EEXIST) return 0;
         why = std::strerror(errno);
@@ -852,7 +854,7 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
     // folders the scans came from, for the folder list (references only)
     for (const auto& s : lib.catalog.scans) {
         const fs::path dir = pathFromUtf8(s.path).parent_path();
-        LibrarySource src{pathToUtf8(dir), genericRelative(dir, dest)};
+        LibrarySource src{normalizePathText(pathToUtf8(dir)), genericRelative(dir, dest)};
         if (!dir.empty() && std::find(lib.manifest.sources.begin(), lib.manifest.sources.end(), src) ==
                                 lib.manifest.sources.end())
             lib.manifest.sources.push_back(src);

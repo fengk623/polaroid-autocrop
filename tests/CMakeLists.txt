@@ -38,6 +38,9 @@ target_link_libraries(test_compat PRIVATE nlohmann_json::nlohmann_json)
 target_compile_definitions(test_compat PRIVATE FK_COMPAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/compat")
 # FK-013 (U027): API-SPEC-core.md and the headers agree (compile-time signatures, stable names)
 fk_add_gtest(test_api_contract core core/test_api_contract.cpp)
+# U039a: file-system and pixel-loop robustness (audits 2026-12-15)
+fk_add_gtest(test_robustness core core/test_robustness.cpp)
+target_include_directories(test_robustness PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
 
 # Known issues (Stage A): a test that states the v1.0 behaviour and fails on the current code was registered with
 # WILL_FAIL until the fixing unit moved it into the regular suite (docs/v1/TRACEABILITY.md). All three core known

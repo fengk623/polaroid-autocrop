@@ -1349,3 +1349,32 @@ TEST(Project, AtomicWriteKeepsTheOldFileWhenTheFlushToDiskFails) {
     EXPECT_EQ(readAll(target), "good");
     EXPECT_EQ(tempFilesIn(t.path()), 0);
 }
+
+// ---------------------------------------------------------------- A-L-M9: one stored form for scan paths
+
+TEST(Project, ResolvedAndLoadedScanPathsUseOneForm) {
+    TempDir t;
+    std::filesystem::create_directories(t / "scans");
+    const auto file = t / "scans" / "a.tif";
+    std::ofstream(file, std::ios::binary) << "not a real scan";
+    Project p = newProject("paths");
+    ScanRecord s;
+    s.scanId = newUuid();
+    s.path = pathToUtf8(t / "moved-away" / "a.tif"); // the project moved together with its scans
+    s.relPath = "scans/a.tif";
+    p.scans.push_back(s);
+    resolveScanPaths(p, t.path());
+    ASSERT_FALSE(p.scans[0].missing);
+    EXPECT_EQ(p.scans[0].path, normalizePathText(p.scans[0].path)) << "found by relPath: the stored form";
+#if defined(_WIN32)
+    EXPECT_EQ(p.scans[0].path.find('\\'), std::string::npos);
+#endif
+    // a project saved by an earlier version with native separators loads in the stored form
+    const std::string native = pathToUtf8(std::filesystem::path(file).make_preferred());
+    p.scans[0].path = native;
+    ASSERT_TRUE(saveProject(p, t / "p.fkproj"));
+    auto back = loadProject(t / "p.fkproj");
+    ASSERT_TRUE(back.ok());
+    EXPECT_EQ(back->scans[0].path, normalizePathText(native));
+    EXPECT_TRUE(samePathText(back->scans[0].path, pathToUtf8(file)));
+}

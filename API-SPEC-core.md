@@ -10,7 +10,12 @@ the RFC, compatibility tests and a migration note (§9).
 
 ## 1. Conventions
 - Namespace `fk`. C++20. No exceptions cross the API; functions return `fk::Result<T>`.
-- Paths: `std::filesystem::path`. Strings: UTF-8.
+- Paths: `std::filesystem::path`. Strings: UTF-8. Stored path text has one form per OS (`fk/util.hpp`,
+  A-L-M9): `enum class PathStyle { native = 0, posix = 1, windows = 2 }`;
+  `std::string normalizePathText(std::string_view, PathStyle = PathStyle::native)` (Windows: `/`, upper-case
+  drive, no `\\?\`; POSIX unchanged); `bool samePathText(std::string_view, std::string_view, PathStyle = native)`
+  (Windows: also ASCII case-insensitive). On Windows the core opens files longer than 240 UTF-16 units through
+  `\\?\` paths (A-L-M4); the app manifest declares long-path awareness (app/packaging/windows).
 - Coordinates: RFC-0002 (pixel (x,y) covers [x,x+1)×[y,y+1)).
 - Long operations: synchronous, take `const CancelToken&` and `const ProgressFn&` (may be empty), poll
   cancellation at least every 64 rows; on cancel return `Errc::cancelled` and leave no output file.
@@ -256,6 +261,7 @@ void fk_free(void*);
 | --- | --- |
 | 1.0 | Initial API. |
 | next (U039a) | `ExportReport::version`; the final move of every sink never replaces (A-L-M3). Additive. |
+| next (U039a) | `PathStyle`, `normalizePathText`, `samePathText`; Windows long paths (A-L-M9, A-L-M4). Additive. |
 | next (U039a) | `kUnreadableLockSettleSeconds`; `refreshLibraryLock` reports `conflict` only for another token (A-L-M8). Additive. |
 | 0.7.0-alpha.3 | `editShape`, `EditInput`, `EditHandle`, `ellipseHandle`, `isCircle` (UX-03). |
 | 0.7.0-alpha.4 | `quarterTurnMatrix`, `quarterTurnSize`, `ScanRecord::rotation`, `rotateScanView`, `exportTurns` (UX-04). |

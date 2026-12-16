@@ -23,6 +23,8 @@ All writers write to `<target>.fk-tmp-<random>` and `rename` on `finish()`; `abo
 The final move never replaces a file (U039a, A-L-M3): `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)`
 on macOS, `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows, else `link()` + `unlink()`; a target that
 appeared after `createSink()` gives `Errc::exists` and stays untouched.
+On Windows, files are opened through `\\?\` paths when the path is 240 UTF-16 units or longer (`_wfopen`, `TIFFOpenW`,
+the library lock, the final move; U039a A-L-M4), and the app manifest declares `longPathAware` for the rest.
 
 ## Paths
 UTF-8 `std::filesystem::path` on all platforms; Windows uses wide APIs (`TIFFOpenW`, `_wfopen`).

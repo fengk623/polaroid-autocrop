@@ -1763,7 +1763,7 @@ void AppController::importScans(const QVariantList& urls) {
         }
         const std::string sp = toStd(QFileInfo(path).absoluteFilePath());
         if (std::any_of(project_.scans.begin(), project_.scans.end(),
-                        [&](const fk::ScanRecord& s) { return s.path == sp; }))
+                        [&](const fk::ScanRecord& s) { return fk::samePathText(s.path, sp); }))
             continue;
         fk::ScanRecord s;
         s.scanId = fk::newUuid();
