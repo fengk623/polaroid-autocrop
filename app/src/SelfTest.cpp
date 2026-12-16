@@ -6082,6 +6082,8 @@ int SelfTest::runScenario(const QString& name) {
         rc = scenarioMinIsWhite();
     else if (name == QLatin1String("memory"))
         rc = scenarioMemory();
+    else if (name == QLatin1String("canvasperf"))
+        rc = scenarioCanvasPerf();
     else if (name ==
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
     {
@@ -6116,6 +6118,145 @@ int SelfTest::runScenario(const QString& name) {
     QFile f(QDir(dir_).filePath(QStringLiteral("scenario-%1.json").arg(name)));
     if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(report).toJson());
     return rc;
+}
+
+QJsonObject SelfTest::measureCanvasFrames(QQuickItem* canvas, QPointF from, QPointF step, int frames) {
+    int swapped = 0;
+    auto c = connect(window_, &QQuickWindow::frameSwapped, this, [&] { ++swapped; }, Qt::DirectConnection);
+    auto stats = [&] {
+        QVariantMap m;
+        QMetaObject::invokeMethod(canvas, "paintStats", Q_RETURN_ARG(QVariantMap, m));
+        return m;
+    };
+    mouse(canvas, from, QEvent::MouseButtonPress);
+    waitFor([] { return false; }, 50);
+    QMetaObject::invokeMethod(canvas, "resetPaintStats");
+    std::vector<double> paintMs, frameMs;
+    QElapsedTimer t;
+    for (int k = 1; k <= frames; ++k) {
+        const int paintsBefore = stats().value("count").toInt();
+        const int swapsBefore = swapped;
+        t.start();
+        mouse(canvas, from + step * k, QEvent::MouseMove);
+        // the frame this move causes: painted and swapped (offscreen: the render loop runs in processEvents)
+        waitFor([&] { return swapped > swapsBefore && stats().value("count").toInt() > paintsBefore; }, 3000);
+        frameMs.push_back(static_cast<double>(t.nsecsElapsed()) / 1e6);
+        paintMs.push_back(stats().value("lastMs").toDouble());
+    }
+    const QVariantMap st = stats();
+    mouse(canvas, from + step * frames, QEvent::MouseButtonRelease);
+    disconnect(c);
+    auto summary = [](std::vector<double> v) {
+        if (v.empty()) return QJsonObject();
+        std::sort(v.begin(), v.end());
+        auto at = [&](double q) {
+            return v[std::min(v.size() - 1, static_cast<size_t>(q * (v.size() - 1) + 0.5))];
+        };
+        return QJsonObject{{"median", at(0.5)}, {"p90", at(0.9)}, {"max", v.back()}};
+    };
+    return QJsonObject{{"frames", frames},
+                       {"paints", st.value("count").toInt()},
+                       {"layerBuilds", st.value("layerBuilds").toInt()},
+                       {"layerScrolls", st.value("layerScrolls").toInt()},
+                       {"paintMs", summary(paintMs)},
+                       {"frameMs", summary(frameMs)}};
+}
+
+int SelfTest::scenarioCanvasPerf() {
+    // U038c: what one frame of handle dragging and panning costs on the canvas, at fit and at 100 %
+    QSize win(1440, 900);
+    const QString ws = qEnvironmentVariable("FK_BENCH_WINDOW");
+    if (const auto parts = ws.split(QLatin1Char('x')); parts.size() == 2)
+        win = {parts[0].toInt(), parts[1].toInt()};
+    window_->resize(win);
+    app_->importScans({scan_});
+    app_->waitIdle(600000);
+    QCoreApplication::processEvents();
+    auto* canvas = qobject_cast<QQuickItem*>(findCanvas());
+    if (!canvas || app_->currentItemId().isEmpty()) return 1;
+    window_->requestActivate();
+    waitFor([&] { return window_->isActive(); }, 2000);
+    canvas->forceActiveFocus();
+    const fk::ItemRecord* it = app_->item(app_->currentItemId().toStdString());
+    if (!it) return 1;
+    const std::string itemId = app_->currentItemId().toStdString();
+    const fk::Shape outerBefore = it->outer;
+    const fk::Vec2 corner = it->outer.quad.p[2];
+    int64_t sw = 0, sh = 0;
+    for (const auto& sc : app_->project().scans)
+        if (QString::fromStdString(sc.scanId) == app_->currentScanId()) {
+            sw = sc.info.width;
+            sh = sc.info.height;
+        }
+    auto at = [&](fk::Vec2 p) {
+        QPointF r;
+        QMetaObject::invokeMethod(canvas, "mapFromScan", Q_RETURN_ARG(QPointF, r), Q_ARG(double, p.x),
+                                  Q_ARG(double, p.y));
+        return r;
+    };
+    auto settle = [&] {
+        QElapsedTimer t;
+        t.start();
+        waitFor([&] { return canvas->property("badge").toString() != QStringLiteral("Full…"); }, 60000);
+        qInfo().noquote() << "U038c settle" << t.elapsed() << "ms, badge"
+                          << canvas->property("badge").toString();
+        waitFor([] { return false; }, 300);
+    };
+    const double dpr = window_->effectiveDevicePixelRatio();
+    QJsonObject base{
+        {"window", QStringLiteral("%1x%2").arg(win.width()).arg(win.height())},
+        {"dpr", dpr},
+        {"canvasDevicePx",
+         QStringLiteral("%1x%2").arg(qRound(canvas->width() * dpr)).arg(qRound(canvas->height() * dpr))},
+        {"scan", QStringLiteral("%1x%2").arg(sw).arg(sh)},
+        {"qpa", QGuiApplication::platformName()},
+        {"sceneGraph", QQuickWindow::sceneGraphBackend()}};
+    auto run = [&](const QString& name, QPointF from, QPointF step, int frames) {
+        const QString badgeBefore = canvas->property("badge").toString();
+        QJsonObject o = measureCanvasFrames(canvas, from, step, frames);
+        o.insert("badgeBefore", badgeBefore);
+        const fk::ItemRecord* moved = app_->item(itemId);
+        o.insert("boundaryMoved", moved && !(moved->outer == outerBefore));
+        for (auto k = base.begin(); k != base.end(); ++k)
+            o.insert(k.key(), k.value());
+        o.insert("zoomPercent", canvas->property("zoomPercent").toDouble());
+        o.insert("badge", canvas->property("badge").toString());
+        observe(name, o);
+        qInfo().noquote() << "U038c" << name << QJsonDocument(o).toJson(QJsonDocument::Compact);
+        // put the boundary back for the next run
+        for (int guard = 0; guard < 8 && app_->canUndo(); ++guard) {
+            const fk::ItemRecord* now = app_->item(itemId);
+            if (!now || now->outer == outerBefore) break;
+            app_->undo();
+        }
+    };
+    canvas->setProperty("mode", QStringLiteral("scan"));
+    canvas->setProperty("tool", QStringLiteral("select"));
+    QMetaObject::invokeMethod(canvas, "fit");
+    settle();
+    run(QStringLiteral("drag a handle at fit"), at(corner), QPointF(1, 1), 40);
+    canvas->setProperty("tool", QStringLiteral("hand"));
+    run(QStringLiteral("pan at fit"), QPointF(canvas->width() / 2, canvas->height() / 2), QPointF(-3, -2),
+        40);
+    canvas->setProperty("tool", QStringLiteral("select"));
+    QMetaObject::invokeMethod(canvas, "zoomTo", Q_ARG(double, 100.0));
+    if (sw > 0 && sh > 0)
+        QMetaObject::invokeMethod(canvas, "centerOnRelative",
+                                  Q_ARG(double, corner.x / static_cast<double>(sw)),
+                                  Q_ARG(double, corner.y / static_cast<double>(sh)));
+    settle();
+    run(QStringLiteral("drag a handle at 100 %"), at(corner), QPointF(1, 1), 40);
+    settle();
+    canvas->setProperty("tool", QStringLiteral("hand"));
+    run(QStringLiteral("pan at 100 %"), QPointF(canvas->width() / 2, canvas->height() / 2), QPointF(-3, -2),
+        40);
+    canvas->setProperty("tool", QStringLiteral("select"));
+    // Full Print mode (fitted to the print, the scan around it dimmed)
+    canvas->setProperty("mode", QStringLiteral("print"));
+    settle();
+    run(QStringLiteral("drag a handle in Full Print"), at(corner), QPointF(-1, -1), 40);
+    canvas->setProperty("mode", QStringLiteral("scan"));
+    return 0;
 }
 
 int SelfTest::scenarioMemory() {
@@ -6364,6 +6505,297 @@ int SelfTest::scenarioUpright() {
     return 0;
 }
 
+namespace {
+/// largest channel difference between two images of the same size (−1: sizes differ), and how many pixels
+/// differ by more than `tol`
+std::pair<int, int> imageDiff(const QImage& a0, const QImage& b0, int tol) {
+    const QImage a = a0.convertToFormat(QImage::Format_RGB32), b = b0.convertToFormat(QImage::Format_RGB32);
+    if (a.size() != b.size()) return {-1, -1};
+    int worst = 0, over = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        const auto* pa = reinterpret_cast<const QRgb*>(a.constScanLine(y));
+        const auto* pb = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        for (int x = 0; x < a.width(); ++x) {
+            const int d =
+                std::max({std::abs(qRed(pa[x]) - qRed(pb[x])), std::abs(qGreen(pa[x]) - qGreen(pb[x])),
+                          std::abs(qBlue(pa[x]) - qBlue(pb[x]))});
+            worst = std::max(worst, d);
+            if (d > tol) ++over;
+        }
+    }
+    return {worst, over};
+}
+int colourDistance(QColor a, QColor b) {
+    return std::max(
+        {std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())});
+}
+QString hex(QColor c) {
+    return c.name(QColor::HexRgb).toUpper();
+}
+} // namespace
+
+void SelfTest::runCanvasChrome() {
+    // the budget for one handle-drag frame of the canvas's own painting (ScanCanvas::paint), p90 over 30
+    // frames. Measured (PERFORMANCE-BUDGET.md §3, U038c): 868 × 677 device px canvas, 300 DPI scan, cloud VM
+    // 2 vCPU, software renderer: ≈ 1 ms after (≈ 11 ms before, at 1200 DPI). 16 ms = one 60 Hz frame, with
+    // room for slower CI runners; the structural part (no layer rebuild per drag frame) is checked exactly.
+    constexpr double kDragFrameBudgetMs = 16.0;
+    QQmlEngine* engine = qmlEngine(window_);
+    QObject* theme = engine ? engine->singletonInstance<QObject*>("FrameKeeper", "Theme") : nullptr;
+    const QString savedTheme = app_->settings().value("theme").toString();
+    const QString savedSurround = app_->settings().value("canvasSurround").toString();
+    app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+    QMetaObject::invokeMethod(window_, "closeDialogs");
+    app_->newProject();
+    app_->importScans({scan_});
+    app_->waitIdle(300000);
+    QCoreApplication::processEvents();
+    auto* canvas = qobject_cast<QQuickItem*>(findCanvas());
+    const std::string itemId = app_->currentItemId().toStdString();
+    const fk::ItemRecord* rec = app_->item(itemId);
+    check(QStringLiteral("U038c setup: a print on the canvas, the Theme reachable"),
+          canvas && rec && theme && canvas->isVisible());
+    if (!canvas || !rec || !theme) return;
+    const fk::Shape outerBefore = rec->outer;
+    canvas->setProperty("mode", QStringLiteral("scan"));
+    canvas->setProperty("tool", QStringLiteral("select"));
+    canvas->setProperty("showOverlays", true);
+    QMetaObject::invokeMethod(canvas, "fit");
+    window_->requestActivate();
+    waitFor([&] { return window_->isActive(); }, 2000);
+    canvas->forceActiveFocus();
+    waitFor([] { return false; }, 300);
+    auto at = [&](fk::Vec2 p) {
+        QPointF r;
+        QMetaObject::invokeMethod(canvas, "mapFromScan", Q_RETURN_ARG(QPointF, r), Q_ARG(double, p.x),
+                                  Q_ARG(double, p.y));
+        return r;
+    };
+    auto grab = [&](const char* fn) {
+        QImage img;
+        QMetaObject::invokeMethod(canvas, fn, Q_RETURN_ARG(QImage, img));
+        return img;
+    };
+    auto restoreOuter = [&] {
+        for (int guard = 0; guard < 8 && app_->canUndo(); ++guard) {
+            const fk::ItemRecord* now = app_->item(itemId);
+            if (!now || now->outer == outerBefore) break;
+            app_->undo();
+        }
+    };
+
+    // ---- a drag frame: the cached layer is blitted, only overlays are drawn
+    {
+        const QJsonObject m = measureCanvasFrames(canvas, at(rec->outer.quad.p[2]), QPointF(1, 1), 30);
+        restoreOuter();
+        const double p90 = m.value("paintMs").toObject().value("p90").toDouble();
+        observe(QStringLiteral("U038c drag frame at fit"), m);
+        check(QStringLiteral("U038c the canvas paints a drag frame within %1 ms").arg(kDragFrameBudgetMs),
+              m.value("paints").toInt() >= 30 && p90 <= kDragFrameBudgetMs &&
+                  m.value("layerBuilds").toInt() == 0,
+              QStringLiteral(
+                  "paint p90 %1 ms (median %2, max %3), frame p90 %4 ms, %5 paints, %6 layer rebuilds")
+                  .arg(p90, 0, 'f', 2)
+                  .arg(m.value("paintMs").toObject().value("median").toDouble(), 0, 'f', 2)
+                  .arg(m.value("paintMs").toObject().value("max").toDouble(), 0, 'f', 2)
+                  .arg(m.value("frameMs").toObject().value("p90").toDouble(), 0, 'f', 2)
+                  .arg(m.value("paints").toInt())
+                  .arg(m.value("layerBuilds").toInt()));
+    }
+    // ---- the cache changes no pixel: at fit, after a pan at 100 % (shifted layer), in Full Print
+    {
+        QStringList where;
+        bool ok = true;
+        auto compare = [&](const QString& name) {
+            QCoreApplication::processEvents();
+            const auto [worst, over] = imageDiff(grab("grab"), grab("grabUncached"), 2);
+            ok = ok && worst >= 0 && over == 0;
+            where << QStringLiteral("%1: max diff %2, %3 px > 2").arg(name).arg(worst).arg(over);
+        };
+        compare(QStringLiteral("fit"));
+        QMetaObject::invokeMethod(canvas, "zoomTo", Q_ARG(double, 100.0));
+        waitFor([&] { return canvas->property("badge").toString() == QLatin1String("Full"); }, 20000);
+        canvas->setProperty("tool", QStringLiteral("hand"));
+        const QJsonObject pan = measureCanvasFrames(
+            canvas, QPointF(canvas->width() / 2, canvas->height() / 2), QPointF(-3, -2), 12);
+        canvas->setProperty("tool", QStringLiteral("select"));
+        compare(QStringLiteral("100 % after a pan"));
+        const int scrolls = pan.value("layerScrolls").toInt();
+        QMetaObject::invokeMethod(canvas, "fit");
+        canvas->setProperty("mode", QStringLiteral("print"));
+        compare(QStringLiteral("Full Print"));
+        canvas->setProperty("mode", QStringLiteral("scan"));
+        check(QStringLiteral("U038c the cached scan layer shows the same pixels as a full repaint"),
+              ok && scrolls > 0,
+              where.join(QStringLiteral(" · ")) + QStringLiteral(" · pan frames shifted %1×").arg(scrolls));
+    }
+    // ---- F17 A19: the surround setting changes the pixels around the scan (scan and Full Print) and
+    // persists
+    {
+        const QStringList keys = theme->property("surroundKeys").toStringList();
+        QStringList detail;
+        bool ok = keys.size() == 5;
+        const qreal dpr = window_->effectiveDevicePixelRatio();
+        auto windowPixel = [&](QPointF local) {
+            const QImage w = window_->grabWindow();
+            const QPointF sp = canvas->mapToScene(local) * dpr;
+            return w.pixelColor(qBound(0, qRound(sp.x()), w.width() - 1),
+                                qBound(0, qRound(sp.y()), w.height() - 1));
+        };
+        // a canvas point outside the scan on screen
+        auto outsideScan = [&]() -> std::optional<QPointF> {
+            int64_t sw = 0, sh = 0;
+            for (const auto& sc : app_->project().scans)
+                if (QString::fromStdString(sc.scanId) == app_->currentScanId()) {
+                    sw = sc.info.width;
+                    sh = sc.info.height;
+                }
+            const QRectF r =
+                QRectF(at({0, 0}), at({static_cast<double>(sw), static_cast<double>(sh)})).normalized();
+            for (const QPointF p :
+                 {QPointF(4, 4), QPointF(canvas->width() - 5, 4), QPointF(4, canvas->height() - 5),
+                  QPointF(canvas->width() - 5, canvas->height() - 5)})
+                if (!r.adjusted(-3, -3, 3, 3).contains(p)) return p;
+            return std::nullopt;
+        };
+        std::set<QRgb> seen;
+        for (const QString& mode : {QStringLiteral("scan"), QStringLiteral("print")}) {
+            canvas->setProperty("mode", mode);
+            QMetaObject::invokeMethod(canvas, "fit");
+            const auto p = outsideScan();
+            if (!p) {
+                detail << QStringLiteral("%1: no surround on screen").arg(mode);
+                ok = ok && mode != QLatin1String("scan");
+                continue;
+            }
+            for (const QString& key : keys) {
+                app_->setSetting(QStringLiteral("canvasSurround"), key);
+                QCoreApplication::processEvents();
+                QVariant want;
+                QMetaObject::invokeMethod(theme, "surroundColor", Q_RETURN_ARG(QVariant, want),
+                                          Q_ARG(QVariant, key));
+                const QColor got = windowPixel(*p);
+                const bool match = colourDistance(got, want.value<QColor>()) <= 1;
+                const bool stored = app_->storedSetting(QStringLiteral("canvasSurround")).toString() == key;
+                ok = ok && match && stored;
+                seen.insert(got.rgb());
+                if (!match || !stored || key == QLatin1String("black"))
+                    detail << QStringLiteral("%1 %2: drawn %3, wanted %4%5")
+                                  .arg(mode, key, hex(got), hex(want.value<QColor>()),
+                                       stored ? QString() : QStringLiteral(", not stored"));
+            }
+        }
+        canvas->setProperty("mode", QStringLiteral("scan"));
+        QMetaObject::invokeMethod(canvas, "fit");
+        ok = ok && seen.size() == 5;
+        check(QStringLiteral("U038c the surround setting changes the pixels around the scan and persists"),
+              ok,
+              QStringLiteral("%1 distinct colours · ").arg(seen.size()) + detail.join(QStringLiteral(" · ")));
+        // the default is Medium (Theme.surfaceCanvas)
+        check(QStringLiteral("U038c the surround defaults to Medium (Theme.surfaceCanvas)"),
+              savedSurround == QLatin1String("medium"), savedSurround);
+        // right-click outside every print opens the surround menu; on a print it does not
+        auto rightClick = [&](QPointF local) {
+            const QPointF sp = canvas->mapToScene(local), gp = canvas->mapToGlobal(local);
+            inputTs_ += 1000;
+            qt_handleMouseEvent(window_, sp, gp, Qt::RightButton, Qt::RightButton, QEvent::MouseButtonPress,
+                                Qt::NoModifier, inputTs_);
+            qt_handleMouseEvent(window_, sp, gp, Qt::NoButton, Qt::RightButton, QEvent::MouseButtonRelease,
+                                Qt::NoModifier, inputTs_ + 40);
+            QCoreApplication::processEvents();
+            waitFor([] { return false; }, 150);
+        };
+        auto menuOpen = [&] {
+            QObject* m = window_->contentItem()->findChild<QObject*>(QStringLiteral("surroundMenu"));
+            return m && m->property("opened").toBool();
+        };
+        const auto empty = outsideScan();
+        bool emptyOpens = false, printOpens = true;
+        if (empty) {
+            rightClick(*empty);
+            emptyOpens = menuOpen();
+            key(Qt::Key_Escape, Qt::NoModifier, true);
+            key(Qt::Key_Escape, Qt::NoModifier, false);
+            waitFor([&] { return !menuOpen(); }, 1000);
+            rightClick(at(fk::centroid(rec->outer)));
+            printOpens = menuOpen();
+            key(Qt::Key_Escape, Qt::NoModifier, true);
+            key(Qt::Key_Escape, Qt::NoModifier, false);
+            waitFor([&] { return !menuOpen(); }, 1000);
+        }
+        check(QStringLiteral(
+                  "U038c right-click on an empty canvas area offers the surround, on a print it does not"),
+              emptyOpens && !printOpens,
+              QStringLiteral("empty area: %1 · on a print: %2")
+                  .arg(emptyOpens ? "menu" : "nothing", printOpens ? "menu" : "nothing"));
+        app_->setSetting(QStringLiteral("canvasSurround"),
+                         savedSurround.isEmpty() ? QStringLiteral("medium") : savedSurround);
+    }
+    // ---- the canvas chrome takes the Theme's colours: label capsule (badgeFill over the image), selected
+    // handle
+    {
+        QStringList detail;
+        bool ok = true;
+        std::map<QString, std::pair<QColor, QColor>> drawn; // theme → (capsule, handle)
+        QMetaObject::invokeMethod(canvas, "fit");
+        for (const QString which : {QStringLiteral("dark"), QStringLiteral("light")}) {
+            app_->setSetting(QStringLiteral("theme"), which);
+            waitFor([&] { return theme->property("dark").toBool() == (which == QLatin1String("dark")); },
+                    2000);
+            QCoreApplication::processEvents();
+            const fk::ItemRecord* it = app_->item(itemId);
+            if (!it) break;
+            // select the bottom-right outer corner handle (press + release, no move: no edit)
+            const QPointF corner = at(it->outer.quad.p[2]);
+            mouse(canvas, corner, QEvent::MouseButtonPress);
+            mouse(canvas, corner, QEvent::MouseButtonRelease);
+            const bool selected = canvas->property("handleActive").toBool();
+            // the label capsule sits at the corner that is top-left on screen, + (6, 6), 30 × 18
+            QPointF tl = at(it->outer.quad.p[0]);
+            for (const auto& c : it->outer.quad.p)
+                if (const QPointF q = at(c); q.x() + q.y() < tl.x() + tl.y()) tl = q;
+            const QPointF capsule = tl + QPointF(6 + 3, 6 + 9);
+            const QImage with = grab("grab");
+            canvas->setProperty("showOverlays", false);
+            const QImage without = grab("grab");
+            canvas->setProperty("showOverlays", true);
+            const qreal d = with.devicePixelRatio();
+            auto px = [&](const QImage& img, QPointF p) {
+                return img.pixelColor(qRound(p.x() * d), qRound(p.y() * d));
+            };
+            const QColor fill = theme->property("badgeFill").value<QColor>();
+            const QColor under = px(without, capsule);
+            const double a = fill.alphaF();
+            const QColor wantCapsule = QColor::fromRgbF(fill.redF() * a + under.redF() * (1 - a),
+                                                        fill.greenF() * a + under.greenF() * (1 - a),
+                                                        fill.blueF() * a + under.blueF() * (1 - a));
+            const QColor gotCapsule = px(with, capsule);
+            const QColor wantHandle = theme->property("accent").value<QColor>();
+            const QColor gotHandle = px(with, corner);
+            const bool props = canvas->property("chromeFill").value<QColor>() == fill &&
+                               canvas->property("chromeText").value<QColor>() ==
+                                   theme->property("textPrimary").value<QColor>() &&
+                               canvas->property("accentColor").value<QColor>() == wantHandle;
+            const bool good = selected && props && colourDistance(gotCapsule, wantCapsule) <= 3 &&
+                              colourDistance(gotHandle, wantHandle) <= 2;
+            ok = ok && good;
+            drawn[which] = {gotCapsule, gotHandle};
+            detail << QStringLiteral("%1: capsule %2 (want %3), selected handle %4 (want %5)%6")
+                          .arg(which, hex(gotCapsule), hex(wantCapsule), hex(gotHandle), hex(wantHandle),
+                               props ? QString() : QStringLiteral(", properties not bound"));
+            key(Qt::Key_Escape, Qt::NoModifier, true);
+            key(Qt::Key_Escape, Qt::NoModifier, false);
+        }
+        ok = ok && drawn.size() == 2 && drawn["dark"].first != drawn["light"].first &&
+             drawn["dark"].second != drawn["light"].second;
+        check(QStringLiteral("U038c canvas chrome uses theme colours in both themes"), ok,
+              detail.join(QStringLiteral(" · ")));
+        app_->setSetting(QStringLiteral("theme"), savedTheme);
+        waitFor([] { return false; }, 200);
+    }
+    restoreOuter();
+}
+
 int SelfTest::run() {
     QDir().mkpath(dir_);
     // U019: a fresh start opens the Library workspace; the checks below work in Edit Photos
@@ -6554,6 +6986,7 @@ int SelfTest::run() {
     runLayout();
     runToolbar();
     runThemeTokens();
+    runCanvasChrome();
     runTextLayout();
 
     QJsonObject report{{"product", "FrameKeeper"},

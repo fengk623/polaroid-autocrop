@@ -134,6 +134,11 @@ class SelfTest : public QObject {
     /// colours meet WCAG contrast (text ≥ 4.5:1, state borders and marks ≥ 3:1) on the surfaces they are
     /// used on, in both themes.
     void runThemeTokens();
+    /// F17 (U038c): a handle-drag frame paints within the budget from the cached scan layer, the cache
+    /// changes no pixel (fit, after panning at 100 %, Full Print), the surround setting (A19) changes the
+    /// pixels around the scan — also in Full Print — and persists, the context menu offers it, and the canvas
+    /// chrome (label capsule, selected handle) takes the Theme's colours in both themes.
+    void runCanvasChrome();
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.
@@ -150,6 +155,12 @@ class SelfTest : public QObject {
     int scenarioUpright();
     /// FK-005: memory after each stage of a batch (`--scan <dir>`, FK_BENCH_SCANS=N).
     int scenarioMemory();
+    /// U038c: canvas paint and frame times (`--scenario canvasperf`; FK_BENCH_WINDOW=WxH, default 1440x900).
+    int scenarioCanvasPerf();
+    /// U038c: press at `from` on the canvas, `frames` moves by `step` (each waits for the frame it causes),
+    /// release. Paint ms (ScanCanvas::paint alone) and frame ms (input → frame swapped) per move: median,
+    /// p90, max; plus layer rebuilds and scrolls.
+    QJsonObject measureCanvasFrames(QQuickItem* canvas, QPointF from, QPointF step, int frames);
     QJsonArray observations_;
 
     AppController* app_;

@@ -371,6 +371,13 @@ spend time on those — they are listed so they are consciously skipped.
   glare, light ones hide the paper edge — users need both.
 - **Rank**: **H × S**.
 - Lights-out (dim all chrome, `L`): **LOW × S**, skip for now.
+- **Implemented (U038c, edit canvas)**: setting `canvasSurround` = `black` / `dark` / `medium` (default) /
+  `middle` / `light` (`Theme.surroundKeys`, `Theme.surroundColor(key)`: `medium` is the theme's
+  `surfaceCanvas`, the others `surfaceCanvasChoices`); right-click on the canvas outside every print, View ▸
+  Canvas Surround, Settings ▸ Canvas surround. Full Print / Image Area dim only the scan outside the boundary, so
+  the surround keeps its colour (it used to be dimmed with everything else: snapshot 04-print drew `#262626` for
+  `#4D4D4D`). Canvas chrome (label capsule, compare knob, selected handle) takes `badgeFill`, `textPrimary`,
+  `lineSection`, `accent`, `glyphOnScrim` from the Theme. The library single view reuses the setting (U035).
 
 ### 4.10 Info / metadata panel (Library right rail)
 - **Current**: `LibraryInfo.qml` — Information first (`:73-100`), Rating and labels second (`:101-165`);

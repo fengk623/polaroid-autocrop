@@ -302,6 +302,7 @@ void AppController::loadSettings() {
                                {"expectedCount", 4},
                                {"autoCount", true},             // UX-01: new scans are counted automatically
                                {"shiftSwitchesBoundary", true}, // UX-03: a Shift tap switches Outer/Inner
+                               {"canvasSurround", "medium"}, // F17 A19: image surround (Theme.surroundKeys)
                                // UX-08: the mask new prints get (natural blend preset; hard_edge = archival)
                                {"newPrintMask", "feather"},
                                {"safetyMargin", 1.0},

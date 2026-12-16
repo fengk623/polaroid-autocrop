@@ -17,6 +17,16 @@ FkDialog {
                 onActivated: (v) => App.setSetting("theme", v)
             }
         }
+        // F17 A19 (U038c): the area around the image on the canvas (also View ▸ Canvas Surround, right-click)
+        FieldRow {
+            label: qsTr("Canvas surround"); labelWidth: 110
+            FkCombo {
+                objectName: "canvasSurroundSetting"
+                model: Theme.surroundChoices
+                value: App.settings.canvasSurround || "medium"
+                onPicked: (v) => App.setSetting("canvasSurround", v)
+            }
+        }
         FieldRow {
             label: qsTr("Language"); labelWidth: 110
             FkCombo {

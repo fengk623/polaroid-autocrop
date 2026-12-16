@@ -20,6 +20,20 @@ QtObject {
     // §4.2 canvas surround: default, and the user's choices (the selector is a later unit; same list in both themes)
     readonly property color surfaceCanvas: dark ? "#4D4D4D" : "#8C8C8C"
     readonly property var surfaceCanvasChoices: ["#000000", "#262626", "#4D4D4D", "#777777", "#B3B3B3"]
+    // §4.9 (U038c) the setting App.settings.canvasSurround (edit canvas; the library single view reuses it):
+    // key → colour; "medium" is the theme's own default (surfaceCanvas), the others are fixed greys
+    readonly property var surroundKeys: ["black", "dark", "medium", "middle", "light"]
+    // in menu order, for the canvas context menu, View ▸ Canvas Surround and Settings
+    readonly property var surroundChoices: [
+        { text: qsTr("Black"), value: "black" },
+        { text: qsTr("Dark Grey"), value: "dark" },
+        { text: qsTr("Medium Grey (default)"), value: "medium" },
+        { text: qsTr("Middle Grey (18 %)"), value: "middle" },
+        { text: qsTr("Light Grey"), value: "light" }]
+    function surroundColor(key) {
+        const i = surroundKeys.indexOf(key)
+        return i < 0 || surroundKeys[i] === "medium" ? surfaceCanvas : surfaceCanvasChoices[i]
+    }
 
     // §4.2 cells (grid and filmstrip): rest, hover, selected, current (ring + gap keep it visible on white frames)
     readonly property color cellFill: dark ? "#2C2C2C" : "#E2E2E2"

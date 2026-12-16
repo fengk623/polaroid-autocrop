@@ -16,8 +16,16 @@ Item {
         objectName: "scanCanvas"
         anchors.fill: parent
         app: App
-        surroundColor: Theme.surfaceCanvas
+        // F17 A19 (U038c): the chosen surround; canvas chrome from the theme (overlay colours: CONTRACT §4)
+        surroundColor: Theme.surroundColor(App.settings.canvasSurround)
+        chromeFill: Theme.badgeFill
+        chromeText: Theme.textPrimary
+        chromeLine: Theme.lineSection
+        accentColor: Theme.accent
+        markColor: Theme.glyphOnScrim
         focus: true
+        // right-click on the canvas outside every print: the surround choice
+        onContextMenuRequested: (pos, overPrint) => { if (!overPrint) surroundMenu.popup(scanCanvas, pos) }
         Keys.onPressed: (e) => {
             if (scanCanvas.handleActive && (e.key === Qt.Key_Left || e.key === Qt.Key_Right || e.key === Qt.Key_Up || e.key === Qt.Key_Down)) {
                 const s = (e.modifiers & Qt.ShiftModifier) ? 10 : 1
@@ -30,6 +38,22 @@ Item {
             }
         }
         Keys.onReleased: (e) => { if (e.key === Qt.Key_Space && !e.isAutoRepeat) { scanCanvas.spaceHeld = false; e.accepted = true } }
+    }
+
+    // F17 A19: image surround (also View ▸ Canvas Surround and Settings)
+    Menu {
+        id: surroundMenu
+        objectName: "surroundMenu"
+        Repeater {
+            model: Theme.surroundChoices
+            MenuItem {
+                required property var modelData
+                text: modelData.text
+                checkable: true
+                checked: (App.settings.canvasSurround || "medium") === modelData.value
+                onTriggered: App.setSetting("canvasSurround", modelData.value)
+            }
+        }
     }
 
     // badges
