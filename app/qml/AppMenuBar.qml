@@ -31,15 +31,17 @@ MenuBar {
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Recover Unsaved Work…"); onTriggered: cmd.recoverWork() } }
         MenuSeparator {}
-        Item2 { action: Action { text: qsTr("Import Scans…"); shortcut: "Ctrl+I"; onTriggered: cmd.importScans() } }
+        Item2 { objectName: "menuImportScans"; action: Action { text: qsTr("Import Scans…"); shortcut: "Ctrl+I"; onTriggered: cmd.importScans() } }
         Item2 { action: Action { text: qsTr("Import Folder…"); shortcut: "Ctrl+Shift+I"; onTriggered: cmd.importFolder() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Save"); shortcut: StandardKey.Save; enabled: !App.readOnly; onTriggered: cmd.save() } }
         Item2 { action: Action { text: qsTr("Save As…"); shortcut: "Ctrl+Shift+S"; onTriggered: cmd.saveAs() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Export Image Areas…"); shortcut: "Ctrl+E"; enabled: App.counts.prints > 0; onTriggered: cmd.exportImageAreas([]) } }
+        // F17 A8 (U031): the top bar's export button (the selection) lives here now
+        Item2 { objectName: "menuExportSelected"; action: Action { text: qsTr("Export Selected Image Areas…"); enabled: App.selectedItemIds.length > 0; onTriggered: cmd.exportImageAreas() } }
         Item2 { action: Action { text: qsTr("Export Full Prints…"); enabled: App.counts.prints > 0; onTriggered: cmd.exportFullPrints([]) } }
-        Item2 { action: Action { text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: App.counts.prints > 0; onTriggered: cmd.relink() } }
+        Item2 { objectName: "menuRelink"; action: Action { text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: App.counts.prints > 0; onTriggered: cmd.relink() } }
         Item2 { action: Action { text: qsTr("Export Final…"); shortcut: "Ctrl+Shift+E"; enabled: App.counts.relinked > 0; onTriggered: cmd.exportFinal([]) } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Close Project"); shortcut: StandardKey.Close; onTriggered: cmd.newProject() } }

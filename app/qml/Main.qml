@@ -341,7 +341,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
-                TopBar { objectName: "topBar"; Layout.fillWidth: true; canvas: canvasArea.canvas; cmd: cmd }
+                // F17 A4 (U031): with the left rail hidden the workspace switch moves to the top bar's leading edge
+                TopBar { objectName: "topBar"; Layout.fillWidth: true; canvas: canvasArea.canvas; cmd: cmd; showWorkspaceSwitch: !leftRail.visible }
                 CanvasArea {
                     id: canvasArea
                     cmd: cmd

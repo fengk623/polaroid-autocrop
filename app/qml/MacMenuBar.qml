@@ -23,15 +23,17 @@ P.MenuBar {
         P.MenuSeparator {}
         P.MenuItem { enabled: bar.idle; text: qsTr("Recover Unsaved Work…"); onTriggered: cmd.recoverWork() }
         P.MenuSeparator {}
-        P.MenuItem { enabled: bar.idle; text: qsTr("Import Scans…"); shortcut: "Ctrl+I"; onTriggered: cmd.importScans() }
+        P.MenuItem { objectName: "menuImportScans"; enabled: bar.idle; text: qsTr("Import Scans…"); shortcut: "Ctrl+I"; onTriggered: cmd.importScans() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Import Folder…"); shortcut: "Ctrl+Shift+I"; onTriggered: cmd.importFolder() }
         P.MenuSeparator {}
         P.MenuItem { text: qsTr("Save"); shortcut: StandardKey.Save; enabled: bar.idle && (!App.readOnly); onTriggered: cmd.save() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Save As…"); shortcut: "Ctrl+Shift+S"; onTriggered: cmd.saveAs() }
         P.MenuSeparator {}
         P.MenuItem { text: qsTr("Export Image Areas…"); shortcut: "Ctrl+E"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.exportImageAreas([]) }
+        // F17 A8 (U031): the top bar's export button (the selection) lives here now
+        P.MenuItem { objectName: "menuExportSelected"; text: qsTr("Export Selected Image Areas…"); enabled: bar.idle && (App.selectedItemIds.length > 0); onTriggered: cmd.exportImageAreas() }
         P.MenuItem { text: qsTr("Export Full Prints…"); enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.exportFullPrints([]) }
-        P.MenuItem { text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.relink() }
+        P.MenuItem { objectName: "menuRelink"; text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.relink() }
         P.MenuItem { text: qsTr("Export Final…"); shortcut: "Ctrl+Shift+E"; enabled: bar.idle && (App.counts.relinked > 0); onTriggered: cmd.exportFinal([]) }
         P.MenuSeparator {}
         P.MenuItem { enabled: bar.idle; text: qsTr("Close Project"); shortcut: StandardKey.Close; onTriggered: cmd.newProject() }

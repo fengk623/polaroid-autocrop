@@ -1,8 +1,11 @@
-// Top bar (40, centre column, ui-reference §4.1): Import · Export · Relink │ tools │ status (flex) │
-// Compare · Overlays │ Scan · Print · Image · Composite │ zoom. UX-06: the view switch sits between the overlays
-// button (eye) and the zoom field. When the column is narrow the bar gives up, in this order, the file buttons
-// (File menu, left rail), the wide view switch (a menu button with the same four views) and the − / + buttons
-// (zoom field menu, shortcuts); the order eye → view → zoom never changes and nothing runs under the rails.
+// Top bar (40, centre column, ui-reference §4.1, pro-polish-spec §4.2): [workspace switch] │ tools │ breadcrumb ·
+// activity (flex) │ Compare · Overlays │ Scan · Print · Image · Composite │ zoom. F17 A8 (U031): no file buttons —
+// Import, Export and Relink live in the File menu with their shortcuts and in the left rail's Batch section. A4: when
+// the left rail is hidden the workspace switch shows at the leading edge (Main.qml sets showWorkspaceSwitch). A5:
+// the activity indicator sits at the trailing end of the status area. UX-06: the view switch sits between the
+// overlays button (eye) and the zoom field. When the column is narrow the bar gives up, in this order, the wide
+// view switch (a menu button with the same four views) and the − / + buttons (zoom field menu, shortcuts); the
+// order eye → view → zoom never changes and nothing runs under the rails.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -15,26 +18,36 @@ Rectangle {
     implicitHeight: Theme.topBar
     color: Theme.surfacePanel
 
-    // ---- how much fits (0 everything · 1 no file buttons · 2 compact view switch · 3 no − / +)
+    property bool showWorkspaceSwitch: false
+
+    // ---- how much fits (0 everything · 1 compact view switch · 2 no − / +)
+    readonly property int lastLevel: 2
     readonly property int margins: 2 * (Theme.padding - 6)
-    readonly property real fileW: fileCluster.implicitWidth
+    readonly property real switchW: showWorkspaceSwitch ? switchCluster.implicitWidth : 0
     readonly property real toolsW: toolCluster.implicitWidth
+    readonly property real activityW: activity.visible ? activity.implicitWidth + Theme.gap : 0
     readonly property real togglesW: toggleCluster.implicitWidth
     readonly property real viewW: viewSwitch.implicitWidth
     readonly property real viewCompactW: viewMenu.implicitWidth
     readonly property real zoomW: zoomField.implicitWidth + 2 * (Theme.hit + Theme.gap)
     readonly property real zoomCompactW: zoomField.implicitWidth
-    // items in the row (status included): gaps between them
-    function needed(file, view, zoom) {
-        const n = (file ? 1 : 0) + 5
-        return margins + (file ? fileW : 0) + toolsW + togglesW + view + zoom + (n - 1) * Theme.clusterGap
+    // items in the row (status included): gaps between them; the status area keeps room for the activity
+    function needed(view, zoom) {
+        const n = (showWorkspaceSwitch ? 1 : 0) + 5
+        return margins + switchW + toolsW + activityW + togglesW + view + zoom + (n - 1) * Theme.clusterGap
     }
     // the widths each level needs (self-test observation)
-    readonly property var neededWidths: [needed(true, viewW, zoomW), needed(false, viewW, zoomW),
-                                         needed(false, viewCompactW, zoomW), needed(false, viewCompactW, zoomCompactW)]
-    readonly property int level: needed(true, viewW, zoomW) <= width ? 0
-                               : needed(false, viewW, zoomW) <= width ? 1
-                               : needed(false, viewCompactW, zoomW) <= width ? 2 : 3
+    readonly property var neededWidths: [needed(viewW, zoomW), needed(viewCompactW, zoomW), needed(viewCompactW, zoomCompactW)]
+    readonly property int level: needed(viewW, zoomW) <= width ? 0 : needed(viewCompactW, zoomW) <= width ? 1 : 2
+
+    // A8: scan › print · size · bit depth (the print's outer size; without a print the scan's)
+    readonly property bool hasScan: (App.currentScan.name || "").length > 0
+    readonly property bool hasPrint: hasScan && (App.currentItem.label || "").length > 0
+    readonly property string crumbScan: hasScan ? App.currentScan.name : ""
+    readonly property string crumbTail: !hasScan ? ""
+        : (hasPrint ? "›  " + App.currentItem.label + "  ·  " + Math.round(App.currentItem.outerWidthPx) + " × " + Math.round(App.currentItem.outerHeightPx)
+                    : "·  " + App.currentScan.width + " × " + App.currentScan.height)
+          + "  ·  " + qsTr("%1-bit").arg(App.currentScan.bits)
 
     readonly property var modes: [
         { text: qsTr("Scan"), value: "scan", tip: qsTr("Whole scan (1)") },
@@ -50,24 +63,14 @@ Rectangle {
         spacing: Theme.clusterGap
 
         Row {
-            id: fileCluster
-            objectName: "topBarFile"
-            visible: bar.level === 0
-            spacing: Theme.gap
-            ToolBtn { iconName: "import"; tip: qsTr("Import Scans…"); shortcutText: cmd.mod + "I"; onClicked: cmd.importScans() }
-            ToolBtn {
-                // the selection (File ▸ Export Image Areas…, Ctrl/⌘+E, exports every print): named apart
-                objectName: "exportSelectedButton"
-                iconName: "export"; tip: qsTr("Export Selected Image Areas…")
-                enabled: App.counts.prints > 0
-                onClicked: cmd.exportImageAreas()
+            id: switchCluster
+            objectName: "topBarSwitch"
+            visible: bar.showWorkspaceSwitch
+            spacing: Theme.clusterGap
+            WorkspaceSwitch {
+                objectName: "topBarWorkspaceSwitch"
+                anchors.verticalCenter: parent.verticalCenter
             }
-            ToolBtn {
-                iconName: "relink"; tip: qsTr("Relink Graded Files…"); shortcutText: cmd.altMod + "I"
-                enabled: App.counts.prints > 0
-                onClicked: cmd.relink()
-            }
-            Item { width: Theme.clusterGap - 2 * Theme.gap; height: 1 }
             Rectangle { width: 1; height: 20; anchors.verticalCenter: parent.verticalCenter; color: Theme.lineSection }
         }
         Row {
@@ -79,36 +82,49 @@ Rectangle {
             ToolBtn { objectName: "toolOuter"; iconName: "outer"; tip: qsTr("Edit Outer"); shortcutText: "O"; active: canvas.tool === "outer"; onClicked: canvas.tool = "outer" }
             ToolBtn { objectName: "toolInner"; iconName: "inner"; tip: qsTr("Edit Inner"); shortcutText: "I"; active: canvas.tool === "inner"; onClicked: canvas.tool = "inner" }
         }
-        // status: scan facts or job progress
-        ColumnLayout {
+        // status: the breadcrumb (scan name elided first, then the tail) and the activity indicator at its end
+        Item {
+            id: status
             objectName: "topBarStatus"
             Layout.fillWidth: true
-            Layout.minimumWidth: 0
+            Layout.fillHeight: true
+            Layout.minimumWidth: bar.activityW
             Layout.preferredWidth: 0
-            spacing: 2
+            readonly property real crumbRoom: Math.max(0, width - bar.activityW)
             Text {
-                Layout.fillWidth: true
-                // too narrow to say anything useful: the rails and chips already show the scan facts
-                opacity: parent.width >= 90 ? 1 : 0
+                id: crumbScanText
+                objectName: "breadcrumbScan"
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                readonly property real room: status.crumbRoom - crumbTailText.width - Theme.spacingSm
+                // too narrow for a useful part of the name: the tail alone (the rails show the scan)
+                visible: text.length > 0 && room >= 40
+                width: Math.max(0, Math.min(implicitWidth, room))
                 elide: Text.ElideMiddle
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textSecondary
-                text: App.jobs.summary.length ? App.jobs.summary
-                      : App.currentScan.name ? App.currentScan.name + "  ·  " + App.currentScan.width + " × " + App.currentScan.height
-                                               + "  ·  " + qsTr("%1-bit").arg(App.currentScan.bits) : ""
+                text: bar.crumbScan
             }
-            Rectangle {
-                visible: App.jobs.summary.length > 0
-                Layout.fillWidth: true
-                height: 3
-                radius: 1.5
-                color: Theme.surfaceWell
-                Rectangle {
-                    width: parent.width * Math.max(0.02, App.jobs.overallProgress)
-                    height: parent.height
-                    radius: 1.5
-                    color: Theme.accent
-                }
+            Text {
+                id: crumbTailText
+                objectName: "breadcrumbTail"
+                anchors.left: crumbScanText.visible ? crumbScanText.right : parent.left
+                anchors.leftMargin: crumbScanText.visible ? Theme.spacingSm : 0
+                anchors.verticalCenter: parent.verticalCenter
+                visible: text.length > 0 && status.crumbRoom >= 40
+                width: Math.min(implicitWidth, status.crumbRoom)
+                elide: Text.ElideRight
+                font.pixelSize: Theme.fontCaption
+                color: Theme.textSecondary
+                text: bar.crumbTail
+            }
+            ActivityIndicator {
+                id: activity
+                objectName: "activityEdit"
+                cmd: bar.cmd
+                popoverEdge: "right"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
             }
         }
         Row {
@@ -132,7 +148,7 @@ Rectangle {
         Segmented {
             id: viewSwitch
             objectName: "viewSwitch"
-            visible: bar.level < 2
+            visible: bar.level < 1
             value: canvas.mode
             model: bar.modes
             onActivated: (v) => canvas.mode = v
@@ -140,7 +156,7 @@ Rectangle {
         FkCombo {
             id: viewMenu
             objectName: "viewSwitchCompact"
-            visible: bar.level >= 2
+            visible: bar.level >= 1
             implicitWidth: Math.max(96, implicitContentWidth + 36)
             Accessible.name: qsTr("View")
             ToolTip.visible: hovered
@@ -186,8 +202,8 @@ Rectangle {
                     }
                 }
             }
-            ToolBtn { visible: bar.level < 3; iconName: "zoomOut"; tip: qsTr("Zoom Out"); shortcutText: cmd.mod + "-"; onClicked: canvas.zoomStep(-1) }
-            ToolBtn { visible: bar.level < 3; iconName: "zoomIn"; tip: qsTr("Zoom In"); shortcutText: cmd.mod + "="; onClicked: canvas.zoomStep(1) }
+            ToolBtn { visible: bar.level < 2; iconName: "zoomOut"; tip: qsTr("Zoom Out"); shortcutText: cmd.mod + "-"; onClicked: canvas.zoomStep(-1) }
+            ToolBtn { visible: bar.level < 2; iconName: "zoomIn"; tip: qsTr("Zoom In"); shortcutText: cmd.mod + "="; onClicked: canvas.zoomStep(1) }
         }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.lineRegion }

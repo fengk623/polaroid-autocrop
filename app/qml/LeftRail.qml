@@ -1,5 +1,7 @@
 // Left rail of Edit Photos (the workspace switch on top, U019): what and which (ui-reference §2.2): Project & Files · Scans · Detection ·
-// Templates · Batch · Jobs.
+// Templates · Batch. F17 (U031, pro-polish-spec §4.4): Project & Files is one name/path line (Save, Open and Import
+// live in the File menu with their shortcuts; the empty canvas keeps its Import Scans… button); the job list moved
+// to the activity indicator's popover (top bar, ActivityIndicator.qml).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -19,8 +21,9 @@ Rectangle {
             implicitHeight: Theme.railHeader
             // UX-05/06 (U019): the workspace switch where the "Project" title was (the requirement's place)
             WorkspaceSwitch {
+                objectName: "editWorkspaceSwitch"
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: Theme.padding
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -41,33 +44,33 @@ Rectangle {
                     // projects lives in the Library workspace (and the File menu)
                     title: App.isLibrary ? qsTr("Library") : qsTr("Project & Files")
                     note: App.dirty ? qsTr("unsaved") : ""
-                    Text {
-                        Layout.fillWidth: true
-                        text: App.projectName + (App.readOnly ? "  " + qsTr("(read-only)") : "")
-                        font.pixelSize: Theme.fontBody
-                        color: Theme.textPrimary
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        visible: App.projectPath.length > 0
-                        Layout.fillWidth: true
-                        text: App.projectPath
-                        font.pixelSize: Theme.fontCaption
-                        color: Theme.textTertiary
-                        elide: Text.ElideMiddle
-                    }
+                    // one line: the name, then where it is saved (full path in the tooltip); "unsaved" is the note
                     RowLayout {
-                        spacing: 6
-                        FkButton { text: qsTr("Import…"); iconName: "import"; onClicked: cmd.importScans() }
-                        FkButton { text: qsTr("Folder…"); iconName: "folder"; onClicked: cmd.importFolder() }
-                    }
-                    RowLayout {
-                        spacing: 6
-                        FkButton { objectName: "editSave"; text: qsTr("Save"); iconName: "save"; enabled: !App.readOnly; onClicked: cmd.save() }
-                        FkButton {
-                            objectName: "editToLibrary"
-                            text: qsTr("Libraries…")
-                            onClicked: App.setSetting("workspace", "library")
+                        objectName: "projectLine"
+                        Layout.fillWidth: true
+                        spacing: Theme.spacingSm
+                        Text {
+                            objectName: "projectName"
+                            Layout.maximumWidth: implicitWidth
+                            Layout.fillWidth: true
+                            text: App.projectName + (App.readOnly ? "  " + qsTr("(read-only)") : "")
+                            font.pixelSize: Theme.fontBody
+                            color: Theme.textPrimary
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            objectName: "projectPath"
+                            visible: App.projectPath.length > 0
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: App.projectPath
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textTertiary
+                            elide: Text.ElideMiddle
+                            HoverHandler { id: pathHover }
+                            ToolTip.visible: pathHover.hovered
+                            ToolTip.text: App.projectPath
+                            ToolTip.delay: 600
                         }
                     }
                 }
@@ -80,7 +83,7 @@ Rectangle {
                         visible: App.scans.count === 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("Drop TIFF scans here or use Import. Scans are never modified.")
+                        text: qsTr("Drop TIFF scans here or use File ▸ Import Scans… (%1). Scans are never modified.").arg(cmd.mod + "I")
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textTertiary
                     }
@@ -303,74 +306,6 @@ Rectangle {
                     }
                 }
 
-                Section {
-                    title: qsTr("Jobs")
-                    note: App.jobs.count > 0 ? App.jobs.count.toString() : ""
-                    Text {
-                        visible: App.jobs.count === 0
-                        text: qsTr("No jobs")
-                        font.pixelSize: Theme.fontCaption
-                        color: Theme.textTertiary
-                    }
-                    Repeater {
-                        model: App.jobs
-                        ColumnLayout {
-                            required property int jobId
-                            required property string title
-                            required property real progress
-                            required property string state
-                            required property real elapsed
-                            required property string message
-                            readonly property bool active: state === "queued" || state === "running"
-                            Layout.fillWidth: true
-                            spacing: 2
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: title
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Theme.fontCaption
-                                    color: active ? Theme.textPrimary : Theme.textTertiary
-                                }
-                                Text {
-                                    // every job ends in exactly one state (RFC-0010 §Task safety)
-                                    text: state === "queued" ? qsTr("queued")
-                                          : state === "running" ? Math.round(progress * 100) + " %"
-                                          : state === "cancelled" ? qsTr("cancelled")
-                                          : state === "failed" ? qsTr("failed")
-                                          : state === "outdated" ? qsTr("outdated, not applied")
-                                          : qsTr("done %1 s").arg(elapsed.toFixed(1))
-                                    font.pixelSize: Theme.fontCaption
-                                    font.features: { "tnum": 1 }
-                                    color: state === "failed" ? Theme.error : Theme.textTertiary
-                                }
-                                ToolBtn {
-                                    visible: active
-                                    iconName: "close"; tip: qsTr("Cancel")
-                                    implicitWidth: 22; implicitHeight: 22
-                                    onClicked: cmd.cancelJob(jobId)
-                                }
-                            }
-                            Text {
-                                visible: state === "failed" && message.length > 0
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                text: message
-                                font.pixelSize: Theme.fontCaption
-                                color: Theme.error
-                            }
-                            Rectangle {
-                                visible: state === "running"
-                                Layout.fillWidth: true
-                                height: 3
-                                color: Theme.surfaceWell
-                                Rectangle { width: parent.width * progress; height: 3; color: Theme.accent }
-                            }
-                        }
-                    }
-                    FkButton { visible: App.jobs.count > 0; text: qsTr("Clear finished"); onClicked: App.jobs.clearFinished() }
-                }
                 Item { Layout.fillHeight: true }
             }
         }
