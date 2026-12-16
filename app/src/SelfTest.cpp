@@ -4932,8 +4932,32 @@ void SelfTest::runFreezeRegression() {
           modes == QStringList{QStringLiteral("scan"), QStringLiteral("print"), QStringLiteral("image"),
                                QStringLiteral("composite")},
           modes.join(QStringLiteral(", ")));
+    // A-Q-L9: Y as the top-bar button: nothing on a print with no graded file, the split on a relinked one
     press(Qt::Key_Y, Qt::NoModifier, QStringLiteral("y"));
-    const bool compareOn = canvas->property("compare").toBool();
+    const bool unlinkedIgnored = !canvas->property("compare").toBool();
+    canvas->setProperty("compare", false);
+    {
+        const QString exportDir = app_->settings().value("exportFolder").toString();
+        const QStringList before = filesMatching(exportDir, QStringLiteral("*_EDIT_v*.tif"));
+        app_->exportImageAreas({app_->currentItemId()});
+        app_->waitIdle(300000);
+        QStringList made = filesMatching(exportDir, QStringLiteral("*_EDIT_v*.tif"));
+        for (const auto& f : before)
+            made.removeAll(f);
+        QVariantList rows;
+        auto rc =
+            connect(app_, &AppController::relinkResults, this, [&](const QVariantList& r) { rows = r; });
+        if (made.size() == 1) app_->relinkFiles({made.first()});
+        app_->waitIdle(300000);
+        disconnect(rc);
+        app_->applyRelink(rows);
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        canvas->setProperty("mode", QStringLiteral("composite"));
+        focusCanvas();
+    }
+    press(Qt::Key_Y, Qt::NoModifier, QStringLiteral("y"));
+    const bool compareOn = unlinkedIgnored && canvas->property("compare").toBool();
     press(Qt::Key_Y, Qt::NoModifier, QStringLiteral("y"));
     const bool compareOff = !canvas->property("compare").toBool();
     press(Qt::Key_Backslash, Qt::NoModifier, QStringLiteral("\\"));
@@ -4941,7 +4965,8 @@ void SelfTest::runFreezeRegression() {
     press(Qt::Key_Backslash, Qt::NoModifier, QStringLiteral("\\"));
     const bool originalOff = !canvas->property("showOriginal").toBool();
     check(
-        QStringLiteral("FREEZE D06 composite view: Y toggles the split comparison, \\ original ↔ composite"),
+        QStringLiteral("FREEZE D06 composite view: Y toggles the split comparison (a relinked print; none "
+                       "without a graded file), \\ original ↔ composite"),
         compareOn && compareOff && originalOn && originalOff,
         QStringLiteral("Y %1/%2, \\ %3/%4").arg(compareOn).arg(compareOff).arg(originalOn).arg(originalOff));
     press(Qt::Key_1, Qt::NoModifier, QStringLiteral("1"));
@@ -7081,6 +7106,7 @@ int SelfTest::runScenario(const QString& name) {
         runLibraryBarText();  // U034: the library bar fits in this language and scale (opens a library)
         runLibraryCellText(); // U034b: the grid cell's footer fits the smallest cell in this language and
                               // scale
+        runLowsText();        // U050: the status card and the Geometry control at the 280 px rail
         rc = textProblems == 0 && allOk_ ? 0 : 1;
     } else if (name == QLatin1String("theme")) { // U030: the theme token and contrast checks alone
         runThemeTokens();
@@ -7098,6 +7124,10 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("review")) { // U047: the F17 review's defect checks alone
         runReview();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("lows")) { // U050: the deferred QML lows (behaviour and text fit)
+        runLows();
+        runLowsText();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("fileurls")) { // M-2: file-panel lists reach relinking by name
         runFileUrls();
@@ -8050,6 +8080,8 @@ int SelfTest::run() {
     runWorkspaceActivity();
     runPerformance(); // U038b
     runReview();      // U047
+    runLows();        // U050
+    runLowsText();    // U050 (also in the text scenario)
     runFileUrls();    // M-2 (Mac acceptance)
     runDialogsHome();
 

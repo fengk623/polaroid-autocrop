@@ -185,7 +185,8 @@ ApplicationWindow {
     Shortcut { sequence: "4"; enabled: win.editKeys; onActivated: canvasArea.canvas.mode = "composite" }
     Shortcut { sequence: "Z"; enabled: win.editKeys; onActivated: canvasArea.canvas.toggleFit() }
     Shortcut { sequence: "X"; enabled: win.editKeys; onActivated: App.toggleExcludedSelection() }
-    Shortcut { sequence: "Y"; enabled: win.editKeys && canvasArea.canvas.mode === "composite"; onActivated: canvasArea.canvas.compare = !canvasArea.canvas.compare }
+    // A-Q-L9: as the top-bar button, only with a relinked graded file
+    Shortcut { sequence: "Y"; enabled: win.editKeys && canvasArea.canvas.mode === "composite" && App.currentItem.relinked === true; onActivated: canvasArea.canvas.compare = !canvasArea.canvas.compare }
     Shortcut { sequence: "\\"; enabled: win.editKeys && canvasArea.canvas.mode === "composite"; onActivated: canvasArea.canvas.showOriginal = !canvasArea.canvas.showOriginal }
     Shortcut { sequence: "Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepItem(-1) }
     Shortcut { sequence: "Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepItem(1) }
