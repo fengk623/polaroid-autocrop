@@ -172,7 +172,7 @@ ApplicationWindow {
     // a selected handle owns the arrows (Shift = 10 px nudge), also with Shift (UX-03)
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }
-    Shortcut { sequence: "Escape"; enabled: win.editKeys; onActivated: canvasArea.canvas.tool = "select" }
+    Shortcut { sequence: "Escape"; enabled: win.editKeys && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
     // UX-05/06 (U019): G = Library, D = Edit Photos (as in Lightroom)
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: App.setSetting("workspace", "edit") }

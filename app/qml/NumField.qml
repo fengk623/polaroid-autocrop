@@ -70,9 +70,10 @@ TextField {
     }
     Keys.onUpPressed: (e) => { f.committed(clamp(f.value + f.step * (e.modifiers & Qt.ShiftModifier ? 10 : 1))) }
     Keys.onDownPressed: (e) => { f.committed(clamp(f.value - f.step * (e.modifiers & Qt.ShiftModifier ? 10 : 1))) }
-    // the window's Escape shortcut (Select tool) must not take Esc from a drag or from keyboard input: since a
-    // read-only scrub field is no longer "typing" (A-Q-M4), shortcuts are tried first
-    Keys.onShortcutOverride: (e) => { e.accepted = e.key === Qt.Key_Escape && (f.scrubbing || (f.scrubbable && f.editing)) }
+    // Esc belongs to a drag or to keyboard input: Main's Escape shortcut (Select tool) stands aside then. A
+    // read-only field is no longer "typing" (A-Q-M4) and TextInput ignores ShortcutOverride while read-only,
+    // so the field cannot claim the key itself.
+    readonly property bool takesEscape: scrubbing || (scrubbable && editing)
     Keys.onEscapePressed: (e) => {
         if (f.scrubbing) {
             f.cancelScrub()
