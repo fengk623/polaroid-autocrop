@@ -71,6 +71,8 @@ class JobRunner : public QObject {
     explicit JobRunner(QObject* parent = nullptr);
     ~JobRunner() override;
     JobModel* model() const { return model_; }
+    /// Job objects alive in the process (diagnostic: a finished job is freed once its `done` has run).
+    static int liveJobCount();
     /// Returns the job id. `done` runs on the UI thread after `work`, also when the job was cancelled or
     /// failed. `estimateBytes` (FK-005): the job's expected working memory; see reservedBytes().
     int start(Lane lane, const QString& title, std::function<void(JobContext&)> work,

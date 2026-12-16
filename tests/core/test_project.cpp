@@ -155,6 +155,26 @@ TEST(Project, RelocatesMovedScansByNameAndFingerprint) {
     EXPECT_EQ(pathFromUtf8(p.scans[0].path).filename(), "renamed.tif");
 }
 
+// audit M11: the app searches in a background job; cancelling it (quit, another project) stops the search
+TEST(Project, RelocationStopsWhenCancelled) {
+    TempDir dir;
+    const ImageBuffer img = fk::test::makePatternImage(64, 48, 3, 8, 1);
+    std::filesystem::create_directories(dir / "new" / "deep");
+    fk::test::writeTestTiff(dir / "scan.tif", img);
+    Project p = sampleProject(dir / "scan.tif");
+    auto fp = fingerprintFile(dir / "scan.tif");
+    ASSERT_TRUE(fp.ok());
+    p.scans[0].fingerprint = *fp;
+    std::filesystem::rename(dir / "scan.tif", dir / "new" / "deep" / "renamed.tif");
+    p.scans[0].relPath = "nowhere/scan.tif";
+    CancelToken cancel;
+    cancel.cancel();
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &cancel), 0);
+    EXPECT_TRUE(p.scans[0].missing);
+    CancelToken live;
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &live), 1);
+}
+
 TEST(Project, FingerprintDetectsContentChange) {
     TempDir dir;
     fk::test::writeTestTiff(dir / "a.tif", fk::test::makePatternImage(64, 48, 3, 8, 1));
@@ -1288,4 +1308,37 @@ TEST(MaskChoice, SavedPerPrintAndOlderPrintsKeepTheProjectSetting) {
     ASSERT_TRUE(old.ok()) << old.error().message;
     EXPECT_FALSE(old->scans[0].items[0].composite.maskSet);
     EXPECT_FALSE(old->scans[0].items[1].composite.maskSet);
+}
+
+// M13 (audit-logic 2026-12-15): system error texts reach the UI as UTF-8 on every system. MSVC's
+// std::system_category().message() is in the ANSI code page (GBK on Chinese Windows), which the app showed as
+// mojibake. Only a Chinese Windows reproduces the garbling; this checks the text is valid UTF-8 everywhere.
+namespace {
+bool validUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        const size_t n = c < 0x80 ? 0 : (c >> 5) == 0x6 ? 1 : (c >> 4) == 0xE ? 2 : (c >> 3) == 0x1E ? 3 : 9;
+        if (n == 9 || i + n >= s.size() + (n == 0)) return n == 0 && i < s.size();
+        for (size_t k = 1; k <= n; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) >> 6) != 0x2) return false;
+        i += n + 1;
+    }
+    return true;
+}
+} // namespace
+
+TEST(Util, SystemErrorTextIsUtf8) {
+#ifdef _WIN32
+    const std::error_code denied(5 /* ERROR_ACCESS_DENIED */, std::system_category());
+#else
+    const std::error_code denied(EACCES, std::generic_category());
+#endif
+    const std::string t = systemErrorText(denied);
+    EXPECT_FALSE(t.empty());
+    EXPECT_TRUE(validUtf8(t)) << t;
+    EXPECT_EQ(t.find('\r'), std::string::npos); // FormatMessage's trailing CR/LF is trimmed
+    EXPECT_EQ(t.find('\n'), std::string::npos);
+    EXPECT_TRUE(systemErrorText(std::error_code()).empty());
+    // the conversion the Windows text goes through
+    EXPECT_EQ(wideToUtf8(L"拒绝访问。"), "\xe6\x8b\x92\xe7\xbb\x9d\xe8\xae\xbf\xe9\x97\xae\xe3\x80\x82");
 }

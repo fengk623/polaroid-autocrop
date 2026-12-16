@@ -128,6 +128,10 @@ class SelfTest : public QObject {
     /// removing a scan asks first (H4); a read-only library refuses every edit (M6); exports name the prints
     /// they skip (M12).
     void runDetectSafety();
+    /// Audit-logic 2026-12-15 (U039c): recovery snapshots of copies, the final output's depth consent and
+    /// profile, files opened by the system, per-project state and settings, file system work off the UI
+    /// thread (SelfTestLifecycle.cpp).
+    void runLifecycle();
     /// FK-009 (U024): every visible text has glyphs in its font (no boxes), stays inside its box and its
     /// clipping parent (no cut words), key controls are not covered; dark and light, three window sizes,
     /// rails shown and folded, the three right-rail tabs and the main dialogs. Language and scale come from

@@ -29,6 +29,7 @@ enum class Errc : int {
   version_too_new = 60, parse_error = 61,
   internal = 99 };
 struct Error { Errc code; std::string message; std::string detail; };
+// details with a system error use fk::systemErrorText(std::error_code) (fk/util.hpp): UTF-8 on every system
 template <class T> class Result;   // ok() / value() / error(); Result<void> specialisation
 const char* errcName(Errc);        // stable snake_case names, used in JSON and logs
 ```
@@ -130,7 +131,10 @@ RelinkCheck checkEdited(const Sidecar&, const ImageBuffer& edited, const ImageIn
 enum class MaskMode { hard_edge = 0, feather = 1, preserve_edge = 2 };
 struct CompositeRequest { const Item* item; const Sidecar* edit; const ImageBuffer* edited;
   std::vector<uint8_t> editedIcc; RelinkActions actions; MaskParams mask;
-  GeometryMode outputMode; WriteOptions write; ColorPolicy color; path output; XmpIds ids; };
+  GeometryMode outputMode; WriteOptions write; bool allowOutputDepthReduction = false; ColorPolicy color;
+  path output; XmpIds ids; };
+// EditAdjust::allowDepthReduction = the graded file's lower depth accepted at relink; writing fewer bits than the
+// scan (JPEG, write.bits 8) needs allowOutputDepthReduction, else Errc::needs_confirmation (audit M1)
 Result<ExportReport> compositeItem(ImageSource&, const CompositeRequest&, const CancelToken&, const ProgressFn&);
 // UX-08 natural blend: a print's mask choice (width in mm or px), presets, the one conversion, edge measurement
 struct MaskChoice { MaskMode mode; double width; bool mm; };
@@ -146,7 +150,8 @@ double edgeChange(const ImageBuffer& composite, const ImageBuffer& scanOnly, con
 `Result<Sidecar> loadSidecar(const path&)`, `Status saveSidecar(const Sidecar&, const path&)`,
 `Result<Template> loadTemplate(const path&, OpenMode*)`, `Status saveTemplate(const Template&, const path&)`,
 `Template makeTemplate(const std::vector<DetectedItem>&, SizeI scanSize, double dpi, const std::string& name)`,
-`Result<Fingerprint> fingerprintFile(const path&, bool full = false, const CancelToken* = nullptr)`
+`Result<Fingerprint> fingerprintFile(const path&, bool full = false, const CancelToken* = nullptr)`,
+`int relocateScans(Project&, const path& projectDir, const path& folder, const CancelToken* = nullptr)`
 (`Status` = `Result<void>`). JSON schemas: `fk.project/1`, `fk.sidecar/1`, `fk.template/1`.
 `ScanRecord::rotation` (UX-04, quarter turns clockwise, display only); `void rotateScanView(ScanRecord&, int delta)`;
 `int exportTurns(const ScanRecord&, const ItemRecord&, bool applyUpright)` — a print's upright when uprights are
@@ -260,6 +265,7 @@ void fk_free(void*);
 | 0.7.0-alpha.4 | `quarterTurnMatrix`, `quarterTurnSize`, `ScanRecord::rotation`, `rotateScanView`, `exportTurns` (UX-04). |
 | 0.7.0-alpha.5 | `MaskChoice`, `naturalBlend`, `resolveMask`, `edgeChange`, `CompositeSettings::mask`/`maskSet`, `deltaE2000` (UX-08). |
 | 0.7.0-alpha.7 | `CacheLedger`, `defaultCacheBudget`, `systemMemory`, `TiffSource::cachedBytes` (FK-005). |
+| 1.0.0-rc.2 | `CompositeRequest::allowOutputDepthReduction` (audit M1: the output's depth consent, apart from the relink's), `relocateScans(…, const CancelToken*)` (M11), `fk/util.hpp` `systemErrorText`, `wideToUtf8` (M13: UTF-8 system error texts on Windows). Additive. |
 | 0.8.0-alpha.3 | `fk/library_view.hpp` (sort keys, entries, filter, stable sort, manual order), `writeLibrarySort`, `LibraryMeta::capturedAt` (U020). Additive. |
 | 0.8.0-alpha.2 | `readLibraryManifest`, `touchLibraryOpened`, `renameLibrary`, `LibraryManifest::scanCount`/`printCount` (U019). Additive. |
 | 0.8.0-alpha.1 | `fk/library.hpp` (§7a): libraries — create/open/save, history, restore, lock, migration copy; `LibraryMeta` on `ItemRecord`/`ScanRecord` (UX-05, U018). Additive. |

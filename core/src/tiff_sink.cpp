@@ -2,6 +2,7 @@
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
 #include "fk/product_info.hpp"
+#include "fk/util.hpp"
 #include "fk/version.hpp"
 #include "sink_base.hpp"
 #include "tiff_util.hpp"
@@ -50,7 +51,7 @@ Status SinkBase::commit() {
     std::filesystem::rename(temp_, final_, ec);
     if (ec) {
         removeTemp();
-        return makeError(Errc::io_write, "Cannot move the finished file into place", ec.message());
+        return makeError(Errc::io_write, "Cannot move the finished file into place", systemErrorText(ec));
     }
     done_ = true;
     return {};

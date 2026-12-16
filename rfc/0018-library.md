@@ -51,8 +51,8 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
 - **Backups**: `.bak` (previous good file, RFC-0017) plus `backups/` rotation: 10 entries, at most one per hour,
   each a readable catalog; the oldest removed after a new one is written successfully.
 - **Recovery snapshots** (unsaved work after a crash): unchanged mechanism (app data `recovery/<key>`), keyed by
-  the **library id** — an imported library keeps the project's id (§6), so the project file and the library would
-  otherwise share one snapshot. The snapshot names the library folder; recovering opens that library (its lock) with
+  the **library id** and the library folder (RFC-0017 §2) — an imported library keeps the project's id (§6), so
+  the project file and the library would otherwise share one snapshot. The snapshot names the library folder; recovering opens that library (its lock) with
   the snapshot's content, unsaved.
 - **Restore order** when the catalog cannot be read: the readable copies — `.bak` and the `backups/` entries —
   the most recently saved first (by the catalog's own `modifiedAt`; on equal times `.bak` first). A history entry

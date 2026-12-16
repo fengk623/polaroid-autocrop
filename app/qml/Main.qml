@@ -605,24 +605,25 @@ ApplicationWindow {
         pendingReplace = { action: action, url: url || "", unsaved: info.unsaved, jobs: info.jobs }
         replaceConfirm.open()
     }
+    /// Returns whether the replacement happened (audit L9: "Don't save" drops the snapshot only then).
     function doReplace(action, url) {
-        if (action === "new") App.newProject()
+        if (action === "new") { App.newProject(); return true }
         // U021: a new or opened project file is edited in Edit Photos (the Library workspace shows libraries)
-        else if (action === "newEdit") { App.newProject(); App.setSetting("workspace", "edit") }
-        else if (action === "openUrl") {
-            if (App.openProject(url)) {
-                if (App.isLibrary) win.homeShown = false
-                else App.setSetting("workspace", "edit")
-            }
+        if (action === "newEdit") { App.newProject(); App.setSetting("workspace", "edit"); return true }
+        if (action === "openUrl") {
+            if (!App.openProject(url)) return false
+            if (App.isLibrary) win.homeShown = false
+            else App.setSetting("workspace", "edit")
+            return true
         }
-        else if (action === "restore") App.restoreBackup(url)
-        else if (action === "openLibrary") { if (App.openLibrary(url)) win.homeShown = false }
+        if (action === "restore") return App.restoreBackup(url)
         // U020: entering a library from the home page shows its prints in the Library workspace
-        else if (action === "enterLibrary") { if (App.openLibrary(url)) win.homeShown = false }
-        else if (action === "newLibrary") { if (App.newLibrary(url.parent, url.name)) win.homeShown = false }
-        else if (action === "importLibrary") { if (App.importProjectAsLibrary(url.project, url.parent, url.name)) win.homeShown = false }
-        else if (action === "recover") App.recoverSnapshot(url)
-        else if (action === "quit") { quitConfirmed = true; win.close() }
+        if (action === "openLibrary" || action === "enterLibrary") { if (!App.openLibrary(url)) return false; win.homeShown = false; return true }
+        if (action === "newLibrary") { if (!App.newLibrary(url.parent, url.name)) return false; win.homeShown = false; return true }
+        if (action === "importLibrary") { if (!App.importProjectAsLibrary(url.project, url.parent, url.name)) return false; win.homeShown = false; return true }
+        if (action === "recover") return App.recoverSnapshot(url)
+        if (action === "quit") { quitConfirmed = true; win.close(); return true }
+        return false
     }
     /// "save", "dontsave" or "cancel".
     function finishReplace(choice) {
@@ -631,8 +632,10 @@ ApplicationWindow {
         replaceConfirm.close()
         if (!p || choice === "cancel") return
         if (choice === "dontsave") {
-            App.discardCurrentRecovery()
-            doReplace(p.action, p.url)
+            // audit L9: the unsaved work's snapshot goes only once the replacement succeeded; a failed open
+            // keeps the project open, unsaved, with its snapshot
+            const snapshot = App.currentRecoveryFile()
+            if (doReplace(p.action, p.url)) App.discardSnapshot(snapshot)
             return
         }
         if (App.projectPath.length === 0) { saveThen = p; projectSaveDialog.open(); return }

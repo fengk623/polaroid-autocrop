@@ -350,6 +350,7 @@
   "Loading full resolution…": "正在载入原始分辨率…",
   "Loading…": "正在载入…",
   "Location": "位置",
+  "Looking for missing scans": "正在查找缺失的扫描件",
   "Manage": "管理",
   "Manual order": "手动排序",
   "Mark Reviewed and Next": "标记为已复核并转到下一张",
@@ -431,6 +432,7 @@
   "Opening %1": "正在打开 %1",
   "Opening…": "正在打开…",
   "Open…": "打开…",
+  "Operation cancelled": "操作已取消",
   "Orientation": "方向",
   "Original": "原图",
   "Original ↔ Composite": "原图 ↔ 合成",
@@ -674,6 +676,7 @@
   "This export would reduce 16-bit data to 8-bit": "此次导出会将 16 位数据降为 8 位",
   "This folder does not exist.": "此文件夹不存在。",
   "This folder is not a FrameKeeper library.": "此文件夹不是 FrameKeeper 图库。",
+  "This is an earlier state from a library's history; it is opened read-only. Use Save As to keep it as a project file.": "这是图库历史记录中的较早状态，以只读方式打开。使用“另存为”可将其保存为工程文件。",
   "This library is being opened by another FrameKeeper right now. It is opened read-only here.": "另一个 FrameKeeper 正在打开此图库。这里以只读方式打开。",
   "This library is empty. Import scans with the button on the left or drop TIFF files here.": "此图库是空的。用左侧的按钮导入扫描件，或把 TIFF 文件拖到这里。",
   "This library is open in FrameKeeper on %1 (user %2, last active %3). It is opened read-only here.": "此图库正在 %1 上的 FrameKeeper 中打开（用户 %2，最后活动 %3）。这里以只读方式打开。",
@@ -798,6 +801,7 @@
   "next step": "下一步",
   "next to the scans": "扫描件所在文件夹",
   "no match": "无匹配",
+  "no readable copy to restore": "没有可以恢复的完好副本",
   "no usable colour profile: choose how to read the colours": "没有可用的色彩配置：请选择如何解读颜色",
   "not done": "未完成",
   "not exported": "未导出",
@@ -853,6 +857,7 @@
   "writeRows before begin": "在 begin 之前调用了 writeRows",
   "“%1” and its %n print(s) leave the project; the scan file is not touched.": "“%1”及其 %n 张相片将从工程中移除；扫描件文件不会被改动。",
   "“%1” is detected again.": "将重新识别“%1”。",
+  "writing the lock failed": "写入锁文件失败",
   "≈ %1 px at %2 dpi": "≈ %1 像素（%2 dpi）"
  }
 }

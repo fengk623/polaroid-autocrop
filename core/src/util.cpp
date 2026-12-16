@@ -7,6 +7,13 @@
 #include <mutex>
 #include <random>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace fk {
 
 std::string pathToUtf8(const std::filesystem::path& p) {
@@ -94,6 +101,64 @@ std::optional<std::vector<uint8_t>> base64Decode(const std::string& text) {
         }
     }
     return out;
+}
+
+std::string wideToUtf8(const std::wstring& w) {
+    std::string out;
+    out.reserve(w.size());
+    auto put = [&](char32_t c) {
+        if (c < 0x80) {
+            out += static_cast<char>(c);
+        } else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (c >> 18));
+            out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    };
+    for (size_t i = 0; i < w.size(); ++i) {
+        auto c = static_cast<char32_t>(w[i]);
+        if constexpr (sizeof(wchar_t) == 2) {
+            c &= 0xFFFF;
+            if (c >= 0xD800 && c < 0xDC00 && i + 1 < w.size()) {
+                const auto lo = static_cast<char32_t>(w[i + 1]) & 0xFFFF;
+                if (lo >= 0xDC00 && lo < 0xE000) {
+                    put(0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00));
+                    ++i;
+                    continue;
+                }
+            }
+        }
+        if ((c >= 0xD800 && c < 0xE000) || c > 0x10FFFF) c = 0xFFFD;
+        put(c);
+    }
+    return out;
+}
+
+std::string systemErrorText(const std::error_code& ec) {
+    if (!ec) return {};
+    std::string s;
+#ifdef _WIN32
+    if (ec.category() == std::system_category()) {
+        wchar_t* buf = nullptr;
+        const DWORD n = FormatMessageW(
+            FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr, static_cast<DWORD>(ec.value()), 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
+        if (n > 0 && buf) s = wideToUtf8(std::wstring(buf, n));
+        if (buf) LocalFree(buf);
+    }
+#endif
+    if (s.empty()) s = ec.message();
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '.'))
+        s.pop_back();
+    return s.empty() ? "error " + std::to_string(ec.value()) : s;
 }
 
 } // namespace fk

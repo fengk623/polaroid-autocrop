@@ -327,7 +327,7 @@ Result<ExportReport> compositeItem(ImageSource& scan, const CompositeRequest& re
     op.output = req.output;
     op.outSize = rd.outSize;
     op.dpiScale = 1.0;
-    op.allowDepthReduction = req.adjust.allowDepthReduction;
+    op.allowDepthReduction = req.allowOutputDepthReduction; // audit M1: not the relink's consent
     FK_TRY(out.open(op, rep));
     constexpr int64_t kBand = 128;
     const size_t rowBytes = info.bytesPerPixel() * static_cast<size_t>(rd.outSize.w);
