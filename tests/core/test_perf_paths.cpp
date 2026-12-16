@@ -1,0 +1,508 @@
+// Fast paths of the performance audit (docs/design/audit-perf-2026-12-15.md, U038a) give the same results
+// as the code they replace: SHA-256 back ends, parallel decoding, Lanczos-3 weights, optimised 8-bit-output
+// colour transforms, exception-safe parallelFor.
+#include <gtest/gtest.h>
+
+#include "color_internal.hpp"
+#include "fk/color.hpp"
+#include "fk/detection.hpp"
+#include "fk/hash.hpp"
+#include "fk/image_io.hpp"
+#include "parallel_read.hpp"
+#include "pixel_ops.hpp"
+#include "sha256_impl.hpp"
+#include "support/test_support.hpp"
+
+#include <tiffio.h>
+
+#include <atomic>
+#include <cstdio>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+
+using namespace fk;
+using fk::test::TempDir;
+
+namespace {
+
+/// Restores automatic choices when a test ends.
+struct ResetKnobs {
+    ~ResetKnobs() {
+        detail::setDecodeThreads(0);
+        detail::sha256ForceBackend("");
+        detail::setTransformOptimisation(true);
+    }
+};
+
+std::string digestWith(const detail::Sha256Backend& b, const std::vector<uint8_t>& data,
+                       const std::vector<size_t>& chunks) {
+    detail::sha256ForceBackend(b.name);
+    Sha256 h;
+    size_t pos = 0, k = 0;
+    while (pos < data.size()) {
+        const size_t n =
+            chunks.empty() ? data.size() : std::min(chunks[k++ % chunks.size()], data.size() - pos);
+        h.update(data.data() + pos, n);
+        pos += n;
+    }
+    return h.finishHex();
+}
+
+std::vector<uint8_t> bytesOf(const std::string& s) {
+    return {s.begin(), s.end()};
+}
+
+} // namespace
+
+// ---- SHA-256 ------------------------------------------------------------------------------------------
+
+TEST(Sha256Backends, NistVectorsOnEveryUsableBackend) {
+    ResetKnobs reset;
+    const auto backends = detail::sha256Backends();
+    ASSERT_GE(backends.size(), 1u);
+    ASSERT_STREQ(backends[0].name, "portable");
+    std::string names;
+    for (const auto& b : backends)
+        names += std::string(b.name) + " ";
+    std::cout << "SHA-256 back ends usable here: " << names
+              << "(active: " << detail::sha256ActiveBackend().name << ")\n";
+    RecordProperty("sha256Backends", names);
+    const std::string million(1000000, 'a');
+    for (const auto& b : backends) {
+        SCOPED_TRACE(b.name);
+        EXPECT_EQ(digestWith(b, {}, {}), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        EXPECT_EQ(digestWith(b, bytesOf("abc"), {}),
+                  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        EXPECT_EQ(digestWith(b, bytesOf("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), {}),
+                  "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+        EXPECT_EQ(
+            digestWith(
+                b,
+                bytesOf("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnop"
+                        "qklmnopqrlmnopqrsmnopqrstnopqrstu"),
+                {}),
+            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+        EXPECT_EQ(digestWith(b, bytesOf(million), {7, 64, 1000, 4096, 1}),
+                  "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    }
+}
+
+TEST(Sha256Backends, RandomLengthsAndChunkingsMatchPortable) {
+    ResetKnobs reset;
+    const auto backends = detail::sha256Backends();
+    std::mt19937 rng(20261215);
+    for (int round = 0; round < 60; ++round) {
+        std::vector<uint8_t> data(rng() % 5000 + (round == 0 ? 0 : 1) * (round % 7 == 0 ? 70000 : 0));
+        for (auto& v : data)
+            v = static_cast<uint8_t>(rng());
+        std::vector<size_t> chunks;
+        for (int k = 0; k < 5; ++k)
+            chunks.push_back(rng() % 200 + 1);
+        const std::string ref = digestWith(backends[0], data, {});
+        for (const auto& b : backends) {
+            EXPECT_EQ(digestWith(b, data, chunks), ref) << b.name << " length " << data.size();
+            EXPECT_EQ(digestWith(b, data, {}), ref) << b.name << " length " << data.size();
+        }
+    }
+}
+
+TEST(Sha256Backends, FileDigestIsTheSameOnEveryBackend) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto p = dir / "blob.bin";
+    std::vector<uint8_t> data(3 * 1048576 + 123);
+    std::mt19937 rng(7);
+    for (auto& v : data)
+        v = static_cast<uint8_t>(rng());
+    std::FILE* f = std::fopen(p.string().c_str(), "wb");
+    ASSERT_NE(f, nullptr);
+    std::fwrite(data.data(), 1, data.size(), f);
+    std::fclose(f);
+    std::string first;
+    for (const auto& b : detail::sha256Backends()) {
+        ASSERT_TRUE(detail::sha256ForceBackend(b.name));
+        auto d = sha256File(p);
+        ASSERT_TRUE(d.ok());
+        if (first.empty()) first = *d;
+        EXPECT_EQ(*d, first) << b.name;
+    }
+    detail::sha256ForceBackend("");
+    EXPECT_EQ(fk::test::sha256OfFile(p), first);
+    EXPECT_FALSE(detail::sha256ForceBackend("no-such-backend"));
+}
+
+// ---- parallel decoding ----------------------------------------------------------------------------------
+
+namespace {
+
+struct Layout {
+    const char* name;
+    int channels, bits;
+    fk::test::TestTiffOptions opt;
+};
+
+std::vector<Layout> layouts() {
+    std::vector<Layout> v;
+    auto add = [&](const char* n, int ch, int bits, fk::test::TestTiffOptions o) {
+        v.push_back({n, ch, bits, o});
+    };
+    fk::test::TestTiffOptions strips;
+    strips.compression = COMPRESSION_LZW;
+    strips.rowsPerStrip = 16;
+    add("rgb16-lzw-strips16", 3, 16, strips);
+    fk::test::TestTiffOptions small = strips;
+    small.rowsPerStrip = 1;
+    add("rgb8-lzw-strips1", 3, 8, small);
+    fk::test::TestTiffOptions tiles;
+    tiles.layout = fk::test::TiffLayout::tiles;
+    tiles.tile = 32;
+    tiles.compression = COMPRESSION_ADOBE_DEFLATE;
+    add("rgb16-deflate-tiles32", 3, 16, tiles);
+    fk::test::TestTiffOptions planar = strips;
+    planar.planarSeparate = true;
+    add("rgb16-lzw-planar", 3, 16, planar);
+    fk::test::TestTiffOptions white = strips;
+    white.minIsWhite = true;
+    add("grey8-miniswhite", 1, 8, white);
+    add("grey16-lzw", 1, 16, strips);
+    fk::test::TestTiffOptions single;
+    single.layout = fk::test::TiffLayout::single_strip;
+    single.compression = COMPRESSION_LZW;
+    add("rgb16-single-strip (serial: scanline cursor)", 3, 16, single);
+    fk::test::TestTiffOptions none;
+    none.rowsPerStrip = 16;
+    add("rgb16-uncompressed (serial)", 3, 16, none);
+    return v;
+}
+
+std::string proxyDigest(const std::filesystem::path& p, int threads) {
+    detail::setDecodeThreads(threads);
+    auto s = openTiff(p);
+    EXPECT_TRUE(s.ok());
+    CancelToken c;
+    auto px = buildProxy(**s, 100, c, {});
+    EXPECT_TRUE(px.ok());
+    return sha256Hex(px->rgb.data(), px->rgb.size() * sizeof(float));
+}
+
+std::string regionDigest(const std::filesystem::path& p, const RectI& r, int threads) {
+    detail::setDecodeThreads(threads);
+    auto s = openTiff(p);
+    EXPECT_TRUE(s.ok());
+    CancelToken c;
+    AccountedBuffer buf;
+    auto st = detail::loadRegion(**s, r, buf, c, {}, 0, 1);
+    EXPECT_TRUE(st.ok());
+    return sha256Hex(buf.data(), buf.size());
+}
+
+} // namespace
+
+TEST(ParallelDecode, ProxyIsBitIdenticalWhateverTheSplit) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto all = layouts();
+    for (size_t li = 0; li < all.size(); ++li) {
+        const Layout& l = all[li];
+        SCOPED_TRACE(l.name);
+        const auto img = fk::test::makePatternImage(733, 517, l.channels, l.bits, 11);
+        const auto p = dir / ("p" + std::to_string(li) + ".tif");
+        fk::test::writeTestTiff(p, img, l.opt);
+        const std::string serial = proxyDigest(p, 1);
+        for (int t : {2, 3, 4, 7})
+            EXPECT_EQ(proxyDigest(p, t), serial) << "threads " << t;
+    }
+}
+
+// The serial proxy of this pattern scan was computed by the pre-change code (fkcli bench proxy, baseline
+// build of unit/U030-polish ce7c157, on the file this test writes with FK_KEEP_TEST_FILES): the parallel code
+// keeps every value bit for bit.
+TEST(ParallelDecode, ProxyMatchesThePreChangeGoldenHash) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto img = fk::test::makePatternImage(3001, 2003, 3, 16, 5);
+    fk::test::TestTiffOptions o;
+    o.compression = COMPRESSION_LZW;
+    o.rowsPerStrip = 16;
+    const auto p = dir / "golden.tif";
+    fk::test::writeTestTiff(p, img, o);
+    if (std::getenv("FK_KEEP_TEST_FILES")) {
+        std::filesystem::copy_file(p, std::filesystem::temp_directory_path() / "fk_golden_proxy.tif",
+                                   std::filesystem::copy_options::overwrite_existing);
+    }
+    detail::setDecodeThreads(1);
+    auto s = openTiff(p);
+    ASSERT_TRUE(s.ok());
+    CancelToken c;
+    auto px = buildProxy(**s, 3000, c, {}); // scale 2 → 1501 × 1002
+    ASSERT_TRUE(px.ok());
+    const std::string golden = "f8f520423a947aee46f3f8bffdcd79a334b4046ff550a8a5f5834814e1944130";
+    EXPECT_EQ(sha256Hex(px->rgb.data(), px->rgb.size() * sizeof(float)), golden);
+    for (int t : {2, 4})
+        EXPECT_EQ(proxyDigest(p, t), proxyDigest(p, 1));
+}
+
+TEST(ParallelDecode, RegionIsBitIdenticalWhateverTheSplit) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto all = layouts();
+    for (size_t li = 0; li < all.size(); ++li) {
+        const Layout& l = all[li];
+        SCOPED_TRACE(l.name);
+        const auto img = fk::test::makePatternImage(640, 700, l.channels, l.bits, 3);
+        const auto p = dir / ("r" + std::to_string(li) + ".tif");
+        fk::test::writeTestTiff(p, img, l.opt);
+        for (const RectI r : {RectI{0, 0, 640, 700}, RectI{37, 101, 411, 533}, RectI{600, 690, 40, 10}}) {
+            const std::string serial = regionDigest(p, r, 1);
+            for (int t : {2, 3, 5})
+                EXPECT_EQ(regionDigest(p, r, t), serial) << "threads " << t << " rect " << r.x << "," << r.y;
+        }
+    }
+}
+
+TEST(ParallelDecode, ReplacedFileIsNeverMixedIn) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto p = dir / "scan.tif";
+    fk::test::TestTiffOptions o;
+    o.compression = COMPRESSION_LZW;
+    o.rowsPerStrip = 16;
+    fk::test::writeTestTiff(p, fk::test::makePatternImage(300, 400, 3, 16, 1), o);
+    auto s = openTiff(p);
+    ASSERT_TRUE(s.ok());
+    EXPECT_EQ(detail::openSiblingReaders(**s, 2).size(), 2u);
+#ifndef _WIN32 // Windows cannot replace a file that is open: there the guard is covered by the layout check
+               // alone
+    // same size and layout, different pixels (a re-scan saved under the same name)
+    const auto q = dir / "other.tif";
+    fk::test::writeTestTiff(q, fk::test::makePatternImage(300, 400, 3, 16, 2), o);
+    std::filesystem::rename(q, p);
+    EXPECT_TRUE(detail::openSiblingReaders(**s, 2).empty());
+    // the parallel pass falls back to the original reader alone
+    detail::setDecodeThreads(3);
+    CancelToken c;
+    auto px = buildProxy(**s, 100, c, {});
+    ASSERT_TRUE(px.ok());
+    auto orig = fk::test::makePatternImage(300, 400, 3, 16, 1);
+    const auto q2 = dir / "orig.tif";
+    fk::test::writeTestTiff(q2, orig, o);
+    EXPECT_EQ(sha256Hex(px->rgb.data(), px->rgb.size() * sizeof(float)), proxyDigest(q2, 1));
+#endif
+}
+
+TEST(ParallelDecode, FirstFailingPartIsReportedAndExceptionsReachTheCaller) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto p = dir / "scan.tif";
+    fk::test::TestTiffOptions o;
+    o.compression = COMPRESSION_LZW;
+    fk::test::writeTestTiff(p, fk::test::makePatternImage(64, 64, 3, 8, 1), o);
+    auto s = openTiff(p);
+    ASSERT_TRUE(s.ok());
+    std::atomic<int> ran{0};
+    auto st =
+        detail::runPartsInParallel(**s, 4, [&](ImageSource&, int part, int parts, const auto&) -> Status {
+            EXPECT_EQ(parts, 4);
+            ++ran;
+            if (part >= 2) return makeError(Errc::damaged_file, "part " + std::to_string(part));
+            return {};
+        });
+    ASSERT_FALSE(st.ok());
+    EXPECT_EQ(st.error().message, "part 2");
+    EXPECT_EQ(ran.load(), 4);
+    EXPECT_THROW(detail::runPartsInParallel(**s, 3,
+                                            [&](ImageSource&, int part, int, const auto&) -> Status {
+                                                if (part == 1) throw std::runtime_error("boom");
+                                                return {};
+                                            }),
+                 std::runtime_error);
+}
+
+TEST(ParallelDecode, CancellationStopsEveryPart) {
+    ResetKnobs reset;
+    TempDir dir;
+    const auto p = dir / "scan.tif";
+    fk::test::TestTiffOptions o;
+    o.compression = COMPRESSION_LZW;
+    fk::test::writeTestTiff(p, fk::test::makePatternImage(400, 400, 3, 16, 1), o);
+    detail::setDecodeThreads(3);
+    auto s = openTiff(p);
+    ASSERT_TRUE(s.ok());
+    CancelToken c;
+    c.cancel();
+    auto px = buildProxy(**s, 100, c, {});
+    ASSERT_FALSE(px.ok());
+    EXPECT_EQ(px.error().code, Errc::cancelled);
+}
+
+TEST(ParallelDecode, SplitRangeIsContiguousAndAligned) {
+    const auto b = detail::splitRange(1000, 3, 128);
+    ASSERT_EQ(b.size(), 4u);
+    EXPECT_EQ(b.front(), 0);
+    EXPECT_EQ(b.back(), 1000);
+    for (size_t i = 1; i + 1 < b.size(); ++i) {
+        EXPECT_EQ(b[i] % 128, 0);
+        EXPECT_LE(b[i - 1], b[i]);
+    }
+    const auto tiny = detail::splitRange(2, 5, 1);
+    EXPECT_EQ(tiny.back(), 2);
+}
+
+// ---- parallelFor -----------------------------------------------------------------------------------------
+
+TEST(ParallelFor, RunsEveryIndexOnceAndRethrowsTheFirstException) {
+    std::vector<std::atomic<int>> hits(5000);
+    detail::parallelFor(5000, [&](int64_t i) { ++hits[static_cast<size_t>(i)]; });
+    for (auto& h : hits)
+        EXPECT_EQ(h.load(), 1);
+    EXPECT_THROW(detail::parallelFor(1000,
+                                     [](int64_t i) {
+                                         if (i == 17) throw std::bad_alloc();
+                                     }),
+                 std::bad_alloc);
+    detail::parallelFor(0, [](int64_t) { FAIL(); });
+}
+
+// ---- Lanczos-3 -------------------------------------------------------------------------------------------
+
+TEST(Lanczos3, WithinOneCodeOfTheReferenceImplementation) {
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> uni(0.0, 1.0);
+    for (const int bits : {8, 16}) {
+        for (const int ch : {1, 3, 4}) {
+            const auto img = fk::test::makePatternImage(97, 83, ch, bits, static_cast<uint32_t>(bits + ch));
+            for (const double k : {1.0, 1.5, 2.1, 3.0}) {
+                const detail::Lanczos3 kernel(k);
+                int maxCode = 0;
+                double maxF = 0;
+                for (int i = 0; i < 6000; ++i) {
+                    double x = uni(rng) * 107 - 5, y = uni(rng) * 93 - 5; // edges and beyond (clamping)
+                    if (i % 10 == 0) x = std::floor(x) + 0.5;             // exact pixel centres
+                    if (i % 13 == 0) y = std::floor(y);                   // pixel corners
+                    float a[4], b[4];
+                    kernel.sample(img.data(), img.width(), img.height(), ch, bits, x, y, a);
+                    detail::lanczosSampleReference(img.data(), img.width(), img.height(), ch, bits, x, y, k,
+                                                   b);
+                    for (int c = 0; c < ch; ++c) {
+                        maxF = std::max(maxF, static_cast<double>(std::abs(a[c] - b[c])));
+                        uint8_t qa[2], qb[2];
+                        detail::storeSample(qa, bits, a[c]);
+                        detail::storeSample(qb, bits, b[c]);
+                        int va = qa[0], vb = qb[0];
+                        if (bits == 16) {
+                            uint16_t ta, tb;
+                            std::memcpy(&ta, qa, 2);
+                            std::memcpy(&tb, qb, 2);
+                            va = ta;
+                            vb = tb;
+                        }
+                        maxCode = std::max(maxCode, std::abs(va - vb));
+                    }
+                }
+                std::cout << "Lanczos3 bits " << bits << " ch " << ch << " kscale " << k
+                          << ": max |Δ| = " << maxCode << " code(s), " << maxF << " normalised\n";
+                EXPECT_LE(maxCode, 1) << "bits " << bits << " ch " << ch << " kscale " << k;
+                EXPECT_LT(maxF, 1e-5);
+            }
+        }
+    }
+}
+
+// ---- colour: optimised transforms to 8 bits ---------------------------------------------------------------
+
+namespace {
+/// Max |Δ| between the optimised and the full-precision transform over a dense sample of colours.
+int maxDisplayError(const Profile& src, int inBits, const Profile& dst, Intent intent, bool bpc, int ch = 3) {
+    std::vector<uint8_t> in;
+    size_t n = 0;
+    std::mt19937 rng(9);
+    auto push = [&](uint32_t r, uint32_t g, uint32_t b) {
+        const uint32_t v[3] = {r, g, b};
+        for (int c = 0; c < ch; ++c) {
+            if (inBits == 8) {
+                in.push_back(static_cast<uint8_t>(v[c] >> 8));
+            } else if (inBits == 16) {
+                const uint16_t t = static_cast<uint16_t>(v[c]);
+                in.insert(in.end(), reinterpret_cast<const uint8_t*>(&t),
+                          reinterpret_cast<const uint8_t*>(&t) + 2);
+            } else {
+                const float f = static_cast<float>(v[c]) / 65535.0f;
+                in.insert(in.end(), reinterpret_cast<const uint8_t*>(&f),
+                          reinterpret_cast<const uint8_t*>(&f) + 4);
+            }
+        }
+        ++n;
+    };
+    for (uint32_t v = 0; v < 65536; v += 7) // greys, every 7th code
+        push(v, v, v);
+    for (uint32_t v = 0; v < 4096; ++v) { // near black, every code, per channel
+        push(v, 0, 0);
+        push(0, v, 0);
+        push(0, 0, v);
+        push(v, v / 2, v / 3);
+    }
+    for (int i = 0; i < 200000; ++i) // random colours
+        push(rng() & 0xFFFF, rng() & 0xFFFF, rng() & 0xFFFF);
+    for (int i = 0; i < 20000; ++i) // random dark colours
+        push(rng() & 0x0FFF, rng() & 0x0FFF, rng() & 0x0FFF);
+    std::vector<uint8_t> a(n * 3), b(n * 3);
+    detail::setTransformOptimisation(false);
+    auto ref = Transform::create(src, {ch, inBits, false}, dst, {3, 8, false}, intent, bpc);
+    detail::setTransformOptimisation(true);
+    auto opt = Transform::create(src, {ch, inBits, false}, dst, {3, 8, false}, intent, bpc);
+    EXPECT_TRUE(ref.ok() && opt.ok());
+    if (!ref.ok() || !opt.ok()) return 999;
+    EXPECT_FALSE(detail::usesFastPath(*ref));
+    if (ch == 3 && inBits >= 16) {
+        EXPECT_TRUE(detail::usesFastPath(*opt)) << "matrix-shaper RGB → 8-bit RGB should take the fast path";
+    }
+    ref->apply(in.data(), a.data(), n);
+    opt->apply(in.data(), b.data(), n);
+    int maxd = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+        maxd = std::max(maxd, std::abs(int(a[i]) - int(b[i])));
+    return maxd;
+}
+} // namespace
+
+// 16-bit and float → 8-bit RGB between matrix-shaper profiles (the display) use a table-driven fast path that
+// must stay within 1 code of the full-precision pipeline the pre-change code used for them. (8-bit → 8-bit
+// transforms keep LittleCMS's own optimisation, unchanged by U038a; it is up to 3 codes off.)
+TEST(Color, EightBitOutputOptimisedWithinOneCode) {
+    ResetKnobs reset;
+    const Profile rgb[] = {Profile::sRGB(), Profile::adobeRGB1998(), Profile::proPhoto()};
+    for (const int inBits : {16, 32}) {
+        for (const auto& s : rgb) {
+            for (const auto& d : rgb) {
+                for (const Intent it : {Intent::relative_colorimetric, Intent::perceptual}) {
+                    const int e = maxDisplayError(s, inBits, d, it, true);
+                    std::cout << "display transform " << inBits << "-bit " << s.description() << " → "
+                              << d.description() << " (intent " << static_cast<int>(it)
+                              << "): max |Δ| = " << e << "\n";
+                    EXPECT_LE(e, 1) << inBits << "-bit " << s.description() << " → " << d.description();
+                }
+            }
+        }
+        const int g = maxDisplayError(Profile::gray22(), inBits, Profile::adobeRGB1998(),
+                                      Intent::relative_colorimetric, true, 1);
+        EXPECT_LE(g, 1) << "grey " << inBits << "-bit";
+    }
+}
+
+TEST(Color, SixteenBitOutputsStayUnoptimised) {
+    // T11: a 16-bit output must match the full-precision pipeline exactly (the optimisation is never used).
+    ResetKnobs reset;
+    std::vector<uint16_t> in(3 * 4096), a(in.size()), b(in.size());
+    for (size_t i = 0; i < in.size(); ++i)
+        in[i] = static_cast<uint16_t>((i * 2654435761u) & 0x0FFF);
+    detail::setTransformOptimisation(false);
+    auto ref = Transform::create(Profile::sRGB(), {3, 16, false}, Profile::proPhoto(), {3, 16, false});
+    detail::setTransformOptimisation(true);
+    auto opt = Transform::create(Profile::sRGB(), {3, 16, false}, Profile::proPhoto(), {3, 16, false});
+    ASSERT_TRUE(ref.ok() && opt.ok());
+    ref->apply(in.data(), a.data(), 4096);
+    opt->apply(in.data(), b.data(), 4096);
+    EXPECT_EQ(a, b);
+}
