@@ -980,5 +980,11 @@
   "Low confidence": "低置信度",
   "Sort: %1": "排序：%1",
   "Search": "搜索"
+ },
+ "HomePage": {
+  "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"
+ },
+ "LibraryRail": {
+  "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"
  }
 }

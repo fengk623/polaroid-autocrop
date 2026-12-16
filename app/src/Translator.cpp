@@ -17,7 +17,9 @@ bool JsonTranslator::loadJson(const QString& resourcePath) {
             const QString t = s.value().toString();
             if (t.isEmpty()) continue;
             table_.insert(c.key() + QChar(0x1f) + s.key(), t);
-            table_.insert(QChar(0x1f) + s.key(), t); // context-free fallback
+            // context-free fallback only from "*": a file's own wording (相纸 in the library) must not
+            // replace the shared one for every other file
+            if (c.key() == QLatin1String("*")) table_.insert(QChar(0x1f) + s.key(), t);
         }
     }
     return !table_.isEmpty();

@@ -15,7 +15,7 @@ CheckBox {
         y: (c.height - height) / 2
         radius: 3
         color: c.checked ? Theme.accent : Theme.controlFill
-        border.color: c.visualFocus ? Theme.accent : (Theme.dark ? Theme.lineSection : Theme.controlStroke)
+        border.color: c.visualFocus ? Theme.accent : c.checked ? Theme.accent : Theme.checkStroke
         border.width: c.visualFocus ? 2 : 1
         Icon { anchors.centerIn: parent; visible: c.checked; name: "check"; size: 12; stroke: 2.2; color: Theme.textOnAccent }
     }

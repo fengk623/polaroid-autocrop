@@ -388,6 +388,7 @@ font size (F17 A2). Contrast ratios are WCAG 2.x, computed for this spec and che
 | `accent` | `#35B5A8` | `#0B6F66` | Current / look here: active tool, focus ring, checked fill, current cell ring, grip hover, primary button |
 | `textOnAccent` | `#0B1A19` | `#FFFFFF` | Text and glyphs on `accent` fill |
 | `focusRing` | `accent`, 2 px, 1 px outside | same | Keyboard focus only (`focusRingWidth`, `focusRingOffset`) |
+| `checkStroke` | `#808080` | `#767676` | Edge of an unchecked check box, ≥ 3:1 on panels and headers (ST-U042-2) |
 | `error` | `#FF8E80` | `#B3261E` | Error text and icons (always paired with an icon) |
 | `warning` | `#F2C744` | `#7F5C00` | Warning text and icons |
 | `ratingStarFilled` | `#D6D6D6` | `#3A3A3A` | Filled stars (neutral: yellow stars read as warnings and compete with the yellow label) |
