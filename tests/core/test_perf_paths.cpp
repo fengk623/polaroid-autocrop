@@ -273,9 +273,8 @@ TEST(ParallelDecode, ReplacedFileIsNeverMixedIn) {
     auto s = openTiff(p);
     ASSERT_TRUE(s.ok());
     EXPECT_EQ(detail::openSiblingReaders(**s, 2).size(), 2u);
-#ifdef _WIN32
-    GTEST_SKIP() << "Windows cannot replace a file that is open";
-#endif
+#ifndef _WIN32 // Windows cannot replace a file that is open: there the guard is covered by the layout check
+               // alone
     // same size and layout, different pixels (a re-scan saved under the same name)
     const auto q = dir / "other.tif";
     fk::test::writeTestTiff(q, fk::test::makePatternImage(300, 400, 3, 16, 2), o);
@@ -290,6 +289,7 @@ TEST(ParallelDecode, ReplacedFileIsNeverMixedIn) {
     const auto q2 = dir / "orig.tif";
     fk::test::writeTestTiff(q2, orig, o);
     EXPECT_EQ(sha256Hex(px->rgb.data(), px->rgb.size() * sizeof(float)), proxyDigest(q2, 1));
+#endif
 }
 
 TEST(ParallelDecode, FirstFailingPartIsReportedAndExceptionsReachTheCaller) {

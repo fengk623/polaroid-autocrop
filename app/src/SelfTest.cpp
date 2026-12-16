@@ -4172,12 +4172,16 @@ void SelfTest::runWorkspaces() {
     app_->setOuterNumeric(itemId, 0, before.x() + 3, before.y() + 2);
     const QPointF edited = corner0();
     const bool dirtyBefore = app_->dirty();
-    app_->exportImageAreas({itemId}); // a job running while the workspace changes (detecting again would
-                                      // replace the edited print, by design)
+    // a job running while the workspace changes (detecting again would replace the edited print, by design);
+    // held back so that it is still running however fast the export is (U038a made it finish within a key
+    // press)
+    app_->jobRunner()->setTestDelayMs(1500);
+    app_->exportImageAreas({itemId});
     const int jobsBefore = app_->replaceInfo().value("jobs").toInt();
     press(Qt::Key_G, QStringLiteral("g"));
     const int jobsInLibrary = app_->replaceInfo().value("jobs").toInt();
     press(Qt::Key_D, QStringLiteral("d"));
+    app_->jobRunner()->setTestDelayMs(0);
     settle();
     const bool same =
         canvas && qAbs(canvas->property("zoomPercent").toDouble() - zoom) < 0.01 &&
