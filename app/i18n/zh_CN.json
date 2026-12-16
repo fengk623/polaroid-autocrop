@@ -675,6 +675,7 @@
   "The file is damaged: a data block cannot be decoded": "文件已损坏：无法解码数据块",
   "The file is damaged: a row cannot be decoded": "文件已损坏：无法解码某一行",
   "The file is damaged: a strip is too short": "文件已损坏：条带过短",
+  "The folder %1 does not exist.": "文件夹 %1 不存在。",
   "The folder for the new library does not exist": "新图库所在的文件夹不存在",
   "The grade fades in over a hair's width inside the image area; the frame is never changed.": "调色在画面区域内沿边缘以极窄的宽度渐入；相框始终不变。",
   "The graded file changed since it was relinked (%1 × %2 px, was %3 × %4). Relink it again.": "调色后文件在回导之后被修改（现为 %1 × %2 像素，原为 %3 × %4）。请重新回导。",

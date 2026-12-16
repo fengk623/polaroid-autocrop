@@ -2,7 +2,8 @@
 // into a library (the same folder twice, the same file twice in one import, non-ASCII and very long file
 // names), the manual order changed while a filter hides part of the list, filters that hide everything.
 // Every check here first failed on the code it guards (docs/v1/BUGLOG.md ST-U041-n) or records an area
-// found clean.
+// found clean. U049: keys under a filter (which prints they change, where → and ← go on from), undo of
+// ratings, picks and labels, Import Folder on a folder that is gone (ST-U049-n).
 #include "AppController.hpp"
 #include "SelfTest.hpp"
 #include "util.hpp"
@@ -208,6 +209,189 @@ void SelfTest::runLibraryFlows() {
                   .arg(none)
                   .arg(emptyShown)
                   .arg(ids().size()));
+    }
+
+    // ---- U049: rating / label keys under a filter, stepping on from a print the filter now hides, undo
+    // of ratings, picks and labels, and Import Folder on a folder that is gone (docs/v1/BUGLOG.md ST-U049-n)
+    {
+        auto press = [&](int k, Qt::KeyboardModifiers mods, const QString& text) {
+            key(k, mods, true, text);
+            key(k, mods, false, text);
+            settle();
+        };
+        auto meta = [&](const QString& id, const char* k) { return app_->libraryMeta(id).value(k); };
+        auto rating = [&](const QString& id) { return meta(id, "rating").toInt(); };
+        auto focusSingle = [&] {
+            if (QQuickItem* s = findItem(QStringLiteral("librarySingle"))) s->forceActiveFocus();
+            settle();
+        };
+        auto focusGridItem = [&] {
+            if (QQuickItem* g = findItem(QStringLiteral("libraryGrid"))) g->forceActiveFocus();
+            settle();
+        };
+        QMetaObject::invokeMethod(findItem(QStringLiteral("libraryView")), "clearFilter");
+        app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("grid"));
+        settle();
+        const QStringList p = ids();
+        auto rateAll = [&](int r) {
+            for (const QString& id : p)
+                app_->setLibraryMeta(id, {{"rating", r}, {"pick", "none"}, {"colorLabel", "none"}});
+        };
+
+        // ST-U049-1: single view, a key hides the shown print; → shows the print after it, ← the one before
+        rateAll(2);
+        app_->setLibraryView(QStringLiteral("minRating"), 2);
+        app_->librarySelect(p.at(1));
+        app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("single"));
+        settle();
+        focusSingle();
+        press(Qt::Key_1, Qt::NoModifier, QStringLiteral("1"));
+        const bool hidden = !ids().contains(p.at(1));
+        press(Qt::Key_Right, Qt::NoModifier, QString());
+        const QString afterRight = app_->currentItemId();
+        app_->librarySelect(p.at(2));
+        settle();
+        focusSingle();
+        press(Qt::Key_1, Qt::NoModifier, QStringLiteral("1"));
+        press(Qt::Key_Left, Qt::NoModifier, QString());
+        const QString afterLeft = app_->currentItemId();
+        check(
+            QStringLiteral("U049 ST-U049-1 single view: after a key hides the print shown, → shows the next "
+                           "print and ← the one before it, not the first"),
+            hidden && afterRight == p.at(2) && afterLeft == p.at(0),
+            QStringLiteral("hidden %1, → index %2 (want 2), ← index %3 (want 0)")
+                .arg(hidden)
+                .arg(p.indexOf(afterRight))
+                .arg(p.indexOf(afterLeft)));
+        app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("grid"));
+        settle();
+
+        // ST-U049-2: grid, a key applies only to the selected prints the filter shows
+        rateAll(2);
+        settle();
+        app_->librarySelect(p.at(0));
+        app_->librarySelect(p.at(1), false, true);
+        app_->librarySelect(p.at(2), false, true);
+        app_->setLibraryMeta(p.at(1), {{"rating", 1}}); // selected, now hidden by the filter
+        settle();
+        focusGridItem();
+        press(Qt::Key_4, Qt::NoModifier, QStringLiteral("4"));
+        check(
+            QStringLiteral("U049 ST-U049-2 grid: with a filter, a key changes only the selected prints that "
+                           "are shown (not selected ones the filter hides)"),
+            rating(p.at(0)) == 4 && rating(p.at(2)) == 4 && rating(p.at(1)) == 1,
+            QStringLiteral("shown %1★ %2★, hidden %3★ (want 4, 4, 1)")
+                .arg(rating(p.at(0)))
+                .arg(rating(p.at(2)))
+                .arg(rating(p.at(1))));
+        QMetaObject::invokeMethod(findItem(QStringLiteral("libraryView")), "clearFilter");
+        settle();
+
+        // ST-U049-3: ratings, picks, colour and text labels are undone and redone, one step per key
+        rateAll(0);
+        app_->librarySelect(p.at(0));
+        app_->librarySelect(p.at(1), false, true);
+        settle();
+        focusGridItem();
+        press(Qt::Key_3, Qt::NoModifier, QStringLiteral("3")); // both selected
+        const bool both3 = rating(p.at(0)) == 3 && rating(p.at(1)) == 3;
+        const bool could = app_->canUndo();
+        app_->undo();
+        settle();
+        const bool undone = rating(p.at(0)) == 0 && rating(p.at(1)) == 0;
+        app_->redo();
+        settle();
+        const bool redone = rating(p.at(0)) == 3 && rating(p.at(1)) == 3;
+        check(QStringLiteral("U049 ST-U049-3 a rating key is one undo step for every print it changed; redo "
+                             "puts it back"),
+              both3 && could && undone && redone,
+              QStringLiteral("applied %1, can undo %2, undone %3, redone %4")
+                  .arg(both3)
+                  .arg(could)
+                  .arg(undone)
+                  .arg(redone));
+        app_->librarySelect(p.at(2));
+        settle();
+        focusGridItem();
+        press(Qt::Key_P, Qt::NoModifier, QStringLiteral("p"));
+        press(Qt::Key_6, Qt::NoModifier, QStringLiteral("6"));
+        app_->setLibraryMeta(p.at(2), {{"textLabels", QStringList{QStringLiteral("beach")}}});
+        settle();
+        const bool set = meta(p.at(2), "pick").toString() == QLatin1String("picked") &&
+                         meta(p.at(2), "colorLabel").toString() == QLatin1String("red") &&
+                         meta(p.at(2), "textLabels").toStringList() == QStringList{QStringLiteral("beach")};
+        app_->undo();
+        settle();
+        const bool noText = meta(p.at(2), "textLabels").toStringList().isEmpty() &&
+                            meta(p.at(2), "colorLabel").toString() == QLatin1String("red");
+        app_->undo();
+        settle();
+        const bool noColour = meta(p.at(2), "colorLabel").toString() == QLatin1String("none") &&
+                              meta(p.at(2), "pick").toString() == QLatin1String("picked");
+        app_->undo();
+        settle();
+        const bool noPick = meta(p.at(2), "pick").toString() == QLatin1String("none");
+        check(QStringLiteral("U049 ST-U049-3 a pick, a colour label and text labels are undone one step "
+                             "each, newest first"),
+              set && noText && noColour && noPick,
+              QStringLiteral("set %1, text undone %2, colour undone %3, pick undone %4")
+                  .arg(set)
+                  .arg(noText)
+                  .arg(noColour)
+                  .arg(noPick));
+        // Shift + key (apply and next) is one step, undone while the next print is shown
+        app_->librarySelect(p.at(0));
+        app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("single"));
+        settle();
+        focusSingle();
+        press(Qt::Key_5, Qt::ShiftModifier, QStringLiteral("%"));
+        const bool movedOn = rating(p.at(0)) == 5 && app_->currentItemId() == p.at(1);
+        app_->undo();
+        settle();
+        check(QStringLiteral("U049 ST-U049-3 Shift + key is one undo step (undone while the next print is "
+                             "shown)"),
+              movedOn && rating(p.at(0)) == 3 && rating(p.at(1)) == 3,
+              QStringLiteral("moved on %1, first %2★ (want 3), next %3★ (want 3)")
+                  .arg(movedOn)
+                  .arg(rating(p.at(0)))
+                  .arg(rating(p.at(1))));
+        app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("grid"));
+        settle();
+        // what is saved after an undo is the undone state
+        app_->librarySelect(p.at(3));
+        settle();
+        focusGridItem();
+        press(Qt::Key_4, Qt::NoModifier, QStringLiteral("4"));
+        app_->undo();
+        settle();
+        app_->saveProject();
+        QString libFolder;
+        for (const QVariant& l : app_->libraryCards())
+            if (l.toMap().value("current").toBool()) libFolder = l.toMap().value("folder").toString();
+        app_->newProject();
+        app_->openLibrary(libFolder);
+        window_->setProperty("homeShown", false);
+        app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
+        settle();
+        check(QStringLiteral("U049 ST-U049-3 after Undo, saving and reopening keeps the undone ratings"),
+              rating(p.at(3)) == 0 && rating(p.at(0)) == 3 && rating(p.at(1)) == 3,
+              QStringLiteral("undone print %1★ (want 0), others %2★ %3★ (want 3)")
+                  .arg(rating(p.at(3)))
+                  .arg(rating(p.at(0)))
+                  .arg(rating(p.at(1))));
+
+        // ST-U049-4: Import Folder on a folder that is gone says so
+        notes.clear();
+        const QString gone = QDir(d).filePath(QStringLiteral("gone-roll"));
+        app_->importFolder(QUrl::fromLocalFile(gone));
+        settle();
+        const QString want =
+            QCoreApplication::translate("fkapp::AppController", "The folder %1 does not exist.")
+                .arg(QDir::toNativeSeparators(gone));
+        check(
+            QStringLiteral("U049 ST-U049-4 Import Folder on a folder that does not exist says it is missing"),
+            notes.size() == 1 && notes.at(0) == want,
+            QStringLiteral("notices: %1").arg(notes.join(QStringLiteral(" | "))));
     }
     disconnect(nc);
     QMetaObject::invokeMethod(window_, "closeDialogs");
