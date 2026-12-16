@@ -1,6 +1,7 @@
 // RFC-0009 / ADR-0005 / docs/project-format.md: projects, sidecars, relink matching order, templates.
 #include <gtest/gtest.h>
 
+#include "file_safety.hpp"
 #include "fk/project.hpp"
 #include "fk/util.hpp"
 #include "support/test_support.hpp"
@@ -1288,4 +1289,63 @@ TEST(MaskChoice, SavedPerPrintAndOlderPrintsKeepTheProjectSetting) {
     ASSERT_TRUE(old.ok()) << old.error().message;
     EXPECT_FALSE(old->scans[0].items[0].composite.maskSet);
     EXPECT_FALSE(old->scans[0].items[1].composite.maskSet);
+}
+
+// ---------------------------------------------------------------- A-L-M2: atomic writes check every step
+
+namespace {
+std::string readAll(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+int tempFilesIn(const std::filesystem::path& dir) {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(dir))
+        if (pathToUtf8(e.path().filename()).find(".fk-tmp-") != std::string::npos) ++n;
+    return n;
+}
+struct HookReset {
+    ~HookReset() { detail::fileTestHooks() = {}; }
+};
+} // namespace
+
+TEST(Project, AtomicWriteReportsTheRenameError) {
+    TempDir t;
+    // the target is a folder with content: the final rename fails on every system
+    const auto target = t / "catalog.fkproj";
+    std::filesystem::create_directory(target);
+    std::ofstream(target / "inside.txt") << "x";
+    const auto st = writeFileAtomic(target, "{}", false);
+    ASSERT_FALSE(st.ok());
+    EXPECT_EQ(st.error().code, Errc::io_write);
+    EXPECT_FALSE(st.error().detail.empty());
+    EXPECT_NE(st.error().detail, std::error_code().message()) << "the cleanup's success text was reported";
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+TEST(Project, AtomicWriteKeepsTheOldFileWhenCloseFails) {
+    HookReset reset;
+    TempDir t;
+    const auto target = t / "catalog.fkproj";
+    ASSERT_TRUE(writeFileAtomic(target, "good", false));
+    detail::fileTestHooks().failClose = true; // a deferred write error that shows only at close (SMB, NFS)
+    const auto st = writeFileAtomic(target, "truncated", false);
+    EXPECT_FALSE(st.ok());
+    EXPECT_EQ(readAll(target), "good");
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+TEST(Project, AtomicWriteKeepsTheOldFileWhenTheFlushToDiskFails) {
+    HookReset reset;
+    TempDir t;
+    const auto target = t / "catalog.fkproj";
+    ASSERT_TRUE(writeFileAtomic(target, "good", true));
+    detail::fileTestHooks().failSync = true;
+    const auto st = writeFileAtomic(target, "unsynced", true);
+    EXPECT_FALSE(st.ok());
+    if (!st.ok()) {
+        EXPECT_EQ(st.error().code, Errc::io_write);
+    }
+    EXPECT_EQ(readAll(target), "good");
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
 }

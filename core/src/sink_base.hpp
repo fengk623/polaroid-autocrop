@@ -32,7 +32,4 @@ class SinkBase : public ImageSink {
     bool begun_ = false, done_ = false;
 };
 
-/// Flushes file contents to disk (best effort).
-void syncFile(const std::filesystem::path& p);
-
 } // namespace fk::detail

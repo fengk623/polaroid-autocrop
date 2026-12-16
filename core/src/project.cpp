@@ -1,12 +1,12 @@
 // Projects, sidecars, templates (RFC-0009, docs/project-format.md).
 #include "fk/project.hpp"
 
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/hash.hpp"
 #include "fk/product_info.hpp"
 #include "fk/util.hpp"
 #include "fk/version.hpp"
-#include "sink_base.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -61,28 +61,41 @@ const char* matchSourceName(MatchSource m) {
 // ---------------------------------------------------------------------------------------------------
 // file helpers
 Status writeFileAtomic(const std::filesystem::path& path, const std::string& content, bool keepBackup) {
+    detail::removeStaleTempFilesOnce(path.parent_path());
     auto tmp = path;
     tmp += ".fk-tmp-" + randomToken(8);
     std::FILE* f = openFile(tmp, "wb");
     if (!f) return makeError(Errc::io_write, "Cannot write file", pathToUtf8(path));
     const size_t n = std::fwrite(content.data(), 1, content.size(), f);
-    const bool ok = n == content.size() && std::fflush(f) == 0;
-    std::fclose(f);
-    std::error_code ec;
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
+    const bool written = n == content.size() && std::fflush(f) == 0;
+    // network shares often report a deferred write error only here
+    const bool closed = std::fclose(f) == 0 && !detail::fileTestHooks().failClose;
+    std::error_code cleanup; // never reported: the error of the failed step is
+    if (!written || !closed) {
+        std::filesystem::remove(tmp, cleanup);
         return makeError(Errc::disk_full, "Writing the file failed (disk full?)", pathToUtf8(path));
     }
-    detail::syncFile(tmp);
+    if (auto st = detail::syncFile(tmp); !st) {
+        std::filesystem::remove(tmp, cleanup);
+        return st.error();
+    }
+    std::error_code ec;
+    const uint64_t size = std::filesystem::file_size(tmp, ec);
+    if (ec || size != content.size()) {
+        std::filesystem::remove(tmp, cleanup);
+        return makeError(Errc::io_write, "The written file is incomplete", pathToUtf8(path));
+    }
     if (keepBackup && std::filesystem::exists(path, ec)) {
         auto bak = path;
         bak += ".bak";
         std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
     }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return makeError(Errc::io_write, "Cannot replace the file", ec.message());
+    std::error_code moved;
+    std::filesystem::rename(tmp, path, moved);
+    if (moved) {
+        std::filesystem::remove(tmp, cleanup);
+        return makeError(Errc::io_write, "Cannot replace the file",
+                         moved.message() + ": " + pathToUtf8(path));
     }
     return {};
 }
