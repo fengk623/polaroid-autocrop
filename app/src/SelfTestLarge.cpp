@@ -21,6 +21,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QUrl>
 
 #include <algorithm>
@@ -137,8 +138,8 @@ int SelfTest::scenarioLargeScan() {
     observe(QStringLiteral("import"), mem({{"firstImageMs", firstImage},
                                            {"detectedMs", msSince(t)},
                                            {"prints", prints},
-                                           {"width", scan ? scan->info.width : 0},
-                                           {"height", scan ? scan->info.height : 0}}));
+                                           {"width", scan ? static_cast<double>(scan->info.width) : 0.0},
+                                           {"height", scan ? static_cast<double>(scan->info.height) : 0.0}}));
     check(QStringLiteral("U044 large scan: imported and detected"), prints > 0,
           QStringLiteral("%1 prints").arg(prints));
     if (!scan || prints == 0) {
