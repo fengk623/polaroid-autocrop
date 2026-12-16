@@ -29,6 +29,7 @@ Row {
             Accessible.role: Accessible.PageTab
             Accessible.name: modelData.text
             Accessible.selected: current
+            Accessible.onPressAction: if (!current) App.setSetting("workspace", modelData.value) // M-9: VoiceOver press
             ToolTip.visible: hovered
             ToolTip.text: modelData.tip
             ToolTip.delay: 600

@@ -990,7 +990,10 @@
   "%n scan(s) were in this library already.": "已有 %n 个扫描件在此图库中。",
   "%n scan(s) were in this project already.": "已有 %n 个扫描件在此工程中。",
   "The image size in the TIFF header does not fit the file (the file is damaged)": "TIFF 文件头中的图像尺寸与文件大小不符（文件已损坏）",
-  "No prints in this list.": "此列表中没有相纸。"
+  "No prints in this list.": "此列表中没有相纸。",
+  "Save the library before quitting?": "退出前是否保存图库？",
+  "Save the library before closing it?": "关闭前保存图库吗？",
+  "≈ %1 dpi (from the print size)": "≈ %1 dpi（按相片尺寸估算）"
  },
  "HomePage": {
   "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"

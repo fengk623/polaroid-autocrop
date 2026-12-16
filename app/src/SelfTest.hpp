@@ -245,6 +245,8 @@ class SelfTest : public QObject {
     QString makeLibrary(int n, const QString& dir);
     /// U047: checks for the defects the review of the F17 change found (SelfTestReview.cpp, ST-U047-n).
     void runReview();
+    /// M-2 (Mac acceptance): files chosen in a file panel (a QML list<url>) reach relinking by name.
+    void runFileUrls();
     QJsonArray observations_;
 
     AppController* app_;

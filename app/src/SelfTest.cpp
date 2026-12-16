@@ -7064,6 +7064,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("review")) { // U047: the F17 review's defect checks alone
         runReview();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("fileurls")) { // M-2: file-panel lists reach relinking by name
+        runFileUrls();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
         rc = allOk_ ? 0 : 1;
@@ -8010,6 +8013,7 @@ int SelfTest::run() {
     runWorkspaceActivity();
     runPerformance(); // U038b
     runReview();      // U047
+    runFileUrls();    // M-2 (Mac acceptance)
     runDialogsHome();
 
     QJsonObject report{{"product", "FrameKeeper"},

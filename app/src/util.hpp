@@ -4,6 +4,7 @@
 #include "fk/geometry.hpp"
 #include "fk/util.hpp"
 
+#include <QJSValue>
 #include <QPointF>
 #include <QString>
 #include <QUrl>
@@ -26,9 +27,16 @@ inline std::filesystem::path toPath(const QString& s) {
 inline QString fromPath(const std::filesystem::path& p) {
     return QString::fromStdString(fk::pathToUtf8(p));
 }
-/// Accepts file URLs and plain paths.
+/// Accepts file URLs and plain paths, as QUrl, QString or a QML/JS value (M-2: a JS value's toString() is
+/// empty).
 inline QString localPath(const QVariant& v) {
-    const QString s = v.toString();
+    QVariant x = v;
+    if (x.metaType() == QMetaType::fromType<QJSValue>()) x = x.value<QJSValue>().toVariant();
+    if (x.metaType() == QMetaType::fromType<QUrl>()) {
+        const QUrl u = x.toUrl();
+        return u.isLocalFile() ? u.toLocalFile() : u.toString();
+    }
+    const QString s = x.toString();
     const QUrl u(s);
     if (u.isLocalFile()) return u.toLocalFile();
     return s;
