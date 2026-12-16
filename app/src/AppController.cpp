@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -3935,15 +3936,11 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
 struct AppController::CompositeInputs {
     std::string key;
     fk::FileStamp scanStamp, gradedStamp;
-    fk::ImageBuffer edited; ///< the graded file, decoded and verified
-    fk::ImageInfo ei;
-    std::vector<uint8_t> editedIcc;
-    fk::EditAdjust adjust;
-    fk::ImageBuffer scanOnly; ///< the scan alone on the preview grid
-    uint64_t bytes() const {
-        return static_cast<uint64_t>(edited.rowBytes()) * static_cast<uint64_t>(edited.height()) +
-               static_cast<uint64_t>(scanOnly.rowBytes()) * static_cast<uint64_t>(scanOnly.height());
-    }
+    fk::ImageInfo scanInfo; ///< the scan's header (the display conversion of the preview)
+    /// U038e: the scan and the graded file sampled onto the preview grid (the graded file itself is not
+    /// kept); scanOnly() is the scan alone for the edge-change measure
+    std::optional<fk::CompositePreview> preview;
+    uint64_t bytes() const { return preview ? preview->bytes() : 0; }
 };
 
 std::string AppController::compositeInputKey(const fk::ScanRecord& s, const fk::ItemRecord& it,
@@ -3997,9 +3994,12 @@ void AppController::requestCompositePreview(const QString& itemId) {
     auto change = std::make_shared<double>(0.0);
     auto maskUsed = std::make_shared<fk::MaskParams>();
     auto previewProfile = std::make_shared<QString>();
-    // audit-perf #6: what does not depend on the mask (the verified, decoded graded file, its profile and
-    // adjustment, the scan alone on the preview grid) is kept for the print and reused while neither file's
-    // stamp nor anything it was made from changed — a mask change then only composites again
+    auto seconds = std::make_shared<double>(0.0);
+    const bool fullTest = fullCompositePreviewForTest_;
+    // audit-perf #6 (U038b, U038e): what does not depend on the mask (the scan and the verified graded file,
+    // with its profile and adjustment, sampled onto the preview grid: fk::CompositePreview) is kept for the
+    // print and reused while neither file's stamp nor anything it was made from changed — a mask change then
+    // only blends again
     const std::string inputKey = compositeInputKey(scanCopy, itemCopy, evCopy, record, iccStore);
     std::shared_ptr<const CompositeInputs> cachedInputs;
     if (auto f = compositeInputs_.find(id); f != compositeInputs_.end() && f->second->key == inputKey)
@@ -4024,10 +4024,16 @@ void AppController::requestCompositePreview(const QString& itemId) {
                     *err = e;
                     return;
                 }
-            auto src = fk::openTiff(scanFile);
-            if (!src) {
-                *err = errText(src.error());
-                return;
+            // U038e: a mask change only blends again (no scan or graded-file read, no resampling)
+            const bool full = fullTest;
+            std::unique_ptr<fk::TiffSource> scanSource;
+            if (!in || full) {
+                auto src = fk::openTiff(scanFile);
+                if (!src) {
+                    *err = errText(src.error());
+                    return;
+                }
+                scanSource = std::move(*src);
             }
             const auto& sc = record;
             if (!sc) {
@@ -4047,18 +4053,18 @@ void AppController::requestCompositePreview(const QString& itemId) {
             *maskUsed = req.mask;
             req.strokes = itemCopy.composite.strokes;
             std::shared_ptr<CompositeInputs> made;
-            if (in) {
+            std::optional<fk::ImageBuffer> gradedForFull; // the test hook's full composite
+            if (in && !full) {
                 *reused = true;
-                req.edited = &in->edited;
-                req.editedIcc = in->editedIcc;
-                req.adjust = in->adjust;
             } else {
                 made = std::make_shared<CompositeInputs>();
                 made->key = inputKey;
                 made->scanStamp = scanStamp;
                 made->gradedStamp = gradedStamp;
+                made->scanInfo = scanSource->info();
+                fk::ImageInfo ei;
                 auto gradedSha = fk::sha256File(gradedFile, &ctx.cancel);
-                auto edited = fk::readImageFile(gradedFile, &made->ei);
+                auto edited = fk::readImageFile(gradedFile, &ei);
                 if (!edited) {
                     *err = errText(edited.error());
                     return;
@@ -4068,52 +4074,69 @@ void AppController::requestCompositePreview(const QString& itemId) {
                     *err = errText(gradedSha.error());
                     return;
                 }
-                if (QString e = verifyGraded(evCopy, *sc, *edited, made->ei, *gradedSha, regraded);
-                    !e.isEmpty()) {
+                if (QString e = verifyGraded(evCopy, *sc, *edited, ei, *gradedSha, regraded); !e.isEmpty()) {
                     *err = e;
                     return;
                 }
-                made->edited = std::move(*edited);
                 auto prof =
-                    fk::gradedProfile(made->ei, evCopy.relinkTransform, *sc, (*src)->info().icc, iccStore);
+                    fk::gradedProfile(ei, evCopy.relinkTransform, *sc, scanSource->info().icc, iccStore);
                 if (!prof) {
                     *err = errText(prof.error());
                     return;
                 }
-                made->editedIcc = *prof;
-                if (!relinkAdjust(evCopy, *sc, made->edited, made->ei, true, true, made->adjust, *err))
-                    return;
-                req.edited = &made->edited;
-                req.editedIcc = made->editedIcc;
-                req.adjust = made->adjust;
+                req.editedIcc = *prof;
+                if (!relinkAdjust(evCopy, *sc, *edited, ei, true, true, req.adjust, *err)) return;
+                gradedForFull = std::move(*edited);
+                req.edited = &*gradedForFull;
             }
-            auto buf = fk::compositeToBuffer(**src, req, scale, ctx.cancel);
+            const auto tc = std::chrono::steady_clock::now();
+            fk::Result<fk::ImageBuffer> buf = fk::makeError(fk::Errc::internal, "no composite");
+            const fk::ImageBuffer* scanOnly = nullptr;
+            std::optional<fk::ImageBuffer> fullScanOnly;
+            if (full) {
+                // the reference: everything read and resampled again (as before U038e)
+                buf = fk::compositeToBuffer(*scanSource, req, scale, ctx.cancel);
+                *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - tc).count();
+                fk::CompositeRequest plain = req;
+                plain.mask = {fk::MaskMode::preserve_edge, 0, 1e12};
+                plain.strokes.clear();
+                if (buf)
+                    if (auto so = fk::compositeToBuffer(*scanSource, plain, scale, ctx.cancel)) {
+                        fullScanOnly = std::move(*so);
+                        scanOnly = &*fullScanOnly;
+                    }
+                made.reset();
+            } else {
+                if (made) {
+                    auto prev = fk::CompositePreview::prepare(*scanSource, req, scale, ctx.cancel);
+                    if (!prev) {
+                        *err = errText(prev.error());
+                        return;
+                    }
+                    made->preview = std::move(*prev);
+                    gradedForFull.reset(); // sampled onto the preview grid: not kept
+                    // kept only when neither file changed while it was read
+                    if (fk::fileStamp(scanFile) == scanStamp && fk::fileStamp(gradedFile) == gradedStamp)
+                        *madeInputs = made;
+                }
+                const fk::CompositePreview& pv = made ? *made->preview : *in->preview;
+                buf = pv.render(req.mask, req.strokes, ctx.cancel);
+                scanOnly = &pv.scanOnly();
+            }
             if (!buf) {
                 *err = errText(buf.error());
                 return;
             }
+            if (!full)
+                *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - tc).count();
             // UX-08: how strongly the grade changes the picture at the edge (the same view without the
             // grade); above kStrongEdgeChange the mask alone cannot promise a seamless edge — the user is
-            // asked to check. The scan alone does not depend on the mask: made once per print
-            const fk::ImageBuffer* scanOnly = in ? &in->scanOnly : nullptr;
-            if (made) {
-                fk::CompositeRequest plain = req;
-                plain.mask = {fk::MaskMode::preserve_edge, 0, 1e12};
-                plain.strokes.clear();
-                if (auto so = fk::compositeToBuffer(**src, plain, scale, ctx.cancel)) {
-                    made->scanOnly = std::move(*so);
-                    scanOnly = &made->scanOnly;
-                }
-                // kept only when neither file changed while it was read
-                if (scanOnly && fk::fileStamp(scanFile) == scanStamp &&
-                    fk::fileStamp(gradedFile) == gradedStamp)
-                    *madeInputs = made;
-            }
+            // asked to check
             if (scanOnly && !scanOnly->empty())
                 *change = fk::edgeChange(*buf, *scanOnly, itemCopy.inner,
                                          {static_cast<double>(b.x), static_cast<double>(b.y)}, scale,
                                          scanDpi(scanCopy) > 0 ? scanDpi(scanCopy) / 25.4 : 300.0 / 25.4);
-            fk::ImageInfo info = (*src)->info();
+            fk::ImageInfo info = scanSource ? scanSource->info() : in->scanInfo;
             info.channels = buf->channels();
             info.bitsPerSample = buf->bits();
             info.photometric = info.channels >= 3 ? fk::Photometric::rgb : fk::Photometric::min_is_black;
@@ -4126,8 +4149,9 @@ void AppController::requestCompositePreview(const QString& itemId) {
                                 reinterpret_cast<uint32_t*>(img.scanLine(static_cast<int>(y))));
             *out = std::move(img);
         },
-        [this, out, err, change, maskUsed, previewProfile, id, snap, self, madeInputs,
-         reused](const JobOutcome& o) -> JobDone {
+        [this, out, err, change, maskUsed, previewProfile, id, snap, self, madeInputs, reused,
+         seconds](const JobOutcome& o) -> JobDone {
+            if (!o.cancelled && err->isEmpty()) lastCompositeSeconds_ = *seconds;
             if (auto f = previewJob_.find(id); f != previewJob_.end() && f->second == *self)
                 previewJob_.erase(f);
             // the inputs read for this print are kept (this print only), also when the mask changed meanwhile

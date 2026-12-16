@@ -9,6 +9,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointF>
+#include <QSize>
 #include <QString>
 
 #include <functional>
@@ -215,6 +216,13 @@ class SelfTest : public QObject {
     /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
     void runPerformance();
     void runEditThumbs(const QString& base); // U038d
+    /// U038e: a mask change re-blends from the kept samples (timed; compared with the full composite).
+    struct CompositeBlend {
+        double blendMs = -1, fullMs = -1, blendRequestMs = -1, fullRequestMs = -1;
+        bool identical = false;
+        QSize size;
+    };
+    CompositeBlend compositeBlendCheck(const QString& itemId, const QString& what, double budgetS);
     /// A library of `n` scans in `dir` (n names of one small scan, cached thumbnails copied); its folder.
     QString makeLibrary(int n, const QString& dir);
     QJsonArray observations_;

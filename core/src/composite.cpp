@@ -111,6 +111,29 @@ Result<ImageBuffer> prepareEdited(const CompositeRequest& req, const ImageInfo& 
     return out;
 }
 
+/// The mask weight after the brush strokes: an add stroke never reaches beyond `limit` (4 px outside the
+/// image area), a remove stroke keeps the scan.
+double strokeWeight(double w, Vec2 p, const std::vector<MaskStroke>& strokes, const Shape& limit) {
+    for (const auto& s : strokes) {
+        if (polylineDistance(s.points, p) > s.radiusPx) continue;
+        if (s.add) {
+            if (contains(limit, p)) w = 1.0; // never beyond 4 px outside the image area
+        } else {
+            w = 0.0;
+        }
+    }
+    return w;
+}
+
+/// Blends the graded values `ev` into output pixel `o` (scan layout) with weight `w` in (0, 1].
+void blend(uint8_t* o, size_t px, int ch, int bits, int edCh, double w, const float* ev) {
+    const int bs = bits / 8;
+    for (int c = 0; c < edCh; ++c) {
+        const float s = detail::sampleAt(o, px, ch, bits, 0, 0, c);
+        detail::storeSample(o + c * bs, bits, static_cast<float>(w * ev[c] + (1.0 - w) * s));
+    }
+}
+
 struct Renderer {
     const CompositeRequest& req;
     const ImageInfo& info;
@@ -176,74 +199,69 @@ struct Renderer {
     }
 
     double weight(Vec2 p) const {
-        double w = maskWeight(req.inner, req.mask, p.x, p.y);
-        for (const auto& s : req.strokes) {
-            if (polylineDistance(s.points, p) > s.radiusPx) continue;
-            if (s.add) {
-                if (contains(strokeLimit, p)) w = 1.0; // never beyond 4 px outside the image area
-            } else {
-                w = 0.0;
-            }
+        return strokeWeight(maskWeight(req.inner, req.mask, p.x, p.y), p, req.strokes, strokeLimit);
+    }
+
+    double scanKernelScale() const {
+        return std::max(1.0, outToScan.m[0] != 0 || outToScan.m[1] != 0
+                                 ? std::hypot(outToScan.m[0], outToScan.m[3])
+                                 : 1.0);
+    }
+
+    /// The scan at scan point `p`, stored into `o` (scan layout) as the output keeps it.
+    void sampleScan(Vec2 p, uint8_t* o, const detail::Lanczos3& scanKernel) const {
+        const int ch = info.channels, bits = info.bitsPerSample, bs = bits / 8;
+        const size_t px = static_cast<size_t>(ch) * bs;
+        const RectI& R = g.sourceRect;
+        if (exactScan) {
+            const int64_t sx = std::clamp<int64_t>(static_cast<int64_t>(std::floor(p.x)) - R.x, 0, R.w - 1);
+            const int64_t sy = std::clamp<int64_t>(static_cast<int64_t>(std::floor(p.y)) - R.y, 0, R.h - 1);
+            std::memcpy(o, region.data() + sy * px * static_cast<size_t>(R.w) + sx * px, px);
+        } else {
+            float sv[4] = {0, 0, 0, 0};
+            scanKernel.sample(region.data(), R.w, R.h, ch, bits, p.x - R.x, p.y - R.y, sv);
+            for (int c = 0; c < ch; ++c)
+                detail::storeSample(o + c * bs, bits, sv[c]);
         }
-        return w;
+    }
+
+    /// exactEdit: the graded pixel at graded-buffer point `q`.
+    const uint8_t* exactEditPixel(Vec2 q) const {
+        const int64_t ex = std::clamp<int64_t>(static_cast<int64_t>(std::floor(q.x)), 0, ed.width() - 1);
+        const int64_t ey = std::clamp<int64_t>(static_cast<int64_t>(std::floor(q.y)), 0, ed.height() - 1);
+        return ed.row(ey) + ex * static_cast<size_t>(ed.channels()) * (info.bitsPerSample / 8);
     }
 
     /// Renders output rows [v0, v0+n) into `rows` (scan layout: channels and depth of the scan).
     void renderRows(int64_t v0, int64_t n, uint8_t* rows) const {
         const int ch = info.channels, bits = info.bitsPerSample, bs = bits / 8;
         const size_t px = static_cast<size_t>(ch) * bs;
-        const RectI& R = g.sourceRect;
-        const size_t regionRow = px * static_cast<size_t>(R.w);
         const int edCh = ed.channels();
         const size_t edPx = static_cast<size_t>(edCh) * bs;
-        const double kscale = std::max(1.0, outToScan.m[0] != 0 || outToScan.m[1] != 0
-                                                ? std::hypot(outToScan.m[0], outToScan.m[3])
-                                                : 1.0);
-        const detail::Lanczos3 scanKernel(kscale), editKernel(1.0);
+        const detail::Lanczos3 scanKernel(scanKernelScale()), editKernel(1.0);
         detail::parallelFor(n, [&](int64_t r) {
             const int64_t v = v0 + r;
             uint8_t* row = rows + static_cast<size_t>(r) * px * outSize.w;
             for (int64_t u = 0; u < outSize.w; ++u) {
                 const Vec2 p = outToScan.apply({u + 0.5, v + 0.5});
                 uint8_t* o = row + u * px;
-                float sv[4] = {0, 0, 0, 0};
-                if (exactScan) {
-                    const int64_t sx =
-                        std::clamp<int64_t>(static_cast<int64_t>(std::floor(p.x)) - R.x, 0, R.w - 1);
-                    const int64_t sy =
-                        std::clamp<int64_t>(static_cast<int64_t>(std::floor(p.y)) - R.y, 0, R.h - 1);
-                    std::memcpy(o, region.data() + sy * regionRow + sx * px, px);
-                } else {
-                    scanKernel.sample(region.data(), R.w, R.h, ch, bits, p.x - R.x, p.y - R.y, sv);
-                    for (int c = 0; c < ch; ++c)
-                        detail::storeSample(o + c * bs, bits, sv[c]);
-                }
+                sampleScan(p, o, scanKernel);
                 const double w = weight(p);
                 if (w <= 0.0) continue;
                 const Vec2 q = scanToBuf.apply(p);
                 if (exactEdit && w >= 1.0) {
-                    const int64_t ex =
-                        std::clamp<int64_t>(static_cast<int64_t>(std::floor(q.x)), 0, ed.width() - 1);
-                    const int64_t ey =
-                        std::clamp<int64_t>(static_cast<int64_t>(std::floor(q.y)), 0, ed.height() - 1);
-                    std::memcpy(o, ed.row(ey) + ex * edPx, edPx); // colour channels; scan alpha (if any) kept
+                    std::memcpy(o, exactEditPixel(q), edPx); // colour channels; scan alpha (if any) kept
                     continue;
                 }
                 float ev[4];
                 if (exactEdit) {
-                    const int64_t ex =
-                        std::clamp<int64_t>(static_cast<int64_t>(std::floor(q.x)), 0, ed.width() - 1);
-                    const int64_t ey =
-                        std::clamp<int64_t>(static_cast<int64_t>(std::floor(q.y)), 0, ed.height() - 1);
+                    const uint8_t* e = exactEditPixel(q);
                     for (int c = 0; c < edCh; ++c)
-                        ev[c] = ed.samplef(ex, ey, c);
+                        ev[c] = detail::sampleAt(e, 0, edCh, bits, 0, 0, c);
                 } else {
                     editKernel.sample(ed.data(), ed.width(), ed.height(), edCh, bits, q.x, q.y, ev);
                 }
-                for (int c = 0; c < edCh; ++c) {
-                    const float s = detail::sampleAt(o, px, ch, bits, 0, 0, c);
-                    detail::storeSample(o + c * bs, bits, static_cast<float>(w * ev[c] + (1.0 - w) * s));
-                }
+                blend(o, px, ch, bits, edCh, w, ev);
             }
         });
     }
@@ -384,6 +402,177 @@ Result<ImageBuffer> compositeToBufferOnce(ImageSource& scan, const CompositeRequ
 Result<ImageBuffer> compositeToBuffer(ImageSource& scan, const CompositeRequest& req, double scale,
                                       const CancelToken& cancel) {
     return detail::errorsInsteadOfExceptions([&] { return compositeToBufferOnce(scan, req, scale, cancel); });
+}
+
+// ---- composite preview (U038e, audit-perf #6) -------------------------------------------------------
+struct CompositePreview::Data {
+    CompositeRequest key; ///< the prepared inputs (no mask, strokes, output or writer settings)
+    SizeI editedSize;
+    int editedBits = 0, editedChannels = 0;
+    double scale = 1;
+    Shape strokeLimit;
+    Mat3 outToScan;
+    SizeI outSize;
+    int ch = 0, bits = 0, edCh = 0;
+    bool exactEdit = false;
+    ImageBuffer scan;           ///< the scan on the preview grid, as compositeToBuffer stores it
+    std::vector<uint8_t> reach; ///< per pixel: 0 no mask or stroke reaches it, 1 reachable outside, 2 inside
+    std::vector<double> dist;   ///< per pixel: signedDistance(inner, p) (reachable pixels)
+    ImageBuffer exactEd;        ///< exactEdit: the graded pixel each preview pixel takes (edCh, bits)
+    std::vector<float> resampledEd; ///< otherwise: the resampled graded values (edCh floats per pixel)
+};
+
+CompositePreview::CompositePreview(std::unique_ptr<Data> d) : d_(std::move(d)) {}
+CompositePreview::CompositePreview(CompositePreview&&) noexcept = default;
+CompositePreview& CompositePreview::operator=(CompositePreview&&) noexcept = default;
+CompositePreview::~CompositePreview() = default;
+
+const ImageBuffer& CompositePreview::scanOnly() const {
+    return d_->scan;
+}
+
+bool CompositePreview::matches(const CompositeRequest& req, double scale) const {
+    const Data& d = *d_;
+    const CompositeRequest& k = d.key;
+    return req.edited && req.edited == k.edited && req.edited->size() == d.editedSize &&
+           req.edited->bits() == d.editedBits && req.edited->channels() == d.editedChannels &&
+           scale == d.scale && req.outerRegion == k.outerRegion && req.frame == k.frame &&
+           req.inner == k.inner && req.scanToEdit == k.scanToEdit && req.editSize == k.editSize &&
+           req.editExact == k.editExact && req.editedIcc == k.editedIcc &&
+           req.adjust.rotate == k.adjust.rotate && req.adjust.allowScale == k.adjust.allowScale &&
+           req.adjust.allowDepthReduction == k.adjust.allowDepthReduction && req.outputMode == k.outputMode &&
+           req.upright == k.upright;
+}
+
+uint64_t CompositePreview::bytes() const {
+    const Data& d = *d_;
+    auto img = [](const ImageBuffer& b) {
+        return static_cast<uint64_t>(b.rowBytes()) * static_cast<uint64_t>(b.height());
+    };
+    return img(d.scan) + img(d.exactEd) + d.reach.size() + d.dist.size() * sizeof(double) +
+           d.resampledEd.size() * sizeof(float);
+}
+
+Result<CompositePreview> CompositePreview::prepare(ImageSource& scan, const CompositeRequest& req,
+                                                   double scale, const CancelToken& cancel) {
+    return detail::errorsInsteadOfExceptions([&]() -> Result<CompositePreview> {
+        auto d = std::make_unique<Data>();
+        const ImageInfo& info = scan.info();
+        CompositeRequest plain = req; // mask and strokes are the render's
+        plain.mask = {};
+        plain.strokes.clear();
+        Renderer rd(plain, info);
+        FK_TRY(rd.prepare(scan, scale, cancel));
+        d->key.outerRegion = req.outerRegion;
+        d->key.frame = req.frame;
+        d->key.inner = req.inner;
+        d->key.scanToEdit = req.scanToEdit;
+        d->key.editSize = req.editSize;
+        d->key.editExact = req.editExact;
+        d->key.edited = req.edited;
+        d->key.editedIcc = req.editedIcc;
+        d->key.adjust = req.adjust;
+        d->key.outputMode = req.outputMode;
+        d->key.upright = req.upright;
+        d->editedSize = req.edited->size();
+        d->editedBits = req.edited->bits();
+        d->editedChannels = req.edited->channels();
+        d->scale = scale;
+        const SizeI os = rd.outSize;
+        d->strokeLimit = rd.strokeLimit;
+        d->outToScan = rd.outToScan;
+        d->outSize = os;
+        d->ch = info.channels;
+        d->bits = info.bitsPerSample;
+        d->edCh = rd.ed.channels();
+        d->exactEdit = rd.exactEdit;
+        auto sb = ImageBuffer::create(os.w, os.h, info.channels, info.bitsPerSample);
+        if (!sb) return sb.error();
+        d->scan = std::move(*sb);
+        const size_t n = static_cast<size_t>(os.w) * static_cast<size_t>(os.h);
+        d->reach.assign(n, 0);
+        d->dist.assign(n, 0.0);
+        if (d->exactEdit) {
+            auto eb = ImageBuffer::create(os.w, os.h, d->edCh, info.bitsPerSample);
+            if (!eb) return eb.error();
+            d->exactEd = std::move(*eb);
+        } else {
+            d->resampledEd.assign(n * static_cast<size_t>(d->edCh), 0.0f);
+        }
+        const size_t px = info.bytesPerPixel();
+        const size_t edPx = static_cast<size_t>(d->edCh) * (info.bitsPerSample / 8);
+        const detail::Lanczos3 scanKernel(rd.scanKernelScale()), editKernel(1.0);
+        Data& D = *d;
+        constexpr int64_t kBand = 128;
+        for (int64_t v0 = 0; v0 < os.h; v0 += kBand) {
+            if (cancel.cancelled()) return cancelledError();
+            detail::parallelFor(std::min(kBand, os.h - v0), [&](int64_t r) {
+                const int64_t v = v0 + r;
+                for (int64_t u = 0; u < os.w; ++u) {
+                    const Vec2 p = rd.outToScan.apply({u + 0.5, v + 0.5});
+                    rd.sampleScan(p, D.scan.row(v) + u * px, scanKernel);
+                    const size_t i = static_cast<size_t>(v) * os.w + u;
+                    const double dist = signedDistance(req.inner, p);
+                    const bool inside = contains(req.inner, p);
+                    // a mask weight is > 0 only inside the image area (or where its distance is > 0), an add
+                    // stroke only within the stroke limit: elsewhere every mask keeps the scan
+                    if (!inside && !(dist > 0) && !contains(rd.strokeLimit, p)) continue;
+                    D.reach[i] = inside ? 2 : 1;
+                    D.dist[i] = dist;
+                    const Vec2 q = rd.scanToBuf.apply(p);
+                    if (D.exactEdit)
+                        std::memcpy(D.exactEd.row(v) + u * edPx, rd.exactEditPixel(q), edPx);
+                    else
+                        editKernel.sample(rd.ed.data(), rd.ed.width(), rd.ed.height(), D.edCh, D.bits, q.x,
+                                          q.y, &D.resampledEd[i * D.edCh]);
+                }
+            });
+        }
+        return CompositePreview(std::move(d));
+    });
+}
+
+Result<ImageBuffer> CompositePreview::render(const MaskParams& mask, const std::vector<MaskStroke>& strokes,
+                                             const CancelToken& cancel) const {
+    return detail::errorsInsteadOfExceptions([&]() -> Result<ImageBuffer> {
+        const Data& D = *d_;
+        auto out = D.scan.clone();
+        if (!out) return out.error();
+        const size_t px = static_cast<size_t>(D.ch) * (D.bits / 8);
+        const size_t edPx = static_cast<size_t>(D.edCh) * (D.bits / 8);
+        constexpr int64_t kBand = 128;
+        for (int64_t v0 = 0; v0 < D.outSize.h; v0 += kBand) {
+            if (cancel.cancelled()) return cancelledError();
+            detail::parallelFor(std::min(kBand, D.outSize.h - v0), [&](int64_t r) {
+                const int64_t v = v0 + r;
+                uint8_t* row = out->row(v);
+                for (int64_t u = 0; u < D.outSize.w; ++u) {
+                    const size_t i = static_cast<size_t>(v) * D.outSize.w + u;
+                    if (!D.reach[i]) continue;
+                    double w = maskWeightAt(D.dist[i], D.reach[i] == 2, mask);
+                    if (!strokes.empty())
+                        w = strokeWeight(w, D.outToScan.apply({u + 0.5, v + 0.5}), strokes, D.strokeLimit);
+                    if (w <= 0.0) continue;
+                    uint8_t* o = row + u * px;
+                    float ev[4];
+                    if (D.exactEdit) {
+                        const uint8_t* e = D.exactEd.row(v) + u * edPx;
+                        if (w >= 1.0) {
+                            std::memcpy(o, e, edPx);
+                            continue;
+                        }
+                        for (int c = 0; c < D.edCh; ++c)
+                            ev[c] = detail::sampleAt(e, 0, D.edCh, D.bits, 0, 0, c);
+                    } else {
+                        for (int c = 0; c < D.edCh; ++c)
+                            ev[c] = D.resampledEd[i * D.edCh + c];
+                    }
+                    blend(o, px, D.ch, D.bits, D.edCh, w, ev);
+                }
+            });
+        }
+        return out;
+    });
 }
 
 // ---- synthetic frame ------------------------------------------------------------------------------

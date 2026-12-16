@@ -147,6 +147,15 @@ struct CompositeRequest { const Item* item; const Sidecar* edit; const ImageBuff
 // EditAdjust::allowDepthReduction = the graded file's lower depth accepted at relink; writing fewer bits than the
 // scan (JPEG, write.bits 8) needs allowOutputDepthReduction, else Errc::needs_confirmation (audit M1)
 Result<ExportReport> compositeItem(ImageSource&, const CompositeRequest&, const CancelToken&, const ProgressFn&);
+Result<ImageBuffer> compositeToBuffer(ImageSource&, const CompositeRequest&, double scale, const CancelToken&);
+// U038e (audit-perf #6): the preview of one print, prepared once from everything but the mask and the strokes;
+// render(mask, strokes) only blends and is byte-identical to compositeToBuffer with that mask and those strokes.
+// matches(req, scale): prepared from these inputs (graded buffer by identity). render() is const, thread-safe.
+class CompositePreview { static Result<CompositePreview> prepare(ImageSource&, const CompositeRequest&, double scale,
+  const CancelToken&); Result<ImageBuffer> render(const MaskParams&, const std::vector<MaskStroke>&,
+  const CancelToken&) const; bool matches(const CompositeRequest&, double scale) const;
+  const ImageBuffer& scanOnly() const; uint64_t bytes() const; };
+// maskWeightAt(signedDist, inside, MaskParams) = maskWeight from what it reads of the shape (fk/geometry.hpp)
 // UX-08 natural blend: a print's mask choice (width in mm or px), presets, the one conversion, edge measurement
 struct MaskChoice { MaskMode mode; double width; bool mm; };
 inline constexpr double kNaturalFeatherMm = 0.05, kNaturalInsetMm = 0.02, kNaturalFeatherPx = 2.4, kNaturalInsetPx = 0.9;
