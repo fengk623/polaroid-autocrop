@@ -1265,6 +1265,10 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                        : tr("This library is being opened by another FrameKeeper right now. It is opened "
                             "read-only here."),
                    QStringLiteral("warning"));
+        } else if (l.readable && l.ended && !l.owner.user.empty() && l.owner.user == lockOwner_.user &&
+                   takeOverEndedLock(folder, l)) {
+            // M-6: our own FrameKeeper on this computer ended without closing the library (a crash, a
+            // restart): nobody can be writing it, so there is nothing to ask
         } else {
             readOnly = true;
             staleLock_ = l;
@@ -1322,6 +1326,16 @@ void AppController::refreshLibraryLock() {
         return;
     }
     qWarning("library lock not renewed: %s", st.error().message.c_str()); // tried again next time
+}
+
+bool AppController::takeOverEndedLock(const QString& folder, const fk::LibraryLock& seen) {
+    auto a = fk::takeOverLibraryLock(toPath(folder), lockOwner_, seen);
+    if (!a || a->state != fk::LockState::acquired) return false;
+    setLockHeld(true);
+    if (fk::touchLibraryOpened(toPath(folder)).ok()) library_.openedAt = fk::isoDateTimeNowUtc();
+    notify(tr("FrameKeeper did not close this library the last time; it is open for writing again."),
+           QStringLiteral("info"));
+    return true;
 }
 
 bool AppController::takeOverLibrary() {

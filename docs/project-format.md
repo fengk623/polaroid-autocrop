@@ -157,7 +157,10 @@ Summer 2026.fklibrary/
   moves the damaged file aside as `catalog.fkproj.damaged-<UTC>`. Damaged `library.json`: its `.bak`, else
   rebuilt from the catalog.
 - Lock: a second app instance opens the library read-only and names the holder; a lock not renewed for 3 minutes
-  (or left by an ended process on the same computer) is taken over only after asking.
+  (30 minutes while its process still runs on the same computer: App Nap), or left by an ended process on the
+  same computer, is taken over only after asking. A process id now held by a process that started after the lock
+  was written counts as ended. A lock left by an ended process of the same computer and the same user (a crash,
+  a restart) is taken over without asking (M-6).
 - Old projects are imported as a copy ("Import Project into New Library"): the `.fkproj` and its `.bak` are only
   read; the catalog keeps the project id, the library gets its own id; a failed import leaves nothing behind.
 - Recovery snapshots of a library are keyed by its library id and reopen the same library.

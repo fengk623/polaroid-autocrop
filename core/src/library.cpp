@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <sstream>
 #include <thread>
 
 #if defined(_WIN32)
@@ -34,6 +35,9 @@
 #include <io.h>
 #include <sys/stat.h>
 #else
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
 #include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
@@ -42,6 +46,11 @@
 #endif
 
 namespace fk {
+
+namespace {
+/// a lock is written by its process once it runs; clocks of file systems and of processes differ a little
+constexpr int64_t kLockProcessStartSlackSeconds = 5;
+} // namespace
 
 using json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
@@ -308,6 +317,47 @@ bool processAlive(int64_t pid) {
     return alive;
 #else
     return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+/// When process `pid` started, in seconds since the epoch; −1 when it cannot be told (gone, not ours to
+/// query, or a system that does not say).
+int64_t processStartEpoch(int64_t pid) {
+    if (pid <= 0) return -1;
+#if defined(_WIN32)
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!h) return -1;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const BOOL ok = GetProcessTimes(h, &created, &exited, &kernel, &user);
+    CloseHandle(h);
+    if (!ok) return -1;
+    const uint64_t t = (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    return static_cast<int64_t>(t / 10000000ULL) - 11644473600LL; // 100 ns since 1601 → seconds since 1970
+#elif defined(__APPLE__)
+    proc_bsdinfo info{};
+    if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info))
+        return -1;
+    return static_cast<int64_t>(info.pbi_start_tvsec);
+#elif defined(__linux__)
+    auto stat = readTextFile(fs::path("/proc") / std::to_string(pid) / "stat");
+    auto sys = readTextFile(fs::path("/proc/stat"));
+    if (!stat || !sys) return -1;
+    const size_t close = stat->rfind(')'); // the command name may hold spaces and brackets
+    if (close == std::string::npos) return -1;
+    std::istringstream fields(stat->substr(close + 1));
+    std::string f;
+    for (int i = 3; i <= 22 && (fields >> f); ++i)
+        if (i == 22) break; // field 22: start time in clock ticks after boot
+    const size_t b = sys->find("\nbtime ");
+    const long ticks = ::sysconf(_SC_CLK_TCK);
+    if (f.empty() || b == std::string::npos || ticks <= 0) return -1;
+    try {
+        return std::stoll(sys->substr(b + 7)) + std::stoll(f) / ticks;
+    } catch (...) {
+        return -1;
+    }
+#else
+    return -1;
 #endif
 }
 
@@ -746,12 +796,19 @@ LibraryLock readLibraryLock(const fs::path& folder, const LockOwner& me, const s
     if (l.ours) return l;
     const int64_t beat = isoUtcToEpoch(l.heartbeatAt);
     const bool thisComputer = !l.owner.host.empty() && l.owner.host == me.host;
-    const bool alive = thisComputer && processAlive(l.owner.pid);
+    bool alive = thisComputer && processAlive(l.owner.pid);
+    // M-6: after a restart (or long after the owner quit) its process id can belong to another program. A
+    // process that started after the lock was written is not the one that wrote it. Only with the real
+    // clock (no `nowUtc` given): the lock's times and the process's start must be on the same clock.
+    if (alive && nowUtc.empty()) {
+        const int64_t started = processStartEpoch(l.owner.pid), written = isoUtcToEpoch(l.startedAt);
+        if (started >= 0 && written >= 0 && started > written + kLockProcessStartSlackSeconds) alive = false;
+    }
     // A-L-L13: a live process on this computer may only be napping (App Nap, a debugger): a longer limit
     const int64_t limit = alive ? kLibraryLockSuspendedGraceSeconds : kLibraryLockStaleSeconds;
     const bool silent = beat < 0 || (t >= 0 && t - beat > limit);
-    const bool ended = thisComputer && !alive;
-    l.stale = silent || ended;
+    l.ended = thisComputer && !alive;
+    l.stale = silent || l.ended;
     return l;
 }
 
@@ -762,7 +819,7 @@ Result<LockAttempt> acquireLibraryLock(const fs::path& folder, const LockOwner& 
     const int r = createExclusive(libraryLockPath(folder), lockToJson(me, t, t), why);
     if (r < 0) return makeError(Errc::io_write, "The library folder cannot be written", why);
     LockAttempt a;
-    a.lock = readLibraryLock(folder, me, t);
+    a.lock = readLibraryLock(folder, me, nowUtc);
     if (r == 1 || a.lock.ours)
         a.state = LockState::acquired;
     else
@@ -773,12 +830,12 @@ Result<LockAttempt> acquireLibraryLock(const fs::path& folder, const LockOwner& 
 Status refreshLibraryLock(const fs::path& folder, const LockOwner& me, const std::string& nowUtc) {
     const std::string t = now(nowUtc);
     const fs::path path = libraryLockPath(folder);
-    LibraryLock l = readLibraryLock(folder, me, t);
+    LibraryLock l = readLibraryLock(folder, me, nowUtc);
     // A-L-M8: a lock that is briefly unreadable (antivirus, a share coming back, a writer half-way) is read
     // again before anything is decided
     for (int retry = 0; retry < 3 && l.present && !l.readable; ++retry) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        l = readLibraryLock(folder, me, t);
+        l = readLibraryLock(folder, me, nowUtc);
     }
     if (l.ours) return writeFileAtomic(path, lockToJson(me, l.startedAt, t), false);
     if (l.readable) return makeError(Errc::conflict, "Another app instance took over this library");
@@ -788,7 +845,7 @@ Status refreshLibraryLock(const fs::path& folder, const LockOwner& me, const std
         const int r = createExclusive(path, lockToJson(me, t, t), why);
         if (r < 0) return makeError(Errc::io_write, "The library lock could not be renewed", why);
         if (r == 1) return {};
-        const LibraryLock now2 = readLibraryLock(folder, me, t);
+        const LibraryLock now2 = readLibraryLock(folder, me, nowUtc);
         if (now2.ours) return {};
         if (now2.readable) return makeError(Errc::conflict, "Another app instance took over this library");
         return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
@@ -806,12 +863,12 @@ Result<LockAttempt> takeOverLibraryLock(const fs::path& folder, const LockOwner&
                                         const std::string& nowUtc) {
     const std::string t = now(nowUtc);
     LockAttempt a;
-    a.lock = readLibraryLock(folder, me, t);
+    a.lock = readLibraryLock(folder, me, nowUtc);
     if (a.lock.ours) {
         a.state = LockState::acquired;
         return a;
     }
-    if (!a.lock.present) return acquireLibraryLock(folder, me, t); // released meanwhile
+    if (!a.lock.present) return acquireLibraryLock(folder, me, nowUtc); // released meanwhile
     // the user was asked about a particular lock: a lock renewed or replaced since is asked about again
     const bool same = a.lock.owner.token == seen.owner.token && a.lock.heartbeatAt == seen.heartbeatAt;
     if (!a.lock.stale || !same) {
@@ -819,8 +876,8 @@ Result<LockAttempt> takeOverLibraryLock(const fs::path& folder, const LockOwner&
         return a;
     }
     FK_TRY(writeFileAtomic(libraryLockPath(folder), lockToJson(me, t, t), false));
-    a.lock =
-        readLibraryLock(folder, me, t); // another instance taking over at the same moment wins or loses here
+    a.lock = readLibraryLock(folder, me,
+                             nowUtc); // another instance taking over at the same moment wins or loses here
     a.state = a.lock.ours ? LockState::acquired : (a.lock.stale ? LockState::stale : LockState::held);
     return a;
 }
