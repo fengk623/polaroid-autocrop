@@ -19,7 +19,6 @@ class Sha256 {
     std::string finishHex();
 
   private:
-    void block(const uint8_t* p);
     std::array<uint32_t, 8> h_{};
     std::array<uint8_t, 64> buf_{};
     uint64_t len_ = 0;
