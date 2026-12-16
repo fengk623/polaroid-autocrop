@@ -182,7 +182,9 @@ double minIoU = kRedetectMinIoU)` (`kRedetectMinIoU` = 0.5); `RedetectResult mer
 const RedetectOptions& = {})` — `RedetectOptions{replaceManual, keepUnmatched, minIoU}`, `RedetectResult{items,
 plan, keptIds, changedIds, addedIds, removedIds, removedData}`; `ItemDataSummary summarizeItemData(const
 ItemRecord&)` and `(const std::vector<ItemRecord>&)` count ratings, picks, labels, manual order, exports, relinks,
-final outputs, strokes and hand-edited boundaries (`hasUserData()`).
+final outputs, strokes and hand-edited boundaries or hand turns (`hasUserData()`). `ItemRecord::uprightSource`
+(`UprightSource::automatic` / `manual`, M-10): an automatic upright follows a new detection, a manual one is kept
+unless `replaceManual`; `const char* uprightSourceName(UprightSource)` ("auto" / "manual").
 Compatibility (FK-014, `docs/project-format.md` §Compatibility): `Project::savedBy` (the `app.version` that last
 saved the file); `ProjectSettings::unknownJson`, `ScanRecord::unknownJson`, `ItemRecord::unknownJson` and
 `Sidecar::unknownJson` hold the keys a later version wrote and this one does not read (a JSON object or empty),

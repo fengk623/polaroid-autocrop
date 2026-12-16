@@ -150,6 +150,9 @@ class SelfTest : public QObject {
     /// Detected after reopening, non-ASCII folders, very long scan names, exporting into a folder with
     /// earlier exports.
     void runEditFlows();
+    /// M-10: Detect Again gives an automatic upright the new detection's; a turn by hand stays (unless hand
+    /// edits are replaced); thumbnails and the single view follow.
+    void runRedetectUpright();
     /// F17 U031 (A4, A5, A8): the workspace switch always on screen (also with the edit left rail hidden),
     /// one activity indicator per workspace with a popover that cancels jobs, every removed top-bar action in
     /// a menu with the same shortcut, the breadcrumb, toasts (three at most, 4 s / 8 s / until closed)
@@ -197,6 +200,12 @@ class SelfTest : public QObject {
     /// in the process's language; the text scenario runs it in Chinese and at 2× (runLibraryBarText).
     void checkLibraryBarFit();
     void runLibraryBarText();
+    /// The text of a File-menu entry by objectName, in the menu bar the platform builds ("" when absent).
+    QString menuEntryText(const QString& objectName) const;
+    /// M-11: File-menu items name the open document: 图库 while a library is open, 工程 for a project.
+    void checkFileMenuWording(bool library, const QString& where);
+    /// M-12: detection warnings with details read wholly in the UI language (no English detail in zh_CN).
+    void checkDetectionWarningText();
     void runLibraryCell();     ///< U034b: the library grid cell (pro-polish §4.6)
     void runLibraryCellText(); ///< U034b: the cell footer fits the smallest cell in this language and scale
     int checkLibraryCellFooter(const QString& where);

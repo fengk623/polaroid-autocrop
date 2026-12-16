@@ -13,6 +13,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
+#include <QQuickWindow>
+#include <QRegularExpression>
 
 #include <cmath>
 #include <functional>
@@ -268,6 +271,111 @@ void SelfTest::runEditFlows() {
     disconnect(nc);
     app_->newProject();
     app_->waitIdle(300000);
+}
+
+void SelfTest::runRedetectUpright() {
+    // M-10 (Mac acceptance r2): the owner's Instax Mini print kept the old detector's 180° after Photo ▸
+    // Detect Again. Here: a project file as an older version wrote it (no uprightSource), with the first
+    // print's upright off by a half turn as that detector found it, and the second print turned by hand.
+    const QString base = QDir(dir_).filePath(QStringLiteral("redetect-upright"));
+    QDir(base).removeRecursively();
+    QDir().mkpath(base);
+    QMetaObject::invokeMethod(window_, "closeDialogs");
+    app_->newProject();
+    app_->importScans({scan_});
+    app_->waitIdle(300000);
+    const QString proj = QDir(base).filePath(QStringLiteral("legacy.fkproj"));
+    const auto items = [&] { return app_->project().scans.front().items; };
+    if (app_->project().scans.empty() || items().size() < 2 ||
+        !app_->saveProjectAs(QUrl::fromLocalFile(proj))) {
+        check(QStringLiteral("ST-M10 Detect Again: an automatic upright follows, a turn by hand stays"),
+              false, QStringLiteral("no project with two prints"));
+        return;
+    }
+    const std::vector<fk::ItemRecord> first = items();
+    const QString idA = toQ(first[0].itemId), idB = toQ(first[1].itemId);
+    const int uA = first[0].upright, uB = first[1].upright;
+    const QImage thumbA = app_->thumbnail(QStringLiteral("item/") + idA);
+    app_->newProject();
+    app_->waitIdle(60000);
+    // the file as an older version wrote it: the first print's upright a half turn off, no uprightSource
+    {
+        QFile f(proj);
+        f.open(QIODevice::ReadOnly);
+        QString text = QString::fromUtf8(f.readAll());
+        f.close();
+        text.remove(QRegularExpression(QStringLiteral("\\s*\"uprightSource\"\\s*:\\s*\"[a-z]+\",?")));
+        const QRegularExpression up(QStringLiteral("\"upright\"\\s*:\\s*(\\d)"));
+        const auto m = up.match(text);
+        if (m.hasMatch()) text.replace(m.capturedStart(1), 1, QString::number((uA + 2) % 4));
+        f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        f.write(text.toUtf8());
+    }
+    app_->openProject(QUrl::fromLocalFile(proj));
+    app_->waitIdle(300000);
+    settleFor(100);
+    const fk::ItemRecord* a0 = nullptr;
+    for (const auto& it : app_->project().scans.front().items)
+        if (toQ(it.itemId) == idA) a0 = &it;
+    const int uALoaded = a0 ? a0->upright : -1;
+    const QImage thumbWrong = app_->thumbnail(QStringLiteral("item/") + idA);
+    app_->rotateUpright(idB, 1); // a turn by hand
+    // the mean difference of two pictures at 32×32 (−1 when either is missing)
+    auto diff = [](const QImage& x, const QImage& y) {
+        if (x.isNull() || y.isNull() || x.size() != y.size()) return -1.0;
+        const QImage a = x.scaled(32, 32).convertToFormat(QImage::Format_RGB32);
+        const QImage b = y.scaled(32, 32).convertToFormat(QImage::Format_RGB32);
+        double sum = 0;
+        for (int yy = 0; yy < 32; ++yy)
+            for (int xx = 0; xx < 32; ++xx) {
+                const QRgb p = a.pixel(xx, yy), q = b.pixel(xx, yy);
+                sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) +
+                       std::abs(qBlue(p) - qBlue(q));
+            }
+        return sum / (32 * 32 * 3);
+    };
+    auto uprightOf = [&](const QString& id) {
+        for (const auto& it : app_->project().scans.front().items)
+            if (toQ(it.itemId) == id) return it.upright;
+        return -1;
+    };
+    const QString scanId = toQ(app_->project().scans.front().scanId);
+    app_->detectScan(scanId, QString(), false);
+    app_->waitIdle(300000);
+    settleFor(100);
+    const int afterA = uprightOf(idA), afterB = uprightOf(idB);
+    const QImage thumbAfter = app_->thumbnail(QStringLiteral("item/") + idA);
+    const QImage printAfter = app_->thumbnail(QStringLiteral("print/") + idA);
+    const double dRight = diff(thumbAfter, thumbA), dWrong = diff(thumbAfter, thumbWrong);
+    const double dPrint = diff(printAfter.scaled(thumbA.size()), thumbA);
+    const bool canUndoTurn = app_->canUndo();
+    check(
+        QStringLiteral("ST-M10 Detect Again: an automatic upright follows the new detection, a turn by hand "
+                       "stays, the thumbnail and the single view turn with it"),
+        uALoaded == (uA + 2) % 4 && afterA == uA && afterB == (uB + 1) % 4 && dRight >= 0 && dRight < 3 &&
+            dWrong > dRight + 3 && dPrint >= 0 && dPrint < 12 && canUndoTurn,
+        QStringLiteral("print A upright %1 → loaded %2 → after %3 (want %1); print B turned by hand %4 → %5 "
+                       "(want %6); thumbnail Δ to the right picture %7, to the wrong %8; single view Δ %9")
+            .arg(uA)
+            .arg(uALoaded)
+            .arg(afterA)
+            .arg(uB)
+            .arg(afterB)
+            .arg((uB + 1) % 4)
+            .arg(dRight, 0, 'f', 1)
+            .arg(dWrong, 0, 'f', 1)
+            .arg(dPrint, 0, 'f', 1));
+    // "Also replace the boundaries edited by hand": the turn by hand takes the new detection too
+    app_->detectScan(scanId, QString(), true);
+    app_->waitIdle(300000);
+    settleFor(50);
+    const int replacedB = uprightOf(idB);
+    // and it is automatic again: a further Detect Again would follow the detection
+    check(QStringLiteral("ST-M10 Detect Again replacing hand edits also replaces a turn by hand"),
+          replacedB == uB, QStringLiteral("print B %1 (want %2)").arg(replacedB).arg(uB));
+    app_->discardCurrentRecovery();
+    app_->newProject();
+    app_->waitIdle(60000);
 }
 
 } // namespace fkapp

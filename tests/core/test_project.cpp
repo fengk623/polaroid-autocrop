@@ -94,6 +94,36 @@ TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
     EXPECT_TRUE(r.unknownJson.empty() || r.unknownJson.find("detected") == std::string::npos);
 }
 
+// M-10: where an upright came from is kept with the project; files written before the key read as automatic
+TEST(Project, UprightSourceRoundTripsAndDefaultsToAutomatic) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    p.scans[0].items[0].uprightSource = UprightSource::manual; // turned by hand
+    const auto file = dir / "u.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    EXPECT_EQ(q->scans[0].items[0].uprightSource, UprightSource::manual);
+    EXPECT_EQ(q->scans[0].items[1].uprightSource, UprightSource::automatic);
+    EXPECT_EQ(q->scans[0].items[0].upright, 1);
+    EXPECT_TRUE(q->scans[0].items[0].unknownJson.empty() ||
+                q->scans[0].items[0].unknownJson.find("uprightSource") == std::string::npos);
+    // a file of an earlier version: no uprightSource key
+    std::ifstream in(file, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string stripped =
+        std::regex_replace(text, std::regex(R"(\s*"uprightSource"\s*:\s*"[a-z]+",?)"), "");
+    ASSERT_EQ(stripped.find("uprightSource"), std::string::npos);
+    const auto old = dir / "old.fkproj";
+    writeText(old, stripped);
+    auto r = loadProject(old);
+    ASSERT_TRUE(r.ok()) << r.error().message;
+    for (const auto& it : r->scans[0].items)
+        EXPECT_EQ(it.uprightSource, UprightSource::automatic) << it.label;
+    EXPECT_EQ(r->scans[0].items[0].upright, 1); // the upright itself is read as it was
+}
+
 TEST(Project, SecondSaveKeepsBackupAndIsAtomic) {
     TempDir dir;
     Project p = sampleProject(dir / "scan.tif");

@@ -22,7 +22,7 @@ All files: UTF-8 JSON, LF, 2-space indent, keys in lower camelCase. Unknown keys
       "itemId": "uuid", "index": 1, "label": "P01", "filmType": "polaroid_600",
       "outer": {"kind": "quad", "points": [[x,y],[x,y],[x,y],[x,y]], "source": "auto", "cornerRadiusPx": 0},
       "inner": {"kind": "ellipse", "center": [x,y], "rx": 0, "ry": 0, "angle": 0, "source": "manual"},
-      "upright": 0, "confidence": 0.93, "reasons": [], "reviewed": false, "excluded": false,
+      "upright": 0, "uprightSource": "auto", "confidence": 0.93, "reasons": [], "reviewed": false, "excluded": false,
       "edits": [{"editVersionId": "uuid", "version": 1, "path": "…_P01_EDIT_v001.tif",
                  "sidecar": "", "exportedAt": "ISO-8601",
                  "relinked": {"path": "…", "sha256": "hex", "matchedBy": "file_hash+embedded_ids+content",
@@ -43,6 +43,18 @@ All files: UTF-8 JSON, LF, 2-space indent, keys in lower camelCase. Unknown keys
 detecting a scan again keeps the index, label and id of every print found again and gives new prints the
 smallest free index, so indices can have gaps; versions before read such projects unchanged (RFC-0004
 §Re-detection).
+`items[].uprightSource` (since 1.0.0-rc.3, M-10, RFC-0004 §Re-detection): where the print's `upright` came
+from — `auto` (detection gave it) or `manual` (the user turned the print: Turn This Print Upright). Detecting the
+scan again gives an automatic upright the new detection's upright; a manual one is kept unless the user ticks
+"also replace what was edited by hand", which makes it automatic again. Undo restores both fields.
+Absent (files written before the key existed) = `auto`. Why not `manual`, or a guess: the file holds nothing that
+tells a turn by hand from what detection gave (the detected upright was never stored), and "differs from what
+detection finds now" is exactly what a wrong upright of an older detector looks like (M-10: an Instax Mini kept a
+180° that the improved detector no longer finds), so a guess would keep the very errors detecting again is meant
+to fix. Reading it as `auto` costs at most one hand turn of an older project, only when the user detects that scan
+again, as part of that print's re-detection undo step (Undo turns it back) — and only once: the key is written on
+the next save. Earlier versions keep the key verbatim (unknown keys, FK-014); a print turned by hand in such a
+version keeps the key it had, so detecting that scan again in this version may give it the detected upright.
 `exportRecords` (since 0.6.0-alpha.3, UX-07): one record per export, with exactly the fields of a sidecar (§4):
 the exported geometry snapshot, sizes, bit depth, ICC, file name and SHA-256, content signature. Relinking takes
 the geometry from here, so no `.fk.json` is needed beside the graded file. `edits[].sidecar` is empty unless the

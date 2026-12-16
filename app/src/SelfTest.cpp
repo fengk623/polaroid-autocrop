@@ -7107,6 +7107,7 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("editflows")) { // U040: edit-workflow flows and their edge cases
         runEditFlows();
+        runRedetectUpright();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("workspace")) { // U031: workspace switch, activity, top bar, toasts
         runWorkspaceActivity();
@@ -8044,7 +8045,8 @@ int SelfTest::run() {
     runPanels();
     runTextLayout();
     runLifecycle();
-    runEditFlows(); // U040
+    runEditFlows();       // U040
+    runRedetectUpright(); // M-10
     runWorkspaceActivity();
     runPerformance(); // U038b
     runReview();      // U047

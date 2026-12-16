@@ -36,6 +36,14 @@ const char* boundarySourceName(BoundarySource s) {
     }
     return "auto";
 }
+const char* uprightSourceName(UprightSource s) {
+    return s == UprightSource::manual ? "manual" : "auto";
+}
+
+static UprightSource uprightSourceFrom(const std::string& s) {
+    return s == "manual" ? UprightSource::manual : UprightSource::automatic;
+}
+
 static BoundarySource boundarySourceFrom(const std::string& s) {
     if (s == "template") return BoundarySource::templated;
     if (s == "manual") return BoundarySource::manual;
@@ -419,6 +427,7 @@ json itemJson(const ItemRecord& it) {
         {"outer", outer},
         {"inner", inner},
         {"upright", it.upright},
+        {"uprightSource", uprightSourceName(it.uprightSource)},
         {"confidence", it.confidence},
         {"outerConfidence", it.outerConfidence},
         {"innerConfidence", it.innerConfidence},
@@ -455,6 +464,8 @@ ItemRecord itemFrom(const json& j) {
     it.inner = shapeFrom(j.at("inner"));
     it.innerSource = boundarySourceFrom(j.at("inner").value("source", "auto"));
     it.upright = j.value("upright", 0);
+    // M-10: absent in files before 1.0.0-rc.3 — automatic (see docs/project-format.md for why)
+    it.uprightSource = uprightSourceFrom(j.value("uprightSource", "auto"));
     it.confidence = j.value("confidence", 0.0);
     it.outerConfidence = j.value("outerConfidence", 0.0);
     it.innerConfidence = j.value("innerConfidence", 0.0);

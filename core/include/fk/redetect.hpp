@@ -33,7 +33,7 @@ struct ItemDataSummary {
     int relinked = 0; ///< has at least one relinked graded file
     int finals = 0;   ///< has a final output
     int strokes = 0;  ///< has mask strokes
-    int manual = 0;   ///< an Outer or Inner edited by hand
+    int manual = 0;   ///< an Outer or Inner edited by hand, or the upright turned by hand (M-10)
     int reviewed = 0; ///< marked reviewed
     int excluded = 0; ///< excluded from exports
     /// Anything a fresh detection would not give back (every field above but `prints`).
@@ -63,7 +63,8 @@ RedetectPlan planRedetection(const std::vector<ItemRecord>& old, const std::vect
                              double minIoU = kRedetectMinIoU);
 
 struct RedetectOptions {
-    /// Boundaries edited by hand (BoundarySource::manual) take the new detection too. Default: kept.
+    /// Boundaries edited by hand (BoundarySource::manual) and uprights turned by hand (UprightSource::manual)
+    /// take the new detection too. Default: kept.
     bool replaceManual = false;
     /// Prints that were not found again stay as they are (the user chose to keep them). Default: removed.
     bool keepUnmatched = false;
@@ -74,16 +75,18 @@ struct RedetectResult {
     std::vector<ItemRecord> items;
     RedetectPlan plan;
     std::vector<std::string> keptIds;    ///< matched prints (same id, all their data)
-    std::vector<std::string> changedIds; ///< matched prints whose Outer or Inner changed
+    std::vector<std::string> changedIds; ///< matched prints whose Outer, Inner or upright changed
     std::vector<std::string> addedIds;   ///< new prints (new ids)
     std::vector<std::string> removedIds; ///< prints not found again and not kept
     ItemDataSummary removedData;         ///< what the removed prints carried
 };
 /// Re-detection that keeps the identity of every print found again: its id, index, label, review/exclude
-/// flags, upright, exports, relinks, final output, mask and strokes, library data and history stay; only
-/// automatic and template boundaries (and the detection's film type, confidences and reasons) are replaced.
-/// Boundaries edited by hand are kept unless `replaceManual`. A print whose boundaries changed is no longer
-/// marked reviewed unless the new detection is confident (as for a new print). New detections get
+/// flags, exports, relinks, final output, mask and strokes, library data and history stay; only automatic
+/// and template boundaries, the automatic upright (M-10) and the detection's film type, confidences and
+/// reasons are replaced. Boundaries edited by hand and an upright turned by hand are kept unless
+/// `replaceManual` (then they take the new detection and become automatic again). A print whose boundaries
+/// changed is no longer marked reviewed unless the new detection is confident (as for a new print); a new
+/// upright alone keeps the review flag. New detections get
 /// new ids (`newUuid`), `itemFromDetection` defaults and the smallest index not used by a kept print nor by a
 /// removed print that was exported (export file names carry the index).
 RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::vector<DetectedItem>& found,
