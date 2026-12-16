@@ -116,11 +116,17 @@ struct ColorPolicy { enum Kind { keep = 0, convert = 1, assign = 2, untagged = 3
 struct ExportRequest { ExportTarget target; Shape region; Quad frame; GeometryMode mode; int upright;
   std::optional<SizeI> standardSize; WriteOptions write; ColorPolicy color; PrivacyPreset privacy;
   path output; bool reviewed = true; bool allowDepthReduction = false; XmpIds ids; };
-struct ExportReport { path output; SizeI size; int bits; bool resampled; bool frameBitExact;
+struct ExportReport { path output; int version; SizeI size; int bits; bool resampled; bool frameBitExact;
   std::vector<std::string> notExactReasons; std::string sha256; ExportGeometry geometry;
   Signature signature; double seconds; uint64_t peakAccountedBytes; };
 Result<ExportReport> exportRegion(ImageSource&, const ExportRequest&, const CancelToken&, const ProgressFn&);
 path nextFreeVersionPath(const path& dir, const std::string& base, const std::string& ext, int* versionOut = nullptr);
+```
+Exports never overwrite: a sink's final move never replaces a file (`Errc::exists` when the name appeared after
+`createSink`). When an `exportRegion` / `compositeItem` output is named `<base>_vNNN.<ext>` and written as version
+NNN (`ids.version`), a name taken meanwhile moves the export to the next free version; `ExportReport::version` is
+the version in the written file (A-L-M3).
+```cpp
 
 struct Signature { std::array<float, 4096> v; };
 Signature computeSignature(const ImageBuffer&);  double compareSignatures(const Signature&, const Signature&);
@@ -249,6 +255,7 @@ void fk_free(void*);
 | Version | Change |
 | --- | --- |
 | 1.0 | Initial API. |
+| next (U039a) | `ExportReport::version`; the final move of every sink never replaces (A-L-M3). Additive. |
 | 0.7.0-alpha.3 | `editShape`, `EditInput`, `EditHandle`, `ellipseHandle`, `isCircle` (UX-03). |
 | 0.7.0-alpha.4 | `quarterTurnMatrix`, `quarterTurnSize`, `ScanRecord::rotation`, `rotateScanView`, `exportTurns` (UX-04). |
 | 0.7.0-alpha.5 | `MaskChoice`, `naturalBlend`, `resolveMask`, `edgeChange`, `CompositeSettings::mask`/`maskSet`, `deltaE2000` (UX-08). |

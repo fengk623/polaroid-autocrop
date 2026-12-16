@@ -20,6 +20,9 @@ Status: Accepted · Module: `core/src/tiff_source.cpp`, `core/src/tiff_sink.cpp`
 - JPEG: libjpeg-turbo, 8-bit only, quality 1–100 (default 100), 4:4:4, ICC in APP2 chunks, JFIF density, XMP APP1.
 - DNG: TIFF writer with DNG tags (ADR-0004).
 All writers write to `<target>.fk-tmp-<random>` and `rename` on `finish()`; `abort()` deletes the temp.
+The final move never replaces a file (U039a, A-L-M3): `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)`
+on macOS, `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows, else `link()` + `unlink()`; a target that
+appeared after `createSink()` gives `Errc::exists` and stays untouched.
 
 ## Paths
 UTF-8 `std::filesystem::path` on all platforms; Windows uses wide APIs (`TIFFOpenW`, `_wfopen`).

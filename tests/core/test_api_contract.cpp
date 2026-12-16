@@ -110,6 +110,7 @@ static_assert(
                                                     const fk::CancelToken&, const fk::ProgressFn&)>);
 static_assert(std::is_same_v<decltype(&fk::nextFreeVersionPath),
                              path (*)(const path&, const std::string&, const std::string&, int*)>);
+static_assert(std::is_same_v<decltype(fk::ExportReport::version), int>); // A-L-M3 (U039a)
 static_assert(std::is_same_v<decltype(&fk::computeSignature), fk::Signature (*)(const fk::ImageBuffer&)>);
 static_assert(
     std::is_same_v<decltype(&fk::compareSignatures), double (*)(const fk::Signature&, const fk::Signature&)>);

@@ -3534,6 +3534,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     continue;
                 }
                 ev.path = fk::pathToUtf8(rep->output);
+                ev.version = rep->version; // the next one when another writer took the name meanwhile
                 ev.exportedAt = fk::isoDateTimeNowUtc();
                 ev.fileSha256 = rep->sha256;
                 ev.format = fk::fileExtension(req.write.format);

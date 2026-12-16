@@ -297,7 +297,8 @@ MaskParams resolveMask(const MaskChoice& c, double dpi) {
     return p;
 }
 
-Result<ExportReport> compositeItem(ImageSource& scan, const CompositeRequest& req, const CancelToken& cancel,
+namespace {
+Result<ExportReport> compositeOnce(ImageSource& scan, const CompositeRequest& req, const CancelToken& cancel,
                                    const ProgressFn& progress) {
     const auto t0 = std::chrono::steady_clock::now();
     BufferAccounting::instance().resetPeak();
@@ -352,6 +353,13 @@ Result<ExportReport> compositeItem(ImageSource& scan, const CompositeRequest& re
     rep.peakAccountedBytes = BufferAccounting::instance().peak();
     report(progress, 1.0, "composite");
     return rep;
+}
+} // namespace
+
+Result<ExportReport> compositeItem(ImageSource& scan, const CompositeRequest& req, const CancelToken& cancel,
+                                   const ProgressFn& progress) {
+    return detail::withNextVersionOnCollision(
+        req, [&](const CompositeRequest& r) { return compositeOnce(scan, r, cancel, progress); });
 }
 
 Result<ImageBuffer> compositeToBuffer(ImageSource& scan, const CompositeRequest& req, double scale,

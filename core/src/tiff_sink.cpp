@@ -24,18 +24,15 @@ namespace fk {
 namespace detail {
 
 Status SinkBase::commit() {
-    (void)syncFile(temp_);
-    std::error_code ec;
-    if (std::filesystem::exists(final_, ec)) {
+    if (auto st = syncFile(temp_); !st) {
         removeTemp();
-        return makeError(Errc::exists, "Output file already exists; it was not overwritten",
-                         pathToUtf8(final_));
+        return st;
     }
     if (const auto& hook = fileTestHooks().beforeMove) hook(final_);
-    std::filesystem::rename(temp_, final_, ec);
-    if (ec) {
+    // A-L-M3: the file system decides — a file that appeared since createSink() is never replaced
+    if (auto st = renameNoReplace(temp_, final_); !st) {
         removeTemp();
-        return makeError(Errc::io_write, "Cannot move the finished file into place", ec.message());
+        return st;
     }
     done_ = true;
     return {};
