@@ -3606,7 +3606,11 @@ void AppController::rebuildModels() {
 void AppController::refreshItemThumbs(const std::string& scanId) {
     auto f = rt_.find(scanId);
     const fk::ScanRecord* s = findScan(scanId);
-    if (f == rt_.end() || !s || f->second.display.isNull()) return;
+    if (!s) return;
+    if (f == rt_.end() || f->second.display.isNull()) {
+        followDiskItemThumbs(*s); // no picture to crop from: the cached files are turned instead
+        return;
+    }
     ScanRuntime& r = f->second;
     const double k = 1.0 / std::max(1, r.proxyScale);
     for (const auto& it : s->items) {
@@ -3630,6 +3634,34 @@ void AppController::refreshItemThumbs(const std::string& scanId) {
     r.rev = nextThumbRev();
     noteScanImages(scanId); // FK-005: proxy and thumbnails counted in the cache budget
     saveDiskThumbs(scanId); // U020: a library keeps them for the next time it opens
+}
+
+void AppController::followDiskItemThumbs(const fk::ScanRecord& s) {
+    bool changed = false;
+    for (const auto& it : s.items) {
+        const QString key = QStringLiteral("item/") + toQ(it.itemId);
+        const auto e = diskThumbs_.find(key);
+        if (!e) continue;
+        // the file is named by the Outer and upright it shows (thumbFile): which upright was it made for?
+        const QString file = QFileInfo(e->file).fileName();
+        fk::ItemRecord probe = it;
+        int made = -1;
+        for (int u = 0; u < 4 && made < 0; ++u) {
+            probe.upright = u;
+            if (QFileInfo(thumbFile(s, &probe)).fileName() == file) made = u;
+        }
+        if (made < 0) { // other boundaries than the print has now: never shown for it
+            diskThumbs_.remove(key);
+            changed = true;
+            continue;
+        }
+        const int turns = ((it.upright - made) % 4 + 4) % 4;
+        if (turns != e->rotation) {
+            diskThumbs_.setRotation(key, turns);
+            changed = true;
+        }
+    }
+    if (changed) rt_[s.scanId].rev = nextThumbRev(); // the cells ask for the picture again
 }
 
 QImage AppController::thumbnail(const QString& id) const {

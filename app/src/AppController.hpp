@@ -498,6 +498,9 @@ class AppController : public QObject {
     void restore(fk::ItemRecord& it, const Snapshot& s);
     void rebuildModels();
     void refreshItemThumbs(const std::string& scanId);
+    /// ST-U047-1: a library's cached print thumbnails follow an upright turn (or its undo) while the scan's
+    /// preview is not in memory: the file's picture is turned, or dropped when it shows other boundaries.
+    void followDiskItemThumbs(const fk::ScanRecord& s);
     void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
                      bool replaceManual = false);
     /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
