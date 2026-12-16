@@ -11,6 +11,7 @@
 
 #include <tiffio.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -32,6 +33,9 @@ struct Card {
     std::array<double, 3> frame{0.95, 0.95, 0.93};
     bool darkImage = false;
     std::optional<std::array<double, 3>> flatImage; ///< a picture of one colour
+    /// dark text strokes (0.4 mm every 0.8 mm) in these card-local rectangles {x, y, w, h} (mm, upright): a
+    /// printed label such as "ISO 800" on the thick border
+    std::vector<std::array<double, 4>> labels;
 };
 
 struct Scene {
@@ -108,6 +112,10 @@ ImageBuffer render(const Scene& s) {
                         } else {
                             for (int i = 0; i < 3; ++i)
                                 col[i] = c.frame[i];
+                            for (const auto& l : c.labels)
+                                if (q.x >= l[0] && q.y >= l[1] && q.x < l[0] + l[2] && q.y < l[1] + l[3] &&
+                                    std::fmod(q.x - l[0], 0.8) < 0.4)
+                                    col[0] = col[1] = col[2] = 0.2;
                         }
                     }
                     for (int i = 0; i < 3; ++i)
@@ -472,6 +480,50 @@ TEST(Detection, SinglePrintCroppedTightlyInTheScanner) {
         ASSERT_EQ(it.inner.kind, ShapeKind::quad);
         EXPECT_LE(maxInnerCornerError(s, a, it.inner), 3.0) << "margin " << marginMm;
         EXPECT_GE(it.confidence, kLowConfidence) << "margin " << marginMm;
+    }
+}
+
+TEST(Detection, InstaxMiniScanIsThePrintThickBorderAtTheBottom) {
+    // BUG-MAC-1 (owner's 1200 dpi Instax Mini scan): the scan is the print, cropped inside the card (≈ 1 mm
+    // off the right side, 3 mm off the thick bottom border), a dark picture in a white frame and a printed
+    // label on the thick border. The margin search took the thin white side borders for background and
+    // trimmed them off the outer; the film-type choice then put the thick border on top (upright 180°) with
+    // the image area estimated from the film type. Both orientations of the print are checked.
+    for (const int turns : {0, 2}) {
+        TempDir dir;
+        Scene s;
+        s.dpi = 300;
+        s.wMm = 52.8;
+        s.hMm = 83.0;
+        s.bg = 0.95;
+        Card a;
+        a.iy = 6.9;
+        a.darkImage = true;
+        a.labels = {{10.0, 76.2, 3.0, 4.6}, {20.0, 76.2, 13.0, 4.6}};
+        a.angleDeg = 90.0 * turns;
+        // card from the scan's top-left corner (upright); a half turn puts the cut-off sides at top-left
+        const double ox = turns == 0 ? 0.0 : s.wMm - a.w, oy = turns == 0 ? 0.0 : s.hMm - a.h;
+        a.cx = (ox + a.w / 2) * pxPerMm(s);
+        a.cy = (oy + a.h / 2) * pxPerMm(s);
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "mini-fills-scan.tif");
+        const auto d = detect(p, 1);
+        ASSERT_EQ(d.res.items.size(), 1u) << "turns " << turns;
+        const DetectedItem& it = d.res.items[0];
+        const double W = static_cast<double>(d.src->info().width),
+                     H = static_cast<double>(d.src->info().height);
+        // outer = the whole scan: the thin side borders are paper, not background
+        const RectD ob = boundsOf(it.outer);
+        EXPECT_LE(ob.x0, 0.5) << "turns " << turns;
+        EXPECT_LE(ob.y0, 0.5) << "turns " << turns;
+        EXPECT_GE(ob.x1, W - 0.5) << "turns " << turns;
+        EXPECT_GE(ob.y1, H - 0.5) << "turns " << turns;
+        EXPECT_EQ(it.filmTypeId, "instax_mini") << "turns " << turns;
+        EXPECT_EQ(it.upright, (4 - turns) % 4) << "turns " << turns;
+        const auto& r = it.reasons;
+        EXPECT_EQ(std::find(r.begin(), r.end(), "inner_prior_fallback"), r.end()) << "turns " << turns;
+        ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+        EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s)) << "turns " << turns;
     }
 }
 
