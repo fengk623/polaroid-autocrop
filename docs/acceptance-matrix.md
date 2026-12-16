@@ -31,6 +31,7 @@ view of the v1.0 work is `docs/v1/TRACEABILITY.md`.
 | 22 | Specs, packaging and release scripts; SpektraLab compliance matrix | — | ADR-0013 | `tools/release/` | package checks (`tools/release/check-package.py`), install/upgrade/rollback/uninstall on clean runners, packaged self-test, SHA-256 verified | `release.yml` | ◐ automated (U028); signing and notarisation need certificates (owner decision); real machines HV-08, HV-09 |
 | 23 | All performance claims measured; no fake buttons/TODO core flows/fake results | — | — | — | `tools/check-claims.py`; review | `ci.yml` | ◐ |
 | 24 | Licence ADR done; neutral product name | — | ADR-0011, ADR-0012 | `cmake/ProductInfo.cmake`, `licenses/` | `tools/check-licenses.py` (texts listed, versions match the build), `tools/release/check-package.py` (texts inside every package) | `ci.yml`, `release.yml` | ● GPL-3.0-only for the project, decided by the owner on 2026-11-12 (ADR-0011) |
+| 25 | F17 A1–A3: theme tokens v2 in both themes, no literal colours or font sizes in the views, WCAG contrast | F17 | — | `app/qml/Theme.qml` | self-test `runThemeTokens` ("U030 every theme token resolves in both themes", "U030 the light theme maps every role", "U030 contrast"); `tools/check-repo.py` (literals; Theme.qml ↔ ui-reference §4.2) | `ci.yml` | ☑ automated (U030) |
 
 Outcomes are reported apart (FK-013): CTest `tools/test_report.py` — passed, failed, skipped, not started, blocked;
 the app self-test — passed, failed, skipped, known issues, not applicable. Nothing skipped, not started or
