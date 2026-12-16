@@ -35,6 +35,9 @@ Rectangle {
 
     // ---- filters and scope
     property bool filterOpen: false
+    // F17 A4/A5: with the library's rails hidden (Tab) the bar carries the workspace switch and the activity
+    // indicator, which otherwise sit in the left rail (Main.qml sets this)
+    property bool showWorkspaceSwitch: false
     readonly property bool filterActive: v.minRating > 0 || v.pick !== "any" || v.color !== "any" || (v.text || "").length > 0
     readonly property bool scanScope: !scansList && (v.scanId || "").length > 0
     readonly property bool folderScope: (v.folder || "").length > 0
@@ -112,7 +115,8 @@ Rectangle {
                                               + Math.max(44, Theme.iconButton + Theme.spacingXs + singleWord.advanceWidth + 20) + 6
             readonly property real modeIconW: 2 * 32 + 6
             // what the bar holds besides the view switch, the scope chips, the count, the sort and the size
-            readonly property real baseW: 2 * Theme.spacingMd + showSeg.implicitWidth + Theme.hit + 8 * gap
+            readonly property real switchW: view.showWorkspaceSwitch ? barSwitch.implicitWidth + barActivity.implicitWidth + 2 * gap : 0
+            readonly property real baseW: 2 * Theme.spacingMd + showSeg.implicitWidth + Theme.hit + 8 * gap + switchW
             readonly property real chipsMinW: (view.scanScope ? 72 + gap : 0) + (view.folderScope ? 72 + gap : 0)
             readonly property real chipsFullW: (view.scanScope ? scanChip.implicitWidth + gap : 0)
                                                + (view.folderScope ? folderChip.implicitWidth + gap : 0)
@@ -131,6 +135,19 @@ Rectangle {
                 anchors.rightMargin: Theme.spacingMd
                 anchors.bottomMargin: 1
                 spacing: bar.gap
+                WorkspaceSwitch {
+                    id: barSwitch
+                    objectName: "libraryBarWorkspaceSwitch"
+                    visible: view.showWorkspaceSwitch
+                }
+                ActivityIndicator {
+                    id: barActivity
+                    objectName: "activityLibraryBar"
+                    visible: view.showWorkspaceSwitch
+                    cmd: view.cmd
+                    popoverEdge: "left"
+                    compact: true
+                }
                 Segmented {
                     objectName: "libraryMode"
                     iconOnly: !bar.modeText
