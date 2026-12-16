@@ -85,27 +85,21 @@ FkDialog {
                 delegate: Text { required property var modelData; width: ListView.view.width; elide: Text.ElideRight; text: "⚠ " + modelData.label + " · " + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
             }
         }
-        Text {
+        // U036: the explanation folds away so it never pushes the buttons down (spec §4.14)
+        FkDetails {
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            font.pixelSize: Theme.fontCaption
-            color: Theme.textTertiary
             text: qsTr("Existing files are never overwritten: a new version number is used instead. Only the image files are written; the project keeps a record of each export so graded files can be relinked later. Save the project before closing.")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-            FkButton { text: qsTr("Cancel"); onClicked: d.close() }
-            FkButton {
-                objectName: "exportConfirm"
-                primary: true
-                text: (d.plan.unreviewed || []).length > 0 ? qsTr("Export anyway") : qsTr("Export")
-                enabled: d.plan.reducesDepth !== true || depthBox.checked
-                onClicked: {
-                    d.close()
-                    if (d.fullPrint) App.exportFullPrints(d.ids, depthBox.checked)
-                    else App.exportImageAreas(d.ids, depthBox.checked)
-                }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            primaryName: "exportConfirm"
+            primaryText: (d.plan.unreviewed || []).length > 0 ? qsTr("Export Anyway") : qsTr("Export")
+            primaryEnabled: d.plan.reducesDepth !== true || depthBox.checked
+            onAccepted: {
+                d.close()
+                if (d.fullPrint) App.exportFullPrints(d.ids, depthBox.checked)
+                else App.exportImageAreas(d.ids, depthBox.checked)
             }
         }
     }

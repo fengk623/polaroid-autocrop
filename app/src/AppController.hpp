@@ -148,8 +148,13 @@ class AppController : public QObject {
     Q_INVOKABLE QVariantMap libraryLockInfo() const;
     /// U019 (home page): the libraries this app knows (opened before, newest first): {folder, name, exists,
     /// readable, cover (image URL or ""), scans, prints (−1 unknown), opened, modified (local text), current,
-    /// inUse (another instance writes it), readOnly}.
+    /// inUse (another instance writes it), readOnly}; U036: openedAgo (relative: "2 days ago"), openedFull
+    /// and modifiedFull (long local date and time, for the tooltip).
     QVariantList libraryCards() const;
+    /// U036 (spec §4.16): `then` relative to `now` (seconds since the epoch; `now` < 0 = the current time) in
+    /// the UI language: "just now", "5 minutes ago", "3 hours ago", "yesterday", "4 days ago", "2 weeks ago",
+    /// "3 months ago", "2 years ago". A time in the future reads "just now".
+    Q_INVOKABLE QString relativeTime(qint64 then, qint64 now = -1) const;
     /// Diagnostic (audit M11): library folders read for the cards since start.
     int libraryCardDiskReads() const { return cardDiskReads_; }
     /// Writes the open library's cover thumbnail into its cache (when this instance writes the library) and

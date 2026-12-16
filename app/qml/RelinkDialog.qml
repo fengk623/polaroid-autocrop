@@ -243,18 +243,16 @@ FkDialog {
                 }
             }
         }
-        Text {
+        FkDetails {
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            font.pixelSize: Theme.fontCaption
-            color: Theme.textTertiary
             text: qsTr("Checked files are attached to their print. The file name or a similar picture never outweighs contradicting evidence; when they disagree you choose. Checking a file also confirms its orientation and size adjustment; both are stored with the relink and used for the preview and the output.")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-            FkButton { text: qsTr("Cancel"); onClicked: d.close() }
-            FkButton { primary: true; text: qsTr("Relink"); onClicked: { App.applyRelink(d.rows); d.close() } }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            primaryName: "relinkConfirm"
+            primaryText: qsTr("Relink")
+            onAccepted: { App.applyRelink(d.rows); d.close() }
         }
     }
 }

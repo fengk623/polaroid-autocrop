@@ -6932,6 +6932,8 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("workspace")) { // U031: workspace switch, activity, top bar, toasts
         runWorkspaceActivity();
+    } else if (name == QLatin1String("dialogs")) { // U036: dialog buttons, home page keys, Tab
+        runDialogsHome();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
         runLibrary();
@@ -7852,6 +7854,7 @@ int SelfTest::run() {
     runLifecycle();
     runWorkspaceActivity();
     runPerformance(); // U038b
+    runDialogsHome();
 
     QJsonObject report{{"product", "FrameKeeper"},
                        {"version", app_->version()},

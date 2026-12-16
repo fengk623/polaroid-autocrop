@@ -54,6 +54,12 @@ FkDialog {
             linkColor: Theme.accent
             onLinkActivated: (l) => Qt.openUrlExternally(l)
         }
-        FkButton { Layout.alignment: Qt.AlignRight; primary: true; text: qsTr("OK"); onClicked: d.close() }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            showCancel: false
+            primaryText: qsTr("OK")
+            onAccepted: d.close()
+        }
     }
 }
