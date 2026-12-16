@@ -104,7 +104,7 @@ Rectangle {
                         height: 20
                         gradient: Gradient {
                             GradientStop { position: 0; color: "transparent" }
-                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.55) }
+                            GradientStop { position: 1; color: Theme.scrim }
                         }
                         Row {
                             anchors.left: parent.left
@@ -113,14 +113,14 @@ Rectangle {
                             anchors.bottomMargin: 3
                             spacing: 3
                             Icon { visible: cell.confidence === "low" && !cell.reviewed; name: "warning"; size: 14; color: Theme.overlayLow }
-                            Icon { visible: cell.confidence === "medium" && !cell.reviewed; name: "warning"; size: 14; color: "white" }
-                            Icon { visible: cell.reviewed; name: "check"; size: 14; color: "white" }
-                            Icon { visible: cell.detection === "manual"; name: "pencil"; size: 14; color: "white" }
-                            Icon { visible: cell.detection === "template"; name: "grid"; size: 14; color: "white" }
-                            Icon { visible: cell.exported && !cell.relinked; name: "export"; size: 14; color: "white" }
-                            Icon { visible: cell.relinked && !cell.finalExported; name: "link"; size: 14; color: "white" }
-                            Icon { visible: cell.finalExported; name: "checks"; size: 14; color: "white" }
-                            Icon { visible: cell.excluded; name: "excluded"; size: 14; color: "white" }
+                            Icon { visible: cell.confidence === "medium" && !cell.reviewed; name: "warning"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.reviewed; name: "check"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.detection === "manual"; name: "pencil"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.detection === "template"; name: "grid"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.exported && !cell.relinked; name: "export"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.relinked && !cell.finalExported; name: "link"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.finalExported; name: "checks"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.excluded; name: "excluded"; size: Theme.iconStatus; color: Theme.onScrim }
                         }
                     }
                     Rectangle {

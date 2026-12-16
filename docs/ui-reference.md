@@ -92,6 +92,9 @@ Paths below are relative to the SpektraLab repository at commit `fd891c6`.
 
 ### 2.3 Visual tokens
 
+The values in this table are the v1 decisions; tokens v2 (U030) replaced them with zero-chroma greys — the
+current values are in §4.2.
+
 | Element | Reference (file:line) | Decision | Our design | Reason |
 |---|---|---|---|---|
 | `ground` `#5F5F5F` used as canvas surround *and* for wells, pills and tracks ("one grey, four jobs") | `Theme.swift:123-127` | Adapt for our product | Two tokens: `surfaceCanvas` `#5B5C5F` (dark) / `#8A8B8E` (light) for the surround only, and `controlFill` `#3B3C40` / `#FFFFFF` for controls. | A neutral mid-grey surround is right for judging prints. Separating control fill keeps light-theme fields legible. |
@@ -334,48 +337,104 @@ These are the values for `app/qml/Theme.qml` (RFC-0011). Each token carries a co
 
 ### 4.2 Theme tokens
 
-All values are sRGB hex. Contrast ratios are WCAG 2.x, computed for this spec.
+Tokens v2 (U030, F17 A1; design rationale `docs/design/pro-polish-spec.md` §3). All values are sRGB hex.
+Chrome greys have zero chroma: colour in the chrome means state (accent = current / focus, error, warning,
+label colours = the user's labels), never decoration. `tools/check-repo.py` fails when a dark/light value below
+differs from `app/qml/Theme.qml`, and when a QML view outside `Theme.qml` carries a colour literal or a numeric
+font size (F17 A2). Contrast ratios are WCAG 2.x, computed for this spec and checked by the self-test
+("U030 contrast", both themes).
+
+**Surfaces and lines**
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `surfacePanel` | `#2A2B2E` | `#ECEDF0` | Rails, top bar, filmstrip, menus, dialogs |
-| `surfaceCanvas` | `#5B5C5F` | `#8A8B8E` | Canvas surround only |
-| `surfaceWell` | `#1B1C1F` | `#DCDEE2` | Navigator, empty thumbnails, swatch backdrop |
-| `controlFill` | `#3B3C40` | `#FFFFFF` | Fields, combo boxes, secondary buttons, slider track |
-| `controlStroke` | none | `#C4C7CC` | 1 px field border (light theme) |
-| `lineSection` | `#38393D` | `#D2D4D9` | Hairline between sections |
-| `lineRegion` | `#17181A` | `#B4B7BD` | Hairline between regions |
-| `textPrimary` | `#F0F1F3` | `#1A1B1E` | Primary text, glyphs, slider knob, compare line |
-| `textSecondary` | `#C6C8CD` | `#42454B` | Labels, unselected rows |
-| `textTertiary` | `#9B9EA4` | `#63666D` | Captions, units, notes (never on selected rows) |
-| `accent` | `#35B5A8` | `#0B6F66` | Selected / look here: active tool, focus ring, checked fill, current cell frame, grip hover, primary button |
-| `onAccent` | `#0B1A19` | `#FFFFFF` | Text and glyphs on `accent` fill |
-| `selectionFill` | `#2C4949` | `#CCDBDD` | Selected list row background (with a 3 px `accent` leading bar) |
-| `hoverOverlay` / `pressedOverlay` | `textPrimary` @ 6 % / 12 % | same rule | Hover and pressed states |
-| `error` | `#FF8E80` | `#B3261E` | Error text and icons (always paired with an icon) |
-| `badgeFill` | `surfacePanel` @ 85 % | `surfacePanel` @ 85 % | Canvas badges and chips |
-| `outsideDim` | `#000000` @ 50 % | same | Area outside the edited boundary in Image Area editing |
-| `focusRing` | `accent`, 2 px, 1 px outside | same | Keyboard focus only |
+| `lineRegion` | `#141414` | `#B8B8B8` | Hairline between regions |
+| `lineSection` | `#3A3A3A` | `#D2D2D2` | Hairline between sections |
+| `surfaceWell` | `#1E1E1E` | `#D6D6D6` | Navigator, empty thumbnails, swatch backdrop |
+| `surfaceGrid` | `#202020` | `#D0D0D0` | Library grid and home page background (darker than the cells) |
+| `surfacePanel` | `#2A2A2A` | `#E8E8E8` | Rails, top bar, filmstrip, menus, dialogs |
+| `surfacePanelHeader` | `#303030` | `#DFDFDF` | Section header band (quietly separates sections) |
+| `surfaceCanvas` | `#4D4D4D` | `#8C8C8C` | Canvas and single-view surround: the default of the user's choice `surfaceCanvasChoices` = `#000000`, `#262626`, `#4D4D4D`, `#777777` (≈ L* 50), `#B3B3B3` (same list in both themes) |
+
+**Cells (grid and filmstrip)**
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `cellFill` | `#2C2C2C` | `#E2E2E2` | Cell at rest |
+| `cellHover` | `#343434` | `#D9D9D9` | Cell under the pointer |
+| `cellSelected` | `#3C3C3C` | `#CBCBCB` | Selected, not current (with `cellSelectedBorder`, 1 px) |
+| `cellSelectedBorder` | `#8A8A8A` | `#6E6E6E` | 1 px border of a selected cell |
+| `cellCurrent` | `#444444` | `#BDBDBD` | Current cell (with a 2 px `cellCurrentRing` = `accent` and a 1 px `cellCurrentGap` outside the thumbnail) |
+| `cellCurrentGap` | `#101010` | `#FFFFFF` | Gap that keeps the current ring visible on white frames |
+
+**Controls, lists and text**
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `controlFill` | `#383838` | `#FFFFFF` | Fields, combo boxes, secondary buttons, slider track |
+| `controlHover` | `#404040` | `#F2F2F2` | Control under the pointer |
+| `controlStroke` | none | `#BDBDBD` | 1 px field border (light theme) |
+| `selectionFill` | `#2D4644` | `#CCDDDB` | Selected list row background (with a 3 px `accent` leading bar); the brand tint stays on lists, away from images |
+| `hoverOverlay` / `pressedOverlay` | `textPrimary` @ 6 % / 12 % | same rule | Hover and pressed states of flat controls |
+| `textPrimary` | `#EDEDED` | `#1C1C1C` | Titles, values, glyphs, slider knob, compare line |
+| `textSecondary` | `#B4B4B4` | `#474747` | Labels, unselected rows |
+| `textTertiary` | `#A2A2A2` | `#595959` | Captions, units, notes — never on selected or current cells and rows (use `textSecondary` there) |
 | `disabledOpacity` | 0.38 | 0.38 | Whole-row disabling |
 
-**Measured contrast**
+**State, rating and labels**
 
-- Dark theme:
-  - `textPrimary` on `surfacePanel`: 12.5:1
-  - `textSecondary`: 8.5:1
-  - `textTertiary`: 5.3:1
-  - `accent` on panel: 5.6:1
-  - `onAccent` on `accent`: 7.1:1
-  - `textPrimary` on `selectionFill`: 8.6:1
-  - `textPrimary` on `surfaceCanvas`: 5.9:1
-- Light theme:
-  - `textPrimary` on `surfacePanel`: 14.7:1
-  - `textSecondary`: 8.2:1
-  - `textTertiary`: 4.9:1
-  - `accent` on panel: 5.2:1
-  - white on `accent`: 6.0:1
-  - `textPrimary` on `selectionFill`: 12.1:1
-- Tertiary text on `selectionFill` would be only about 3.6:1, which is why selected rows switch it to `textSecondary`.
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `accent` | `#35B5A8` | `#0B6F66` | Current / look here: active tool, focus ring, checked fill, current cell ring, grip hover, primary button |
+| `onAccent` | `#0B1A19` | `#FFFFFF` | Text and glyphs on `accent` fill |
+| `focusRing` | `accent`, 2 px, 1 px outside | same | Keyboard focus only (`focusRingWidth`, `focusRingOffset`) |
+| `error` | `#FF8E80` | `#B3261E` | Error text and icons (always paired with an icon) |
+| `warning` | `#F2C744` | `#7F5C00` | Warning text and icons |
+| `ratingStarFilled` | `#D6D6D6` | `#3A3A3A` | Filled stars (neutral: yellow stars read as warnings and compete with the yellow label) |
+| `ratingStarEmpty` | `#7A7A7A` | `#808080` | Empty stars |
+| `labelRed` | `#E5484D` | `#E1282E` | Colour label red |
+| `labelYellow` | `#E8C547` | `#977A13` | Colour label yellow (off the Inner overlay `#F2C744`) |
+| `labelGreen` | `#46B96A` | `#368E52` | Colour label green (off the Relinked overlay `#38C172`) |
+| `labelBlue` | `#4C8DF6` | `#2776F4` | Colour label blue (off the Outer overlay `#3D8BFF`) |
+| `labelPurple` | `#A36EF2` | `#8A47EF` | Colour label purple |
+| `labelTint` | 0.18 | 0.18 | Opacity of a label colour over `cellFill` (optional cell tint) |
+| `labelColors` | map | map | Catalog value (`red` … `purple`) → label token |
+
+**Over images**
+
+| Token | Value | Use |
+|---|---|---|
+| `badgeFill` | `surfacePanel` @ 85 % | Canvas badges and chips |
+| `scrim` | `#000000` @ 55 % | End of the gradient under a thumbnail's status icons |
+| `onScrim` | `#FFFFFF` | Status icons on the scrim (§4.9) |
+| `modalDim` | `#000000` @ 45 % | Behind modal dialogs |
+| `outsideDim` | `#000000` @ 50 % | Area outside the edited boundary in Image Area editing (drawn by the canvas) |
+| `overlayOuter` … `overlayRelinked` | CONTRACT-ui-core §4 | Canvas overlays (normative, §4.8) |
+
+**Measured contrast** (WCAG 2.x; the self-test "U030 contrast" requires every pair below in both themes)
+
+| Pair (≥ 4.5:1 text, ≥ 3:1 non-text) | Dark | Light |
+|---|---|---|
+| `textPrimary` on panel / header band / cell / control | 12.3 / 11.3 / 11.9 / 10.0 | 13.9 / 12.8 / 13.2 / 17.0 |
+| `textSecondary` on panel / header band / cell / control | 6.9 / 6.4 / 6.7 / 5.7 | 7.6 / 7.0 / 7.2 / 9.3 |
+| `textTertiary` on panel / header band / cell / control | 5.6 / 5.2 / 5.5 / 4.6 | 5.7 / 5.3 / 5.4 / 7.0 |
+| `textTertiary` on cell hover / well / grid | 4.9 / 6.5 / 6.4 | 5.0 / 4.8 / 4.5 |
+| `textSecondary` on selected cell / current cell / `selectionFill` | 5.3 / 4.7 / 4.9 | 5.7 / 4.9 / 6.6 |
+| `error` / `warning` on panel, header band and cell (lowest) | 5.9 / 8.2 | 4.9 / 4.6 |
+| `onAccent` on `accent` | 7.1 | 6.0 |
+| `cellSelectedBorder` on selected cell / grid | 3.2 / 4.7 | 3.1 / 3.3 |
+| `accent` ring on current cell / gap / grid / panel | 3.9 / 7.5 / 6.5 / 5.7 | 3.2 / 6.0 / 3.9 / 4.9 |
+| empty star on cell / panel | 3.3 / 3.3 | 3.1 / 3.2 |
+| label colours on cell (lowest) | 3.6 (red) | 3.2 (green, yellow) |
+
+Values changed from `pro-polish-spec.md` §3 only to meet these thresholds (U030): dark `textTertiary`
+`#9A9A9A` → `#A2A2A2` (units on `controlFill` were 4.2:1), dark `cellCurrent` `#474747` → `#444444`
+(`textSecondary` on it was 4.48:1), dark `ratingStarEmpty` `#6B6B6B` → `#7A7A7A` and light `#A6A6A6` → `#808080`
+(2.6 and 1.9:1), light `surfacePanelHeader` `#DEDEDE` → `#DFDFDF` (`accent` text on it was 4.49:1), light
+`textTertiary` `#5E5E5E` → `#595959` (4.2:1 on `surfaceGrid`), light `warning` `#8A6100` → `#7F5C00` (4.3:1 on
+cells), and the light label colours, which the spec gives only as "10 % darker", are set for ≥ 3:1 on cells.
+Tertiary text on selected or current cells stays below 4.5:1 by design, which is why those states use
+`textSecondary`.
 
 ### 4.3 Typography
 
@@ -389,6 +448,16 @@ All values are sRGB hex. Contrast ratios are WCAG 2.x, computed for this spec.
 | Captions and units | 11 | Regular | `textTertiary` |
 | Badges and chips | 11 | Semibold | |
 | Filmstrip label | 11 | Regular | `P01 · scan01` |
+| Workspace switch (`fontWorkspace`) | 13 | Semibold active / Regular inactive | |
+| Home card title (`fontCardTitle`) | 13 | Semibold | |
+| On-image confirmation (`fontHud`) | 15 | Semibold | "★★★", "Rejected" |
+| Page title (`fontPageTitle`) | 20 | Semibold | Home page title |
+| Rating glyph (`fontRatingGlyph`) | 20 | Regular | Text stars in the info panel, until icon-drawn stars replace them |
+| Cover monogram (`fontDisplay`) | 40 | Semibold | Home card without a cover |
+
+Token names: `fontCaption` 11, `fontBadge` 11, `fontBody` 12, `fontSectionTitle` 12, `fontRailTitle` 13,
+`fontDialogTitle` 15 and the ones named above. Never below 11 px (Chinese glyphs). Views use these tokens only:
+a numeric `font.pixelSize` outside `Theme.qml` fails `tools/check-repo.py`.
 
 **Families.** macOS uses the system UI font (SF Pro) with PingFang SC for Chinese. Windows uses Segoe UI Variable Text, falling back to Segoe UI, with Microsoft YaHei UI for Chinese. Nothing is bundled.
 
@@ -410,6 +479,15 @@ All values are sRGB hex. Contrast ratios are WCAG 2.x, computed for this spec.
 | List row | Height 26; selected = `selectionFill` + 3 px `accent` leading bar |
 | Tooltip | Delay 600 ms; for shortcuts, name + shortcut; for disabled rows, the reason |
 | Notifications | Non-modal toasts at the canvas bottom centre, 6 s, with Details (CONTRACT §2) |
+
+| Scale | Tokens |
+|---|---|
+| Spacing | `spacing2xs` 2 · `spacingXs` 4 (`gap`) · `spacingSm` 6 · `spacingMd` 8 · `spacingLg` 12 (`padding`) · `spacingXl` 16 (`clusterGap`) · `spacing2xl` 24 · `spacing3xl` 32 |
+| Radius | `radiusRegion` 0 · `radiusCell` 2 (thumbnails, cells) · `radiusControl` 4 (`radius`: fields, combos, buttons) · `radiusCard` 6 (dialogs, toasts, home cards); badges height / 2 |
+| Icons | `iconInline` 12 (chevrons, combos) · `iconStatus` 14 (badges and status on thumbnails) · `iconButton` 16 (header and button icons) · `iconTool` 18 (`toolGlyph`: toolbar tools) · `iconEmpty` 40 (empty states) |
+
+The v1 names in parentheses stay as aliases. The row inset 14 → 12 and pitch 30 → 28 of `pro-polish-spec.md`
+§3.4 are layout changes and come with the rail units, not with the tokens.
 
 ### 4.5 Zoom and canvas behaviour
 

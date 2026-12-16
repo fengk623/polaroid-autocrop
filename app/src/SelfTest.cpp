@@ -13,6 +13,7 @@
 #include "fk/version.hpp"
 
 #include <QAbstractItemModel>
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -23,10 +24,13 @@
 #include <QFontInfo>
 #include <QGlyphRun>
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineF>
+#include <QMetaProperty>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
@@ -5476,6 +5480,213 @@ bool paints(const QQuickItem* it) {
 }
 } // namespace
 
+namespace {
+// WCAG 2.x relative luminance and contrast ratio (sRGB)
+double relativeLuminance(const QColor& c) {
+    auto lin = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+}
+double contrastRatio(const QColor& a, const QColor& b) {
+    const double la = relativeLuminance(a), lb = relativeLuminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+} // namespace
+
+void SelfTest::runThemeTokens() {
+    QQmlEngine* engine = qmlEngine(window_);
+    QObject* theme = engine ? engine->singletonInstance<QObject*>("FrameKeeper", "Theme") : nullptr;
+    check(QStringLiteral("U030 the Theme singleton is reachable"), theme != nullptr);
+    if (!theme) return;
+    const QString savedTheme = app_->settings().value("theme").toString();
+    // F17 A1: the v2 roles (pro-polish-spec §3) that every theme maps
+    const QStringList roles = {"lineRegion",
+                               "lineSection",
+                               "surfaceWell",
+                               "surfaceGrid",
+                               "surfacePanel",
+                               "surfacePanelHeader",
+                               "surfaceCanvas",
+                               "cellFill",
+                               "cellHover",
+                               "cellSelected",
+                               "cellSelectedBorder",
+                               "cellCurrent",
+                               "cellCurrentRing",
+                               "cellCurrentGap",
+                               "controlFill",
+                               "controlHover",
+                               "controlStroke",
+                               "selectionFill",
+                               "textPrimary",
+                               "textSecondary",
+                               "textTertiary",
+                               "accent",
+                               "onAccent",
+                               "focusRing",
+                               "error",
+                               "warning",
+                               "ratingStarFilled",
+                               "ratingStarEmpty",
+                               "labelRed",
+                               "labelYellow",
+                               "labelGreen",
+                               "labelBlue",
+                               "labelPurple",
+                               "labelTint",
+                               "scrim",
+                               "onScrim",
+                               "badgeFill",
+                               "fontCaption",
+                               "fontBody",
+                               "fontSectionTitle",
+                               "fontRailTitle",
+                               "fontWorkspace",
+                               "fontDialogTitle",
+                               "fontHud",
+                               "fontPageTitle",
+                               "fontDisplay",
+                               "spacing2xs",
+                               "spacing3xl",
+                               "radiusRegion",
+                               "radiusCell",
+                               "radiusControl",
+                               "radiusCard",
+                               "iconInline",
+                               "iconStatus",
+                               "iconButton",
+                               "iconTool",
+                               "iconEmpty",
+                               "surfaceCanvasChoices",
+                               "labelColors"};
+    // translucent by design (overlays, dims) or transparent by design (no dark field border)
+    const QSet<QString> translucent = {"hoverOverlay", "pressedOverlay", "badgeFill", "scrim", "modalDim"};
+    const QSet<QString> zeroAllowed = {"radiusRegion"};
+    // the roles that must differ between the themes (the light theme maps them, not inherits them)
+    const QStringList mapped = {"lineRegion",         "surfaceWell",   "surfaceGrid",      "surfacePanel",
+                                "surfacePanelHeader", "cellFill",      "cellSelected",     "cellCurrent",
+                                "controlFill",        "selectionFill", "textPrimary",      "textSecondary",
+                                "textTertiary",       "accent",        "ratingStarFilled", "labelYellow"};
+    std::map<QString, std::map<QString, QColor>> colours; // theme → token → value
+    for (const QString which : {QStringLiteral("dark"), QStringLiteral("light")}) {
+        app_->setSetting(QStringLiteral("theme"), which);
+        const bool wantDark = which == QLatin1String("dark");
+        waitFor([&] { return theme->property("dark").toBool() == wantDark; }, 2000);
+        QStringList problems;
+        if (theme->property("dark").toBool() != wantDark) problems << QStringLiteral("theme did not switch");
+        const QMetaObject* mo = theme->metaObject();
+        int count = 0;
+        for (int i = QObject::staticMetaObject.propertyCount(); i < mo->propertyCount(); ++i) {
+            const QMetaProperty p = mo->property(i);
+            const QString name = QString::fromLatin1(p.name());
+            if (name == QLatin1String("dark")) continue;
+            QVariant v = p.read(theme);
+            if (v.metaType() == QMetaType::fromType<QJSValue>()) v = v.value<QJSValue>().toVariant();
+            ++count;
+            if (!v.isValid() || v.isNull()) {
+                problems << name + QStringLiteral(" undefined");
+                continue;
+            }
+            if (v.metaType() == QMetaType::fromType<QColor>()) {
+                const QColor c = v.value<QColor>();
+                colours[which][name] = c;
+                const bool transparentOk = name == QLatin1String("controlStroke") && wantDark;
+                if (!c.isValid())
+                    problems << name + QStringLiteral(" invalid colour");
+                else if (c.alpha() == 0 && !transparentOk)
+                    problems << name + QStringLiteral(" transparent");
+                else if (c.alpha() < 255 && !translucent.contains(name) && !transparentOk)
+                    problems << name + QStringLiteral(" translucent (%1)").arg(c.alpha());
+            } else if (v.typeId() == QMetaType::Int || v.typeId() == QMetaType::Double) {
+                const double d = v.toDouble();
+                if (!std::isfinite(d) || d < 0 || (d == 0 && !zeroAllowed.contains(name)))
+                    problems << name + QStringLiteral(" = %1").arg(d);
+            } else if (name == QLatin1String("surfaceCanvasChoices")) {
+                const QVariantList l = v.toList();
+                bool ok = l.size() == 5;
+                for (const QVariant& e : l)
+                    ok = ok && QColor::fromString(e.toString()).isValid();
+                if (!ok) problems << name + QStringLiteral(" (%1 entries)").arg(l.size());
+            } else if (name == QLatin1String("labelColors")) {
+                const QVariantMap m = v.toMap();
+                for (const QString label :
+                     {QStringLiteral("red"), QStringLiteral("yellow"), QStringLiteral("green"),
+                      QStringLiteral("blue"), QStringLiteral("purple")}) {
+                    const QString token = QStringLiteral("label") + label.left(1).toUpper() + label.mid(1);
+                    if (m.value(label).value<QColor>() != theme->property(token.toLatin1()).value<QColor>())
+                        problems << name + QStringLiteral(".") + label + QStringLiteral(" ≠ ") + token;
+                }
+            }
+        }
+        for (const QString& r : roles)
+            if (mo->indexOfProperty(r.toLatin1()) < 0) problems << r + QStringLiteral(" missing");
+        check(QStringLiteral("U030 every theme token resolves in both themes (%1)").arg(which),
+              problems.isEmpty(),
+              problems.isEmpty() ? QStringLiteral("%1 tokens").arg(count)
+                                 : problems.join(QStringLiteral(", ")));
+    }
+    {
+        QStringList same;
+        for (const QString& r : mapped)
+            if (colours["dark"][r] == colours["light"][r]) same << r;
+        check(QStringLiteral("U030 the light theme maps every role"), same.isEmpty(),
+              same.isEmpty() ? QStringLiteral("%1 roles differ").arg(mapped.size())
+                             : same.join(QStringLiteral(", ")));
+    }
+    // F17 A3: text ≥ 4.5:1, state borders and marks ≥ 3:1, on the surfaces they are used on (ui-reference
+    // §4.2)
+    struct Pair {
+        const char* fg;
+        const char* bg;
+        double min;
+    };
+    std::vector<Pair> pairs;
+    for (const char* text : {"textPrimary", "textSecondary", "textTertiary"})
+        for (const char* bg : {"surfacePanel", "surfacePanelHeader", "cellFill", "cellHover", "controlFill",
+                               "surfaceWell", "surfaceGrid"})
+            pairs.push_back({text, bg, 4.5});
+    for (const char* text : {"textPrimary", "textSecondary"}) // tertiary is never used on selected states
+        for (const char* bg : {"cellSelected", "cellCurrent", "selectionFill"})
+            pairs.push_back({text, bg, 4.5});
+    for (const char* text : {"error", "warning"})
+        for (const char* bg : {"surfacePanel", "surfacePanelHeader", "cellFill"})
+            pairs.push_back({text, bg, 4.5});
+    pairs.push_back({"onAccent", "accent", 4.5});
+    for (const char* bg : {"cellSelected", "surfaceGrid"})
+        pairs.push_back({"cellSelectedBorder", bg, 3.0});
+    for (const char* bg : {"cellCurrent", "cellCurrentGap", "surfaceGrid", "surfacePanel",
+                           "surfacePanelHeader", "controlFill"})
+        pairs.push_back({"accent", bg, 3.0}); // current ring and focus ring
+    for (const char* mark : {"ratingStarFilled", "ratingStarEmpty", "labelRed", "labelYellow", "labelGreen",
+                             "labelBlue", "labelPurple"})
+        for (const char* bg : {"cellFill", "surfacePanel"})
+            pairs.push_back({mark, bg, 3.0});
+    for (const QString which : {QStringLiteral("dark"), QStringLiteral("light")}) {
+        QStringList fails;
+        double lowestMargin = 1e9;
+        QString lowest;
+        for (const Pair& p : pairs) {
+            const QColor fg = colours[which][QString::fromLatin1(p.fg)];
+            const QColor bg = colours[which][QString::fromLatin1(p.bg)];
+            const double r = contrastRatio(fg, bg);
+            if (!fg.isValid() || !bg.isValid() || r < p.min)
+                fails << QStringLiteral("%1 on %2 %3:1 < %4").arg(p.fg, p.bg).arg(r, 0, 'f', 2).arg(p.min);
+            if (r - p.min < lowestMargin) {
+                lowestMargin = r - p.min;
+                lowest = QStringLiteral("lowest %1 on %2 %3:1 (needs %4)")
+                             .arg(p.fg, p.bg)
+                             .arg(r, 0, 'f', 2)
+                             .arg(p.min);
+            }
+        }
+        check(QStringLiteral("U030 contrast (%1): text ≥ 4.5:1, state borders and marks ≥ 3:1").arg(which),
+              fails.isEmpty(),
+              fails.isEmpty() ? QStringLiteral("%1 pairs; %2").arg(pairs.size()).arg(lowest)
+                              : fails.join(QStringLiteral("; ")));
+    }
+    app_->setSetting(QStringLiteral("theme"), savedTheme);
+    waitFor([] { return false; }, 100);
+}
+
 int SelfTest::runTextLayout() {
     QMetaObject::invokeMethod(window_, "closeDialogs");
     const QVariantMap saved = app_->settings();
@@ -5873,8 +6084,13 @@ int SelfTest::runScenario(const QString& name) {
         rc = scenarioMemory();
     else if (name ==
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
+    {
+        runThemeTokens(); // U030: the theme tokens and their contrast go with the text checks
         rc = runTextLayout() == 0 && allOk_ ? 0 : 1;
-    else if (name == QLatin1String("freeze")) { // U029: the FEATURE-FREEZE regression section alone
+    } else if (name == QLatin1String("theme")) { // U030: the theme token and contrast checks alone
+        runThemeTokens();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("freeze")) { // U029: the FEATURE-FREEZE regression section alone
         runFreezeRegression();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
@@ -6337,6 +6553,7 @@ int SelfTest::run() {
     runFreezeRegression();
     runLayout();
     runToolbar();
+    runThemeTokens();
     runTextLayout();
 
     QJsonObject report{{"product", "FrameKeeper"},

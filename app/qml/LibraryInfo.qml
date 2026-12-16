@@ -108,8 +108,8 @@ Rectangle {
                                 required property int index
                                 objectName: "star" + (index + 1)
                                 text: index < (rail.info.rating || 0) ? "★" : "☆"
-                                font.pixelSize: 20
-                                color: index < (rail.info.rating || 0) ? Theme.warning : Theme.textTertiary
+                                font.pixelSize: Theme.fontRatingGlyph
+                                color: index < (rail.info.rating || 0) ? Theme.ratingStarFilled : Theme.ratingStarEmpty
                                 MouseArea {
                                     anchors.fill: parent
                                     enabled: !App.readOnly
@@ -137,15 +137,15 @@ Rectangle {
                     RowLayout {
                         spacing: 6
                         Repeater {
-                            model: [{ c: "none", col: "transparent" }, { c: "red", col: "#E5484D" }, { c: "yellow", col: "#F2C744" },
-                                    { c: "green", col: "#38C172" }, { c: "blue", col: "#3D8BFF" }, { c: "purple", col: "#A36EF2" }]
+                            model: [{ c: "none", col: "transparent" }, { c: "red", col: Theme.labelRed }, { c: "yellow", col: Theme.labelYellow },
+                                    { c: "green", col: Theme.labelGreen }, { c: "blue", col: Theme.labelBlue }, { c: "purple", col: Theme.labelPurple }]
                             delegate: Rectangle {
                                 required property var modelData
                                 width: 20; height: 20; radius: 10
                                 color: modelData.col
                                 border.width: rail.info.colorLabel === modelData.c ? 2 : 1
                                 border.color: rail.info.colorLabel === modelData.c ? Theme.accent : Theme.lineSection
-                                Text { anchors.centerIn: parent; visible: parent.modelData.c === "none"; text: "∅"; font.pixelSize: 11; color: Theme.textTertiary }
+                                Text { anchors.centerIn: parent; visible: parent.modelData.c === "none"; text: "∅"; font.pixelSize: Theme.fontCaption; color: Theme.textTertiary }
                                 MouseArea { anchors.fill: parent; enabled: !App.readOnly; onClicked: App.libraryApply({ colorLabel: parent.modelData.c }) }
                             }
                         }

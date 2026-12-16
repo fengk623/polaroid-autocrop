@@ -27,7 +27,6 @@ Item {
     signal selectRequested(string id, int mods)
     Component.onCompleted: App.libraryRequestThumb(scanId)
 
-    readonly property var colors: ({ "red": "#E5484D", "yellow": "#F2C744", "green": "#38C172", "blue": "#3D8BFF", "purple": "#A36EF2" })
     Rectangle {
         anchors.fill: parent
         anchors.margins: 5
@@ -62,7 +61,7 @@ Item {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     width: 12; height: 12; radius: 6
-                    color: cell.colors[cell.colorLabel] || Theme.textTertiary
+                    color: Theme.labelColors[cell.colorLabel] || Theme.textTertiary
                     border.color: Theme.surfacePanel
                 }
                 Text { // pick flag
@@ -70,7 +69,7 @@ Item {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     text: cell.pick === "picked" ? "⚑" : "✕"
-                    font.pixelSize: 14
+                    font.pixelSize: Theme.iconStatus
                     color: cell.pick === "picked" ? Theme.textPrimary : Theme.error
                 }
             }
