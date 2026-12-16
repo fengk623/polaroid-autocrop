@@ -436,7 +436,10 @@ Rectangle {
             LibrarySingleView {
                 id: singleView
                 visible: view.single && App.libraryGrid.count > 0
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: libraryFilmstrip.visible ? libraryFilmstrip.top : parent.bottom
                 focus: view.single
                 currentId: view.currentId
                 scansList: view.scansList
@@ -452,6 +455,22 @@ Rectangle {
                     target: App
                     function onSelectionChanged() { if (singleView.visible) App.libraryRequestPreview(App.currentScanId) }
                 }
+            }
+            // F17 U035b (pro-polish §4.8 a): the filmstrip under the single view — the library's filtered list; a
+            // click shows that print (the single view keeps the keys), a double-click opens it
+            Filmstrip {
+                id: libraryFilmstrip
+                objectName: "libraryFilmstrip"
+                library: true
+                cmd: view.cmd
+                currentId: view.currentId
+                visible: singleView.visible && App.settings.showFilmstrip !== false
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: implicitHeight
+                onCellActivated: singleView.forceActiveFocus()
+                onOpenRequested: (id, kind) => view.open(id, kind)
             }
             // ---- nothing to show: always a way out
             EmptyState {
