@@ -6906,6 +6906,8 @@ int SelfTest::runScenario(const QString& name) {
         rc = scenarioCanvasPerf();
     else if (name == QLatin1String("timings")) // U038b: measurements for PERFORMANCE-BUDGET.md
         rc = scenarioTimings();
+    else if (name == QLatin1String("largescan")) // U044: very large scans (PERFORMANCE-BUDGET.md §3.5)
+        rc = scenarioLargeScan();
     else if (name ==
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
     {
