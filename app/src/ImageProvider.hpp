@@ -57,11 +57,16 @@ class ThumbProvider : public QQuickImageProvider {
     // for the UI thread gives up (within 50 ms), so the loader thread can stop while the UI thread waits for
     // it.
     void stopServing() { stopping_.store(true); }
+    /// Diagnostics (self-test, U038d): thumbnail requests ("scan/", "item/") served, and how many of them on
+    /// the UI thread (a list whose Image is not asynchronous).
+    int thumbRequests() const { return thumbRequests_.load(); }
+    int thumbRequestsOnUiThread() const { return thumbRequestsOnUi_.load(); }
 
   private:
     QImage fromUiThread(const QString& id);
     AppController* app_;
     std::atomic<bool> stopping_{false};
+    std::atomic<int> thumbRequests_{0}, thumbRequestsOnUi_{0};
 };
 
 } // namespace fkapp

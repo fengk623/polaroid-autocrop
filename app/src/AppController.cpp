@@ -54,6 +54,13 @@ constexpr int kThumbLong = 320;  // scan thumbnails (left rail)
 constexpr int kItemThumbH = 216; // filmstrip cells are 108 px tall at 2× density
 constexpr uint64_t kMB = 1ull << 20;
 constexpr uint64_t kJobDecodeCache = 128 * kMB; // TiffOpenOptions default: decoded strips a job may hold
+// U038d: a thumbnail revision is unique in the process, not per scan: the filmstrip and scan list keep their
+// pictures in QML's pixmap cache by URL (image://fk/scan/<id>?<rev>), and a project opened again starts its
+// scans over, so a per-scan count could name an older picture
+quint64 nextThumbRev() {
+    static quint64 rev = 0;
+    return ++rev;
+}
 uint64_t imageBytes(const QImage& i) {
     return i.isNull() ? 0 : static_cast<uint64_t>(i.sizeInBytes());
 }
@@ -564,7 +571,7 @@ void AppController::applyDisplayProfile(const DisplayProfileInfo& p) {
         convertDisplayImage(r.thumb, before.profile, p.profile);
         for (auto& [item, img] : r.itemThumbs)
             convertDisplayImage(img, before.profile, p.profile);
-        ++r.rev;
+        r.rev = nextThumbRev();
     }
     for (const auto& [id, img] : compositePreviews_)
         cache_.erase("composite:" + id);
@@ -2147,7 +2154,7 @@ void AppController::indexDiskThumbs() {
                 found.insert(w.scanId);
             }
             for (const auto& id : found)
-                ++rt_[id].rev;
+                rt_[id].rev = nextThumbRev();
             diskThumbsIndexed_ = true;
             rebuildModels();
             const std::set<std::string> asked = std::move(pendingThumbRequests_);
@@ -2526,7 +2533,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
         r.display = std::move(display);
         r.proxyScale = scale;
         r.thumb = boxDownscale(r.display, kThumbLong);
-        ++r.rev;
+        r.rev = nextThumbRev();
         noteScanImages(scanId);
         rebuildModels();
         Q_EMIT scanImageChanged(toQ(scanId));
@@ -2734,7 +2741,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
     if (!staleDisplay) r.thumb = boxDownscale(res.display, kThumbLong);
     r.state = QStringLiteral("ready");
     r.error.clear();
-    ++r.rev;
+    r.rev = nextThumbRev();
     refreshItemThumbs(scanId);
     if (staleDisplay && curScan_ == scanId) loadPreview(scanId, 1, true);
     dirty_ = true;
@@ -2973,7 +2980,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
             r.proxyScale = res->proxyScale;
             r.thumb = boxDownscale(res->display, kThumbLong);
             r.state = QStringLiteral("ready");
-            ++r.rev;
+            r.rev = nextThumbRev();
             // FK-005: counted in the cache budget (refreshItemThumbs); scans that are not on screen give
             // their proxy back first, least recently used first
             refreshItemThumbs(scanId);
@@ -3262,7 +3269,7 @@ void AppController::rotateScan(const QString& scanId, int delta) {
 
 void AppController::afterScanRotation(const std::string& scanId) {
     // the view only: no boundary, export record or file changes; thumbnails and the canvas turn at once
-    ++rt_[scanId].rev;
+    rt_[scanId].rev = nextThumbRev();
     if (const fk::ScanRecord* s = findScan(scanId))
         diskThumbs_.setRotation(QStringLiteral("scan/") + toQ(scanId), s->rotation);
     touch(false);
@@ -3620,7 +3627,7 @@ void AppController::refreshItemThumbs(const std::string& scanId) {
         diskThumbs_.remove(QStringLiteral("item/") + toQ(it.itemId)); // the picture in memory is shown now
     }
     if (!r.thumb.isNull()) diskThumbs_.remove(QStringLiteral("scan/") + toQ(scanId));
-    ++r.rev;
+    r.rev = nextThumbRev();
     noteScanImages(scanId); // FK-005: proxy and thumbnails counted in the cache budget
     saveDiskThumbs(scanId); // U020: a library keeps them for the next time it opens
 }
