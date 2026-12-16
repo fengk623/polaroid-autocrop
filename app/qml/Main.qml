@@ -153,7 +153,12 @@ ApplicationWindow {
                 return qsTr("%1 more objects may be prints that were not found. Check the scan; a template or a contrasting background helps.").arg(w.split(": ")[1] || "")
             if (w === "no_prints_found")
                 return qsTr("No prints found. If the scan has prints, their frames may match the background: use a template or scan on a contrasting background.")
-            if (w.indexOf("dpi_rescaled") === 0) return qsTr("Scanner output was scaled; resolution measured from the prints (%1).").arg(w.split(": ")[1] || "")
+            if (w.indexOf("dpi_rescaled") === 0) {
+                // M-12: the core's detail ("tagged 1200, measured 1237") is English: only its numbers are shown
+                const m = /tagged (\d+), measured (\d+)/.exec(w)
+                return m ? qsTr("Scanner output was scaled; resolution measured from the prints (file says %1 dpi, measured %2 dpi).").arg(m[1]).arg(m[2])
+                         : qsTr("Scanner output was scaled; resolution measured from the prints.")
+            }
             if (w === "dpi_unknown") return qsTr("The scan has no resolution; sizes are estimated.")
             if (w === "too_many_candidates") return qsTr("More than 12 objects were found; only the 12 largest are kept as prints.")
             return w
@@ -522,7 +527,7 @@ ApplicationWindow {
     FileDialog {
         currentFolder: win.dialogFolder
         id: projectSaveDialog
-        title: qsTr("Save project")
+        title: App.isLibrary ? qsTr("Save Library as Project") : qsTr("Save project")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "fkproj"
         nameFilters: [qsTr("FrameKeeper projects (*.fkproj)")]
@@ -615,7 +620,7 @@ ApplicationWindow {
                 id: replaceManualCheck
                 objectName: "replaceManualCheck"
                 visible: (redetectConfirm.info.manual || 0) > 0
-                text: qsTr("Also replace the boundaries edited by hand (%n print(s))", "", redetectConfirm.info.manual || 0)
+                text: qsTr("Also replace boundaries and upright turns made by hand (%n print(s))", "", redetectConfirm.info.manual || 0)
             }
             // U036: replaces detected boundaries — Cancel is the default; the primary names the verb
             FkButtonRow {
@@ -910,6 +915,8 @@ ApplicationWindow {
     readonly property var modalDialogs: [relinkDialog, exportDialog, finalDialog, settingsDialog, aboutDialog,
                                          nameDialog, redetectConfirm, redetectReviewDialog, removeScanConfirm, replaceConfirm, backupDialog, recoveryDialog,
                                          libraryDialog, staleLockDialog, renameDialog, homePage.removeConfirm]
+    // M-12 (self-test): a detection warning as the left rail shows it
+    function warningTextOf(w) { return cmd.warningText(w) }
     function closeDialogs() {
         for (const d of modalDialogs)
             d.close()

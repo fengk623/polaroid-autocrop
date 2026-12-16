@@ -3284,8 +3284,8 @@ void AppController::stepScan(int delta) {
 // ---- edits / undo --------------------------------------------------------------------------------------
 
 AppController::Snapshot AppController::snap(const fk::ItemRecord& it) const {
-    return {it.outer,    it.inner, it.outerSource,    it.innerSource,       it.upright,
-            it.reviewed, 0,        it.composite.mask, it.composite.maskSet, it.excluded};
+    return {it.outer, it.inner,          it.outerSource,       it.innerSource, it.upright,      it.reviewed,
+            0,        it.composite.mask, it.composite.maskSet, it.excluded,    it.uprightSource};
 }
 
 void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
@@ -3294,6 +3294,7 @@ void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
     it.outerSource = s.outerSource;
     it.innerSource = s.innerSource;
     it.upright = s.upright;
+    it.uprightSource = s.uprightSource;
     it.reviewed = s.reviewed;
     it.excluded = s.excluded;
     it.composite.mask = s.mask;
@@ -3595,6 +3596,7 @@ void AppController::rotateUpright(const QString& itemId, int delta) {
     if (!it || delta % 4 == 0) return; // audit L2: a full turn is no change and no undo step
     pushUndo(*it);
     it->upright = ((it->upright + delta) % 4 + 4) % 4;
+    it->uprightSource = fk::UprightSource::manual; // M-10: a turn by hand survives Detect Again
     invalidateItem(it->itemId);
     if (scan)
         refreshItemThumbs(scan->scanId); // audit L2: filmstrip, library cell and disk thumbnail turn too

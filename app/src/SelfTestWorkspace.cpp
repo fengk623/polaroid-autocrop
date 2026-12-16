@@ -57,6 +57,35 @@ QString portableShortcut(const QVariant& v) {
 
 } // namespace
 
+QString SelfTest::menuEntryText(const QString& objectName) const {
+    // the File menu as the platform builds it: the in-window menu bar, or the native one on macOS
+    QQuickItem* appLoader = findItemIf([](QQuickItem* i) {
+        return i->property("source").toString().endsWith(QLatin1String("AppMenuBar.qml"));
+    });
+    QQuickItem* macLoader = findItemIf([](QQuickItem* i) {
+        return i->property("source").toString().endsWith(QLatin1String("MacMenuBar.qml"));
+    });
+    if (QObject* bar = appLoader ? appLoader->property("item").value<QObject*>() : nullptr) {
+        QQmlListReference menus(bar, "menus");
+        for (qsizetype m = 0; m < menus.count(); ++m)
+            for (QQuickItem* e : controlsMenuEntries(menus.at(m)))
+                if (e->objectName() == objectName) {
+                    QObject* a = e->property("action").value<QObject*>();
+                    return (a ? a : e)->property("text").toString();
+                }
+    }
+    if (QObject* bar = macLoader ? macLoader->property("item").value<QObject*>() : nullptr) {
+        QQmlListReference menus(bar, "menus");
+        for (qsizetype m = 0; m < menus.count(); ++m) {
+            QQmlListReference items(menus.at(m), "items");
+            for (qsizetype k = 0; k < items.count(); ++k)
+                if (QObject* o = items.at(k); o && o->objectName() == objectName)
+                    return o->property("text").toString();
+        }
+    }
+    return {};
+}
+
 void SelfTest::runWorkspaceActivity() {
     QMetaObject::invokeMethod(window_, "closeDialogs");
     const QVariantMap saved = app_->settings();

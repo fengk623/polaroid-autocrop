@@ -27,7 +27,7 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Import Folder…"); shortcut: "Ctrl+Shift+I"; onTriggered: cmd.importFolder() }
         P.MenuSeparator {}
         P.MenuItem { text: qsTr("Save"); shortcut: StandardKey.Save; enabled: bar.idle && (!App.readOnly); onTriggered: cmd.save() }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Save As…"); shortcut: "Ctrl+Shift+S"; onTriggered: cmd.saveAs() }
+        P.MenuItem { objectName: "menuSaveAs"; enabled: bar.idle; text: App.isLibrary ? qsTr("Save Library as Project…") : qsTr("Save As…"); shortcut: "Ctrl+Shift+S"; onTriggered: cmd.saveAs() }
         P.MenuSeparator {}
         P.MenuItem { text: qsTr("Export Image Areas…"); shortcut: "Ctrl+E"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.exportImageAreas([]) }
         // F17 A8 (U031): the top bar's export button (the selection) lives here now
@@ -36,7 +36,7 @@ P.MenuBar {
         P.MenuItem { objectName: "menuRelink"; text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.relink() }
         P.MenuItem { text: qsTr("Export Final…"); shortcut: "Ctrl+Shift+E"; enabled: bar.idle && (App.counts.relinked > 0); onTriggered: cmd.exportFinal([]) }
         P.MenuSeparator {}
-        P.MenuItem { enabled: bar.idle; text: qsTr("Close Project"); shortcut: StandardKey.Close; onTriggered: cmd.newProject() }
+        P.MenuItem { objectName: "menuClose"; enabled: bar.idle; text: App.isLibrary ? qsTr("Close Library") : qsTr("Close Project"); shortcut: StandardKey.Close; onTriggered: cmd.newProject() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Quit"); role: P.MenuItem.QuitRole; shortcut: StandardKey.Quit; onTriggered: win.close() }
         P.MenuItem { enabled: bar.idle; text: qsTr("About FrameKeeper"); role: P.MenuItem.AboutRole; onTriggered: win.showAbout() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Settings…"); role: P.MenuItem.PreferencesRole; shortcut: "Ctrl+,"; onTriggered: win.showSettings() }

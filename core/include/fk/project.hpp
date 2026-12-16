@@ -62,6 +62,10 @@ IdentityCheck verifyFileIdentity(const std::filesystem::path& p, const Fingerpri
 
 enum class BoundarySource : int { automatic = 0, templated = 1, manual = 2 };
 const char* boundarySourceName(BoundarySource s);
+/// M-10: where a print's upright came from. An automatic upright follows a new detection (re-detection);
+/// a turn by hand (Turn This Print Upright) stays unless the user chooses to replace hand edits.
+enum class UprightSource : int { automatic = 0, manual = 1 };
+const char* uprightSourceName(UprightSource s);
 
 /// Transform confirmed when a graded file was relinked (FK-002, U005, RFC-0006 §Confirmed transform): stored
 /// with the relink and applied as stored by preview and output — never guessed again.
@@ -146,6 +150,8 @@ struct ItemRecord {
     /// Detected still works after the project is saved and opened again; empty in projects of older versions.
     std::optional<Shape> detectedOuter, detectedInner;
     int upright = 0;
+    /// M-10: projects written before the field read as automatic (docs/project-format.md §Items)
+    UprightSource uprightSource = UprightSource::automatic;
     double confidence = 0, outerConfidence = 0, innerConfidence = 0;
     std::vector<std::string> reasons;
     bool reviewed = false;

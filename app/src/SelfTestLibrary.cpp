@@ -21,6 +21,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QThread>
 #include <QUrl>
 #include <QWheelEvent>
@@ -249,9 +250,67 @@ void SelfTest::runLibraryBarText() {
     app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
     spin(300);
     checkLibraryBarFit();
+    checkFileMenuWording(true, QStringLiteral("library open"));
     app_->discardCurrentRecovery();
     app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
     app_->newProject();
+    spin(100);
+    checkFileMenuWording(false, QStringLiteral("project open"));
+    checkDetectionWarningText();
+}
+
+void SelfTest::checkDetectionWarningText() {
+    // what the core writes (detect.cpp): a code, then for some a detail in English
+    const QStringList samples{QStringLiteral("dpi_rescaled: tagged 1200, measured 1237"),
+                              QStringLiteral("count_mismatch: found 3, expected 4"),
+                              QStringLiteral("possible_missed: 2"),
+                              QStringLiteral("no_prints_found"),
+                              QStringLiteral("dpi_unknown"),
+                              QStringLiteral("too_many_candidates")};
+    const bool zh = app_->settings().value("language").toString() == QLatin1String("zh_CN");
+    QStringList bad, seen;
+    for (const QString& w : samples) {
+        QVariant out;
+        QMetaObject::invokeMethod(window_, "warningTextOf", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, w));
+        QString t = out.toString();
+        seen << t;
+        // no code and no detail as the core writes it ("tagged 1200, measured 1237")
+        if (t.isEmpty() || t.contains(QLatin1Char('_')) || t.contains(QLatin1String("tagged"))) {
+            bad << QStringLiteral("'%1' → '%2'").arg(w, t);
+            continue;
+        }
+        // Chinese: no Latin words left but the unit (dpi)
+        if (zh &&
+            t.remove(QStringLiteral("dpi")).contains(QRegularExpression(QStringLiteral("[A-Za-z]{2,}"))))
+            bad << QStringLiteral("'%1' → '%2'").arg(w, out.toString());
+    }
+    check(QStringLiteral("ST-M12 detection warnings read in the UI language, details included (%1)")
+              .arg(zh ? QStringLiteral("zh_CN") : QStringLiteral("en")),
+          bad.isEmpty(), bad.isEmpty() ? seen.join(QStringLiteral(" | ")) : bad.join(QStringLiteral("; ")));
+}
+
+void SelfTest::checkFileMenuWording(bool library, const QString& where) {
+    const bool zh = app_->settings().value("language").toString() == QLatin1String("zh_CN");
+    struct Want {
+        const char* name;
+        QString library, project;
+    };
+    const std::vector<Want> wants{
+        {"menuClose", zh ? QStringLiteral("关闭图库") : QStringLiteral("Close Library"),
+         zh ? QStringLiteral("关闭工程") : QStringLiteral("Close Project")},
+        {"menuSaveAs", zh ? QStringLiteral("将图库另存为工程…") : QStringLiteral("Save Library as Project…"),
+         zh ? QStringLiteral("另存为…") : QStringLiteral("Save As…")}};
+    QStringList bad, seen;
+    for (const auto& w : wants) {
+        const QString got = menuEntryText(QLatin1String(w.name));
+        const QString& want = library ? w.library : w.project;
+        seen << QStringLiteral("%1 '%2'").arg(QLatin1String(w.name), got);
+        if (got != want)
+            bad << QStringLiteral("%1 '%2', expected '%3'").arg(QLatin1String(w.name), got, want);
+    }
+    check(QStringLiteral("ST-M11 the File menu names the open document (%1, %2)")
+              .arg(where, zh ? QStringLiteral("zh_CN") : QStringLiteral("en")),
+          bad.isEmpty(), bad.isEmpty() ? seen.join(QStringLiteral(", ")) : bad.join(QStringLiteral("; ")));
 }
 
 void SelfTest::runLibraryLoupe() {

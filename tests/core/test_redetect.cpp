@@ -44,6 +44,7 @@ void addUserData(ItemRecord& it) {
     it.finalExport = "/x/scan_" + it.label + "_FINAL_v001.tif";
     it.composite.strokes.push_back({{{1, 2}, {3, 4}}, 5, false});
     it.upright = 3;
+    it.uprightSource = UprightSource::manual; // turned by hand
     it.excluded = true;
 }
 
@@ -211,4 +212,52 @@ TEST(Redetect, DetectionNeverMarksAPrintReviewed) {
     const ItemRecord* it = byId(r.items, old[0].itemId);
     ASSERT_NE(it, nullptr);
     EXPECT_FALSE(it->reviewed);
+}
+
+// M-10 (Mac acceptance r2): an upright that detection gave follows a new detection; the owner's Instax Mini
+// scan kept the old detector's wrong 180° after Detect Again.
+TEST(Redetect, AutomaticUprightFollowsTheNewDetection) {
+    std::vector<ItemRecord> old = firstDetection();
+    old[0].upright = 2; // what an older detector found (wrong), never turned by hand
+    old[0].reviewed = true;
+    std::vector<DetectedItem> found = {detection(0, 0, 100, 150), detection(200, 0, 300, 150),
+                                       detection(400, 0, 500, 150)};
+    found[0].upright = 0;
+    const RedetectResult r = mergeRedetection(old, found);
+    const ItemRecord* it = byId(r.items, old[0].itemId);
+    ASSERT_NE(it, nullptr);
+    EXPECT_EQ(it->upright, 0);
+    // the boundaries are the same: only the turn changed, and it is reported (undo step, new thumbnail)
+    EXPECT_NE(std::find(r.changedIds.begin(), r.changedIds.end(), old[0].itemId), r.changedIds.end());
+    EXPECT_TRUE(it->reviewed); // a new upright alone keeps the review
+}
+
+// M-10: a turn by hand stays; "also replace what was edited by hand" replaces it and makes it automatic again
+TEST(Redetect, UprightTurnedByHandIsKeptUnlessReplacementWasChosen) {
+    std::vector<ItemRecord> old = firstDetection();
+    old[1].upright = 1;
+    old[1].uprightSource = UprightSource::manual;
+    std::vector<DetectedItem> found = {detection(0, 0, 100, 150), detection(200, 0, 300, 150),
+                                       detection(400, 0, 500, 150)};
+    found[1].upright = 3;
+    const RedetectResult kept = mergeRedetection(old, found);
+    const ItemRecord* it = byId(kept.items, old[1].itemId);
+    ASSERT_NE(it, nullptr);
+    EXPECT_EQ(it->upright, 1);
+    EXPECT_EQ(it->uprightSource, UprightSource::manual);
+    EXPECT_EQ(std::find(kept.changedIds.begin(), kept.changedIds.end(), old[1].itemId),
+              kept.changedIds.end());
+    RedetectOptions o;
+    o.replaceManual = true;
+    const RedetectResult replaced = mergeRedetection(old, found, o);
+    it = byId(replaced.items, old[1].itemId);
+    ASSERT_NE(it, nullptr);
+    EXPECT_EQ(it->upright, 3);
+    EXPECT_EQ(it->uprightSource, UprightSource::automatic);
+    EXPECT_NE(std::find(replaced.changedIds.begin(), replaced.changedIds.end(), old[1].itemId),
+              replaced.changedIds.end());
+    // a turn by hand is user data: counted with the hand-edited boundaries (the confirmation's check box)
+    EXPECT_EQ(summarizeItemData(old[1]).manual, 1);
+    EXPECT_TRUE(summarizeItemData(old[1]).hasUserData());
+    EXPECT_EQ(summarizeItemData(old[0]).manual, 0);
 }

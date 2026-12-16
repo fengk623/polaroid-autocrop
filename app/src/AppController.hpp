@@ -486,7 +486,8 @@ class AppController : public QObject {
         quint64 seq = 0; ///< order across the print's and the scan's steps (one undo history)
         fk::MaskChoice mask{};
         bool maskSet = false;
-        bool excluded = false; ///< U040: Exclude is an undo step
+        bool excluded = false;                                          ///< U040: Exclude is an undo step
+        fk::UprightSource uprightSource = fk::UprightSource::automatic; ///< M-10
     };
     struct UndoState {
         std::vector<Snapshot> undo, redo;

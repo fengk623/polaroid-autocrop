@@ -366,6 +366,13 @@ TEST(Compat, OpensProjectsOfReleaseCandidate1) {
         j->erase("app");
         j->erase("modifiedAt");
     }
+    // M-10: rc.1 wrote no uprightSource; its uprights read as automatic and are written so
+    for (auto& it : now["scans"][0]["items"]) {
+        EXPECT_EQ(it.value("uprightSource", ""), "auto");
+        it.erase("uprightSource");
+    }
+    for (const auto& it : p->scans[0].items)
+        EXPECT_EQ(it.uprightSource, UprightSource::automatic);
     EXPECT_EQ(was.dump(1), now.dump(1));
     auto sc = loadSidecar(kRc1 / "export_01.fk.json");
     ASSERT_TRUE(sc.ok()) << sc.error().message;

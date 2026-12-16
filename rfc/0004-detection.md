@@ -148,14 +148,18 @@ Detecting a scan again never rebuilds its prints blindly (`fk/redetect.hpp`, `me
   coordinates (quads exactly, ellipses as 64-gons; `shapeIoU`), every pair with IoU ≥ `kRedetectMinIoU` = 0.5,
   best first, one partner each; ties go to the lower current index, then the lower new index. Prints on a flatbed
   do not overlap, so a print found again overlaps its old Outer far above 0.5 and a neighbour never reaches it.
-- A matched print keeps its id, index, label, upright, excluded flag, exports and relinks, final output, mask and
-  strokes, library data and history; only automatic and template boundaries are replaced (the app makes that one
-  undo step), with the new film type, confidences and reasons. Boundaries edited by hand are kept unless the user
-  ticks "also replace the boundaries edited by hand". A print whose boundaries changed is no longer marked
-  reviewed (W-12, #70: `reviewed` is a person's mark; detection never sets it, however confident).
+- A matched print keeps its id, index, label, excluded flag, exports and relinks, final output, mask and
+  strokes, library data and history; only automatic and template boundaries and an automatic upright are replaced
+  (the app makes that one undo step), with the new film type, confidences and reasons. Boundaries edited by hand
+  and an upright turned by hand (`ItemRecord::uprightSource` manual, set by every Turn This Print Upright) are
+  kept unless the user ticks "also replace what was edited by hand"; replaced, they become automatic again. A
+  print whose boundaries changed is no longer marked reviewed (W-12, #70: `reviewed` is a person's mark; detection
+  never sets it, however confident); a new upright alone keeps the review flag. M-10: before 1.0.0-rc.3 the upright was always kept, so a wrong upright
+  of an older detector survived Detect Again. Projects written before `uprightSource` existed read it as automatic
+  (`docs/project-format.md` explains why).
 - Prints not found again are reported with what they carry (`ItemDataSummary`: ratings, picks, labels, manual
-  order, exports, relinks, final outputs, strokes, hand-edited boundaries); the app removes them only after the
-  user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel").
+  order, exports, relinks, final outputs, strokes, hand-edited boundaries and hand turns); the app removes them
+  only after the user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel").
 - New detections get new ids and the smallest index not used by a kept print nor by a removed print that was
   exported (export file names carry the index, and relinking by file name uses it). Indices may therefore have
   gaps; the format is unchanged.

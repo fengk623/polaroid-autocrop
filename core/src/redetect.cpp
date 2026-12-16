@@ -110,7 +110,8 @@ ItemDataSummary summarizeItemData(const ItemRecord& it) {
     s.relinked = hasRelink(it);
     s.finals = !it.finalExport.empty() || !it.composite.lastOutput.empty();
     s.strokes = !it.composite.strokes.empty();
-    s.manual = it.outerSource == BoundarySource::manual || it.innerSource == BoundarySource::manual;
+    s.manual = it.outerSource == BoundarySource::manual || it.innerSource == BoundarySource::manual ||
+               it.uprightSource == UprightSource::manual;
     s.reviewed = it.reviewed;
     s.excluded = it.excluded;
     return s;
@@ -163,6 +164,8 @@ RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::v
         ItemRecord it = was; // id, index, label, edits, relinks, outputs, mask, strokes, library, history
         const bool keepOuter = was.outerSource == BoundarySource::manual && !options.replaceManual;
         const bool keepInner = was.innerSource == BoundarySource::manual && !options.replaceManual;
+        // M-10: an automatic upright follows the new detection; a turn by hand stays unless replaced
+        const bool keepUpright = was.uprightSource == UprightSource::manual && !options.replaceManual;
         if (!keepOuter) {
             it.outer = fresh.outer;
             it.cornerRadiusPx = fresh.cornerRadiusPx;
@@ -172,6 +175,10 @@ RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::v
             it.inner = fresh.inner;
             it.innerSource = fresh.innerSource;
         }
+        if (!keepUpright) {
+            it.upright = fresh.upright;
+            it.uprightSource = fresh.uprightSource;
+        }
         it.detectedOuter = fresh.detectedOuter; // U040: Reset to Detected goes to what was found now
         it.detectedInner = fresh.detectedInner;
         it.filmType = fresh.filmType;
@@ -179,11 +186,10 @@ RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::v
         it.outerConfidence = fresh.outerConfidence;
         it.innerConfidence = fresh.innerConfidence;
         it.reasons = fresh.reasons;
-        const bool changed = !(it.outer == was.outer) || !(it.inner == was.inner);
-        if (changed) {
-            it.reviewed = fresh.reviewed; // the user reviewed other boundaries
-            r.changedIds.push_back(it.itemId);
-        }
+        const bool reshaped = !(it.outer == was.outer) || !(it.inner == was.inner);
+        const bool turned = it.upright != was.upright;
+        if (reshaped) it.reviewed = fresh.reviewed; // the user reviewed other boundaries
+        if (reshaped || turned) r.changedIds.push_back(it.itemId);
         usedIndex.insert(it.index);
         r.keptIds.push_back(it.itemId);
         r.items.push_back(std::move(it));
