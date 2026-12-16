@@ -68,7 +68,7 @@ MenuBar {
         Item2 { text: qsTr("Full Print"); keys: "2"; onTriggered: canvas.mode = "print" }
         Item2 { text: qsTr("Image Area"); keys: "3"; onTriggered: canvas.mode = "image" }
         Item2 { text: qsTr("Composite"); keys: "4"; onTriggered: canvas.mode = "composite" }
-        Item2 { text: qsTr("Compare Split"); keys: "Y"; enabled: canvas.mode === "composite"; onTriggered: canvas.compare = !canvas.compare }
+        Item2 { text: qsTr("Compare Split"); keys: "Y"; enabled: canvas.mode === "composite" && App.currentItem.relinked === true; onTriggered: canvas.compare = !canvas.compare }
         Item2 { text: qsTr("Original ↔ Composite"); keys: "\\"; enabled: canvas.mode === "composite"; onTriggered: canvas.showOriginal = !canvas.showOriginal }
         Item2 { action: Action { text: qsTr("Show/Hide Overlays"); shortcut: "Ctrl+Shift+H"; onTriggered: canvas.showOverlays = !canvas.showOverlays } }
         // F17 A19 (U038c): the image surround (also right-click on the canvas, Settings)

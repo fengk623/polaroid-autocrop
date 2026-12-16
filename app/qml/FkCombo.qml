@@ -11,8 +11,13 @@ ComboBox {
     implicitHeight: Theme.controlH
     implicitWidth: Math.max(Theme.comboMinW, implicitContentWidth + 36)
     font.pixelSize: Theme.fontBody
-    currentIndex: Math.max(0, indexOfValue(value))
+    // A-Q-L8: read again when the list changes (count), so the index follows the value, not its old row
+    currentIndex: (count, Math.max(0, indexOfValue(value)))
     onActivated: (i) => c.picked(valueAt(i))
+    // A-Q-L8: a new list (a template saved or deleted) resets the index inside ComboBox: take the value's row again
+    function syncIndex() { const i = Math.max(0, indexOfValue(value)); if (currentIndex !== i) currentIndex = i }
+    onCountChanged: Qt.callLater(syncIndex)
+    onModelChanged: Qt.callLater(syncIndex)
     contentItem: Text {
         leftPadding: 8
         text: c.displayText
