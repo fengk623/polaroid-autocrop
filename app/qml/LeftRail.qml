@@ -214,7 +214,7 @@ Rectangle {
                             enabled: !autoCountCheck.checked
                             from: autoCountCheck.checked ? 0 : 1; to: 12
                             value: autoCountCheck.checked && autoCountCheck.hasScan ? (App.currentScan.itemCount || 0)
-                                 : autoCountCheck.hasScan ? App.currentScan.expectedCount : App.settings.expectedCount
+                                 : autoCountCheck.hasScan ? (App.currentScan.expectedCount || 1) : (App.settings.expectedCount || 1)
                             onValueModified: {
                                 if (autoCountCheck.hasScan) App.setScanCount(App.currentScanId, false, value)
                                 else App.setSetting("expectedCount", value)
