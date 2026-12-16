@@ -79,6 +79,8 @@
   "A readable copy of the catalog is available (%1, %2). Restore it? The damaged catalog is kept in the library folder under a new name.": "有一份可读的目录副本（%1，%2）。要恢复吗？损坏的目录文件会改名保留在图库文件夹中。",
   "A template stores the print positions of a scanning jig and reuses them for later scans.": "模板会保存扫描托架上各相片的位置，供之后的扫描重复使用。",
   "About FrameKeeper": "关于 FrameKeeper",
+  "A file could not be imported: no file path reached FrameKeeper (%1).": "有一个文件未能导入：FrameKeeper 没有收到它的文件路径（%1）。",
+  "Accepted automatically": "自动通过",
   "Accept graded files with a lower bit depth than the scan": "接受位深低于扫描件的调色后文件",
   "Added order": "添加顺序",
   "Aligned manually (no export in this project)": "手动对位（本工程中没有导出记录）",
@@ -456,6 +458,7 @@
   "Not written to exports: the privacy preset removes identity.": "不会写入导出文件：隐私预设会移除身份信息。",
   "Nothing matches the filter.": "没有符合筛选条件的项目。",
   "Nothing selected": "未选择",
+  "Nobody has reviewed these prints, and detection was not sure of their boundaries:": "这些相片尚未复核，识别对其边界没有把握：",
   "OK": "确定",
   "Only 8- and 16-bit TIFFs are supported": "仅支持 8 位和 16 位 TIFF",
   "Only the picture matches. Confirm the print or choose another.": "只有画面相符。请确认这张相片，或选择其他相片。",
@@ -571,7 +574,6 @@
   "Reset to Detected": "重置为识别结果",
   "Reset to detected": "重置为识别结果",
   "Restore backup": "恢复备份",
-  "Return": "回导",
   "Reveal": "显示",
   "Reveal Scan in Finder": "在访达中显示扫描件",
   "Reveal in Finder": "在访达中显示",
@@ -723,7 +725,6 @@
   "The sidecar file is damaged": "附属文件已损坏",
   "The template file is damaged": "模板文件已损坏",
   "The written file is incomplete": "写入的文件不完整",
-  "These prints have low confidence and were not reviewed:": "以下相片置信度较低且尚未复核：",
   "This FrameKeeper now writes the library.": "现在由这个 FrameKeeper 写入图库。",
   "FrameKeeper did not close this library the last time; it is open for writing again.": "FrameKeeper 上次没有正常关闭此图库；现在已可再次写入。",
   "This export would reduce 16-bit data to 8-bit": "此次导出会将 16 位数据降为 8 位",
@@ -999,6 +1000,10 @@
  },
  "HomePage": {
   "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"
+ },
+ "QShortcut": {
+  "Enter": "回车",
+  "Return": "回车"
  },
  "LibraryRail": {
   "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"

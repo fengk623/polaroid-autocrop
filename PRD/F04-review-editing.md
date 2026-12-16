@@ -16,6 +16,11 @@ RFC: `rfc/0002-geometry.md`, `rfc/0011-ui-architecture.md`, `CONTRACT-ui-core.md
 - Safety margin (outward expansion of Outer, px or mm).
 - Low-confidence items must be reviewed (marked "reviewed") before they can be exported; batch export
   lists unreviewed low-confidence items and skips them unless the user confirms.
+- W-12 (Windows acceptance, #70): "reviewed" is only ever set by a person; detection never sets it. A print of
+  high confidence nobody reviewed reads "Accepted automatically" (no tick); the export warning names every print
+  nobody reviewed that is "check recommended" or "review required", with its status. Self-test "W-12 …",
+  `Redetect.DetectionNeverMarksAPrintReviewed`. Prints in projects and libraries saved before this keep the mark
+  they were saved with.
 - Item order can be changed.
 - UX-03 (v0.7.0-alpha.3): a lone tap of Shift switches the edited boundary (Outer ↔ Inner), on by default and
   switchable off in Settings; the canvas always states which boundary is edited. Holding Shift only constrains a

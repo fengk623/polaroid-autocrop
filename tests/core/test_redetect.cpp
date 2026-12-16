@@ -194,3 +194,21 @@ TEST(Redetect, MatchingIsOneToOneAndDeterministic) {
     ASSERT_EQ(b.matched.size(), 1u);
     EXPECT_EQ(b.matched[0].oldIndex, 1u);
 }
+
+// W-12 (#70, Windows acceptance): `reviewed` is a person's mark. Detection set it for every print at or above
+// 0.6, so a "check recommended" print nobody looked at showed "建议检查 · 已复核" and a tick, and the export
+// warning skipped it.
+TEST(Redetect, DetectionNeverMarksAPrintReviewed) {
+    for (const double c : {0.3, 0.7, 0.8, 0.95})
+        EXPECT_FALSE(itemFromDetection(detection(0, 0, 100, 150, c), 1).reviewed) << "confidence " << c;
+    // a print a person reviewed whose boundaries a new detection changes is no longer reviewed, however
+    // confident the new detection is
+    std::vector<ItemRecord> old = firstDetection();
+    old[0].reviewed = true;
+    const std::vector<DetectedItem> found = {detection(3, 2, 103, 152, 0.95), detection(200, 0, 300, 150),
+                                             detection(400, 0, 500, 150)};
+    const RedetectResult r = mergeRedetection(old, found);
+    const ItemRecord* it = byId(r.items, old[0].itemId);
+    ASSERT_NE(it, nullptr);
+    EXPECT_FALSE(it->reviewed);
+}

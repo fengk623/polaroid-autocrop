@@ -27,20 +27,16 @@ inline std::filesystem::path toPath(const QString& s) {
 inline QString fromPath(const std::filesystem::path& p) {
     return QString::fromStdString(fk::pathToUtf8(p));
 }
+/// A Windows extended-length path (`\\?\C:\…`, `\\?\UNC\server\share\…`, also with forward slashes) as the
+/// ordinary path Qt's file APIs take (W-M2); other paths unchanged.
+QString withoutExtendedPrefix(const QString& path);
 /// Accepts file URLs and plain paths, as QUrl, QString or a QML/JS value (M-2: a JS value's toString() is
-/// empty).
-inline QString localPath(const QVariant& v) {
-    QVariant x = v;
-    if (x.metaType() == QMetaType::fromType<QJSValue>()) x = x.value<QJSValue>().toVariant();
-    if (x.metaType() == QMetaType::fromType<QUrl>()) {
-        const QUrl u = x.toUrl();
-        return u.isLocalFile() ? u.toLocalFile() : u.toString();
-    }
-    const QString s = x.toString();
-    const QUrl u(s);
-    if (u.isLocalFile()) return u.toLocalFile();
-    return s;
-}
+/// empty). Windows-shaped URLs (`file:///C:/…`, `file://server/share/…`, percent-encoded names such as
+/// `%E6%8B%B7%E8%B2%9D`) give the local path on every OS; a plain path is never parsed as a URL (`C:` is not
+/// a scheme).
+QString localPath(const QVariant& v);
+/// W-M2: what File ▸ Import Scans accepts: a `.tif` / `.tiff` name in any letter case.
+bool isTiffScanName(const QString& path);
 inline QPointF toQ(fk::Vec2 v) {
     return {v.x, v.y};
 }

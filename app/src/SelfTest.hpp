@@ -14,6 +14,7 @@
 
 #include <functional>
 
+class QQmlEngine;
 class QQuickItem;
 class QQuickWindow;
 
@@ -247,6 +248,9 @@ class SelfTest : public QObject {
     void runReview();
     /// M-2 (Mac acceptance): files chosen in a file panel (a QML list<url>) reach relinking by name.
     void runFileUrls();
+    void runImportScanUrls(QQmlEngine* engine, const QString& base); // W-M2 (#68)
+    void runReviewMarks();                                           // W-12 (#70)
+    void runShortcutKeyNames();                                      // W-8 (#78)
     QJsonArray observations_;
 
     AppController* app_;

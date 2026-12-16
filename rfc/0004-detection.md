@@ -151,8 +151,8 @@ Detecting a scan again never rebuilds its prints blindly (`fk/redetect.hpp`, `me
 - A matched print keeps its id, index, label, upright, excluded flag, exports and relinks, final output, mask and
   strokes, library data and history; only automatic and template boundaries are replaced (the app makes that one
   undo step), with the new film type, confidences and reasons. Boundaries edited by hand are kept unless the user
-  ticks "also replace the boundaries edited by hand". A print whose boundaries changed is marked reviewed only if
-  the new detection is confident (as a new print is).
+  ticks "also replace the boundaries edited by hand". A print whose boundaries changed is no longer marked
+  reviewed (W-12, #70: `reviewed` is a person's mark; detection never sets it, however confident).
 - Prints not found again are reported with what they carry (`ItemDataSummary`: ratings, picks, labels, manual
   order, exports, relinks, final outputs, strokes, hand-edited boundaries); the app removes them only after the
   user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel").
