@@ -1869,12 +1869,16 @@ void SelfTest::runShapeEditing() {
           target() == QLatin1String("outer"), state());
     canvas->forceActiveFocus();
     // typing: a text field has the focus
+    expandSections(true); // U032 folds Geometry by default; its number fields are the text fields here
     QQuickItem* field = findItemIf([](QQuickItem* it) {
         return it->isVisible() && it->isEnabled() &&
                it->metaObject()->indexOfProperty("cursorPosition") >= 0 &&
-               it->metaObject()->indexOfProperty("readOnly") >= 0 && !it->property("readOnly").toBool();
+               it->metaObject()->indexOfProperty("readOnly") >= 0 &&
+               (!it->property("readOnly").toBool() || it->property("scrubbable").toBool());
     });
     if (field) {
+        if (field->property("scrubbable").toBool())
+            field->setProperty("editing", true); // as a click does (A23)
         field->forceActiveFocus();
         QCoreApplication::processEvents();
         const bool focused = window_->activeFocusItem() == field;
@@ -1888,6 +1892,7 @@ void SelfTest::runShapeEditing() {
         skip(QStringLiteral("UX-03 Shift tap while typing in a text field: no switch"),
              QStringLiteral("no editable text field visible in this layout"));
     }
+    expandSections(false);
     // a dialog is open
     QMetaObject::invokeMethod(window_, "showSettings");
     const bool dlg = waitFor(
@@ -5078,12 +5083,16 @@ void SelfTest::runFreezeRegression() {
               .arg(countsBefore.value("needReview").toInt()));
     check(QStringLiteral("FREEZE C11 X excludes the selected print from the batch, X again includes it"),
           excluded && !app_->currentItem().value("excluded").toBool());
+    expandSections(true); // U032 folds Geometry by default; its number fields are the text fields here
     QQuickItem* field = findItemIf([](QQuickItem* it) {
         return it->isVisible() && it->isEnabled() &&
                it->metaObject()->indexOfProperty("cursorPosition") >= 0 &&
-               it->metaObject()->indexOfProperty("readOnly") >= 0 && !it->property("readOnly").toBool();
+               it->metaObject()->indexOfProperty("readOnly") >= 0 &&
+               (!it->property("readOnly").toBool() || it->property("scrubbable").toBool());
     });
     if (field) {
+        if (field->property("scrubbable").toBool())
+            field->setProperty("editing", true); // as a click does (A23)
         field->forceActiveFocus();
         settle();
         const QString modeBefore = canvas->property("mode").toString();
@@ -5099,6 +5108,7 @@ void SelfTest::runFreezeRegression() {
         skip(QStringLiteral("FREEZE H05 single-key shortcuts do not fire while typing in a field"),
              QStringLiteral("no editable text field visible in this layout"));
     }
+    expandSections(false);
 
     // C10 reviewed and next (Ctrl+Return; the menu item on macOS calls the same command)
     app_->selectItem(first);

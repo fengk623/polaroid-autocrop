@@ -137,6 +137,8 @@ void SelfTest::runPanels() {
     app_->importScans({scan_});
     app_->waitIdle(300000);
     settle();
+    // earlier scenarios open sections (their state is saved); these checks start from each one's default
+    expandSections(false);
     const QString id = app_->currentItemId();
     const QString rail = QStringLiteral("right.boundaries");
     const QList<QQuickItem*> bounds = railSections(rail);
