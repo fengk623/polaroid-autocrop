@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
 
@@ -441,6 +442,55 @@ TEST(Library, AnUnreadableLockCountsAsHeldUntilItIsOld) {
     EXPECT_FALSE(a->lock.readable);
     EXPECT_EQ(acquireLibraryLock(lib->folder, me, plus(nowIso, kLibraryLockStaleSeconds + 60))->state,
               LockState::stale);
+}
+
+// A-L-M8: only another token in a readable lock means "taken over"
+TEST(Library, ARemovedLockIsRecreatedByItsHolderNotReportedAsTakenOver) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner me = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, me, kT0)->state, LockState::acquired);
+    fs::remove(libraryLockPath(lib->folder)); // a sync tool removed it, or the share dropped it
+    const auto st = refreshLibraryLock(lib->folder, me, plus(kT0, 60));
+    EXPECT_TRUE(st.ok()) << (st.ok() ? "" : st.error().message);
+    EXPECT_TRUE(readLibraryLock(lib->folder, me).ours) << "our lock is back";
+    // gone, and another instance created its own meanwhile: that one is taken over
+    fs::remove(libraryLockPath(lib->folder));
+    const LockOwner other = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, other, plus(kT0, 90))->state, LockState::acquired);
+    const auto lost = refreshLibraryLock(lib->folder, me, plus(kT0, 120));
+    ASSERT_FALSE(lost.ok());
+    EXPECT_EQ(lost.error().code, Errc::conflict);
+    EXPECT_TRUE(readLibraryLock(lib->folder, other).ours) << "another instance's lock is never replaced";
+}
+
+TEST(Library, AnUnreadableLockDoesNotEndOurOwnership) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner me = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, me, kT0)->state, LockState::acquired);
+    const fs::path lock = libraryLockPath(lib->folder);
+    // just now unreadable (antivirus, a share that is back half-way): not a take-over; tried again later
+    writeText(lock, "{ \"pid\": 1");
+    const auto st = refreshLibraryLock(lib->folder, me, plus(kT0, 60));
+    if (!st.ok()) {
+        EXPECT_NE(st.error().code, Errc::conflict) << st.error().message;
+    }
+    // unreadable for a while: nobody is writing it, and no other token is in it: ours again
+    writeText(lock, "{ damaged");
+    fs::last_write_time(lock, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    const auto again = refreshLibraryLock(lib->folder, me, plus(kT0, 120));
+    EXPECT_TRUE(again.ok()) << (again.ok() ? "" : again.error().message);
+    EXPECT_TRUE(readLibraryLock(lib->folder, me).ours);
+    // a readable lock with another token still means it was taken over
+    const LockOwner other = thisLockOwner();
+    fs::remove(lock);
+    ASSERT_EQ(acquireLibraryLock(lib->folder, other, plus(kT0, 130))->state, LockState::acquired);
+    const auto lost = refreshLibraryLock(lib->folder, me, plus(kT0, 180));
+    ASSERT_FALSE(lost.ok());
+    EXPECT_EQ(lost.error().code, Errc::conflict);
 }
 
 TEST(Library, OldProjectsAreImportedAsACopyAndTheProjectIsNeverTouched) {

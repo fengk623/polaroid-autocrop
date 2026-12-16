@@ -207,7 +207,7 @@ static_assert(std::is_same_v<decltype(fk::LibraryMeta::capturedAt), std::string>
 static_assert(v(fk::LockState::acquired) == 0 && v(fk::LockState::held) == 1 && v(fk::LockState::stale) == 2);
 static_assert(fk::kLibrarySchemaVersion == 1 && fk::kLibraryBackupsKept == 10 &&
               fk::kLibraryBackupIntervalSeconds == 3600 && fk::kLibraryLockHeartbeatSeconds == 60 &&
-              fk::kLibraryLockStaleSeconds == 180);
+              fk::kLibraryLockStaleSeconds == 180 && fk::kUnreadableLockSettleSeconds == 10);
 
 // ---- §8 metadata, memory
 static_assert(v(fk::PrivacyPreset::keep_all_safe) == 0 && v(fk::PrivacyPreset::remove_location) == 1 &&

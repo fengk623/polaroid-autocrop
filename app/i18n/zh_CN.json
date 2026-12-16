@@ -623,6 +623,8 @@
   "The library has no catalog": "图库缺少目录文件",
   "The library is open in another FrameKeeper": "图库正在另一个 FrameKeeper 中打开",
   "The library is the folder %1. Scans stay where they are; it only refers to them.": "图库就是文件夹 %1。扫描件留在原处，图库只引用它们。",
+  "The library lock could not be read": "无法读取图库锁",
+  "The library lock could not be renewed": "无法续期图库锁",
   "The library was not renamed: %1": "图库没有重命名：%1",
   "The library was saved by a newer version": "图库由更新的版本保存",
   "The library's catalog is damaged": "图库的目录文件已损坏",

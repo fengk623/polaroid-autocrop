@@ -187,7 +187,7 @@ enum class LockState : int { acquired = 0, held = 1, stale = 2 }; const char* lo
 struct LockAttempt { LockState state; LibraryLock lock; };
 LibraryLock readLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});
 Result<LockAttempt> acquireLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});
-Status refreshLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});      // conflict: taken over
+Status refreshLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});      // conflict: another token; gone → recreated; unreadable → io_read, then rewritten
 Result<LockAttempt> takeOverLibraryLock(const path&, const LockOwner&, const LibraryLock& seen,
                                         const std::string& nowUtc = {});
 void releaseLibraryLock(const path&, const LockOwner&);
@@ -215,7 +215,7 @@ const std::string& folder = {})`; `struct LibraryFilter { int minRating; std::st
 stable, entries without a value last in both directions; `reorderManually(ids, id, position)`.
 `LibraryMeta::capturedAt` (a scan's EXIF capture time; never the scan date).
 Constants: `kLibrarySchemaVersion = 1`, `kLibraryBackupsKept = 10`, `kLibraryBackupIntervalSeconds = 3600`,
-`kLibraryLockHeartbeatSeconds = 60`, `kLibraryLockStaleSeconds = 180`. JSON schemas `fk.library/1`, `fk.lock/1`.
+`kLibraryLockHeartbeatSeconds = 60`, `kLibraryLockStaleSeconds = 180`, `kUnreadableLockSettleSeconds = 10` (A-L-M8). JSON schemas `fk.library/1`, `fk.lock/1`.
 
 ## 8. Colour, metadata, cache, jobs, diagnostics, capabilities
 See RFC-0012/13/14/10/15 and ADR-0007. Key types: `Profile`, `Transform`, `MetadataSet`, `PrivacyPreset {keep_all_safe=0, remove_location=1, remove_identity=2}`,
@@ -256,6 +256,7 @@ void fk_free(void*);
 | --- | --- |
 | 1.0 | Initial API. |
 | next (U039a) | `ExportReport::version`; the final move of every sink never replaces (A-L-M3). Additive. |
+| next (U039a) | `kUnreadableLockSettleSeconds`; `refreshLibraryLock` reports `conflict` only for another token (A-L-M8). Additive. |
 | 0.7.0-alpha.3 | `editShape`, `EditInput`, `EditHandle`, `ellipseHandle`, `isCircle` (UX-03). |
 | 0.7.0-alpha.4 | `quarterTurnMatrix`, `quarterTurnSize`, `ScanRecord::rotation`, `rotateScanView`, `exportTurns` (UX-04). |
 | 0.7.0-alpha.5 | `MaskChoice`, `naturalBlend`, `resolveMask`, `edgeChange`, `CompositeSettings::mask`/`maskSet`, `deltaE2000` (UX-08). |

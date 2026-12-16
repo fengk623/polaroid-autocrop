@@ -70,7 +70,9 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
   `{pid, host, user, app, token, startedAt, heartbeatAt}` — the token is random per app session, so a reused
   process id is never mistaken for this session), the heartbeat is refreshed every 60 s and the file removed on
   close. Saving renews it first; a lock that is no longer ours (taken over elsewhere) makes the library read-only
-  here, with Save As still available.
+  here, with Save As still available. Only a readable lock with another token counts as taken over (U039a,
+  A-L-M8): a lock that is gone is created again exclusively (one another instance created meanwhile wins); one
+  that is unreadable is read again, kept while it may be being written, and rewritten once it is 10 s old.
 - A second instance finding a fresh lock opens the library **read-only** and says who holds it. A lock is stale
   when its heartbeat is older than 3 minutes, or when it names this host and a process that no longer exists;
   then the user is asked before taking it over (never silently). Taking over replaces the lock only if it is still

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -724,9 +725,34 @@ Result<LockAttempt> acquireLibraryLock(const fs::path& folder, const LockOwner& 
 
 Status refreshLibraryLock(const fs::path& folder, const LockOwner& me, const std::string& nowUtc) {
     const std::string t = now(nowUtc);
-    const LibraryLock l = readLibraryLock(folder, me, t);
-    if (!l.ours) return makeError(Errc::conflict, "Another app instance took over this library");
-    return writeFileAtomic(libraryLockPath(folder), lockToJson(me, l.startedAt, t), false);
+    const fs::path path = libraryLockPath(folder);
+    LibraryLock l = readLibraryLock(folder, me, t);
+    // A-L-M8: a lock that is briefly unreadable (antivirus, a share coming back, a writer half-way) is read
+    // again before anything is decided
+    for (int retry = 0; retry < 3 && l.present && !l.readable; ++retry) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        l = readLibraryLock(folder, me, t);
+    }
+    if (l.ours) return writeFileAtomic(path, lockToJson(me, l.startedAt, t), false);
+    if (l.readable) return makeError(Errc::conflict, "Another app instance took over this library");
+    if (!l.present) {
+        // removed (a sync tool, a share that dropped it): recreated only if nobody else created one meanwhile
+        std::string why;
+        const int r = createExclusive(path, lockToJson(me, t, t), why);
+        if (r < 0) return makeError(Errc::io_write, "The library lock could not be renewed", why);
+        if (r == 1) return {};
+        const LibraryLock now2 = readLibraryLock(folder, me, t);
+        if (now2.ours) return {};
+        if (now2.readable) return makeError(Errc::conflict, "Another app instance took over this library");
+        return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
+    }
+    // still unreadable: nobody else's token is in it. Being written right now → try again at the next
+    // heartbeat; untouched for a while (damaged) → our lock is written again
+    std::error_code ec;
+    const auto mtime = fs::last_write_time(path, ec);
+    if (!ec && fs::file_time_type::clock::now() - mtime > std::chrono::seconds(kUnreadableLockSettleSeconds))
+        return writeFileAtomic(path, lockToJson(me, t, t), false);
+    return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
 }
 
 Result<LockAttempt> takeOverLibraryLock(const fs::path& folder, const LockOwner& me, const LibraryLock& seen,
