@@ -7,10 +7,12 @@
 #include "support/test_support.hpp"
 
 #include "detection/cv.hpp"
+#include "parallel_read.hpp"
 
 #include <tiffio.h>
 
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <optional>
 
@@ -307,6 +309,37 @@ TEST(Detection, FindsAndContainsTwoTiltedPrints) {
     EXPECT_EQ(nearest(d.res, s.cards[1])->upright, 3);
     // reading order: left to right in one row
     EXPECT_LT(centroid(d.res.items[0].outer).x, centroid(d.res.items[1].outer).x);
+}
+
+// Perf audit #4 (U038a): the proxy and stage B decode row ranges in parallel with one reader each; the
+// detection must be the same, value for value, as the serial pass.
+TEST(Detection, ParallelDecodingGivesIdenticalDetection) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    const auto p = writeScene(dir, s, "two.tif");
+    fk::detail::setDecodeThreads(1);
+    const auto serial = detect(p, 2);
+    fk::detail::setDecodeThreads(3);
+    const auto parallel = detect(p, 2);
+    fk::detail::setDecodeThreads(0);
+    ASSERT_EQ(serial.proxy.rgb.size(), parallel.proxy.rgb.size());
+    EXPECT_EQ(std::memcmp(serial.proxy.rgb.data(), parallel.proxy.rgb.data(),
+                          serial.proxy.rgb.size() * sizeof(float)),
+              0);
+    ASSERT_EQ(serial.res.items.size(), 2u);
+    ASSERT_EQ(parallel.res.items.size(), serial.res.items.size());
+    for (size_t i = 0; i < serial.res.items.size(); ++i) {
+        const DetectedItem &a = serial.res.items[i], &b = parallel.res.items[i];
+        for (int k = 0; k < 4; ++k) {
+            EXPECT_EQ(a.outer.quad.p[k].x, b.outer.quad.p[k].x);
+            EXPECT_EQ(a.outer.quad.p[k].y, b.outer.quad.p[k].y);
+            EXPECT_EQ(a.inner.quad.p[k].x, b.inner.quad.p[k].x);
+            EXPECT_EQ(a.inner.quad.p[k].y, b.inner.quad.p[k].y);
+        }
+        EXPECT_EQ(a.confidence, b.confidence);
+        EXPECT_EQ(a.upright, b.upright);
+        EXPECT_EQ(a.filmTypeId, b.filmTypeId);
+    }
 }
 
 TEST(Detection, TemplateReproducesItems) {

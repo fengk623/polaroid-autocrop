@@ -32,7 +32,10 @@ int usage() {
         << "               [--format tif|png|jpg|dng] [--bits 8|16] [--upright] [--expected N]\n"
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
-           "memory)\n";
+           "memory)\n"
+        << "  fkcli bench sha|proxy|detect|region|straighten|display <file> [--repeat N]   (timings + "
+           "digests)\n"
+        << "  fkcli bench diff <a> <b>   (max sample difference of two images)\n";
     return 2;
 }
 
@@ -268,6 +271,7 @@ int main(int argc, char** argv) {
         if (cmd == "eval") return cmdEval(rest);
         if (cmd == "realeval") return cmdRealEval(rest);
         if (cmd == "maskeval") return cmdMaskEval(rest);
+        if (cmd == "bench") return cmdBench(a);
         if (a.positional.empty()) return usage();
         if (cmd == "info") return cmdInfo(a);
         if (cmd == "integrity") return cmdIntegrity(a);
