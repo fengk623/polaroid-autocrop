@@ -36,6 +36,8 @@ struct Card {
     /// dark text strokes (0.4 mm every 0.8 mm) in these card-local rectangles {x, y, w, h} (mm, upright): a
     /// printed label such as "ISO 800" on the thick border
     std::vector<std::array<double, 4>> labels;
+    /// flat-coloured card-local rectangles {x, y, w, h} (mm, upright) painted over the frame or the picture
+    std::vector<std::pair<std::array<double, 4>, std::array<double, 3>>> patches;
 };
 
 struct Scene {
@@ -47,6 +49,9 @@ struct Scene {
     /// line and a soft shade rising to the lid beyond the left and right edges (0 = none).
     double bandMm = 0, bandLevel = 0, lineMm = 0, lineLevel = 0, rampMm = 0;
     int blurPx = 0; ///< box blur radius applied after rendering (an out-of-focus edge)
+    /// A shade beyond the card's right side only (lit from one side): from this level at the paper edge back
+    /// to the background over `rightShadeMm` (0 = none).
+    double rightShadeMm = 0, rightShadeLevel = 0;
 };
 
 double pxPerMm(const Scene& s) {
@@ -94,6 +99,8 @@ ImageBuffer render(const Scene& s) {
                                 v = s.lineLevel;
                             else if (dy == 0 && dx < s.lineMm + s.rampMm)
                                 v = c.frame[0] + (s.bg - c.frame[0]) * (dx - s.lineMm) / s.rampMm;
+                            else if (dy == 0 && q.x > c.w && dx < s.rightShadeMm)
+                                v = s.rightShadeLevel + (s.bg - s.rightShadeLevel) * dx / s.rightShadeMm;
                             if (v >= 0)
                                 for (int i = 0; i < 3; ++i)
                                     col[i] = v;
@@ -117,6 +124,10 @@ ImageBuffer render(const Scene& s) {
                                     std::fmod(q.x - l[0], 0.8) < 0.4)
                                     col[0] = col[1] = col[2] = 0.2;
                         }
+                        for (const auto& [r, pc] : c.patches)
+                            if (q.x >= r[0] && q.y >= r[1] && q.x < r[0] + r[2] && q.y < r[1] + r[3])
+                                for (int i = 0; i < 3; ++i)
+                                    col[i] = pc[i];
                     }
                     for (int i = 0; i < 3; ++i)
                         acc[i] += col[i] / 16;
@@ -740,4 +751,87 @@ TEST(Detection, SinglePrintLeavingTheScanIsContained) {
             if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue; // outside the scan: nothing to contain
             EXPECT_GE(signedDistance(it.outer, q), -0.5) << "card (" << uv.x << ", " << uv.y << ") mm";
         }
+}
+
+// ---------------------------------------------------------------- Windows acceptance W-11 (#69, U055)
+
+TEST(Detection, LightPictureStripAtTheFrameIsPartOfThePicture) {
+    // W-11 (a 300 dpi Instax Square scan cropped to the print, turned 180°): the picture begins with a light
+    // strip (≈ 2.8 mm, a pale ceiling) next to the thick border, then turns dark. The strip→dark edge is
+    // stronger than the frame→strip edge and lies nearer the nominal border, so it was taken for the inner
+    // edge and the top 2.8 mm of the picture were cut off the image area.
+    TempDir dir;
+    Scene s;
+    s.dpi = 300;
+    s.wMm = 69.4;
+    s.hMm = 84.0;
+    s.bg = 0.96;
+    Card a;
+    a.w = 72.0;
+    a.h = 85.6;
+    a.ix = 5.0;
+    a.iy = 7.0;
+    a.iw = 62.0;
+    a.ih = 62.0;
+    a.frame = {0.96, 0.96, 0.96};
+    a.flatImage = std::array<double, 3>{0.10, 0.12, 0.10};
+    const double stripMm = 2.8;
+    a.patches = {{{a.ix, a.iy + a.ih - stripMm, a.iw, stripMm}, {0.78, 0.79, 0.77}},
+                 // the far part of the thick border lies under the scanner lid's edge: a dimmer frame
+                 {{0.0, a.h - 1.6 - 10.2, a.w, 10.2 + 1.6}, {0.915, 0.915, 0.915}}};
+    a.angleDeg = 180.0;
+    // card cut by 1.3 mm on both sides and 1.6 mm off the thick border (at the top of the scan)
+    a.cx = s.wMm / 2 * pxPerMm(s);
+    a.cy = (a.h / 2 - 1.6) * pxPerMm(s);
+    s.cards = {a};
+    const auto d = detect(writeScene(dir, s, "square-light-strip.tif"), 0);
+    ASSERT_EQ(d.res.items.size(), 1u);
+    const DetectedItem& it = d.res.items[0];
+    EXPECT_EQ(it.filmTypeId, "instax_square");
+    EXPECT_EQ(it.upright, 2);
+    ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+    EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s))
+        << "the light strip belongs to the picture";
+}
+
+TEST(Detection, ShadeBetweenPrintAndScanBorderIsNotPaper) {
+    // W-11 (P04 of a 1200 dpi scan of four Polaroid 600 prints on a white lid): a soft shade beyond the right
+    // side of the print reaches the scan border 1–3 mm away. It joined the print in the detection mask, so
+    // the outline ran along the scan border; refinement looks only ≈ 2 mm inside the outline and never
+    // reached the paper, and the inner search then took the paper edge for the picture edge: the image area
+    // included a strip of white frame (≈ 6 mm).
+    TempDir dir;
+    Scene s;
+    s.dpi = 300;
+    s.wMm = 100.0;
+    s.hMm = 125.0;
+    s.bg = 0.957;
+    s.rightShadeMm = 8.0;
+    s.rightShadeLevel = 0.87;
+    Card a;
+    a.w = 88.0;
+    a.h = 107.0;
+    a.ix = 5.6;
+    a.iy = 7.9;
+    a.iw = 88.0 - 5.6 - 6.8;
+    a.ih = 107.0 - 7.9 - 21.0;
+    a.frame = {0.83, 0.845, 0.83};
+    a.darkImage = true;
+    a.angleDeg = -1.4;
+    // right side 3.2 mm from the scan border at the top corner, ≈ 0.6 mm at the bottom corner
+    const double t = a.angleDeg * kPi / 180;
+    a.cx = (s.wMm - 3.2 - (std::cos(t) * a.w / 2 + std::sin(t) * a.h / 2)) * pxPerMm(s);
+    a.cy = s.hMm / 2 * pxPerMm(s);
+    s.cards = {a};
+    const auto d = detect(writeScene(dir, s, "shade-to-scan-border.tif"), 0);
+    ASSERT_EQ(d.res.items.size(), 1u);
+    const DetectedItem& it = d.res.items[0];
+    EXPECT_GE(worstContainment(s, a, it.outer), -0.5) << "never cut the paper";
+    // The outer's right side may still lie in the shade: where the print comes within ≈ 0.6 mm of the
+    // border, the profiles reach the border with paper-like colour and stage B contains the border
+    // (conservative by design, RFC-0004 stage B). The image area must not depend on that.
+    EXPECT_LE(sideSlack(s, a, it.outer, 1) / pxPerMm(s), 3.0) << "outline along the scan border";
+    EXPECT_EQ(it.filmTypeId, "polaroid_600");
+    ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+    EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s)) << "frame inside the image area";
 }
