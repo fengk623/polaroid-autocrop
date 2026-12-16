@@ -339,6 +339,7 @@ ApplicationWindow {
             LibraryView {
                 id: libraryView
                 cmd: cmd
+                showWorkspaceSwitch: win.libraryRailsHidden
                 anchors.fill: parent
                 visible: !win.showHome && win.workspace === "library"
             }
