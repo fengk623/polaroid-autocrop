@@ -17,6 +17,15 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
 7. Card test: a component is one card when its size matches a film type within
    min(type tolerance, 2.5 mm) + 1 % of the long side (DPI known; 4 mm + 3 % when the DPI is estimated).
    The outline may include ≈ 1 mm of scanner shadow; stage B removes it.
+   a. **Band along the scan border** (since 1.0.0-rc.2, U055, W-11): a candidate cut by the scan border may
+      have absorbed a soft shade between the print and the border (weak foreground joined to the paper); stage
+      B looks only ≈ 2 mm inside the outline and would never reach the paper. For each side whose central 60 %
+      lies on the border (≥ 25 % of it within 2 px or beyond), the line-averaged colour inward (in-scan samples
+      only) is compared with the frame colour of the other sides (mean of their 1–3 mm bands, which must agree
+      within ΔE 6). When the side starts with a band of another colour (ΔE > 4 for 0.5 mm) and the frame colour
+      begins within 6 mm (ΔE below max(2.5, half the band's) for 1 mm), the side moves in to 0.5 mm short of
+      that point, provided the rectangle still is a card. A side whose band is frame coloured (paper continuing
+      past the border) is left alone. Not for split, single-print or frame-not-visible candidates.
 8. Not a card →
    a. **Touching prints**: `splitByHull` cuts the component's boundary points with a straight line (tilted up to
       ±6° against the merged rectangle, every 1° and L/160) so that both parts are card sized; points within
@@ -87,7 +96,10 @@ depth, the fraction of non-frame pixels and the line-averaged gradient |ΔE(d+1)
 60 % of the side. For every film type × 4 orientations within size tolerance, the predicted border per side
 selects the strongest real edge (peak/texture ≥ 2.5; ≥ 4 = strong) within ±max(3 mm, 50 % of the border),
 weighted by a Gaussian of the distance to the prediction; texture peaks are used only when no real edge
-exists. Real Polaroid 600 prints measured 5.6 / 6.8 / 7.9 / ≈21 mm borders (left/right/top/bottom) against
+exists. A real edge with picture already outside it (the lines 0.3–1 mm outside are mostly non-frame) lies
+inside the picture and is used only when no real edge in the window has frame outside it (since 1.0.0-rc.2,
+U055, W-11: a light strip along the frame, then a dark picture — the strip→dark edge is stronger than the
+frame→strip edge and lay nearer the prediction). Real Polaroid 600 prints measured 5.6 / 6.8 / 7.9 / ≈21 mm borders (left/right/top/bottom) against
 the nominal 4.5 / 4.5 / 6 / 22 mm, so the window must be wide. Score = size error + per-side distance to prediction +
 picture inside the predicted border (0.5 × the depth, in mm, of lines that are mostly non-frame between the edge
 and 1 mm before the chosen inner edge, ≤ 6; since 1.0.0-rc.2, BUG-MAC-1: on a thick-border-at-the-bottom
