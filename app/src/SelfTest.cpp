@@ -2767,7 +2767,11 @@ void SelfTest::runScrubFields() {
     }
     // 3. under the 4 px threshold
     scrubBy(3, 3, 0);
-    check(QStringLiteral("UX-09 a 3 px move is not a drag"), near(width(), w1));
+    const bool clickTyping = !field->property("readOnly").toBool(); // W-5: it is a click: keyboard input
+    key(Qt::Key_Escape, Qt::NoModifier, true);
+    key(Qt::Key_Escape, Qt::NoModifier, false);
+    check(QStringLiteral("UX-09 a 3 px move is not a drag (a click: keyboard input, Esc leaves it)"),
+          near(width(), w1) && clickTyping && field->property("readOnly").toBool());
     // 4. / 5. negative drag to the lower bound, then past the upper bound
     scrubBy(-400, 20, 0);
     const double lo = width();
