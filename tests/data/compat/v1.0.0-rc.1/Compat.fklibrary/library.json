@@ -1,0 +1,36 @@
+{
+  "schema": "fk.library/1",
+  "libraryId": "lib-0001",
+  "name": "Compat",
+  "cover": "item-0002",
+  "sources": [
+    {
+      "path": "/Users/example/Scans",
+      "relPath": "../../Scans"
+    },
+    {
+      "path": "/Users/example/Scans/Roll 2",
+      "relPath": "../../Scans/Roll 2"
+    }
+  ],
+  "sort": {
+    "prints": {
+      "key": "rating",
+      "descending": true
+    },
+    "scans": {
+      "key": "name"
+    }
+  },
+  "createdAt": "2026-10-02T08:00:00Z",
+  "openedAt": "2026-12-16T08:33:15Z",
+  "modifiedAt": "2026-10-02T09:00:00Z",
+  "counts": {
+    "scans": 1,
+    "prints": 2
+  },
+  "app": {
+    "name": "FrameKeeper",
+    "version": "1.0.0-rc.1"
+  }
+}
