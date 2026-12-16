@@ -53,11 +53,43 @@ Item {
 
     // M11: hover over the cell and everything on it (the MouseArea lost it to the ⋯ button above it: the button
     // hid itself under the pointer)
-    HoverHandler { id: cellHover }
-    // the whole title (the footer elides it) and the subtitle (file name, or a scan's print count)
-    ToolTip.visible: cellHover.hovered && !menu.visible
-    ToolTip.delay: 1000
-    ToolTip.text: cell.subtitle.length ? cell.title + "\n" + cell.subtitle : cell.title
+    HoverHandler {
+        id: cellHover
+        // the pointer really moved over the cell (a hover sent again at the same place when a dialog closes
+        // does not count)
+        onPointChanged: if (cell.tipBlocked && cell.movedSinceBlock()) cell.tipBlocked = false
+    }
+    // W-13 (#81): a dialog opened over the grid leaves the hover state stale; the tip waits for a real move
+    property bool tipBlocked: false
+    property point blockedAt: Qt.point(0, 0)
+    function movedSinceBlock() {
+        const p = cellHover.point.scenePosition
+        return Math.abs(p.x - blockedAt.x) > 3 || Math.abs(p.y - blockedAt.y) > 3
+    }
+    Connections {
+        target: cell.Window.window
+        ignoreUnknownSignals: true
+        function onModalOpenChanged() {
+            if (!cell.Window.window.modalOpen) return
+            cell.blockedAt = cellHover.point.scenePosition
+            cell.tipBlocked = true
+        }
+    }
+    // the whole title (the footer elides it) and the subtitle (file name, or a scan's print count).
+    // W-13 (#81): inside the cell, over the bottom of its own picture — never over the tabs, the filter row or
+    // the neighbouring cells' ratings (the default place, above the cell, covered them)
+    ToolTip {
+        id: cellTip
+        objectName: "libraryCellTip"
+        parent: cell
+        visible: cellHover.hovered && !menu.visible && !cell.tipBlocked
+                 && !(cell.Window.window && cell.Window.window.modalOpen === true)
+        delay: 1000
+        text: cell.subtitle.length ? cell.title + "\n" + cell.subtitle : cell.title
+        width: Math.min(implicitWidth, cell.width - 12)
+        x: Math.round((cell.width - width) / 2)
+        y: Math.max(4, cell.height - cell.footerH - cell.padding - height - 4)
+    }
 
     Rectangle {
         id: bg

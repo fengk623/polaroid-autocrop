@@ -8,11 +8,13 @@
 #include <QImage>
 #include <QPointF>
 #include <QQuickPaintedItem>
+#include <QRectF>
 #include <QTimer>
 #include <QTransform>
 #include <QVariantMap>
 
 #include <optional>
+#include <vector>
 
 namespace fkapp {
 
@@ -114,6 +116,9 @@ class ScanCanvas : public QQuickPaintedItem {
     /// them rebuilt the scan layer (layerBuilds) or scrolled it (layerScrolls).
     Q_INVOKABLE QVariantMap paintStats() const;
     Q_INVOKABLE void resetPaintStats();
+    /// W-13 (#81) self-test hook: the current print's label capsule and its edit handles on screen, as drawn
+    /// — {label: QRectF, handles: [QRectF…]}; empty without a current print.
+    Q_INVOKABLE QVariantMap currentOverlayLayout() const;
 
     void paint(QPainter* p) override;
 
@@ -163,6 +168,15 @@ class ScanCanvas : public QQuickPaintedItem {
     void clampView();
     // UX-04: the view shows the scan turned by `rotation_` quarter turns. Boundaries stay in scan
     // coordinates; the display mapping D (scan → turned scan) is applied once, here, then scale and offset.
+    /// The edit handles drawn for `it` (the current print) with the active tool: centre, size, selected.
+    struct HandleBox {
+        QRectF rect;
+        bool selected = false;
+    };
+    std::vector<HandleBox> handleBoxes(const fk::Shape& outer, const fk::Shape& inner) const;
+    /// W-13: where the label capsule goes — inside the screen top-left corner, or the first place nearby
+    /// that no handle covers (`handles` empty: always the corner).
+    static QRectF labelRectAt(QPointF topLeft, const std::vector<HandleBox>& handles);
     QPointF toScreen(fk::Vec2 p) const {
         const fk::Vec2 d = disp_.apply(p);
         return {d.x * scale_ + offset_.x(), d.y * scale_ + offset_.y()};

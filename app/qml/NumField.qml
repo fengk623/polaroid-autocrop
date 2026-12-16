@@ -3,8 +3,9 @@
 // (2 logical px per step; Shift ×10, Alt ×0.1), past a 4 px threshold so a click is never a drag. With
 // `liveScrub` the value shows live and `scrubbed` reports it at most every 100 ms; release = `scrubFinished`
 // (one undo step), Esc = `scrubCancelled`. Without it (settings, corner coordinates) the drag shows the value in
-// the field and release commits it once (`committed`). A double-click (or Enter with the focus) opens keyboard
-// input: Enter or focus loss commits, Esc cancels, invalid characters are refused by the validator.
+// the field and release commits it once (`committed`). A click (W-5, #75: one click, then type), a double-click
+// or Enter with the focus opens keyboard input with the value selected: Enter or focus loss commits, Esc
+// cancels, invalid characters are refused by the validator; Ctrl/⌘+A then selects the field's text.
 // The mouse wheel steps the value only while the field has the keyboard focus (A23: scrolling the rail over a
 // field never changes it); a wheel gesture on a live field is one scrub (one undo step).
 import QtQuick
@@ -30,7 +31,9 @@ TextField {
     signal scrubbed(real value)
     signal scrubFinished(real value)
     signal scrubCancelled()
-    implicitWidth: Theme.numFieldW + (unit.length ? 16 : 0)
+    // W-10 (#80): the unit's own width decides the room it gets ("0.05" ran into "mm")
+    readonly property real unitRoom: unit.length ? unitText.implicitWidth + 6 + 4 : 0
+    implicitWidth: Theme.numFieldW + (unit.length ? Math.max(16, unitRoom - 6) : 0)
     implicitHeight: Theme.controlH
     font.pixelSize: Theme.fontBody
     font.features: { "tnum": 1 }
@@ -38,7 +41,7 @@ TextField {
     selectByMouse: !scrubbable || editing
     readOnly: scrubbable && !editing
     horizontalAlignment: TextInput.AlignRight
-    rightPadding: unit.length ? 22 : 6
+    rightPadding: unit.length ? Math.max(22, unitRoom) : 6
     leftPadding: 6
     topPadding: 0
     bottomPadding: 0
@@ -46,7 +49,9 @@ TextField {
     text: Number(scrubbing ? liveValue : value).toFixed(decimals)
     function clamp(v) { return Math.min(f.to, Math.max(f.from, v)) }
     function showValue() { text = Qt.binding(function() { return Number(f.scrubbing ? f.liveValue : f.value).toFixed(f.decimals) }) }
+    property double editStartedAt: 0
     function startEditing() {
+        editStartedAt = Date.now()
         editing = true
         forceActiveFocus()
         selectAll()
@@ -129,6 +134,12 @@ TextField {
             if (v !== f.value) f.committed(v)
         }
     }
+    // W-5: a click opens keyboard input with everything selected; the second click of a double-click lands on the
+    // text itself and would select only a word: everything stays selected
+    TapHandler {
+        enabled: f.scrubbable && f.editing
+        onTapped: if (Date.now() - f.editStartedAt < Qt.styleHints.mouseDoubleClickInterval + 100) f.selectAll()
+    }
     Timer {
         id: wheelSettle
         interval: 400
@@ -176,7 +187,7 @@ TextField {
             }
         }
         onReleased: {
-            if (!f.scrubbing) return // a click: nothing changes
+            if (!f.scrubbing) { f.startEditing(); return } // W-5: a click opens keyboard input (no change yet)
             f.finishScrub()
         }
         onCanceled: if (f.scrubbing) f.cancelScrub()
@@ -189,6 +200,8 @@ TextField {
         border.width: f.activeFocus ? 2 : (Theme.dark ? 0 : 1)
         border.color: f.activeFocus ? (f.editing || !f.scrubbable ? Theme.accent : Theme.textTertiary) : Theme.controlStroke
         Text {
+            id: unitText
+            objectName: "numFieldUnit"
             visible: f.unit.length > 0
             text: f.unit
             anchors.right: parent.right

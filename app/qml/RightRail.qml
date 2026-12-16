@@ -200,7 +200,15 @@ Rectangle {
                                 label: [qsTr("Top left"), qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left")][index]
                                 labelWidth: rail.lw
                                 readonly property var pt: rail.hasItem && rail.it.outer && rail.it.outer.points ? rail.it.outer.points[index] : [0, 0]
-                                // A23: drag to adjust (the corner moves on release: one undo step), double-click to type
+                                // W-6 (#76): as every other value row — double-click the label puts this corner back where
+                                // it was detected (one undo step); the dot shows it was moved
+                                readonly property var dpt: rail.hasItem && rail.it.detectedOuter && rail.it.detectedOuter.points
+                                                           ? rail.it.detectedOuter.points[index] : null
+                                objectName: "cornerRow" + index
+                                resettable: dpt !== null
+                                modified: dpt !== null && (Math.abs(pt[0] - dpt[0]) > 1e-6 || Math.abs(pt[1] - dpt[1]) > 1e-6)
+                                onReset: App.resetOuterCorner(rail.it.id, index)
+                                // A23: drag to adjust (the corner moves on release: one undo step), click to type (W-5)
                                 NumField { objectName: "cornerX" + index; unit: "x"; decimals: 1; scrubbable: true; value: pt[0]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, v, pt[1]) }
                                 NumField { objectName: "cornerY" + index; unit: "y"; decimals: 1; scrubbable: true; value: pt[1]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, pt[0], v) }
                             }

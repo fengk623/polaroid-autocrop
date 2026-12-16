@@ -130,7 +130,7 @@ ColumnLayout {
             hoverEnabled: true
             function onButton(m) {
                 for (const b of [resetBtn, moreBtn]) {
-                    if (!b.visible) continue
+                    if (!b.visible || !b.shown) continue
                     const p = headerMouse.mapToItem(b, m.x, m.y)
                     if (p.x >= 0 && p.y >= 0 && p.x < b.width && p.y < b.height) return true
                 }
@@ -166,11 +166,15 @@ ColumnLayout {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
+            // W-7 (#77): reset and "…" keep their places — hidden ones keep their slot (transparent, inert), so
+            // the button under the pointer never moves or turns into the other one on hover
             ToolBtn {
                 id: resetBtn
                 objectName: "sectionReset"
-                visible: sec.resettable && (sec.modified || sec.hot)
-                enabled: sec.modified
+                visible: sec.resettable
+                readonly property bool shown: sec.resettable && (sec.modified || sec.hot)
+                opacity: shown ? (enabled ? 1 : Theme.disabledOpacity) : 0
+                enabled: shown && sec.modified
                 focusPolicy: Qt.NoFocus // the keyboard reaches it through the header menu
                 iconName: "rotateLeft"
                 tip: sec.resetTip.length ? sec.resetTip : qsTr("Reset this section")
@@ -180,7 +184,9 @@ ColumnLayout {
             ToolBtn {
                 id: moreBtn
                 objectName: "sectionMore"
-                visible: sec.hot
+                readonly property bool shown: sec.hot
+                opacity: shown ? 1 : 0
+                enabled: shown
                 focusPolicy: Qt.NoFocus
                 iconName: "more"
                 tip: qsTr("Section options")

@@ -477,6 +477,10 @@ spend time on those — they are listed so they are consciously skipped.
   default from `App.settingDefault`, other rows set `modified` and handle `reset()` (mask width:
   `resetItemMask`, one undo step); the dot sits in the row inset left of the label; (c) a `WheelHandler`
   enabled only with the focus; on a live field a wheel gesture is one scrub (one undo step).
+- **Status (U057, Windows acceptance W-5/W-6/W-10)**: a click on a number field (no drag) opens keyboard input
+  with the value selected, so typing replaces it and Ctrl/⌘+A stays in the field (#75); the outer corner rows
+  are resettable too — double-click a corner label puts that corner back to its detected position, one undo
+  step (#76); the unit suffix gets room from its own width (#80).
 
 ### 4.14 Dialogs
 - **Current**: `FkDialog.qml:6-31` — radius 6, 44 px header, padding 16, modal scrim 45 %; buttons laid

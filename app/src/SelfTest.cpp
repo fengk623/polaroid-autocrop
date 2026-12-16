@@ -2736,13 +2736,19 @@ void SelfTest::runScrubFields() {
     check(QStringLiteral("UX-09 drag right (mouse): the value follows, one undo step for the whole drag"),
           near(w1, expected(start.width, 60)) && near(undone, start.width) && !moreSteps && near(width(), w1),
           QStringLiteral("%1 → %2 %3, undo → %4").arg(start.width).arg(w1).arg(mm ? "mm" : "px").arg(undone));
-    // 2. a click is not a drag and does not open keyboard input or select text
+    // 2. a click is not a drag: the value is unchanged; W-5 (#75): it opens keyboard input with the value
+    // selected (typing replaces it); Esc leaves it with the value unchanged
     mouse(field, c, QEvent::MouseButtonPress);
     mouse(field, c, QEvent::MouseButtonRelease);
-    check(QStringLiteral("UX-09 a click changes nothing, no keyboard input, no selected text"),
-          near(width(), w1) && field->property("readOnly").toBool() &&
-              field->property("selectedText").toString().isEmpty());
-    // A-Q-M4: the field the click left focused is read-only: the single-key shortcuts still work (2 = Full
+    const bool clickTypes = !field->property("readOnly").toBool() &&
+                            field->property("selectedText").toString() == field->property("text").toString();
+    key(Qt::Key_Escape, Qt::NoModifier, true);
+    key(Qt::Key_Escape, Qt::NoModifier, false);
+    check(QStringLiteral(
+              "UX-09 a click changes nothing; it opens keyboard input with the value selected (W-5), Esc "
+              "leaves it"),
+          near(width(), w1) && clickTypes && field->property("readOnly").toBool());
+    // A-Q-M4: the field left focused after Esc is read-only: the single-key shortcuts still work (2 = Full
     // Print)
     {
         QObject* cv = findCanvas();
@@ -2753,14 +2759,19 @@ void SelfTest::runScrubFields() {
         key(Qt::Key_2, Qt::NoModifier, false, QStringLiteral("2"));
         const QString modeAfter = cv ? cv->property("mode").toString() : QString();
         if (cv) cv->setProperty("mode", modeBefore);
-        check(QStringLiteral("A-Q-M4 after a click on a drag-to-adjust field the single-key shortcuts work "
-                             "(2 = Full Print)"),
-              focused && modeAfter == QLatin1String("print") && near(width(), w1),
-              QStringLiteral("field focused %1, view %2").arg(focused).arg(modeAfter));
+        check(
+            QStringLiteral("A-Q-M4 after a click and Esc on a drag-to-adjust field the single-key shortcuts "
+                           "work (2 = Full Print)"),
+            focused && modeAfter == QLatin1String("print") && near(width(), w1),
+            QStringLiteral("field focused %1, view %2").arg(focused).arg(modeAfter));
     }
     // 3. under the 4 px threshold
     scrubBy(3, 3, 0);
-    check(QStringLiteral("UX-09 a 3 px move is not a drag"), near(width(), w1));
+    const bool clickTyping = !field->property("readOnly").toBool(); // W-5: it is a click: keyboard input
+    key(Qt::Key_Escape, Qt::NoModifier, true);
+    key(Qt::Key_Escape, Qt::NoModifier, false);
+    check(QStringLiteral("UX-09 a 3 px move is not a drag (a click: keyboard input, Esc leaves it)"),
+          near(width(), w1) && clickTyping && field->property("readOnly").toBool());
     // 4. / 5. negative drag to the lower bound, then past the upper bound
     scrubBy(-400, 20, 0);
     const double lo = width();
@@ -7108,6 +7119,7 @@ int SelfTest::runScenario(const QString& name) {
                                // scale
         runLowsText();         // U050: the status card and the Geometry control at the 280 px rail
         runShortcutKeyNames(); // W-8: shortcut key names in this language
+        runUnitText(); // W-10 (#80): number-field units clear of the numbers in this language and scale
         rc = textProblems == 0 && allOk_ ? 0 : 1;
     } else if (name == QLatin1String("theme")) { // U030: the theme token and contrast checks alone
         runThemeTokens();
@@ -7143,6 +7155,9 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("winacc")) { // U057: the Windows acceptance findings alone
+        runWinAcceptance();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("editflows")) { // U040: edit-workflow flows and their edge cases
         runEditFlows();
@@ -8106,6 +8121,7 @@ int SelfTest::run() {
     runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
     runReviewMarks();      // W-12 (Windows acceptance)
     runShortcutKeyNames(); // W-8 (Windows acceptance)
+    runWinAcceptance();    // U057: Windows acceptance W-2 … W-13
     runDialogsHome();
 
     QJsonObject report{{"product", "FrameKeeper"},
