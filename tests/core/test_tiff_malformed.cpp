@@ -120,7 +120,9 @@ Outcome exercise(const std::filesystem::path& p) {
         EXPECT_FALSE(img.error().message.empty());
     }
     auto rep = checkTiffIntegrity(p);
-    if (rep && !rep->ok) EXPECT_FALSE(rep->problems.empty());
+    if (rep && !rep->ok) {
+        EXPECT_FALSE(rep->problems.empty());
+    }
     return o;
 }
 
@@ -288,7 +290,9 @@ TEST(TiffMalformed, AbsurdDimensionsAreRejectedBeforeAllocating) {
         // two strips is still accepted by libtiff (left open in the U046 report); only zero sizes must fail.
         // Left open (U046 report): the whole-image read still sizes its buffer from such a header (25.8 GB
         // reserved for 65535 x 65535 x 3 x 16 bit); not asserted here until the reader checks plausibility.
-        if (d.w == 0 || d.h == 0) EXPECT_FALSE(o.readFile);
+        if (d.w == 0 || d.h == 0) {
+            EXPECT_FALSE(o.readFile);
+        }
         (void)g;
     }
 }
@@ -307,7 +311,9 @@ TEST(TiffMalformed, WrongStripOffsetsAndByteCounts) {
             patchValue(b, TIFFTAG_STRIPOFFSETS, off);
             writeBytes(dir / "o.tif", b);
             const Outcome r = exercise(dir / "o.tif");
-            if (off == 0x7FFFFFFFu || off == 0xFFFFFFFFu) EXPECT_FALSE(r.readFile);
+            if (off == 0x7FFFFFFFu || off == 0xFFFFFFFFu) {
+                EXPECT_FALSE(r.readFile);
+            }
         }
         for (uint32_t cnt : {0u, 1u, 0x7FFFFFFFu, 0xFFFFFFFFu}) {
             SCOPED_TRACE("count " + std::to_string(cnt));
@@ -348,8 +354,9 @@ TEST(TiffMalformed, MissingRequiredTags) {
         writeBytes(dir / "d.tif", b);
         const Outcome o = exercise(dir / "d.tif");
         if (tag == TIFFTAG_IMAGEWIDTH || tag == TIFFTAG_IMAGELENGTH || tag == TIFFTAG_PHOTOMETRIC ||
-            tag == TIFFTAG_STRIPOFFSETS || tag == TIFFTAG_BITSPERSAMPLE || tag == TIFFTAG_SAMPLESPERPIXEL)
+            tag == TIFFTAG_STRIPOFFSETS || tag == TIFFTAG_BITSPERSAMPLE || tag == TIFFTAG_SAMPLESPERPIXEL) {
             EXPECT_FALSE(o.opened && o.readFile) << "a file without this tag cannot be the 3x16-bit image";
+        }
     }
 }
 
