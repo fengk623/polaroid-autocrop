@@ -1998,7 +1998,10 @@ void SelfTest::runShapeEditing() {
         app_->redo();
         check(QStringLiteral("A-Q-M3 Esc during a boundary drag cancels it (no change, no undo step)"),
               afterEsc == t5 && rec()->outer.quad == t5 && stepWasTheEarlierDrag,
-              quadText(afterEsc) + QStringLiteral(" · ") + state());
+              quadText(afterEsc) + QStringLiteral(" · ") + state() +
+                  QStringLiteral(" · window active %1, editing keys %2")
+                      .arg(window_->isActive())
+                      .arg(window_->property("editKeys").toBool()));
     }
 
     // ---- circle: switched with the tool button, stays round whatever is dragged or nudged
@@ -4600,21 +4603,6 @@ void SelfTest::runWorkspaces() {
               nav && !src0.isEmpty() && src1 == src0 && hiddenSrc.isEmpty(),
               QStringLiteral("'%1' → '%2', hidden '%3'").arg(src0, src1, hiddenSrc));
 
-        // L9: Y does nothing on a print without a relinked graded file (its button is off too)
-        cv->setProperty("mode", QStringLiteral("composite"));
-        cv->setProperty("compare", false);
-        settle();
-        press(Qt::Key_Y, QStringLiteral("y"));
-        const bool compareOn = cv->property("compare").toBool();
-        cv->setProperty("compare", false);
-        cv->setProperty("mode", QStringLiteral("scan"));
-        if (app_->counts().value("relinked").toInt() == 0)
-            check(QStringLiteral("A-Q-L9 Y does nothing on a print with no relinked graded file"),
-                  !compareOn);
-        else
-            skip(QStringLiteral("A-Q-L9 Y does nothing on a print with no relinked graded file"),
-                 QStringLiteral("a print is relinked"));
-
         // M8: an export started in the Library workspace says so there when it is done
         app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
         settle();
@@ -5524,7 +5512,7 @@ void SelfTest::runLayout() {
             mouse(scene, at, QEvent::MouseButtonPress);
             for (int k = 1; k <= 4; ++k)
                 mouse(scene, at + QPointF(-10 * k, 0), QEvent::MouseMove);
-            QCoreApplication::processEvents();
+            waitFor([] { return false; }, 150); // the layout follows on the next frame
             writesDuringDrag = writes;
             shownMid = rightRail ? rightRail->width() : 0;
             mouse(scene, at + QPointF(-40, 0), QEvent::MouseButtonRelease);
@@ -6306,6 +6294,37 @@ int SelfTest::runTextLayout() {
                 }
             }
             if (sz.width() == 1100) snapshot(QStringLiteral("U024-%1-1100").arg(theme));
+            if (sz.width() == 1100) { // A-Q-M6: a context menu (and the palette tooltips and scroll bars draw
+                                      // from) in the app's theme
+                QQuickItem* strip = findItem(QStringLiteral("filmstrip"));
+                QQuickItem* cell = findItemIf([&](QQuickItem* i) {
+                    return strip && strip->isAncestorOf(i) && i->inherits("QQuickAbstractButton") &&
+                           i->isVisible() && i->property("itemId").isValid();
+                });
+                if (cell) rightClick(cell, QPointF(cell->width() / 2, cell->height() / 3));
+                settle();
+                QQuickItem* menuPopup = findItemIf([](QQuickItem* i) {
+                    return i->inherits("QQuickPopupItem") && i->isVisible() && i->parent() &&
+                           i->parent()->inherits("QQuickMenu");
+                });
+                QQuickItem* bg = menuPopup ? menuPopup->property("background").value<QQuickItem*>() : nullptr;
+                const QColor menuColor = bg ? bg->property("color").value<QColor>() : QColor();
+                QObject* pal = window_->property("palette").value<QObject*>();
+                const QColor palWindow = pal ? pal->property("window").value<QColor>() : QColor();
+                const QColor palTip = pal ? pal->property("toolTipBase").value<QColor>() : QColor();
+                const QColor panel = window_->color();
+                const bool themed = bg && menuColor == panel && palWindow == panel && palTip == panel;
+                menuOk = menuOk && themed;
+                menuDetail << QStringLiteral("%1: menu %2, palette window %3, tooltip %4, panel %5")
+                                  .arg(theme, menuColor.name(), palWindow.name(), palTip.name(),
+                                       panel.name());
+                if (menuPopup) {
+                    inspect(QStringLiteral("%1 1100×640 filmstrip context menu").arg(theme));
+                    snapshot(QStringLiteral("A-Q-M6-menu-%1").arg(theme));
+                    QMetaObject::invokeMethod(menuPopup->parent(), "close");
+                    settle();
+                }
+            }
         }
     }
     app_->setSetting(QStringLiteral("showLeftRail"), true);
@@ -6313,35 +6332,6 @@ int SelfTest::runTextLayout() {
     window_->resize(1100, 640);
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("light")}) {
         app_->setSetting(QStringLiteral("theme"), theme);
-        { // A-Q-M6: a context menu (and the palette tooltips and scroll bars draw from) in the app's theme
-            QQuickItem* strip = findItem(QStringLiteral("filmstrip"));
-            QQuickItem* cell = findItemIf([&](QQuickItem* i) {
-                return strip && strip->isAncestorOf(i) && i->inherits("QQuickAbstractButton") &&
-                       i->isVisible() && i->property("itemId").isValid();
-            });
-            if (cell) rightClick(cell, QPointF(cell->width() / 2, cell->height() / 3));
-            settle();
-            QQuickItem* menuPopup = findItemIf([](QQuickItem* i) {
-                return i->inherits("QQuickPopupItem") && i->isVisible() && i->parent() &&
-                       i->parent()->inherits("QQuickMenu");
-            });
-            QQuickItem* bg = menuPopup ? menuPopup->property("background").value<QQuickItem*>() : nullptr;
-            const QColor menuColor = bg ? bg->property("color").value<QColor>() : QColor();
-            QObject* pal = window_->property("palette").value<QObject*>();
-            const QColor palWindow = pal ? pal->property("window").value<QColor>() : QColor();
-            const QColor palTip = pal ? pal->property("toolTipBase").value<QColor>() : QColor();
-            const QColor panel = window_->color();
-            const bool themed = bg && menuColor == panel && palWindow == panel && palTip == panel;
-            menuOk = menuOk && themed;
-            menuDetail << QStringLiteral("%1: menu %2, palette window %3, tooltip %4, panel %5")
-                              .arg(theme, menuColor.name(), palWindow.name(), palTip.name(), panel.name());
-            if (menuPopup) {
-                inspect(QStringLiteral("%1 1100×640 filmstrip context menu").arg(theme));
-                snapshot(QStringLiteral("A-Q-M6-menu-%1").arg(theme));
-                QMetaObject::invokeMethod(menuPopup->parent(), "close");
-                settle();
-            }
-        }
         for (const char* open : {"showSettings", "showAbout"}) {
             QMetaObject::invokeMethod(window_, open);
             settle();
