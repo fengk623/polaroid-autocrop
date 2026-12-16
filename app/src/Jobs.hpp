@@ -122,6 +122,8 @@ class JobModel : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(double overallProgress READ overallProgress NOTIFY progressChanged)
     Q_PROPERTY(QString summary READ summary NOTIFY progressChanged)
+    /// Jobs queued or running (the activity indicator, F17 A5)
+    Q_PROPERTY(int activeCount READ activeCount NOTIFY progressChanged)
   public:
     enum Roles {
         IdRole = Qt::UserRole + 1,

@@ -5631,7 +5631,8 @@ void SelfTest::runToolbar() {
     window_->resize(1440, 900);
     settle();
     QQuickItem* top = findItem(QStringLiteral("topBar"));
-    QQuickItem* file = findItem(QStringLiteral("topBarFile"));
+    // U031: no file cluster any more; the workspace switch leads the bar when the left rail is folded
+    QQuickItem* file = findItem(QStringLiteral("topBarSwitch"));
     QQuickItem* tools = findItem(QStringLiteral("topBarTools"));
     QQuickItem* toggles = findItem(QStringLiteral("topBarToggles"));
     QQuickItem* eye = findItem(QStringLiteral("overlaysButton"));
@@ -5698,7 +5699,7 @@ void SelfTest::runToolbar() {
                     continue; // the platform keeps the minimum
                 const QRectF t = rect(top);
                 std::vector<std::pair<QString, QRectF>> shown;
-                for (auto [name, item] : std::vector<std::pair<QString, QQuickItem*>>{{"file", file},
+                for (auto [name, item] : std::vector<std::pair<QString, QQuickItem*>>{{"switch", file},
                                                                                       {"tools", tools},
                                                                                       {"toggles", toggles},
                                                                                       {"view", shownView()},
@@ -5719,7 +5720,8 @@ void SelfTest::runToolbar() {
                 if (sz.width() >= 1100 && canvas->width() < 520 - 0.5)
                     why << QStringLiteral("canvas %1 px").arg(canvas->width());
                 const int level = top->property("level").toInt();
-                if (level == 3 && findItemIf([](QQuickItem* it) {
+                const int lastLevel = top->property("lastLevel").toInt();
+                if (level == lastLevel && findItemIf([](QQuickItem* it) {
                         return it->property("iconName").toString() == QLatin1String("zoomIn") &&
                                it->isVisible();
                     }))
@@ -5745,7 +5747,9 @@ void SelfTest::runToolbar() {
         observe(QStringLiteral("UX-06 top bar levels"),
                 {{"levels", QJsonArray::fromStringList(levels)},
                  {"neededWidths", needed.join(QStringLiteral(" / "))}});
-        const bool reachedLast = levels.join(QLatin1Char(' ')).contains(QLatin1String("level 3"));
+        const bool reachedLast =
+            levels.join(QLatin1Char(' '))
+                .contains(QStringLiteral("level %1").arg(top->property("lastLevel").toInt()));
         check(QStringLiteral(
                   "UX-06 top bar at 1100×700 … 1920×1080 with default, widest and folded rails: nothing "
                   "outside the bar or overlapping, eye → view → zoom, canvas at least 520 px wide"),
@@ -6231,7 +6235,7 @@ int SelfTest::runTextLayout() {
                         elidedSample << shortText;
                     // values (paths, file names, status) may be shortened; labels, titles and buttons may not
                     static const QStringList labels{"fieldLabel", "buttonLabel", "sectionTitle",
-                                                    "segmentLabel"};
+                                                    "segmentLabel", "workspaceTabLabel"};
                     if (labels.contains(it->objectName()))
                         problems.insert(QStringLiteral("label cut · %1 · \"%2\" · %3 of %4 px shown · %5")
                                             .arg(where(it->parentItem()), shortText)
@@ -6342,10 +6346,16 @@ int SelfTest::runTextLayout() {
                                      state));
         }
         // key controls: nothing painted later covers their middle
-        QStringList keyNames{QStringLiteral("edgeLeft"),          QStringLiteral("edgeRight"),
-                             QStringLiteral("edgeBottom"),        QStringLiteral("viewSwitch"),
-                             QStringLiteral("viewSwitchCompact"), QStringLiteral("zoomField"),
-                             QStringLiteral("overlaysButton")};
+        QStringList keyNames{QStringLiteral("edgeLeft"),
+                             QStringLiteral("edgeRight"),
+                             QStringLiteral("edgeBottom"),
+                             QStringLiteral("viewSwitch"),
+                             QStringLiteral("viewSwitchCompact"),
+                             QStringLiteral("zoomField"),
+                             QStringLiteral("overlaysButton"),
+                             QStringLiteral("editWorkspaceSwitch"),
+                             QStringLiteral("topBarWorkspaceSwitch"),
+                             QStringLiteral("activityEdit")};
         for (int i = 1; i <= 5; ++i)
             keyNames << QStringLiteral("workflowStep%1").arg(i);
         std::vector<QQuickItem*> keysFound;
@@ -6424,18 +6434,12 @@ int SelfTest::runTextLayout() {
             });
             return b ? b->property("shortcutText").toString() : QStringLiteral("(no button)");
         };
-        const QString relink = toolTip("relink"), overlays = toolTip("eye"), zoomOut = toolTip("zoomOut"),
-                      exportTip = toolTip("export");
-        const bool tipsAgree = relink == (mac ? QStringLiteral("⌥⌘I") : native("Ctrl+Alt+I")) &&
-                               overlays == (mac ? QStringLiteral("⇧⌘H") : native("Ctrl+Shift+H")) &&
-                               zoomOut == (mac ? QStringLiteral("⌘-") : native("Ctrl+-")) &&
-                               exportTip.isEmpty();
-        check(QStringLiteral(
-                  "A-Q-L1 top-bar tooltips write shortcuts as the menus do; the export-selection button "
-                  "does not show the export-all shortcut"),
-              tipsAgree,
-              QStringLiteral("relink '%1', overlays '%2', zoom out '%3', export '%4'")
-                  .arg(relink, overlays, zoomOut, exportTip));
+        // U031: Relink and Export Selected left the top bar; their menu items keep the shortcuts (A8 check)
+        const QString overlays = toolTip("eye"), zoomOut = toolTip("zoomOut");
+        const bool tipsAgree = overlays == (mac ? QStringLiteral("⇧⌘H") : native("Ctrl+Shift+H")) &&
+                               zoomOut == (mac ? QStringLiteral("⌘-") : native("Ctrl+-"));
+        check(QStringLiteral("A-Q-L1 top-bar tooltips write shortcuts as the menus do"), tipsAgree,
+              QStringLiteral("overlays '%1', zoom out '%2'").arg(overlays, zoomOut));
         // consistency 4: one name for the relink stage — the right rail's tab, its section and the workflow
         // step
         QQuickItem* rightRail = findItem(QStringLiteral("rightRail"));
@@ -6900,6 +6904,9 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("workspace")) { // U031: workspace switch, activity, top bar, toasts
+        runWorkspaceActivity();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
         runLibrary();
@@ -7370,6 +7377,7 @@ int SelfTest::run() {
     runDetectSafety();
     runTextLayout();
     runLifecycle();
+    runWorkspaceActivity();
 
     QJsonObject report{{"product", "FrameKeeper"},
                        {"version", app_->version()},

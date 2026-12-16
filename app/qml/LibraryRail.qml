@@ -15,12 +15,25 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        // F17 A4/A5 (U031): the workspace switch on the left, the activity indicator (background jobs) at the end
         Item {
+            id: header
             Layout.fillWidth: true
             implicitHeight: Theme.railHeader
             WorkspaceSwitch {
+                id: switcher
+                objectName: "libraryWorkspaceSwitch"
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: Theme.padding
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            ActivityIndicator {
+                objectName: "activityLibrary"
+                cmd: rail.cmd
+                popoverEdge: "left"
+                compact: header.width - switcher.width - 2 * Theme.padding - Theme.spacingSm < fullWidth
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacingSm
                 anchors.verticalCenter: parent.verticalCenter
             }
         }

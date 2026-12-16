@@ -241,6 +241,10 @@ spend time on those — they are listed so they are consciously skipped.
   segmented controls are kept for in-panel options.
 - **Benefit**: the main navigation never vanishes; less visual weight at the top-left where every eye lands.
 - **Rank**: **H × S**.
+- **Implemented (U031)**: `WorkspaceSwitch.qml` (text tabs, `fontWorkspace`, 2 px accent underline, focus ring);
+  in the edit left rail header, the library rail header, and the edit `TopBar`'s leading edge while the left rail
+  is hidden (`Main.qml` sets `showWorkspaceSwitch`). Self-test "U031 the workspace switch is visible with the left
+  rail hidden …".
 
 ### 4.2 Top bar / toolbars
 - **Current (edit)**: `TopBar.qml:52-70` file cluster (Import, Export, Relink) duplicates
@@ -263,6 +267,11 @@ spend time on those — they are listed so they are consciously skipped.
 - **Benefit**: −72 px chrome in the library (≈ one more row of thumbnails at 1080p), fewer duplicate
   buttons, users choose density.
 - **Rank**: edit file-cluster removal **M × S**; library bar consolidation + size slider **H × M**.
+- **Implemented (U031, edit top bar only)**: file cluster removed; Import Scans… (Ctrl/⌘+I) and Relink Graded
+  Files… (Ctrl+Alt+I / ⌥⌘I) stay in the File menu, the selection export became File ▸ Export Selected Image
+  Areas… (no shortcut, as the button). Levels are now 0 full · 1 compact view switch · 2 no − / +. Breadcrumb
+  `scan › P02 · W × H · 16-bit` uses the current print's outer size (the scan's size when no print is current);
+  the scan name elides first. Self-test "U031 every removed top-bar action is in a menu with the same shortcut (A8)".
 
 ### 4.3 Left and right panels: collapsible section headers
 - **Current**: `Section.qml:6-63` — header 28, chevron left, title, note, optional reset; click toggles;
@@ -292,6 +301,11 @@ spend time on those — they are listed so they are consciously skipped.
 - **Why**: sources/what on the left, pinned vs scrolling tool areas (C2), less inline prose.
 - **Benefit**: the scan list — the thing used most — gets the space.
 - **Rank**: **M × S**.
+- **Implemented (U031)**: Project & Files is one line (name, then the saved path in `textTertiary`, full path in
+  the tooltip; "unsaved" stays the section note). Decision on Import…: not kept — the File menu (⌘I), drag and
+  drop and the empty canvas's "Import Scans…" button cover it, and a fourth visible Import entry would break
+  "one visible button per action"; the Scans empty text names File ▸ Import Scans… and its shortcut. Jobs section
+  removed (activity popover, §4.11). Scans pinning and Detection warnings are not part of U031.
 
 ### 4.5 Right rail (Item)
 - **Current**: header "Item P01" + scan name (`RightRail.qml:43-67`), `WorkflowSteps` (`:69-74`), centred
@@ -400,6 +414,12 @@ spend time on those — they are listed so they are consciously skipped.
 - **Why**: one activity monitor in a fixed place (L1); per-thumbnail processing state (C6).
 - **Benefit**: users always know whether exports/detections run, in either workspace.
 - **Rank**: **H × M**.
+- **Implemented (U031)**: `ActivityIndicator.qml` — Edit Photos: trailing end of the top bar's status area (right of
+  the breadcrumb); Library: trailing end of the library rail header (right of the switch; ring + percentage only
+  when the rail is too narrow for the count). Idle = hidden; the popover keeps the indicator while open so a job
+  that just ended can be read and cleared. If a later unit makes the library rail hideable, the library bar is the
+  fallback spot. Toasts: three at most; a fourth pushes out the oldest non-error toast. Per-cell processing icons
+  (4.6) are not part of U031.
 
 ### 4.12 Rating, label and flag controls
 - **Current**: keys exist (`Main.qml:147-161`) but nothing on screen confirms a key press; no
