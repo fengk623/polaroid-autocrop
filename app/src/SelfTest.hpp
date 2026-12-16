@@ -218,6 +218,7 @@ class SelfTest : public QObject {
     int scenarioTimings();
     /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
     void runPerformance();
+    void runEditThumbs(const QString& base); // U038d
     /// A library of `n` scans in `dir` (n names of one small scan, cached thumbnails copied); its folder.
     QString makeLibrary(int n, const QString& dir);
     QJsonArray observations_;

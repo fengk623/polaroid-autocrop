@@ -594,16 +594,11 @@ void SelfTest::runLibraryLoupe() {
         return;
     }
 
-    // surround: the canvas surround setting (U038c) when there is one, else the theme's surfaceCanvas
+    // surround: the canvas surround setting (U038c, F17 A19), the same as the edit canvas
     {
-        QQmlEngine* engine = qmlEngine(window_);
-        QObject* theme = engine ? engine->singletonInstance<QObject*>("FrameKeeper", "Theme") : nullptr;
-        const bool choosable = app_->settings().contains(QStringLiteral("canvasSurround"));
-        if (choosable) app_->setSetting(QStringLiteral("canvasSurround"), QStringLiteral("black"));
+        app_->setSetting(QStringLiteral("canvasSurround"), QStringLiteral("black"));
         spin(250);
-        const QColor expected = choosable
-                                    ? QColor(Qt::black)
-                                    : (theme ? theme->property("surfaceCanvas").value<QColor>() : QColor());
+        const QColor expected(Qt::black);
         const QImage img = window_->grabWindow();
         const QPointF at = sv->mapToScene(QPointF(6, sv->height() - 6));
         const QColor got = img.isNull()
@@ -611,12 +606,11 @@ void SelfTest::runLibraryLoupe() {
                                : img.pixelColor(QPoint(static_cast<int>(at.x() * img.devicePixelRatio()),
                                                        static_cast<int>(at.y() * img.devicePixelRatio())));
         snapshot(QStringLiteral("U034-single-fit"));
-        if (choosable) app_->setSetting(QStringLiteral("canvasSurround"), saved.value("canvasSurround"));
+        app_->setSetting(QStringLiteral("canvasSurround"), saved.value("canvasSurround"));
         spin(150);
-        check(QStringLiteral("U034 the single view draws its picture on the image surround (%1)")
-                  .arg(choosable ? QStringLiteral("canvasSurround = black")
-                                 : QStringLiteral("Theme.surfaceCanvas")),
-              expected.isValid() && got.isValid() && std::abs(got.red() - expected.red()) <= 2 &&
+        check(QStringLiteral(
+                  "U034 the single view draws its picture on the image surround (canvasSurround = black)"),
+              got.isValid() && std::abs(got.red() - expected.red()) <= 2 &&
                   std::abs(got.green() - expected.green()) <= 2 &&
                   std::abs(got.blue() - expected.blue()) <= 2,
               QStringLiteral("pixel %1, expected %2").arg(got.name(), expected.name()));

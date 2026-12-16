@@ -4,6 +4,7 @@
 // (open, a rating or selection click, the recovery snapshot). Observations only; the gates are the checks of
 // runPerformance(). Results: <dir>/scenario-timings.json (PERFORMANCE-BUDGET.md §3 names the machine).
 #include "AppController.hpp"
+#include "ImageProvider.hpp"
 #include "Jobs.hpp"
 #include "SelfTest.hpp"
 #include "util.hpp"
@@ -18,11 +19,15 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSet>
 #include <QUrl>
 
 #include <algorithm>
@@ -501,6 +506,113 @@ void SelfTest::runPerformance() {
         app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
         settle(200);
     }
+
+    runEditThumbs(base);
+}
+
+void SelfTest::runEditThumbs(const QString& base) {
+    // U038d (audit-perf #5, left open by U038b): the edit workspace's filmstrip and scan list read their
+    // thumbnails (cache decode, scaling) on QML's image loader thread, and a scan switch keeps every
+    // thumbnail already shown on screen until its new picture is ready
+    auto settle = [](int ms) { spinUntil([] { return false; }, ms); };
+    QQmlEngine* engine = qmlEngine(window_);
+    auto* provider =
+        engine ? dynamic_cast<ThumbProvider*>(engine->imageProvider(QStringLiteral("fk"))) : nullptr;
+    const QString folder = makeLibrary(6, QDir(base).filePath(QStringLiteral("libedit")));
+    // a thumbnail cell is empty when its Image draws nothing: not Ready, and not keeping its last picture
+    // while the next one loads (retainWhileLoading keeps the picture of the last Ready state)
+    QHash<QQuickItem*, bool> everReady;
+    QSet<QString> shownKeys, emptyKeys;
+    int samples = 0, empties = 0;
+    auto thumbs = [&] {
+        QList<QQuickItem*> out;
+        findItemIf([&](QQuickItem* i) {
+            if (i->objectName() == QLatin1String("filmstripThumb") ||
+                i->objectName() == QLatin1String("scanListThumb"))
+                out << i;
+            return false;
+        });
+        return out;
+    };
+    auto sample = [&] {
+        ++samples;
+        for (QQuickItem* img : thumbs()) {
+            const QString key = img->property("source").toUrl().toString(QUrl::RemoveQuery);
+            if (key.isEmpty() || !img->isVisible()) continue;
+            const int status = img->property("status").toInt(); // Image: Null 0, Ready 1, Loading 2, Error 3
+            if (status == 1) everReady[img] = true;
+            const bool picture =
+                status == 1 ||
+                (status == 2 && img->property("retainWhileLoading").toBool() && everReady.value(img));
+            if (picture) {
+                shownKeys.insert(key);
+            } else if (shownKeys.contains(key)) {
+                ++empties;
+                emptyKeys.insert(key.section(QLatin1Char('/'), -2));
+            }
+        }
+    };
+    const int uiReq0 = provider ? provider->thumbRequestsOnUiThread() : 0;
+    const int req0 = provider ? provider->thumbRequests() : 0;
+    const int uiDec0 = app_->diskThumbs().decodesOnUiThread();
+    auto frames = connect(window_, &QQuickWindow::afterAnimating, this, [&] { sample(); });
+    app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
+    window_->setProperty("homeShown", false);
+    settle(200);
+    const bool opened = !folder.isEmpty() && app_->openLibrary(folder);
+    settle(500);
+    app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+    settle(500);
+    std::vector<QString> ids;
+    for (const auto& s : app_->project().scans)
+        ids.push_back(toQ(s.scanId));
+    int switched = 0;
+    for (int pass = 0; pass < 2; ++pass) // the first pass opens each scan, the second finds them in memory
+        for (const QString& id : ids) {
+            app_->selectScan(id);
+            if (spinUntil(
+                    [&] {
+                        sample();
+                        return app_->currentScanId() == id && app_->canvasScan().ready;
+                    },
+                    120000))
+                ++switched;
+            settle(250);
+        }
+    app_->waitIdle(600000);
+    settle(300);
+    disconnect(frames);
+    int readyAtEnd = 0;
+    for (QQuickItem* img : thumbs())
+        if (img->isVisible() && img->property("status").toInt() == 1) ++readyAtEnd;
+    const int uiReq = provider ? provider->thumbRequestsOnUiThread() - uiReq0 : -1;
+    const int loaderReq = provider ? provider->thumbRequests() - req0 - uiReq : 0;
+    const int uiDec = app_->diskThumbs().decodesOnUiThread() - uiDec0;
+    check(QStringLiteral("U038d audit-perf #5: opening a library of 6 scans and stepping through them in the "
+                         "edit workspace reads no thumbnail on the UI thread (filmstrip, scan list)"),
+          provider && opened && switched == 2 * static_cast<int>(ids.size()) && uiReq == 0 && uiDec == 0 &&
+              loaderReq > 0,
+          QStringLiteral("%1 of %2 switches shown; requests on the UI thread %3 (cache decodes %4), on the "
+                         "loader thread %5")
+              .arg(switched)
+              .arg(2 * ids.size())
+              .arg(uiReq)
+              .arg(uiDec)
+              .arg(loaderReq));
+    QStringList some = QStringList(emptyKeys.begin(), emptyKeys.end()).mid(0, 4);
+    check(QStringLiteral("U038d a scan switch never shows an empty thumbnail cell for a print or scan whose "
+                         "thumbnail was already shown (filmstrip, scan list)"),
+          opened && samples > 0 && shownKeys.size() >= static_cast<int>(ids.size()) && empties == 0 &&
+              readyAtEnd > 0,
+          QStringLiteral("%1 samples, %2 thumbnails shown, %3 empty samples (%4), %5 drawn at the end")
+              .arg(samples)
+              .arg(shownKeys.size())
+              .arg(empties)
+              .arg(some.join(QStringLiteral(", ")))
+              .arg(readyAtEnd));
+    app_->newProject();
+    app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+    settle(200);
 }
 
 int SelfTest::scenarioTimings() {
@@ -754,6 +866,12 @@ int SelfTest::scenarioTimings() {
         o["diskThumbDecodes"] = app_->diskThumbs().decodes();
         o["diskThumbDecodesOnUiThread"] = app_->diskThumbs().decodesOnUiThread();
 #endif
+        // U038d: thumbnail requests to the image provider since the app started, and those on the UI thread
+        if (QQmlEngine* e = qmlEngine(window_))
+            if (auto* p = dynamic_cast<ThumbProvider*>(e->imageProvider(QStringLiteral("fk")))) {
+                o["thumbRequests"] = p->thumbRequests();
+                o["thumbRequestsOnUiThread"] = p->thumbRequestsOnUiThread();
+            }
         int nPrints = 0;
         for (const auto& sc : app_->project().scans)
             nPrints += static_cast<int>(sc.items.size());

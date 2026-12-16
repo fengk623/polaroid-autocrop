@@ -104,11 +104,15 @@ Rectangle {
                     color: Theme.surfaceWell
                     Image {
                         id: img
+                        objectName: "filmstripThumb"
                         anchors.fill: parent
                         source: cell.thumb
                         fillMode: Image.PreserveAspectFit
-                        cache: false
-                        asynchronous: false
+                        // U038d (audit-perf #5): read and scaled on the image loader thread; the picture stays until the
+                        // next revision is ready, and a cell scrolled back into view takes it from the pixmap cache at once
+                        asynchronous: true
+                        retainWhileLoading: true
+                        cache: true
                     }
                     // status icons over a scrim (max 4 + "+n")
                     Rectangle {

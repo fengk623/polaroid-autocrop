@@ -98,6 +98,10 @@ QImage ThumbProvider::requestImage(const QString& id, QSize* size, const QSize& 
     const QString key = id.section(QLatin1Char('/'), 1).section(QLatin1Char('?'), 0, 0);
     const bool onUi = app_->thread() == QThread::currentThread();
     QImage img;
+    if (kind == QLatin1String("scan") || kind == QLatin1String("item")) {
+        ++thumbRequests_;
+        if (onUi) ++thumbRequestsOnUi_;
+    }
     // U038b: a library's cached thumbnail is read here, on the image loader thread, without the UI thread
     // (T27 does not apply: nothing waits for the UI thread on this path)
     if (kind == QLatin1String("scan") || kind == QLatin1String("item"))

@@ -1122,3 +1122,25 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
   loupe, U036 dialogs/home/Tab, U038b app performance; running from wave 1: U038a core performance, U038c canvas.
 - Mac mini: the owner linked the desktop app on it, but the session's device link still points at the owner's
   Windows PC (busy with research — not touched); it switches at a turn boundary.
+
+## 2026-12-16
+
+### 00:00– — F17 wave 2 integrated; budget cut to at most 3 agents
+- 2026-12-15 22:34 the owner asked to reduce the swarm to normal use, at most 3 agents at once. Running agents were
+  told to wrap up; each opened its PR and stopped.
+- Merged into `unit/U030-polish` (local build and full self-test after each merge; conflicts by hand): #41 U038a core
+  performance; #44 U033 ratings/labels/flags/HUD; #45 U031 workspace switch + activity indicator; #46 U032 panels,
+  right rail, number fields; #43 U038c canvas speed + surround; #47 U038b app-side performance; #48 U036 dialog
+  buttons, home page, Tab keys; #49 U034 library bar, empty states, single view (loupe).
+- Bugs found while integrating (BUGLOG ST-INT-1…6), each with a check: the Lanczos fast path still cut columns at
+  64 taps (core red on all OSes after U038a + U039a); undefined bound to the prints-per-scan spin box; after U038b
+  the edit workspace's filmstrip and scan list, alive behind the library, made a library without its cache decode
+  every scan; U034's overlay drew ★ text; order effects in the self-test (a saved open section, scrubbable fields
+  read-only until clicked, the text scenario's label-column check without a print); two selected rows in the
+  libraries list on the home page.
+- Merged tree, local: core 295/295; self-test 470 passed, 0 failed, 0 skipped; text scenario 35/35 in zh_CN 1×,
+  zh_CN 2× and en 1.5×; freeze list 75 passed + 3 by CI steps + 3 manual; all repository checks. CI on #42 at
+  61c433c: all jobs green on Linux, macOS and Windows, both packages built.
+- Visual review of the merged snapshots (edit, library grid, single view, home in both themes, dialogs, 1100 px):
+  one bug (ST-INT-6); the stray chevrons in the 1100 px snapshots are software-renderer residue, not items (T30).
+- Wave 3 (2 agents): U034b library grid cell (spec §4.6), U038d thumbnails off the UI thread (U038b's open item).
