@@ -57,7 +57,8 @@ Rectangle {
     Text {
         visible: strip.count === 0
         anchors.centerIn: parent
-        text: qsTr("Detected prints appear here.")
+        // ST-INT-9: in the library a print is 相纸 (the shared strip used the edit workspace's words)
+        text: strip.library ? qsTr("No prints in this list.") : qsTr("Detected prints appear here.")
         font.pixelSize: Theme.fontBody
         color: Theme.textTertiary
     }
