@@ -184,6 +184,10 @@ class SelfTest : public QObject {
     /// in the process's language; the text scenario runs it in Chinese and at 2× (runLibraryBarText).
     void checkLibraryBarFit();
     void runLibraryBarText();
+    void runLibraryCell();     ///< U034b: the library grid cell (pro-polish §4.6)
+    void runLibraryCellText(); ///< U034b: the cell footer fits the smallest cell in this language and scale
+    int checkLibraryCellFooter(const QString& where);
+    QList<QQuickItem*> libraryCells() const;
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.

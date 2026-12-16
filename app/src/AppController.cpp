@@ -361,8 +361,10 @@ const QVariantMap& settingDefaults() {
         {"recentProjects", QStringList{}},
         {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first
         {"libraryThumbSize", 176},          // F17 A15 (U034): grid cell width, 100–320 px
-        {"loupeInfo", 0},          // F17 A18 (U034): single-view info overlay 0 off, 1 basic, 2 extended
-        {"workspace", "library"}}; // UX-05/06: "library" (home, U019) or "edit"
+        {"loupeInfo", 0},            // F17 A18 (U034): single-view info overlay 0 off, 1 basic, 2 extended
+        {"libraryBadges", true},     // pro-polish §4.6 (U034b): View ▸ Show Badges on grid cells
+        {"libraryLabelTint", false}, // pro-polish §4.6 (U034b): View ▸ Tint Cells with Colour Labels
+        {"workspace", "library"}};   // UX-05/06: "library" (home, U019) or "edit"
     return defaults;
 }
 } // namespace
@@ -1750,6 +1752,21 @@ void AppController::rebuildLibraryGrid() {
             row.current = e.id == curItem_;
             row.selected = selected.count(e.id) > 0;
             row.excluded = it && it->excluded;
+            // pro-polish §4.6 (U034b): the filmstrip's status set, most important workflow state last
+            if (it) {
+                if (confidenceClass(it->confidence) == QLatin1String("low") && !it->reviewed)
+                    row.badges << QStringLiteral("low");
+                if (it->outerSource == fk::BoundarySource::manual ||
+                    it->innerSource == fk::BoundarySource::manual)
+                    row.badges << QStringLiteral("edited");
+                const bool relinked =
+                    std::any_of(it->edits.begin(), it->edits.end(),
+                                [](const fk::EditVersion& v) { return !v.relinkedPath.empty(); });
+                const bool finalDone = !it->finalExport.empty();
+                if (!it->edits.empty() && !relinked) row.badges << QStringLiteral("exported");
+                if (relinked && !finalDone) row.badges << QStringLiteral("relinked");
+                if (finalDone) row.badges << QStringLiteral("final");
+            }
         } else {
             row.title = toQ(e.fileName);
             row.prints = s ? static_cast<int>(s->items.size()) : 0;

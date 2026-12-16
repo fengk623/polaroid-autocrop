@@ -80,6 +80,9 @@ MenuBar {
                 Item2 { required property var modelData; text: modelData.text; keys: (App.settings.canvasSurround || "medium") === modelData.value ? "✓" : ""; onTriggered: App.setSetting("canvasSurround", modelData.value) }
             }
         }
+        // pro-polish §4.6 (U034b): library grid cells
+        Item2 { objectName: "menuShowBadges"; text: qsTr("Show Badges"); keys: App.settings.libraryBadges !== false ? "✓" : ""; onTriggered: App.setSetting("libraryBadges", App.settings.libraryBadges === false) }
+        Item2 { objectName: "menuLabelTint"; text: qsTr("Tint Cells with Colour Labels"); keys: App.settings.libraryLabelTint === true ? "✓" : ""; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() } }
         Item2 { action: Action { text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() } }

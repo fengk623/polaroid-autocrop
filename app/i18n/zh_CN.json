@@ -979,6 +979,8 @@
   "Exported": "已导出",
   "Low confidence": "低置信度",
   "Sort: %1": "排序：%1",
-  "Search": "搜索"
+  "Search": "搜索",
+  "Show Badges": "显示状态标记",
+  "Tint Cells with Colour Labels": "按颜色标签为单元格着色"
  }
 }

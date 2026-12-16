@@ -75,6 +75,9 @@ P.MenuBar {
                 onObjectRemoved: (i, o) => surroundSub.removeItem(o)
             }
         }
+        // pro-polish §4.6 (U034b): library grid cells
+        P.MenuItem { enabled: bar.idle; text: qsTr("Show Badges"); checkable: true; checked: App.settings.libraryBadges !== false; onTriggered: App.setSetting("libraryBadges", App.settings.libraryBadges === false) }
+        P.MenuItem { enabled: bar.idle; text: qsTr("Tint Cells with Colour Labels"); checkable: true; checked: App.settings.libraryLabelTint === true; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
         P.MenuSeparator {}
         P.MenuItem { enabled: bar.idle; text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() }
