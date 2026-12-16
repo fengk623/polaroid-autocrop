@@ -59,5 +59,39 @@ run's `scenario-memory.json` (`mallocInUseMB`, `mallocFreeMB`).
 
 Not yet measured: real 8 GB / 16 GB laptops (HV), app idle/preview working set on macOS/Windows outside CI.
 
+### 3.2 Core hot paths, U038a (perf audit #1, #4, #7, #8), cloud Linux VM
+Machine: cloud Linux VM, 2 vCPU (Intel Xeon 2.1 GHz, SHA-NI present), 7 GB RAM, Ubuntu 24.04; Release build, GCC 13.
+These numbers are from that machine only. Before = `unit/U030-polish` ce7c157 with only `fkcli bench` added
+(`/home/claude/wt/u038a-base`), after = `unit/U038a-core-perf`; both binaries run alternately in one script while
+holding the build lock (no other build running, load ≈ 1.1–1.5 = the benchmark itself), page cache warm (files read
+once before timing), best of 2–3 runs unless two runs are listed. Inputs (fkfixture, seed 3, 4 prints, 16-bit RGB,
+LZW, sRGB ICC): **(A)** 1200 DPI A4, 10205 × 14031, 16-row strips, 954 MB file; **(B)** 1600 DPI A4,
+13606 × 18709, 256² tiles, 1.66 GB file. Commands: `fkcli bench sha|detect|region|display|straighten <scan>
+[--threads N] [--sha portable]`, `fkcli bench diff`, `fkcli perf <scan> --what print`.
+
+| Path | Input | Before | After | Output |
+| --- | --- | --- | --- | --- |
+| SHA-256 of the whole file (`sha256File`: import, scan open, composite preview, export records) | (A) / (B) | 3.88 s (235 MB/s) / 6.70 s (236 MB/s) | 0.74 s (1232 MB/s) / 1.29 s (1231 MB/s) with x86 SHA-NI; portable fallback 294 / 291 MB/s | same digests |
+| Export of the 4 prints, pixel crop, 16-bit LZW TIFF (3 SHA passes per output) | (A) | 21.6 s (5.86, 5.49, 6.00, 4.22) | 16.4 s (4.54, 4.13, 4.69, 3.06) | peak RSS 343 MB both |
+| Proxy (`buildProxy`), 1 → 2 decode workers | (A) | 4.06 / 5.09 s | 1 worker 4.28 / 4.45 s; 2 workers 2.85 / 2.29 s | proxy bit-identical (SHA-256 of the floats) |
+| | (B) | 8.39 / 8.62 s | 1 worker 7.75 / 7.95 s; 2 workers 3.95 / 5.33 s | bit-identical |
+| Stage B (full-resolution refinement pass) | (A) | 2.97 / 2.97 s | 2 workers 1.58 / 1.68 s | detection result identical (SHA-256 of the result JSON without timings) |
+| | (B) | 5.49 / 5.69 s | 2 workers 3.06 / 4.65 s | identical |
+| Detection total (proxy + stage A + stage B) | (A) | 7.96 / 9.18 s | 2 workers 5.36 / 4.88 s | identical |
+| | (B) | 14.67 / 15.12 s | 2 workers 7.79 / 10.78 s | identical |
+| Detection accounted peak / peak RSS | (A) / (B) | 197 / 239 MB, 192 / 234 MB | 2 workers 217 / 262 MB, 238 / 282 MB | — |
+| `loadRegion` of the 4 prints (read step of upright/straightened export, composite) | (A) | 6.90 / 6.95 s | 1 worker 5.47 / 5.42 s; 2 workers 3.03 / 2.95 s | bytes identical |
+| | (B) | 7.90 / 7.43 s | 1 worker 5.12 / 5.13 s; 2 workers 3.07 / 3.25 s | bytes identical |
+| Straightened export of the 4 prints (Lanczos-3; `parallelFor` uses 1 worker on 2 vCPU) | (A) | 46.9 s (12.6, 12.1, 13.6, 8.6) | 25.9 s (7.1, 6.9, 7.2, 4.8) | pixel-identical: max \|Δ\| 0 over 230 M samples |
+| Display transform 16-bit → 8-bit RGB (4096 × 2048 region, scan sRGB → Adobe RGB) | (A) / (B) | 7.1 / 7.1 Mpx/s | 30.6 / 29.9 Mpx/s | ≤ 1 code from the full pipeline (test) |
+| Display transform float → 8-bit RGB (5 Mpx, proxy display) | — | 6.2 / 6.0 Mpx/s | 42.2 / 39.5 Mpx/s | ≤ 1 code (test) |
+| Display transform creation | — | 1 ms | 20 ms (tables + check on ≈ 45 000 colours) | — |
+
+Reading: decode workers default to min(4, hardware threads − 1) — **1 on this 2-vCPU VM**, so the app here keeps the
+serial timings; the 2-worker rows show the scaling the default gives on machines with ≥ 3 hardware threads (not
+measured on such a machine yet). The serial "after" rows of `loadRegion` came out faster than "before" in every
+run; the code path is the same loop, and the reason was not investigated (no claim is made for it). Not measured:
+macOS (ARMv8 SHA2 path), Windows, real scans, uncompressed scans (decoded serially by design).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
