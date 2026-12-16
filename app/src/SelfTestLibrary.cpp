@@ -744,7 +744,8 @@ void SelfTest::runLibraryLoupe() {
         check(QStringLiteral(
                   "U034 I cycles the single view's info overlay Off → basic → extended (pixel size, dpi, "
                   "status) → Off; the choice is kept"),
-              off0 && basic && extended && off && stored && extText.contains(QLatin1String("px")),
+              off0 && basic && extended && off && stored && extText.contains(QChar(0x00D7)) &&
+                  extText.contains(QLatin1String("dpi")), // M-T1: "× … dpi" in every language (was "px")
               QStringLiteral("off %1, basic %2, extended %3 ('%4'), off %5, stored %6")
                   .arg(off0)
                   .arg(basic)

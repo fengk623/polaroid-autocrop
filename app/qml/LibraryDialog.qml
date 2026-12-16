@@ -87,7 +87,8 @@ FkDialog {
     FolderDialog {
         id: parentDialog
         title: qsTr("Folder for the library")
-        onAccepted: d.parentFolder = App.localFile(selectedFolder)
+        currentFolder: App.settings.lastDialogFolder ? App.settings.lastDialogFolder : App.fileUrl(d.parentFolder) // M-4
+        onAccepted: { App.setSetting("lastDialogFolder", String(selectedFolder)); d.parentFolder = App.localFile(selectedFolder) }
     }
     onOpened: { nameField.forceActiveFocus(); nameField.selectAll() }
 }

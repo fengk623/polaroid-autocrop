@@ -1762,7 +1762,11 @@ void AppController::rebuildLibraryGrid() {
         if (e.print) {
             const auto itf = itemById.find(e.id);
             const fk::ItemRecord* it = itf == itemById.end() ? nullptr : itf->second;
-            row.title = it ? toQ(it->label) : QString();
+            // M-3: "P01" alone repeats on every single-print scan; the scan's name tells the cells apart (the
+            // footer elides the middle, so the label and the end of the name stay visible)
+            row.title =
+                it ? toQ(it->label) + QStringLiteral(" · ") + QFileInfo(toQ(e.fileName)).completeBaseName()
+                   : QString();
             row.subtitle = toQ(e.fileName);
             row.thumb = QStringLiteral("image://fk/item/%1?%2").arg(row.id).arg(r ? r->rev : 0);
             row.current = e.id == curItem_;
