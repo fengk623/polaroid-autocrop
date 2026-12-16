@@ -194,6 +194,17 @@ class AppController : public QObject {
     Q_INVOKABLE void libraryRequestThumb(const QString& scanId);
     /// The single view shows this scan's print: its preview is read when not in memory.
     Q_INVOKABLE void libraryRequestPreview(const QString& scanId);
+    /// F17 A17/A18 (U034) the single view (loupe) of a print or a scan: its picture's size in scan pixels as
+    /// shown (upright print, turned scan), the proxy's scale, whether the preview is read yet, and the info
+    /// overlay's fields {kind, width, height, proxyScale, preview, loading, title, scanName, rating,
+    /// colorLabel, pick, dpi, status}.
+    Q_INVOKABLE QVariantMap libraryLoupe(const QString& id) const;
+    /// The loupe at 100 %: reads the rectangle (x, y, w, h in the picture's shown pixels) of the current
+    /// scan at full resolution on the io lane; libraryDetailReady gives it as image://fk/loupe/<id>?<gen>.
+    /// Only one patch is kept (counted in the cache budget as "loupe").
+    Q_INVOKABLE void libraryRequestDetail(const QString& id, double x, double y, double w, double h);
+    /// Drops the loupe's full-resolution patch (back to fit, another print, single view left).
+    Q_INVOKABLE void libraryReleaseDetail();
     /// Diagnostics (self-test): scans decoded for a preview since the start.
     Q_INVOKABLE int previewDecodes() const { return previewDecodes_; }
     /// A folder holding a library (or a file inside one).
@@ -432,6 +443,8 @@ class AppController : public QObject {
     /// The known libraries or what their cards show changed (U019).
     void librariesChanged();
     void libraryViewChanged();
+    /// U034: the loupe's full-resolution patch for `id` (picture pixels x, y, w, h), generation `gen`.
+    void libraryDetailReady(const QString& id, double x, double y, double w, double h, int gen);
     void redetectReviewChanged();
     /// F17 H4: a scan was removed; QML offers Undo.
     void scanRemoved(const QString& name);
@@ -695,6 +708,9 @@ class AppController : public QObject {
     };
     mutable std::map<QString, LibraryCardDisk> cardDisk_;
     mutable int cardDiskReads_ = 0;
+    /// U034 the loupe's one full-resolution patch (display space of its picture) and its request count.
+    QImage loupeImage_;
+    int loupeGen_ = 0;
     const LibraryCardDisk& libraryCardDisk(const QString& folder) const;
     /// Emits librariesChanged after dropping the cards' disk reads (every emit goes through here).
     void notifyLibrariesChanged();

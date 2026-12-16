@@ -8,6 +8,7 @@ AbstractButton {
     property string tip: ""
     property string shortcutText: ""
     property bool active: false
+    property real iconSize: Theme.toolGlyph
     implicitWidth: Theme.hit
     implicitHeight: Theme.hit
     hoverEnabled: true
@@ -21,6 +22,7 @@ AbstractButton {
         Icon {
             anchors.centerIn: parent
             name: b.iconName
+            size: b.iconSize
             color: b.active ? Theme.accent : Theme.textPrimary
         }
     }

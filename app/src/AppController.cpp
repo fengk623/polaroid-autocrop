@@ -353,7 +353,9 @@ const QVariantMap& settingDefaults() {
         {"rightTab", 0},
         {"recentProjects", QStringList{}},
         {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first
-        {"workspace", "library"}};          // UX-05/06: "library" (home, U019) or "edit"
+        {"libraryThumbSize", 176},          // F17 A15 (U034): grid cell width, 100–320 px
+        {"loupeInfo", 0},          // F17 A18 (U034): single-view info overlay 0 off, 1 basic, 2 extended
+        {"workspace", "library"}}; // UX-05/06: "library" (home, U019) or "edit"
     return defaults;
 }
 } // namespace
@@ -1866,6 +1868,138 @@ void AppController::libraryRequestPreview(const QString& scanId) {
     if (r.display.isNull() && r.state != QLatin1String("detecting") && r.state != QLatin1String("changed") &&
         r.state != QLatin1String("error"))
         loadPreview(id, 1, true); // merged with an opening in flight
+}
+
+namespace {
+/// U034: a point of a picture turned `turns` quarter turns clockwise (`w`×`h` before turning) — source →
+/// shown and back. QTransform().rotate(90 · turns) turns pictures the same way (thumbnail()).
+QPointF turnedPoint(QPointF p, double w, double h, int turns) {
+    switch (((turns % 4) + 4) % 4) {
+    case 1:
+        return {h - p.y(), p.x()};
+    case 2:
+        return {w - p.x(), h - p.y()};
+    case 3:
+        return {p.y(), w - p.x()};
+    default:
+        return p;
+    }
+}
+QPointF unturnedPoint(QPointF p, double w, double h, int turns) {
+    switch (((turns % 4) + 4) % 4) {
+    case 1:
+        return {p.y(), h - p.x()};
+    case 2:
+        return {w - p.x(), h - p.y()};
+    case 3:
+        return {w - p.y(), p.x()};
+    default:
+        return p;
+    }
+}
+} // namespace
+
+QVariantMap AppController::libraryLoupe(const QString& id) const {
+    const std::string sid = toStd(id);
+    const fk::ScanRecord* s = findScan(sid);
+    const fk::ItemRecord* it = s ? nullptr : item(sid);
+    if (!s && it) s = scanOf(sid);
+    if (!s) return {};
+    const ScanRuntime* r = nullptr;
+    if (auto f = rt_.find(s->scanId); f != rt_.end()) r = &f->second;
+    int64_t w = s->info.width, h = s->info.height;
+    int turns = s->rotation;
+    if (it) {
+        const fk::RectI b = fk::boundingRect(it->outer);
+        w = b.w;
+        h = b.h;
+        turns = it->upright;
+    }
+    if (turns % 2) std::swap(w, h);
+    const QString state = r ? r->state : QStringLiteral("pending");
+    const bool preview = r && !r->display.isNull();
+    const fk::LibraryMeta& m = it ? it->library : s->library;
+    QStringList status;
+    if (s->missing)
+        status << tr("Missing");
+    else if (it) {
+        const bool relinked = std::any_of(it->edits.begin(), it->edits.end(),
+                                          [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
+        if (it->excluded)
+            status << tr("Excluded");
+        else if (!it->finalExport.empty())
+            status << tr("Final");
+        else if (relinked)
+            status << tr("Relinked");
+        else if (!it->edits.empty())
+            status << tr("Exported");
+        else
+            status << (it->reviewed ? tr("Reviewed") : tr("Review required"));
+        if (confidenceClass(it->confidence) == QLatin1String("low")) status << tr("Low confidence");
+    } else {
+        status << tr("%n print(s)", "", static_cast<int>(s->items.size()));
+    }
+    return {{"kind", it ? QStringLiteral("print") : QStringLiteral("scan")},
+            {"width", static_cast<qlonglong>(w)},
+            {"height", static_cast<qlonglong>(h)},
+            {"proxyScale", r ? std::max(1, r->proxyScale) : std::max(1, s->proxyScale)},
+            {"preview", preview},
+            {"loading", !preview && !s->missing && state != QLatin1String("error") &&
+                            state != QLatin1String("changed") && state != QLatin1String("missing")},
+            {"title", it ? toQ(it->label) : QFileInfo(toQ(s->path)).fileName()},
+            {"scanName", QFileInfo(toQ(s->path)).fileName()},
+            {"rating", m.rating},
+            {"colorLabel", toQ(m.colorLabel)},
+            {"pick", toQ(m.pick)},
+            {"dpi", s->info.dpiX > 0 ? tr("%1 dpi").arg(std::lround(s->info.dpiX)) : QString()},
+            {"status", status.join(QStringLiteral(" · "))}};
+}
+
+void AppController::libraryRequestDetail(const QString& id, double x, double y, double w, double h) {
+    const std::string sid = toStd(id);
+    const fk::ScanRecord* s = findScan(sid);
+    const fk::ItemRecord* it = s ? nullptr : item(sid);
+    if (!s && it) s = scanOf(sid);
+    if (!s || s->missing || s->scanId != curScan_ || w <= 0 || h <= 0) return;
+    QRectF src(0, 0, static_cast<double>(s->info.width), static_cast<double>(s->info.height));
+    int turns = s->rotation;
+    if (it) {
+        const fk::RectI b = fk::boundingRect(it->outer);
+        src = QRectF(b.x, b.y, b.w, b.h);
+        turns = it->upright;
+    }
+    // the shown rectangle in the scan (whole scan pixels), then requested at 1:1
+    const QRectF part = QRectF(unturnedPoint({x, y}, src.width(), src.height(), turns),
+                               unturnedPoint({x + w, y + h}, src.width(), src.height(), turns))
+                            .normalized()
+                            .translated(src.topLeft())
+                            .intersected(src);
+    const QRectF r(std::floor(part.left()), std::floor(part.top()),
+                   std::ceil(part.right()) - std::floor(part.left()),
+                   std::ceil(part.bottom()) - std::floor(part.top()));
+    if (r.width() < 1 || r.height() < 1) return;
+    const int gen = ++loupeGen_;
+    const int ow = static_cast<int>(r.width()), oh = static_cast<int>(r.height());
+    requestDetail(
+        r, ow, oh, static_cast<quint64>(gen), [this, id, src, turns](QImage img, QRectF got, quint64 g) {
+            if (static_cast<int>(g) != loupeGen_) return; // a newer request (or a release) superseded it
+            if (turns % 4) img = img.transformed(QTransform().rotate(90.0 * turns));
+            const QRectF shown =
+                QRectF(turnedPoint(got.topLeft() - src.topLeft(), src.width(), src.height(), turns),
+                       turnedPoint(got.bottomRight() - src.topLeft(), src.width(), src.height(), turns))
+                    .normalized();
+            loupeImage_ = std::move(img);
+            noteCache("loupe", imageBytes(loupeImage_), true);
+            Q_EMIT libraryDetailReady(id, shown.x(), shown.y(), shown.width(), shown.height(),
+                                      static_cast<int>(g));
+        });
+}
+
+void AppController::libraryReleaseDetail() {
+    ++loupeGen_; // a patch still being read is not shown
+    if (loupeImage_.isNull()) return;
+    loupeImage_ = QImage();
+    noteCache("loupe", 0);
 }
 
 void AppController::libraryRequestThumb(const QString& scanId) {
@@ -3494,6 +3628,17 @@ void AppController::refreshItemThumbs(const std::string& scanId) {
 QImage AppController::thumbnail(const QString& id) const {
     const QString kind = id.section(QLatin1Char('/'), 0, 0);
     const std::string key = toStd(id.section(QLatin1Char('/'), 1).section(QLatin1Char('?'), 0, 0));
+    if (kind == QLatin1String("loupe")) return loupeImage_; // U034: the single view's full-resolution patch
+    if (kind == QLatin1String("scanview")) {
+        // U034 single view of a scan: its preview turned as the scan is shown (the thumbnail until it is
+        // read)
+        auto f = rt_.find(key);
+        const fk::ScanRecord* s = findScan(key);
+        if (f == rt_.end() || !s) return {};
+        const QImage& img = f->second.display.isNull() ? f->second.thumb : f->second.display;
+        if (s->rotation == 0 || img.isNull()) return img;
+        return img.transformed(QTransform().rotate(90.0 * s->rotation));
+    }
     if (kind == QLatin1String("scan")) {
         auto f = rt_.find(key);
         if (f == rt_.end()) return {};

@@ -59,7 +59,13 @@ Item {
         "flag": "M5.5 21 V3 M5.5 3.5 H19.5 L16.5 8.75 L19.5 14 H5.5",
         "unflag": "M5.5 21 V3 M5.5 3.5 H19.5 L16.5 8.75 L19.5 14 H5.5 M3 19 L21 5",
         "reject": "M5.5 21 V3 M9.5 3.5 L19.5 13.5 M19.5 3.5 L9.5 13.5",
-        "labelNone": "M12 3.5 A8.5 8.5 0 1 0 12.01 3.5 M6 18 L18 6"
+        "labelNone": "M12 3.5 A8.5 8.5 0 1 0 12.01 3.5 M6 18 L18 6",
+        // U034 library bar and empty states
+        "single": "M4 5 H20 V19 H4 Z",
+        "filter": "M4 5 H20 L14 12.5 V19 L10 17 V12.5 Z",
+        "sort": "M7 4 V20 M4 17 L7 20 L10 17 M17 20 V4 M14 7 L17 4 L20 7",
+        "thumbSize": "M3 14 H9 V20 H3 Z M12 4 H21 V13 H12 Z",
+        "search": "M10.5 4 A6.5 6.5 0 1 0 10.51 4 M15.2 15.2 L20 20"
     })
     // shapes drawn solid in their colour
     readonly property var solid: ({ "star": true })

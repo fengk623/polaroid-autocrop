@@ -6909,7 +6909,8 @@ int SelfTest::runScenario(const QString& name) {
     else if (name ==
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
     {
-        runThemeTokens(); // U030: the theme tokens and their contrast go with the text checks
+        runThemeTokens();    // U030: the theme tokens and their contrast go with the text checks
+        runLibraryBarText(); // U034: the library bar fits in this language and scale
         const int textProblems = runTextLayout();
         runLabelColumn(); // U032 A9: the label column in this language
         rc = textProblems == 0 && allOk_ ? 0 : 1;
@@ -6940,10 +6941,13 @@ int SelfTest::runScenario(const QString& name) {
         runHome();
         runLibraryGrid();
         runRatings();
+        runLibraryLoupe();
         runWorkspaces();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("ratings")) { // U033: ratings, labels, flags, HUD, info panel alone
         runRatings();
+    } else if (name == QLatin1String("loupe")) { // U034: the library bar, empty states and single view alone
+        runLibraryLoupe();
         rc = allOk_ ? 0 : 1;
     }
     QJsonObject report{
@@ -7842,6 +7846,7 @@ int SelfTest::run() {
     runHome();
     runLibraryGrid();
     runRatings();
+    runLibraryLoupe();
     runWorkspaces();
     runFreezeRegression();
     runLayout();

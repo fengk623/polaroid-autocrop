@@ -1,13 +1,15 @@
 // Segmented switch: height 26, radius 4; selected = controlFill + textPrimary; optional 6 px accent dots.
 // `fill` (F17 A9): equal segments across the whole width (the right rail's tabs).
+// `iconOnly` (U034): 16 px icons without the words where the bar is narrow; the tooltip still names the choice.
 import QtQuick
 import QtQuick.Controls.Basic
 
 Rectangle {
     id: root
-    property var model: []        // [{text, value, tip, dot}]
+    property var model: []        // [{text, value, tip, dot, icon}]
     property var value
     property bool fill: false
+    property bool iconOnly: false
     signal activated(var value)
     implicitHeight: 26
     // filled: the natural minimum (the width comes from the layout; no loop through the segment widths)
@@ -25,13 +27,14 @@ Rectangle {
                 id: seg
                 required property var modelData
                 height: row.height
+                readonly property bool hasIcon: (modelData.icon || "").length > 0
                 width: root.fill ? (row.width - row.spacing * (root.model.length - 1)) / Math.max(1, root.model.length)
-                                 : Math.max(44, label.implicitWidth + 20)
+                     : root.iconOnly && hasIcon ? 32 : Math.max(44, content.implicitWidth + 20)
                 hoverEnabled: true
                 focusPolicy: Qt.TabFocus // M2
                 Accessible.name: modelData.text
-                ToolTip.visible: hovered && (modelData.tip || "").length > 0
-                ToolTip.text: modelData.tip || ""
+                ToolTip.visible: hovered && ((modelData.tip || "").length > 0 || root.iconOnly)
+                ToolTip.text: modelData.tip || modelData.text
                 ToolTip.delay: 600
                 onClicked: root.activated(modelData.value)
                 background: Rectangle {
@@ -42,13 +45,26 @@ Rectangle {
                     border.width: seg.visualFocus ? 2 : 0
                 }
                 contentItem: Item {
-                    Text {
-                        id: label
-                        objectName: "segmentLabel"
+                    Row {
+                        id: content
                         anchors.centerIn: parent
-                        text: seg.modelData.text
-                        font.pixelSize: Theme.fontBody
-                        color: root.value === seg.modelData.value ? Theme.textPrimary : Theme.textSecondary
+                        spacing: Theme.spacingXs
+                        Icon {
+                            visible: seg.hasIcon
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: seg.modelData.icon || ""
+                            size: Theme.iconButton
+                            color: root.value === seg.modelData.value ? Theme.textPrimary : Theme.textSecondary
+                        }
+                        Text {
+                            id: label
+                            objectName: "segmentLabel"
+                            visible: !(root.iconOnly && seg.hasIcon)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: seg.modelData.text
+                            font.pixelSize: Theme.fontBody
+                            color: root.value === seg.modelData.value ? Theme.textPrimary : Theme.textSecondary
+                        }
                     }
                     Rectangle {
                         visible: !!seg.modelData.dot
