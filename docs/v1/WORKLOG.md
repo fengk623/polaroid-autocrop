@@ -1097,3 +1097,28 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
 - Done: VERSION 1.0.0-rc.1 (no code change from 0.8.0-alpha.5), CHANGELOG, release notes v1.0.0-rc.1 (changes since
   the last public release v0.6.0-alpha.1), USER-GUIDE version lines, COMPLETION, PROGRESS. Plan: push to #35, CI,
   merge #34 → #35, publish v1.0.0-rc.1 from `main` (release workflow, publish), then the acceptance guide.
+
+## 2026-12-15
+
+### 18:38– — F17 pro polish, wave 1 (owner away; delegated)
+- Owner brief: polish in the design language of the reference catalog/raw editors (principles only, IP rule in
+  PRD/F17), optimise what is worth it, test and fix every bug, archive first; many agents allowed; local compute and
+  GitHub allowed; never touch the owner's other files.
+- Archive: branch `archive/1.0.0-rc.1` (7630477); tag pushes are refused by the session's proxy.
+- Toolchain in the cloud VM (2 vCPU, 7 GB): deps superbuild; Qt 6.8.3 qtbase/qtshadertools/qtdeclarative from the
+  GitHub mirrors (no OpenGL → software Qt Quick), 1 h 35 min. Baseline on main: core 252/252, self-test 282/282
+  (software renderer). The owner allowed CI artifact downloads (blob host) so macOS CI screenshots can be read.
+- Research and audits (read-only agents): design spec (docs/design/pro-polish-spec.md), logic audit (31 bugs, 5
+  high), QML audit (50 findings, 3 bug-high), performance audit (top 8 + correctness risks). PRD/F17-pro-polish.md
+  written from them (A1–A25, units U030–U039).
+- Wave 1 merged into `unit/U030-polish` (each unit PR green on Linux, macOS, Windows first): #36 U030a tokens v2 +
+  literal check; #37 U039b re-detection keeps prints / confirmations / read-only guard; #38 U039c lifecycle and
+  output; #40 U039a core file safety, paths, long paths; #39 U039d UI behaviour bugs. Conflicts resolved by hand
+  (bug log rows, self-test run order, rotateUpright guard + no-op turn, toasts: U039d's id-keyed version).
+- Merged tree, local: core 280/280; self-test 363 passed, 0 failed; all repository checks pass. Draft integration
+  PR #42 (unit/U030-polish → main) for CI on the whole.
+- Traps added: T28 (QML `on…` properties are handlers), T29 (git stash is shared across worktrees).
+- Wave 2 started: U031 workspace switch + activity, U032 panels/fields, U033 ratings/labels/HUD, U034 library bar +
+  loupe, U036 dialogs/home/Tab, U038b app performance; running from wave 1: U038a core performance, U038c canvas.
+- Mac mini: the owner linked the desktop app on it, but the session's device link still points at the owner's
+  Windows PC (busy with research — not touched); it switches at a turn boundary.
