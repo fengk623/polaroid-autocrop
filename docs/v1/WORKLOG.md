@@ -1144,3 +1144,17 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
 - Visual review of the merged snapshots (edit, library grid, single view, home in both themes, dialogs, 1100 px):
   one bug (ST-INT-6); the stray chevrons in the 1100 px snapshots are software-renderer residue, not items (T30).
 - Wave 3 (2 agents): U034b library grid cell (spec §4.6), U038d thumbnails off the UI thread (U038b's open item).
+
+### 01:35–03:30 — F17 waves 3–4 (owner allowed 7, then 10 agents for a limited time)
+- Merged: #51 U034b library cell; #50 U038d thumbnails off the UI thread; #52 U043 guide + rc.2 notes; #53 U040
+  edit-workflow bugs (3 medium); #54 U041 library-workflow bugs (2 medium); #55 U042 Chinese / 2× / light / keyboard
+  (4 bugs + 回导 wording); #56 U038e composite re-blend (≈ 0.21 s from 1.2–1.4 s); #57 U035b filmstrip under the
+  single view; #58 U044 large-scan scenario (not yet run); #59 U048 rc.1 compatibility (no incompatibility); #60
+  U047 review (1 low); #61 U046 malformed TIFF (1 medium fixed, 1 medium open).
+- Integration fixes: ST-INT-7 (library Tab hid the workspace switch and activity indicator); the loupe zoom checks'
+  pointer moved off the clamp zone once the filmstrip made the view shorter; FK-005's preview step given room for
+  four previews (ST-INT-8); the light-theme cell gap back to white (a dark gap failed the ring's 3:1 contrast);
+  braces for -Wdangling-else in the new TIFF test.
+- Disk: 98 % full at 02:19; deleted only merged units' build/scratch dirs and my own old self-test outputs (36 GB).
+- Complete stack, local: core 310/310; self-test 520 passed, 0 failed, 0 skipped. VERSION 1.0.0-rc.2, CHANGELOG,
+  release notes filled in.

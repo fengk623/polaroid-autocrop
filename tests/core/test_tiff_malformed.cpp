@@ -107,14 +107,18 @@ Outcome exercise(const std::filesystem::path& p) {
         }
         CancelToken cancel;
         auto proxy = buildProxy(**src, 64, cancel, {});
-        if (!proxy) EXPECT_FALSE(proxy.error().message.empty());
+        if (!proxy) {
+            EXPECT_FALSE(proxy.error().message.empty());
+        }
     } else {
         EXPECT_FALSE(src.error().message.empty());
         o.error = src.error().message;
     }
     auto img = readImageFile(p);
     o.readFile = img.ok();
-    if (!img) EXPECT_FALSE(img.error().message.empty());
+    if (!img) {
+        EXPECT_FALSE(img.error().message.empty());
+    }
     auto rep = checkTiffIntegrity(p);
     if (rep && !rep->ok) EXPECT_FALSE(rep->problems.empty());
     return o;

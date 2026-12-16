@@ -3,6 +3,23 @@
 All notable changes. Versions follow `VERSION`; release notes with measurements and known limits live in
 `docs/release-notes/`.
 
+## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
+- Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch
+  and one activity indicator always on screen; collapsible rail sections (solo, expand all, remembered);
+  scrubbable number fields with double-click reset; icon-drawn stars, flags and colour labels, Shift + key = apply
+  and next, an on-image HUD; one library bar with a `\` filter row and a size slider; empty states with a way out;
+  the library single view as a loupe (Z / Space / I / chevrons) with a filmstrip under it; image surround choice;
+  the new library grid cell (four states, the current ring with a gap, status badges, label bar and tint);
+  platform-order dialog buttons; home page keys; Tab / Shift+Tab hide the panels.
+- Speed (cloud Linux VM, PERFORMANCE-BUDGET.md §3.2–3.4): SHA-256 3.88 → 0.74 s for 954 MB; straightened export
+  46.9 → 25.9 s, same pixels; canvas drag frame 58.6 → 8.1 ms at 2×; a 1000-scan library opens in 418 ms instead
+  of 2525 ms; no thumbnail read on the UI thread; a mask change re-blends the composite preview in ≈ 0.21 s instead
+  of 1.2–1.4 s, same pixels.
+- Bugs: 93 rows in docs/v1/BUGLOG.md (10 high, 41 medium, 34 low, 8 other), 79 fixed, each with a check that failed
+  first; one medium open (a damaged TIFF header claiming 65535 × 65535 px reserves memory before failing).
+- Compatibility: rc.1 projects, libraries and lock files open unchanged; rc.2's files read back in rc.1
+  (docs/v1/COMPAT-rc1.md). Notes: docs/release-notes/v1.0.0-rc.2.md.
+
 ## 1.0.0-rc.1 — release candidate: all 26 items in one version
 - No code change from 0.8.0-alpha.5. The owner asked (2026-12-08) for all PRs in one version before the real-machine
   acceptance: #34 and #35 are merged into `main` and this version is published as a GitHub pre-release, so the test
