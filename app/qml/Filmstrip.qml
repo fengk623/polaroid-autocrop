@@ -59,7 +59,9 @@ Rectangle {
             required property string pick
             required property string colorLabel
             // audit-perf #3: a project opens its scans when shown; a print's thumbnail asks for its scan
-            Component.onCompleted: App.libraryRequestThumb(scanId)
+            // only while it is on screen: the edit workspace's views stay alive behind the library (U020)
+            Component.onCompleted: if (visible) App.libraryRequestThumb(scanId)
+            onVisibleChanged: if (visible) App.libraryRequestThumb(scanId)
             width: Math.min(162, Math.max(72, img.implicitWidth > 0 ? img.implicitWidth * 108 / Math.max(1, img.implicitHeight) : 88))
             height: list.height
             hoverEnabled: true
