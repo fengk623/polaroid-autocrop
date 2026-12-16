@@ -303,6 +303,7 @@ Rectangle {
                         FieldRow {
                             label: qsTr("Geometry"); labelWidth: rail.lw
                             Segmented {
+                                objectName: "geometryMode"
                                 value: App.settings.geometryMode
                                 model: [{ text: qsTr("Straighten"), value: "straighten", tip: qsTr("Rotate the tilt away (Lanczos-3 resampling); the default for the image area") },
                                         { text: qsTr("Pixel crop"), value: "crop", tip: qsTr("Exact scan pixels; no resampling; a tilted print's corners may include frame") }]
@@ -662,8 +663,17 @@ Rectangle {
                                 Rectangle {
                                     visible: App.settings.frameColorSource === "custom"
                                     width: 24; height: 24; radius: Theme.radius
+                                    objectName: "frameColorSwatch"
                                     color: App.settings.frameColor
-                                    border.color: Theme.lineSection
+                                    border.color: activeFocus ? Theme.accent : Theme.lineSection
+                                    border.width: activeFocus ? 2 : 1
+                                    // A-Q-L13: a named button on Tab; Enter / Space open the colour dialog
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: qsTr("Frame colour")
+                                    activeFocusOnTab: true
+                                    Keys.onPressed: (e) => {
+                                        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { colorDialog.open(); e.accepted = true }
+                                    }
                                     TapHandler { onTapped: colorDialog.open() }
                                 }
                             }
