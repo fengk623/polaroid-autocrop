@@ -182,5 +182,29 @@ thumbnail requests on the UI thread; library open 199 / 518 → 180 / 507 ms (wi
 self-test "U038d … stepping through them in the edit workspace" (6 scans, two passes): 65 provider requests (24
 decodes) on the UI thread before, 0 after.
 
+
+### 3.5 Very large scans, U044 scenario (run at integration)
+Machine: cloud Linux VM, 2 vCPU, 7 GB RAM (other jobs idle), Qt 6.8.3 offscreen, software Qt Quick renderer,
+RelWithDebInfo; cache budget 502 MB. Input: `fkfixture --dpi 1200 --count 4 --bits 16 --seed 3` (10205 × 14031,
+16-bit RGB LZW, 954 MB). Command: `FrameKeeper --self-test DIR --scan scan.tif --scenario largescan`
+(`scenario-largescan.json`). One run, at 5767bae's tree (1.0.0-rc.2). Peak RSS is reset before each step.
+
+| Step | Time | Peak RSS | Cache | Accounted peak |
+| --- | --- | --- | --- | --- |
+| Import → first picture / detection done | 6.1 s / 10.1 s | 465 MB | 32 MB | 197 MB |
+| Canvas at fit / 100 % (Full shown) | 0.20 s / 0.69 s | 295 / 346 MB | 32 / 75 MB | 197 MB |
+| Switch prints (4) | 52–70 ms each | 353 MB | 72 MB | 197 MB |
+| Export all 4 image areas (318 MB written) | 12.9 s | 569 MB | 72 MB | 223 MB |
+| Cancel an export / a detection midway | idle after 40 ms / 4 ms; no temp file, prints kept | 569 MB | 72 MB | 171 MB |
+| Composite preview of a relinked print | 8.3 s (first preview) | 893 MB | 91 MB | 485 MB |
+| Final export of that print | 7.4 s | 970 MB | 91 MB | 584 MB |
+| Project of 3 such scans: import / each switch | 28.7 s / 0.22–0.23 s | 863 / 733 MB | 78 MB (≤ 3 proxies) | 584 MB |
+| Project closed | — | RSS 682 MB (glibc keeps freed pages; malloc in use 54 MB) | 2 MB | — |
+
+Reading: the cache stays far under its budget at every step; the accounted peak (transient buffers of the final
+export at full resolution) is 584 MB, the RSS peak 970 MB — fine on 8 GB machines, the smallest the owner uses.
+Cancelling is prompt and clean. After closing, the memory is free inside the allocator (54 MB in use), not
+leaked. Not measured: macOS / Windows, GPU renderer, the owner's own 679 MB scans.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
