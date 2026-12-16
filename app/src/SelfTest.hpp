@@ -229,6 +229,8 @@ class SelfTest : public QObject {
     /// U038b: what the user waits for (import, project open, scan switches, full view, composite preview,
     /// a library of FK_BENCH_LIBRARY scans) in <dir>/scenario-timings.json (SelfTestPerf.cpp).
     int scenarioTimings();
+    /// U044: time and memory of each step on a very large scan (`--scenario largescan`, SelfTestLarge.cpp).
+    int scenarioLargeScan();
     /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
     void runPerformance();
     void runEditThumbs(const QString& base); // U038d
