@@ -276,6 +276,9 @@ class AppController : public QObject {
     Q_INVOKABLE void setOuterNumeric(const QString& itemId, int corner, double x, double y);
     Q_INVOKABLE void setInnerKind(const QString& itemId, const QString& kind);
     Q_INVOKABLE void resetToDetected(const QString& itemId);
+    /// W-6 (#76): one outer corner back to its detected position (double-click on the corner's label); one
+    /// undo step; nothing when the detected outline was not kept or the corner is already there.
+    Q_INVOKABLE void resetOuterCorner(const QString& itemId, int corner);
     Q_INVOKABLE void rotateUpright(const QString& itemId, int delta);
     /// UX-04: turns the whole scan's view by `delta` quarter turns (clockwise positive). Every print follows;
     /// no boundary, file or export record changes; one undo step for the whole scan.

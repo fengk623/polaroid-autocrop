@@ -247,6 +247,12 @@ class SelfTest : public QObject {
     void runReview();
     /// M-2 (Mac acceptance): files chosen in a file panel (a QML list<url>) reach relinking by name.
     void runFileUrls();
+    /// U057 (SelfTestWinAcceptance.cpp): the Windows acceptance findings W-2, W-4–W-7, W-9, W-10, W-13
+    /// (#73–#81).
+    void runWinAcceptance();
+    /// W-10 (#80): every shown number field keeps its unit clear of the number (also in the text scenario).
+    void checkNumFieldUnits(const QString& where);
+    void runUnitText(); ///< W-10 in the text scenario: a print in Edit Photos, every right-rail tab
     QJsonArray observations_;
 
     AppController* app_;

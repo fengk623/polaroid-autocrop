@@ -256,9 +256,15 @@ Rectangle {
                     focusPolicy: Qt.TabFocus
                     onMoved: view.setThumbSize(value)
                     Accessible.name: qsTr("Thumbnail size")
-                    ToolTip.visible: hovered || pressed
-                    ToolTip.text: qsTr("Thumbnail size (%1 + wheel)").arg(view.cmd.mod.replace("+", "")) + " · " + view.thumbSize + " px"
-                    ToolTip.delay: 600
+                    // W-13 (#81): an own tip whose text follows the value (the shared tip kept the text it had
+                    // when its delay started: after a quick drag it showed the old size)
+                    ToolTip {
+                        objectName: "libraryThumbSizeTip"
+                        parent: sizeSlider
+                        visible: sizeSlider.hovered || sizeSlider.pressed
+                        delay: 600
+                        text: qsTr("Thumbnail size (%1 + wheel)").arg(view.cmd.mod.replace("+", "")) + " · " + view.thumbSize + " px"
+                    }
                     background: Rectangle {
                         x: sizeSlider.leftPadding
                         y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2

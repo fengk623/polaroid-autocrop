@@ -31,12 +31,25 @@ Row {
             visible: root.showEmpty || filled
             width: root.size
             height: root.size
+            // W-2 (#73): one fixed icon per state, shown or hidden — never one icon recoloured from filled to empty
+            // (on Windows the curve renderer kept the filled star's brighter outline on an empty star)
             Icon {
+                objectName: "ratingStarEmpty"
                 anchors.centerIn: parent
-                name: star.filled ? "star" : "starOutline"
+                visible: !star.filled
+                name: "starOutline"
                 size: root.size
                 stroke: root.size >= Theme.iconButton ? 1.5 : 1.4
-                color: star.filled ? Theme.ratingStarFilled : Theme.ratingStarEmpty
+                color: Theme.ratingStarEmpty
+            }
+            Icon {
+                objectName: "ratingStarFilled"
+                anchors.centerIn: parent
+                visible: star.filled
+                name: "star"
+                size: root.size
+                stroke: root.size >= Theme.iconButton ? 1.5 : 1.4
+                color: Theme.ratingStarFilled
             }
             MouseArea {
                 id: ma

@@ -133,6 +133,16 @@ ApplicationWindow {
             const on = !(App.settings.showLeftRail || App.settings.showRightRail || App.settings.showFilmstrip)
             App.setSetting("showLeftRail", on); App.setSetting("showRightRail", on); App.setSetting("showFilmstrip", on)
         }
+        // W-9 (#79): leaving full screen goes back to how the window was (maximised stays maximised)
+        property int visibilityBeforeFullScreen: Window.Windowed
+        function toggleFullScreen() {
+            if (win.visibility === Window.FullScreen) {
+                win.visibility = visibilityBeforeFullScreen === Window.Maximized ? Window.Maximized : Window.Windowed
+            } else {
+                visibilityBeforeFullScreen = win.visibility
+                win.visibility = Window.FullScreen
+            }
+        }
         // UX-10: default widths and every panel shown
         function resetLayout() {
             App.setSetting("leftRailWidth", Theme.leftRailDefault); App.setSetting("rightRailWidth", Theme.rightRailDefault)
@@ -184,6 +194,9 @@ ApplicationWindow {
     Shortcut { sequence: "\\"; enabled: win.editKeys && canvasArea.canvas.mode === "composite"; onActivated: canvasArea.canvas.showOriginal = !canvasArea.canvas.showOriginal }
     Shortcut { sequence: "Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepItem(-1) }
     Shortcut { sequence: "Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepItem(1) }
+    // W-4 (#74): Home / End go to the first / last print (the filmstrip follows)
+    Shortcut { sequence: "Home"; enabled: win.editKeys; onActivated: App.stepItem(-1000000) }
+    Shortcut { sequence: "End"; enabled: win.editKeys; onActivated: App.stepItem(1000000) }
     // a selected handle owns the arrows (Shift = 10 px nudge), also with Shift (UX-03)
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }

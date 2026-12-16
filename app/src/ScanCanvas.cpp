@@ -891,7 +891,11 @@ void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
         for (const auto& c : outer.quad.p)
             if (const QPointF q = toScreen(c); q.x() + q.y() < tl.x() + tl.y()) tl = q;
         const QString label = QString::fromStdString(it->label);
-        const QRectF lab(tl + QPointF(6, 6), QSizeF(30, 18));
+        // W-13 (#81): the current print's handles are never drawn over its label (a selected corner hid
+        // "P01")
+        const std::vector<HandleBox> handles =
+            isCur && !it->excluded ? handleBoxes(outer, inner) : std::vector<HandleBox>{};
+        const QRectF lab = labelRectAt(tl, handles);
         p->setPen(Qt::NoPen);
         p->setBrush(chromeFill_);
         p->drawRoundedRect(lab, 9, 9);
@@ -899,7 +903,8 @@ void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
         p->drawText(lab, Qt::AlignCenter, label);
         if (low) {
             QPolygonF tri;
-            const QPointF o = tl + QPointF(-4, -20);
+            // at the corner, or beside the label when it moved outside above it
+            const QPointF o = lab.top() < tl.y() ? lab.topRight() + QPointF(4, 2) : tl + QPointF(-4, -20);
             tri << o + QPointF(7, 0) << o + QPointF(14, 13) << o + QPointF(0, 13);
             p->setPen(QPen(QColor(0, 0, 0, 153), 1));
             p->setBrush(kLow);
@@ -918,36 +923,72 @@ void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
             p->drawEllipse(QRectF(o + QPointF(6, 6), QSizeF(8, 8)));
         }
         // handles of the current item
-        if (isCur && !it->excluded) {
-            const bool outerTool = tool_ == QLatin1String("select") || tool_ == QLatin1String("outer");
-            const bool innerTool = tool_ == QLatin1String("inner");
-            auto handleSq = [&](QPointF c, double s, bool sel) {
-                p->setPen(QPen(Qt::black, 1));
-                p->setBrush(sel ? accentColor_ : markColor_);
-                p->drawRect(QRectF(c.x() - s / 2, c.y() - s / 2, s, s));
-            };
-            auto isSel = [&](fk::EditHandle k, int idx, bool o) {
-                return handle_ && handle_->kind == k && handle_->index == idx && handle_->outer == o;
-            };
-            if (outerTool || innerTool) {
-                const fk::Shape& s = outerTool ? outer : inner;
-                const bool o = outerTool;
-                if (s.kind == fk::ShapeKind::quad) {
-                    for (int i = 0; i < 4; ++i) {
-                        handleSq(toScreen(s.quad.p[i]), 9, isSel(fk::EditHandle::corner, i, o));
-                        handleSq(toScreen((s.quad.p[i] + s.quad.p[(i + 1) % 4]) * 0.5), 7,
-                                 isSel(fk::EditHandle::edge, i, o));
-                    }
-                } else {
-                    const auto& e = s.ellipse;
-                    handleSq(toScreen(e.c), 9, isSel(fk::EditHandle::center, 0, o));
-                    // on the rotated axes (UX-03): the handles sit on the outline whatever its angle
-                    handleSq(toScreen(fk::ellipseHandle(e, true)), 7, isSel(fk::EditHandle::radiusX, 0, o));
-                    handleSq(toScreen(fk::ellipseHandle(e, false)), 7, isSel(fk::EditHandle::radiusY, 0, o));
-                }
-            }
+        for (const HandleBox& h : handles) {
+            p->setPen(QPen(Qt::black, 1));
+            p->setBrush(h.selected ? accentColor_ : markColor_);
+            p->drawRect(h.rect);
         }
     }
+}
+
+std::vector<ScanCanvas::HandleBox> ScanCanvas::handleBoxes(const fk::Shape& outer,
+                                                           const fk::Shape& inner) const {
+    std::vector<HandleBox> out;
+    const bool outerTool = tool_ == QLatin1String("select") || tool_ == QLatin1String("outer");
+    const bool innerTool = tool_ == QLatin1String("inner");
+    if (!outerTool && !innerTool) return out;
+    auto add = [&](QPointF c, double s, fk::EditHandle k, int idx, bool o) {
+        const bool sel = handle_ && handle_->kind == k && handle_->index == idx && handle_->outer == o;
+        out.push_back({QRectF(c.x() - s / 2, c.y() - s / 2, s, s), sel});
+    };
+    const fk::Shape& s = outerTool ? outer : inner;
+    const bool o = outerTool;
+    if (s.kind == fk::ShapeKind::quad) {
+        for (int i = 0; i < 4; ++i) {
+            add(toScreen(s.quad.p[i]), 9, fk::EditHandle::corner, i, o);
+            add(toScreen((s.quad.p[i] + s.quad.p[(i + 1) % 4]) * 0.5), 7, fk::EditHandle::edge, i, o);
+        }
+    } else {
+        const auto& e = s.ellipse;
+        add(toScreen(e.c), 9, fk::EditHandle::center, 0, o);
+        // on the rotated axes (UX-03): the handles sit on the outline whatever its angle
+        add(toScreen(fk::ellipseHandle(e, true)), 7, fk::EditHandle::radiusX, 0, o);
+        add(toScreen(fk::ellipseHandle(e, false)), 7, fk::EditHandle::radiusY, 0, o);
+    }
+    return out;
+}
+
+QRectF ScanCanvas::labelRectAt(QPointF topLeft, const std::vector<HandleBox>& handles) {
+    const QSizeF size(30, 18);
+    auto clear = [&](const QRectF& r) {
+        const QRectF room = r.adjusted(-1, -1, 1, 1); // a little air between a handle and the capsule
+        return std::none_of(handles.begin(), handles.end(),
+                            [&](const HandleBox& h) { return h.rect.intersects(room); });
+    };
+    // inside the corner first (as before), then further in, then outside above it (all within the 40 px of
+    // overlayBounds)
+    const QPointF tries[] = {{6, 6}, {6, 14}, {16, 6}, {16, 16}, {28, 6}, {6, 26}, {0, -24}};
+    for (const QPointF& d : tries)
+        if (const QRectF r(topLeft + d, size); clear(r)) return r;
+    return QRectF(topLeft + QPointF(6, 6), size);
+}
+
+QVariantMap ScanCanvas::currentOverlayLayout() const {
+    if (!app_) return {};
+    const auto cs = app_->canvasScan();
+    const std::string cur = app_->currentItemId().toStdString();
+    for (const fk::ItemRecord* it : cs.items) {
+        if (it->itemId != cur) continue;
+        QPointF tl = toScreen(it->outer.quad.p[0]);
+        for (const auto& c : it->outer.quad.p)
+            if (const QPointF q = toScreen(c); q.x() + q.y() < tl.x() + tl.y()) tl = q;
+        const auto handles = it->excluded ? std::vector<HandleBox>{} : handleBoxes(it->outer, it->inner);
+        QVariantList hl;
+        for (const HandleBox& h : handles)
+            hl << h.rect;
+        return {{QStringLiteral("label"), labelRectAt(tl, handles)}, {QStringLiteral("handles"), hl}};
+    }
+    return {};
 }
 
 QImage ScanCanvas::grab() {

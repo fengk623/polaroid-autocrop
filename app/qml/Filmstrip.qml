@@ -80,7 +80,10 @@ Rectangle {
         // re-read whenever the library list is rebuilt (a sort, a filter): an index is only valid in its order
         currentIndex: strip.library ? (App.libraryView, App.libraryGrid.indexOf(strip.currentId))
                                     : App.items.indexOf(App.currentItemId)
-        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+        onCurrentIndexChanged: keepCurrentInView()
+        // W-4 (#74): a cell takes its width when its thumbnail arrives; the current one stays wholly in view
+        // (End showed the last print cut off at the edge)
+        function keepCurrentInView() { if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain) }
         readonly property real thumbHeight: Math.max(48, height - 24)
 
         delegate: AbstractButton {
@@ -112,6 +115,7 @@ Rectangle {
             Component.onCompleted: if (visible) App.libraryRequestThumb(scanId)
             onVisibleChanged: if (visible) App.libraryRequestThumb(scanId)
             readonly property real th: list.thumbHeight
+            onWidthChanged: if (ListView.isCurrentItem) Qt.callLater(list.keepCurrentInView)
             width: Math.min(th * 1.5, Math.max(th * 0.67, img.implicitWidth > 0 ? img.implicitWidth * th / Math.max(1, img.implicitHeight) : th * 0.8))
             height: list.height
             hoverEnabled: true
@@ -289,6 +293,25 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
+    // W-4 (#74): the mouse wheel scrolls the strip — a vertical wheel (a mouse) moves it sideways; a mostly
+    // sideways gesture (a trackpad, a tilt wheel) is left to the list itself (its own smooth scrolling)
+    MouseArea {
+        objectName: strip.library ? "libraryFilmstripWheel" : "filmstripWheel"
+        anchors.fill: list
+        z: 2
+        acceptedButtons: Qt.NoButton // clicks and hover reach the cells
+        function scrollBy(dx) {
+            const max = Math.max(list.originX, list.originX + list.contentWidth - list.width)
+            list.contentX = Math.max(list.originX, Math.min(max, list.contentX + dx))
+        }
+        onWheel: (w) => {
+            const vertical = Math.abs(w.angleDelta.y) > Math.abs(w.angleDelta.x)
+            if (!vertical || list.contentWidth <= list.width) { w.accepted = false; return }
+            const step = w.pixelDelta.y !== 0 ? -w.pixelDelta.y : -w.angleDelta.y / 120 * list.thumbHeight
+            scrollBy(step)
+            w.accepted = true
         }
     }
 }

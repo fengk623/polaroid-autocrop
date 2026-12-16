@@ -3533,6 +3533,18 @@ void AppController::resetToDetected(const QString& itemId) {
     Q_EMIT geometryChanged(itemId);
 }
 
+void AppController::resetOuterCorner(const QString& itemId, int corner) {
+    const fk::ItemRecord* it = item(toStd(itemId));
+    const auto d = detected_.find(toStd(itemId));
+    if (!it || corner < 0 || corner > 3 || d == detected_.end() ||
+        d->second.first.kind != fk::ShapeKind::quad)
+        return;
+    const fk::Vec2 p = d->second.first.quad.p[corner];
+    const fk::Vec2 q = it->outer.quad.p[corner];
+    if (std::abs(p.x - q.x) < 1e-9 && std::abs(p.y - q.y) < 1e-9) return; // already detected: no undo step
+    setOuterNumeric(itemId, corner, p.x, p.y);
+}
+
 void AppController::snapOuter(const QString& itemId) {
     const fk::ItemRecord* it = item(toStd(itemId));
     const fk::ScanRecord* s = scanOf(toStd(itemId));
@@ -3982,6 +3994,9 @@ QVariantMap AppController::currentItem() const {
     }
     m["outer"] = shapeToVariant(it->outer);
     m["inner"] = shapeToVariant(it->inner);
+    // W-6 (#76): the detected outline, for the corner rows' changed dot and their double-click reset
+    if (const auto d = detected_.find(it->itemId); d != detected_.end())
+        m["detectedOuter"] = shapeToVariant(d->second.first);
     m["outerSource"] = sourceName(it->outerSource);
     m["innerSource"] = sourceName(it->innerSource);
     const double dpi = s->dpiUsed > 0 ? s->dpiUsed : (s->info.dpiX > 0 ? s->info.dpiX : 0);
