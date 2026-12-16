@@ -53,17 +53,19 @@ Rectangle {
                     sectionKey: "libraryLeft.libraries"
                     Rectangle {
                         objectName: "allLibraries"
+                        // one row is selected: the one whose content is on screen (the home page here)
+                        readonly property bool highlighted: rail.home
                         Layout.fillWidth: true
                         implicitHeight: 28
                         radius: Theme.radius
-                        color: rail.home ? Theme.selectionFill : (hma.containsMouse ? Theme.hoverOverlay : "transparent")
+                        color: highlighted ? Theme.selectionFill : (hma.containsMouse ? Theme.hoverOverlay : "transparent")
                         Text {
                             anchors.left: parent.left
                             anchors.leftMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("All Libraries")
                             font.pixelSize: Theme.fontBody
-                            font.weight: Font.DemiBold
+                            font.weight: rail.home ? Font.DemiBold : Font.Normal
                             color: Theme.textPrimary
                         }
                         MouseArea { id: hma; anchors.fill: parent; hoverEnabled: true; onClicked: rail.homeRequested(true) }
@@ -73,15 +75,28 @@ Rectangle {
                         model: App.libraryCards
                         delegate: Rectangle {
                             required property var modelData
+                            objectName: "libraryRow"
+                            // the open library is selected while its grid is shown; on the home page it keeps
+                            // only its bold name and the dot (one selected row, not two)
+                            readonly property bool highlighted: modelData.current && !rail.home
                             Layout.fillWidth: true
                             implicitHeight: 28
                             radius: Theme.radius
-                            color: modelData.current ? Theme.selectionFill : (ma.containsMouse ? Theme.hoverOverlay : "transparent")
+                            color: highlighted ? Theme.selectionFill : (ma.containsMouse ? Theme.hoverOverlay : "transparent")
+                            Rectangle {
+                                objectName: "libraryOpenDot"
+                                visible: modelData.current
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6; height: 6; radius: 3
+                                color: Theme.accent
+                            }
                             Text {
                                 anchors.left: parent.left
                                 anchors.leftMargin: 8
                                 anchors.right: parent.right
-                                anchors.rightMargin: 8
+                                anchors.rightMargin: 22
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.name + (modelData.exists ? "" : "  " + qsTr("(missing)"))
                                 elide: Text.ElideRight
@@ -120,7 +135,9 @@ Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: 26
                             radius: Theme.radius
-                            color: App.libraryView.folder === modelData.path ? Theme.selectionFill : (fma.containsMouse ? Theme.hoverOverlay : "transparent")
+                            objectName: "libraryFolderRow"
+                            readonly property bool highlighted: !rail.home && App.libraryView.folder === modelData.path
+                            color: highlighted ? Theme.selectionFill : (fma.containsMouse ? Theme.hoverOverlay : "transparent")
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 8

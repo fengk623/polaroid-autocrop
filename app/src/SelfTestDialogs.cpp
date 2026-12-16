@@ -428,6 +428,30 @@ void SelfTest::runDialogsHome() {
         if (grid) grid->setProperty("currentIndex", 0);
         settle();
         snapshot(QStringLiteral("U036-home-dark"));
+        {
+            // the libraries list selects one row, the one whose content is shown: All Libraries on the home
+            // page; the open library keeps a dot (ST-INT-6: it was selected too, and so was its folder)
+            QStringList lit;
+            int dots = 0;
+            findItemIf([&](QQuickItem* i) {
+                const QString n = i->objectName();
+                if (!i->isVisible()) return false;
+                if ((n == QLatin1String("allLibraries") || n == QLatin1String("libraryRow") ||
+                     n == QLatin1String("libraryFolderRow")) &&
+                    i->property("highlighted").toBool())
+                    lit << n;
+                if (n == QLatin1String("libraryOpenDot")) ++dots;
+                return false;
+            });
+            check(QStringLiteral(
+                      "U036 home page: one selected row in the libraries list (All Libraries); the open "
+                      "library is marked with a dot"),
+                  lit == QStringList{QStringLiteral("allLibraries")} && dots == (app_->isLibrary() ? 1 : 0),
+                  QStringLiteral("selected: %1; dots %2; library open %3")
+                      .arg(lit.join(QStringLiteral(", ")))
+                      .arg(dots)
+                      .arg(app_->isLibrary()));
+        }
         press(Qt::Key_Right);
         const int afterRight = cur();
         press(Qt::Key_Left);
