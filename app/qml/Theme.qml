@@ -42,7 +42,7 @@ QtObject {
     readonly property color cellSelectedBorder: dark ? "#8A8A8A" : "#6E6E6E"
     readonly property color cellCurrent: dark ? "#444444" : "#BDBDBD"
     readonly property color cellCurrentRing: accent
-    readonly property color cellCurrentGap: dark ? "#101010" : "#2A2A2A" // dark in both themes: the ring must not merge with a white frame (spec §4.6)
+    readonly property color cellCurrentGap: dark ? "#101010" : "#FFFFFF" // light: the dark teal ring already stands out from a white frame; a dark gap failed the 3:1 ring contrast (U030)
     readonly property int cellSelectedBorderWidth: 1
     readonly property int cellCurrentRingWidth: 2
     readonly property int cellCurrentGapWidth: 1
