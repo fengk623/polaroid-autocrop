@@ -87,7 +87,9 @@ void SelfTest::runShortcutKeyNames() {
     const QString shown = app_->shortcutText(QStringLiteral("Ctrl+Return"));
     QCoreApplication::removeTranslator(&zh);
 #ifdef Q_OS_MACOS
-    const bool shownOk = shown.contains(QChar(0x2318)) && shown.contains(QChar(0x21a9)); // ⌘↩, unchanged
+    // ⌘ and Qt's Return arrow (↵; the native menu bar draws its own ↩), never a translated word
+    const bool shownOk =
+        shown.contains(QChar(0x2318)) && (shown.contains(QChar(0x21b5)) || shown.contains(QChar(0x21a9)));
 #else
     const bool shownOk = shown == QStringLiteral("Ctrl+回车"); // Ctrl+回车
 #endif
