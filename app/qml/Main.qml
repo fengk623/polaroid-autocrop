@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
+import QtCore
 import FrameKeeper
 import FrameKeeper.Core
 
@@ -192,6 +193,25 @@ ApplicationWindow {
     // F17 A22 (U036, spec §4.17): Tab hides / shows both side rails, Shift+Tab the rails and the filmstrip — only
     // while the canvas, the library grid or single view, or the filmstrip has the keyboard focus; anywhere else
     // (rails, dialogs, fields) Tab keeps moving the focus (accessibility)
+    // M-2 (Mac acceptance): a native panel's `selectedFiles` (and a drop's `urls`) reach C++ as a list whose
+    // elements may not convert to text there (on macOS the paths came out empty: relink rows with no file). Plain
+    // strings are passed instead, the same as a single `selectedFile` (which worked).
+    // M-4 (Mac acceptance): file and folder panels opened at the disk root; they now start in the folder last
+    // used in a panel, or in Pictures
+    readonly property url dialogFolder: App.settings.lastDialogFolder
+                                        ? App.settings.lastDialogFolder
+                                        : StandardPaths.standardLocations(StandardPaths.PicturesLocation)[0]
+    function rememberFolder(u, isFolder) {
+        const s = String(u)
+        if (!s.length) return
+        App.setSetting("lastDialogFolder", isFolder ? s : s.substring(0, s.lastIndexOf("/")))
+    }
+    function urlStrings(list) {
+        const out = []
+        if (!list) return out
+        for (let i = 0; i < list.length; ++i) out.push(String(list[i]))
+        return out
+    }
     function panelKeysFocus(item) {
         for (let p = item; p; p = p.parent)
             if (p === canvasArea.canvas || p === filmstrip || p.objectName === "libraryGrid" || p.objectName === "librarySingle" || p.objectName === "libraryFilmstrip")
@@ -468,33 +488,37 @@ ApplicationWindow {
     // import as scans (classification in App.dropFiles)
     DropArea {
         anchors.fill: parent
-        onDropped: (drop) => App.dropFiles(drop.urls)
+        onDropped: (drop) => App.dropFiles(win.urlStrings(drop.urls))
     }
 
     // ---------------------------------------------------------------- dialogs
     FileDialog {
+        currentFolder: win.dialogFolder
         id: scanDialog
         title: qsTr("Import scans")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("TIFF scans (*.tif *.tiff)")]
-        onAccepted: App.importScans(selectedFiles)
+        onAccepted: { win.rememberFolder(selectedFiles[0], false); App.importScans(win.urlStrings(selectedFiles)) }
     }
     FileDialog {
+        currentFolder: win.dialogFolder
         id: relinkFileDialog
         property string target: ""
         title: target.length ? qsTr("Choose the graded file for this print") : qsTr("Choose graded files")
         fileMode: target.length ? FileDialog.OpenFile : FileDialog.OpenFiles
         nameFilters: [qsTr("Images (*.tif *.tiff *.png *.jpg *.jpeg)")]
-        onAccepted: App.relinkFiles(target.length ? [selectedFile] : selectedFiles, target)
+        onAccepted: { win.rememberFolder(target.length ? selectedFile : selectedFiles[0], false); App.relinkFiles(target.length ? [String(selectedFile)] : win.urlStrings(selectedFiles), target) }
     }
     FileDialog {
+        currentFolder: win.dialogFolder
         id: projectOpenDialog
         title: qsTr("Open project")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("FrameKeeper projects (*.fkproj)")]
-        onAccepted: win.replaceProject("openUrl", selectedFile)
+        onAccepted: { win.rememberFolder(selectedFile, false); win.replaceProject("openUrl", selectedFile) }
     }
     FileDialog {
+        currentFolder: win.dialogFolder
         id: projectSaveDialog
         title: qsTr("Save project")
         fileMode: FileDialog.SaveFile
@@ -509,14 +533,17 @@ ApplicationWindow {
         onRejected: win.saveThen = null // no path chosen: the project stays as it is, unsaved
     }
     FolderDialog {
+        currentFolder: win.dialogFolder
         id: libraryOpenDialog
         title: qsTr("Open library (a folder ending in .fklibrary)")
         onAccepted: {
+            win.rememberFolder(selectedFolder, true)
             if (App.isLibraryPath(selectedFolder)) win.replaceProject("openLibrary", selectedFolder)
             else App.notify(qsTr("This folder is not a FrameKeeper library."), "error")
         }
     }
     FileDialog {
+        currentFolder: win.dialogFolder
         id: libraryImportDialog
         title: qsTr("Project to import into a new library")
         fileMode: FileDialog.OpenFile
@@ -534,10 +561,12 @@ ApplicationWindow {
                                { parent: parentFolder, name: name, project: projectUrl })
     }
     FolderDialog {
+        currentFolder: win.dialogFolder
         id: folderDialog
         property string purpose: "import"
         title: purpose === "export" ? qsTr("Export folder") : purpose === "relocate" ? qsTr("Folder with the moved scans") : qsTr("Import folder")
         onAccepted: {
+            win.rememberFolder(selectedFolder, true)
             if (purpose === "export") App.setExportFolder(selectedFolder)
             else if (purpose === "relocate") App.relocateMissing(selectedFolder)
             else App.importFolder(selectedFolder)
@@ -758,8 +787,12 @@ ApplicationWindow {
             Text {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
                 text: !win.pendingReplace ? ""
-                      : (win.pendingReplace.unsaved ? (win.pendingReplace.action === "quit" ? qsTr("Save the project before quitting?")
-                                                                                            : qsTr("Save the project before closing it?"))
+                      // M-7: a library is not a project (the Mac acceptance saw "保存工程" with a library open)
+                      : (win.pendingReplace.unsaved ? (App.isLibrary
+                                                       ? (win.pendingReplace.action === "quit" ? qsTr("Save the library before quitting?")
+                                                                                              : qsTr("Save the library before closing it?"))
+                                                       : (win.pendingReplace.action === "quit" ? qsTr("Save the project before quitting?")
+                                                                                              : qsTr("Save the project before closing it?")))
                                                     : qsTr("Continue?"))
                         + (win.pendingReplace.jobs > 0 ? " " + qsTr("%n background task(s) will be cancelled.", "", win.pendingReplace.jobs) : "")
             }

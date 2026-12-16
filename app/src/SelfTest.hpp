@@ -252,6 +252,8 @@ class SelfTest : public QObject {
     void runLowsAccessibility(const QString& base);
     void runLowsThumbRevision(const QString& base);
     void runLowsText();
+    /// M-2 (Mac acceptance): files chosen in a file panel (a QML list<url>) reach relinking by name.
+    void runFileUrls();
     QJsonArray observations_;
 
     AppController* app_;

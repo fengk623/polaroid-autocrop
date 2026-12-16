@@ -677,6 +677,7 @@
   "The file is damaged: a data block cannot be decoded": "文件已损坏：无法解码数据块",
   "The file is damaged: a row cannot be decoded": "文件已损坏：无法解码某一行",
   "The file is damaged: a strip is too short": "文件已损坏：条带过短",
+  "The folder %1 does not exist.": "文件夹 %1 不存在。",
   "The folder for the new library does not exist": "新图库所在的文件夹不存在",
   "The grade fades in over a hair's width inside the image area; the frame is never changed.": "调色在画面区域内沿边缘以极窄的宽度渐入；相框始终不变。",
   "The graded file changed since it was relinked (%1 × %2 px, was %3 × %4). Relink it again.": "调色后文件在回导之后被修改（现为 %1 × %2 像素，原为 %3 × %4）。请重新回导。",
@@ -726,6 +727,7 @@
   "The written file is incomplete": "写入的文件不完整",
   "These prints have low confidence and were not reviewed:": "以下相片置信度较低且尚未复核：",
   "This FrameKeeper now writes the library.": "现在由这个 FrameKeeper 写入图库。",
+  "FrameKeeper did not close this library the last time; it is open for writing again.": "FrameKeeper 上次没有正常关闭此图库；现在已可再次写入。",
   "This export would reduce 16-bit data to 8-bit": "此次导出会将 16 位数据降为 8 位",
   "This folder does not exist.": "此文件夹不存在。",
   "This folder is not a FrameKeeper library.": "此文件夹不是 FrameKeeper 图库。",
@@ -992,7 +994,10 @@
   "%n scan(s) were in this library already.": "已有 %n 个扫描件在此图库中。",
   "%n scan(s) were in this project already.": "已有 %n 个扫描件在此工程中。",
   "The image size in the TIFF header does not fit the file (the file is damaged)": "TIFF 文件头中的图像尺寸与文件大小不符（文件已损坏）",
-  "No prints in this list.": "此列表中没有相纸。"
+  "No prints in this list.": "此列表中没有相纸。",
+  "Save the library before quitting?": "退出前是否保存图库？",
+  "Save the library before closing it?": "关闭前保存图库吗？",
+  "≈ %1 dpi (from the print size)": "≈ %1 dpi（按相片尺寸估算）"
  },
  "HomePage": {
   "%1 scans · %2 prints": "%1 个扫描件 · %2 张相纸"

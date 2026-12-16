@@ -1,5 +1,6 @@
 #include "AppController.hpp"
 
+#include "AppNap.hpp"
 #include "MemoryPressure.hpp"
 #include "util.hpp"
 
@@ -296,6 +297,7 @@ AppController::AppController(QObject* parent)
     libraryGrid_ = new LibraryGridModel(this); // U020
     lockTimer_ = new QTimer(this);
     lockTimer_->setInterval(fk::kLibraryLockHeartbeatSeconds * 1000);
+    lockTimer_->setTimerType(Qt::PreciseTimer); // A-L-L13: not coalesced with other timers
     connect(lockTimer_, &QTimer::timeout, this, &AppController::refreshLibraryLock);
     migrateRecoverySnapshots();
     // P3: the maps QML binds to are rebuilt once when they may have changed, not on every read
@@ -522,7 +524,9 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         Q_EMIT projectChanged();
     }
     Q_EMIT settingsChanged();
-    if (key.startsWith(QLatin1String("export")) || key == QLatin1String("geometryMode"))
+    // the workspace too: which library steps Undo / Redo may take follows it (ST-U049-3)
+    if (key.startsWith(QLatin1String("export")) || key == QLatin1String("geometryMode") ||
+        key == QLatin1String("workspace"))
         Q_EMIT currentChanged();
 }
 
@@ -689,6 +693,8 @@ void AppController::resetProjectRuntime() {
     rt_.clear();
     undo_.clear();
     scanUndo_.clear(); // M7: a reopened project's Undo turned its scan back to a rotation of the old session
+    libraryUndo_.clear();
+    libraryRedo_.clear();
     edgeChange_.clear();
     masksUsed_.clear();
     maskEditStart_.clear();
@@ -1152,10 +1158,9 @@ bool AppController::saveProjectAs(const QVariant& url) {
 // ---- libraries (UX-05, U018, RFC-0018) -----------------------------------------------------------------
 
 void AppController::closeLibrary() {
-    if (lockTimer_) lockTimer_->stop();
     if (lockHeld_ && !libraryFolder_.isEmpty()) fk::releaseLibraryLock(toPath(libraryFolder_), lockOwner_);
     const bool was = !libraryFolder_.isEmpty();
-    lockHeld_ = false;
+    setLockHeld(false);
     libraryFolder_.clear();
     library_ = {};
     staleLock_ = {};
@@ -1248,8 +1253,7 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                        .arg(errText(a.error())),
                    QStringLiteral("warning"));
         } else if (a->state == fk::LockState::acquired) {
-            lockHeld_ = true;
-            lockTimer_->start();
+            setLockHeld(true);
             // U019: the home page shows when each library was last opened
             if (fk::touchLibraryOpened(toPath(folder)).ok()) library_.openedAt = fk::isoDateTimeNowUtc();
         } else if (a->state == fk::LockState::held) {
@@ -1261,6 +1265,10 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                        : tr("This library is being opened by another FrameKeeper right now. It is opened "
                             "read-only here."),
                    QStringLiteral("warning"));
+        } else if (l.readable && l.ended && !l.owner.user.empty() && l.owner.user == lockOwner_.user &&
+                   takeOverEndedLock(folder, l)) {
+            // M-6: our own FrameKeeper on this computer ended without closing the library (a crash, a
+            // restart): nobody can be writing it, so there is nothing to ask
         } else {
             readOnly = true;
             staleLock_ = l;
@@ -1292,14 +1300,24 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
     return true;
 }
 
+void AppController::setLockHeld(bool held) {
+    lockHeld_ = held;
+    if (lockTimer_) {
+        if (held)
+            lockTimer_->start();
+        else
+            lockTimer_->stop();
+    }
+    holdLibraryActivity(held); // A-L-L13: no App Nap while the heartbeat must keep the lock fresh
+}
+
 void AppController::refreshLibraryLock() {
     if (!lockHeld_ || libraryFolder_.isEmpty()) return;
     const auto st = fk::refreshLibraryLock(toPath(libraryFolder_), lockOwner_);
     if (st.ok()) return;
     if (st.error().code == fk::Errc::conflict) {
         // another instance took the library over (it asked its user): stop writing it
-        lockHeld_ = false;
-        lockTimer_->stop();
+        setLockHeld(false);
         readOnly_ = true;
         notify(tr("Another FrameKeeper took over this library; it is read-only here now. Use Save As to keep "
                   "unsaved changes as a project file."),
@@ -1308,6 +1326,16 @@ void AppController::refreshLibraryLock() {
         return;
     }
     qWarning("library lock not renewed: %s", st.error().message.c_str()); // tried again next time
+}
+
+bool AppController::takeOverEndedLock(const QString& folder, const fk::LibraryLock& seen) {
+    auto a = fk::takeOverLibraryLock(toPath(folder), lockOwner_, seen);
+    if (!a || a->state != fk::LockState::acquired) return false;
+    setLockHeld(true);
+    if (fk::touchLibraryOpened(toPath(folder)).ok()) library_.openedAt = fk::isoDateTimeNowUtc();
+    notify(tr("FrameKeeper did not close this library the last time; it is open for writing again."),
+           QStringLiteral("info"));
+    return true;
 }
 
 bool AppController::takeOverLibrary() {
@@ -1325,8 +1353,7 @@ bool AppController::takeOverLibrary() {
         return false;
     }
     staleLock_ = {};
-    lockHeld_ = true;
-    lockTimer_->start();
+    setLockHeld(true);
     readOnly_ = false;
     notify(tr("This FrameKeeper now writes the library."), QStringLiteral("info"));
     Q_EMIT projectChanged();
@@ -1418,6 +1445,7 @@ bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values)
     fk::LibraryMeta next;
     if (!mergeLibraryMeta(*m, values, next)) return false;
     if (next == *m) return true;
+    pushLibraryStep({{toStd(id), *m, next}});
     *m = next;
     touch(false);
     return true;
@@ -1757,7 +1785,11 @@ void AppController::rebuildLibraryGrid() {
         if (e.print) {
             const auto itf = itemById.find(e.id);
             const fk::ItemRecord* it = itf == itemById.end() ? nullptr : itf->second;
-            row.title = it ? toQ(it->label) : QString();
+            // M-3: "P01" alone repeats on every single-print scan; the scan's name tells the cells apart (the
+            // footer elides the middle, so the label and the end of the name stay visible)
+            row.title =
+                it ? toQ(it->label) + QStringLiteral(" · ") + QFileInfo(toQ(e.fileName)).completeBaseName()
+                   : QString();
             row.subtitle = toQ(e.fileName);
             row.thumb = QStringLiteral("image://fk/item/%1?%2").arg(row.id).arg(r ? r->rev : 0);
             row.current = e.id == curItem_;
@@ -1827,6 +1859,12 @@ int AppController::libraryApplyKey(const QVariantMap& values, const QString& sco
     } else if (scope == QLatin1String("selection")) {
         ids = selectedItemIds();
         if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
+        // ST-U049-2: only the selected prints the grid shows — a print the filter (or the scope) hides is
+        // out of sight, so a key never changes it unseen
+        if (libraryGrid_) {
+            const QStringList shown = libraryGrid_->ids();
+            ids.removeIf([&](const QString& id) { return !shown.contains(id); });
+        }
     } else if (!curItem_.empty()) {
         ids << toQ(curItem_);
     }
@@ -1846,12 +1884,17 @@ int AppController::libraryApplyKey(const QVariantMap& values, const QString& sco
         if (at >= 0 && at + 1 < order.size()) next = order.at(at + 1);
     }
     std::vector<std::pair<fk::LibraryMeta*, fk::LibraryMeta>> changes;
+    std::vector<LibraryMetaChange> step;
     for (const QString& id : ids) {
         fk::LibraryMeta* m = metaOf(project_, toStd(id));
         fk::LibraryMeta merged;
         if (!m || !mergeLibraryMeta(*m, values, merged)) return 0;
-        if (!(merged == *m)) changes.emplace_back(m, merged);
+        if (!(merged == *m)) {
+            changes.emplace_back(m, merged);
+            step.push_back({toStd(id), *m, merged});
+        }
     }
+    if (!step.empty()) pushLibraryStep(std::move(step)); // ST-U049-3: one undo step for the whole key
     for (auto& [m, merged] : changes)
         *m = merged;
     if (!changes.empty()) touch(false); // one rebuild for the whole selection
@@ -2399,6 +2442,11 @@ void AppController::importScans(const QVariantList& urls) {
 
 void AppController::importFolder(const QVariant& url) {
     const QString dir = localPath(url);
+    if (!QFileInfo(dir).isDir()) { // ST-U049-4: gone (moved, renamed, an unplugged drive) — not "no scans"
+        notify(tr("The folder %1 does not exist.").arg(QDir::toNativeSeparators(dir)),
+               QStringLiteral("warning"));
+        return;
+    }
     QVariantList files;
     QDirIterator it(dir,
                     {QStringLiteral("*.tif"), QStringLiteral("*.tiff"), QStringLiteral("*.TIF"),
@@ -3007,6 +3055,10 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 openJobs_.erase(f);
             }
             ScanRuntime& r = rt_[scanId];
+            // A-L-L1: a detection started meanwhile owns the state; it says "ready" (or why not) when it ends
+            const bool detecting = detectJobs_.count(scanId) != 0;
+            if (detecting && (o.cancelled || !res->ok || res->displayProfile != currentDisplayProfile().id))
+                return o.cancelled ? JobDone(JobApply::applied) : JobDone(JobApply::outdated);
             if (o.cancelled) {
                 r.state = QStringLiteral("pending");
                 rebuildModels();
@@ -3043,7 +3095,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 sr->library.capturedAt = exifToIso(res->meta.dateTimeOriginal);
             r.proxyScale = res->proxyScale;
             r.thumb = boxDownscale(res->display, kThumbLong);
-            r.state = QStringLiteral("ready");
+            if (!detecting) r.state = QStringLiteral("ready");
             r.rev = nextThumbRev();
             // FK-005: counted in the cache budget (refreshItemThumbs); scans that are not on screen give
             // their proxy back first, least recently used first
@@ -3245,14 +3297,49 @@ bool AppController::canUndo() const {
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.undo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.undo.empty());
+           (sc != scanUndo_.end() && !sc->second.undo.empty()) || libraryStepFor(libraryUndo_);
 }
 bool AppController::canRedo() const {
     if (readOnly_) return false;
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.redo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.redo.empty());
+           (sc != scanUndo_.end() && !sc->second.redo.empty()) || libraryStepFor(libraryRedo_);
+}
+
+void AppController::pushLibraryStep(std::vector<LibraryMetaChange> changes) {
+    if (changes.empty()) return;
+    const QString ws = settings_.value(QStringLiteral("workspace")).toString() == QLatin1String("edit")
+                           ? QStringLiteral("edit")
+                           : QStringLiteral("library");
+    libraryUndo_.push_back({++undoSeq_, ws, std::move(changes)});
+    if (libraryUndo_.size() > 100) libraryUndo_.erase(libraryUndo_.begin());
+    libraryRedo_.clear();
+}
+
+const AppController::LibraryStep* AppController::libraryStepFor(const std::vector<LibraryStep>& steps) const {
+    if (steps.empty()) return nullptr;
+    const LibraryStep& s = steps.back();
+    const QString ws = settings_.value(QStringLiteral("workspace")).toString() == QLatin1String("edit")
+                           ? QStringLiteral("edit")
+                           : QStringLiteral("library");
+    if (s.workspace == ws) return &s;
+    for (const auto& c : s.changes)
+        if ((!curItem_.empty() && c.id == curItem_) || (!curScan_.empty() && c.id == curScan_)) return &s;
+    return nullptr;
+}
+
+void AppController::applyLibraryStep(const LibraryStep& step, bool forward) {
+    for (const auto& c : step.changes) {
+        fk::LibraryMeta* m = metaOf(project_, c.id);
+        if (!m) continue; // removed since (its scan): nothing to put back
+        const fk::LibraryMeta& v = forward ? c.after : c.before;
+        m->rating = v.rating;
+        m->pick = v.pick;
+        m->colorLabel = v.colorLabel;
+        m->textLabels = v.textLabels;
+    }
+    touch(false);
 }
 
 // One history per scan view: the current print's steps and the scan's steps (UX-04 rotation) interleave by
@@ -3266,6 +3353,14 @@ void AppController::undo() {
     const quint64 si = it && ui != undo_.end() && !ui->second.undo.empty() ? ui->second.undo.back().seq : 0;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.undo.empty() ? us->second.undo.back().seq : 0;
+    // ST-U049-3: a rating, pick or label step, when it is the newest
+    if (const LibraryStep* ls = libraryStepFor(libraryUndo_); ls && ls->seq > std::max(si, ss)) {
+        LibraryStep step = libraryUndo_.back();
+        libraryUndo_.pop_back();
+        applyLibraryStep(step, false);
+        libraryRedo_.push_back(std::move(step));
+        return;
+    }
     if (ss > si) {
         auto& u = us->second;
         u.redo.push_back({sc->rotation, ss});
@@ -3298,6 +3393,13 @@ void AppController::redo() {
         it && ui != undo_.end() && !ui->second.redo.empty() ? ui->second.redo.back().seq : none;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.redo.empty() ? us->second.redo.back().seq : none;
+    if (const LibraryStep* ls = libraryStepFor(libraryRedo_); ls && ls->seq < std::min(si, ss)) {
+        LibraryStep step = libraryRedo_.back();
+        libraryRedo_.pop_back();
+        applyLibraryStep(step, true);
+        libraryUndo_.push_back(std::move(step));
+        return;
+    }
     if (ss < si) {
         auto& u = us->second;
         u.undo.push_back({sc->rotation, ss});

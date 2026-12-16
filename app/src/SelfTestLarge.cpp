@@ -206,9 +206,17 @@ int SelfTest::scenarioLargeScan() {
     // ---- 5. an export cancelled midway: stops promptly, no temporary files, memory comes back ----
     {
         const double rssBefore = rep().value("residentMB").toDouble();
+        // M-T2: a fast machine (M4 Pro) finished before a fixed 2.5 s wait; cancel when the first output is
+        // written
         app_->exportImageAreas({});
         const int id = jobs->lastJobId();
-        settle(2500); // into the first print or two
+        {
+            QElapsedTimer w;
+            w.start();
+            while (w.elapsed() < 60000 && matching(exportDir, QStringLiteral("*_EDIT_v002.tif")).isEmpty() &&
+                   jobs->finalState(id).isEmpty())
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        }
         const QStringList done = matching(exportDir, QStringLiteral("*_EDIT_v002.tif"));
         const double ms = cancelAndTime(id);
         settle(300);
@@ -235,10 +243,13 @@ int SelfTest::scenarioLargeScan() {
 
     // ---- 6. a detection cancelled midway ----
     {
+        jobs->setTestDelayMs(
+            1500); // M-T2: held before it starts, so a fast machine can't finish before the cancel
         app_->detectScan(scanId, QString());
         const int id = jobs->lastJobId();
-        settle(2000);
+        settle(500);
         const double ms = cancelAndTime(id);
+        jobs->setTestDelayMs(0);
         QMetaObject::invokeMethod(window_, "closeDialogs");
         const fk::ScanRecord* s = app_->project().scans.empty() ? nullptr : &app_->project().scans.front();
         const int kept = s ? static_cast<int>(s->items.size()) : 0;

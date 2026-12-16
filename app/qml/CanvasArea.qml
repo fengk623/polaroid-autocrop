@@ -77,7 +77,9 @@ Item {
     // UX-03: which boundary the handles edit, always stated (colour of its outline + words), with the Shift hint
     Rectangle {
         objectName: "editTargetBadge"
+        // M-5: ⌘⇧H / Ctrl+Shift+H hides it with the other overlays (a clean view of the print)
         visible: App.currentItemId.length > 0 && scanCanvas.editTarget.length > 0 && scanCanvas.status.length === 0
+                 && scanCanvas.showOverlays
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.topMargin: 10

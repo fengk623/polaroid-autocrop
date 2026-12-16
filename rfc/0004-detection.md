@@ -38,7 +38,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
 10. **Single-print scans** (cropped to one print in the scanner software): when no candidate is a card and the
    scan itself is card sized (−8 … +12 mm), the whole scan is the print (`print_fills_scan`). Thin background
    slivers along the border (colour differs from the frame band 3–4 mm inside, ending within 3 mm) are
-   trimmed. Sides on the scan border are locked (not refined, not counted in refinement statistics) and the
+   trimmed — unless the sliver has the colour of another side's frame band (ΔE < 6): then it is the frame of a
+   print with thin borders whose band 3–4 mm inside is already the picture (BUG-MAC-1: a cropped Instax Mini
+   lost its 3 mm side and bottom frame from the outer). Sides on the scan border are locked (not refined, not counted in refinement statistics) and the
    outer is clamped to the scan; confidence ≤ 0.8 (check recommended), since the frame may continue beyond
    the scan.
 11. Film type and orientation: see Inner detection.
@@ -87,6 +89,9 @@ selects the strongest real edge (peak/texture ≥ 2.5; ≥ 4 = strong) within ±
 weighted by a Gaussian of the distance to the prediction; texture peaks are used only when no real edge
 exists. Real Polaroid 600 prints measured 5.6 / 6.8 / 7.9 / ≈21 mm borders (left/right/top/bottom) against
 the nominal 4.5 / 4.5 / 6 / 22 mm, so the window must be wide. Score = size error + per-side distance to prediction +
+picture inside the predicted border (0.5 × the depth, in mm, of lines that are mostly non-frame between the edge
+and 1 mm before the chosen inner edge, ≤ 6; since 1.0.0-rc.2, BUG-MAC-1: on a thick-border-at-the-bottom
+Instax Mini the half-turned orientation found texture and label edges near its predictions and won) +
 corner evidence (round frames: the image-square corners are frame coloured). Best (type, orientation) wins;
 the inner quad uses found edges, the prior elsewhere (`inner_prior_fallback`). Left/right asymmetry
 > max(1.5 mm, 35 %) → `inner_asymmetric`. Round frames: radial refinement on the proxy, circle prior otherwise

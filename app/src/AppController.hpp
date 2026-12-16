@@ -183,11 +183,13 @@ class AppController : public QObject {
     /// (setLibraryMeta's keys).
     Q_INVOKABLE bool libraryApply(const QVariantMap& values);
     /// F17 A11–A13 (U033): a rating, colour label or pick given with a key. `scope` "selection" (the grid):
-    /// every selected print; "current" (the single view): only the print shown; "edit" (Edit Photos, the
-    /// filmstrip): only the current print; in the library's scans list the current scan. With `advance` the
-    /// next entry (grid order; filmstrip order in Edit Photos) becomes the current one, taken before the
-    /// change (a filter may hide the changed entry). Returns how many entries it was applied to (0: refused,
-    /// read-only or nothing current); the catalog changes once.
+    /// every selected print the grid shows (ST-U049-2: never one the filter hides); "current" (the single
+    /// view): only the print shown; "edit" (Edit Photos, the filmstrip): only the current print; in the
+    /// library's scans list the current scan. With `advance` the next entry (grid order; filmstrip order in
+    /// Edit Photos) becomes the current one, taken before the change (a filter may hide the changed entry).
+    /// Returns how many entries it was applied to (0: refused, read-only or nothing current); the catalog
+    /// changes once, as one undo step (ST-U049-3; setLibraryMeta too, when it changes a rating, pick or
+    /// label).
     Q_INVOKABLE int libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance);
     /// Manual order: moves `id` "first", "earlier", "later" or "last" in the shown list (switches the sort to
     /// manual, numbering every entry in the order shown).
@@ -592,6 +594,26 @@ class AppController : public QObject {
     void setMask(const std::string& itemId, const fk::MaskChoice& m, bool undoStep = true);
     std::map<std::string, std::pair<fk::MaskChoice, bool>> maskEditStart_; ///< UX-09: mask before a drag
     quint64 undoSeq_ = 0;
+    // ---- ST-U049-3: undo of library data (rating, pick, colour label, text labels) ----
+    struct LibraryMetaChange {
+        std::string id; ///< a print or a scan
+        fk::LibraryMeta before, after;
+    };
+    /// One key press, click or typed label: every entry it changed. Ordered with the prints' and the
+    /// scans' steps by `seq` (one history); `workspace` is where it was made ("library" or "edit").
+    struct LibraryStep {
+        quint64 seq = 0;
+        QString workspace;
+        std::vector<LibraryMetaChange> changes;
+    };
+    std::vector<LibraryStep> libraryUndo_, libraryRedo_;
+    void pushLibraryStep(std::vector<LibraryMetaChange> changes);
+    /// The newest step of `steps` when Undo / Redo may take it now: it was made in the workspace shown, or
+    /// it changed the current print or scan; else null.
+    const LibraryStep* libraryStepFor(const std::vector<LibraryStep>& steps) const;
+    /// Sets the step's entries to their data after it (`forward`) or before it; other library data
+    /// (manual order, edit time and count) is left as it is now.
+    void applyLibraryStep(const LibraryStep& step, bool forward);
     void afterScanRotation(const std::string& scanId);
     std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected_; ///< itemId → detected outer/inner
     std::map<std::string, QImage> compositePreviews_;
@@ -648,6 +670,9 @@ class AppController : public QObject {
     bool lockHeld_ = false;       ///< the open library's lock is ours
     fk::LibraryLock staleLock_;   ///< the abandoned lock the user is being asked about
     QTimer* lockTimer_ = nullptr; ///< heartbeat (kLibraryLockHeartbeatSeconds)
+    /// Holds or gives up the library lock's heartbeat: the timer and, on macOS, the App Nap activity.
+    bool takeOverEndedLock(const QString& folder, const fk::LibraryLock& seen);
+    void setLockHeld(bool held);
     /// Releases our lock and forgets the open library (newProject does it before anything replaces it).
     void closeLibrary();
     /// Opens `folder`; `content` (a recovery snapshot) replaces the saved catalog, unsaved.

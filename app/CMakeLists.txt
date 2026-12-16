@@ -21,7 +21,7 @@ qt_add_qml_module(FrameKeeper
   SOURCES
     src/AppController.hpp src/AppController.cpp src/Models.hpp src/Models.cpp src/Jobs.hpp src/Jobs.cpp
     src/Display.hpp src/Display.cpp src/ScanCanvas.hpp src/ScanCanvas.cpp src/ImageProvider.hpp
-    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp src/SelfTestRatings.cpp src/SelfTestWorkspace.cpp src/SelfTestPanels.cpp src/SelfTestPerf.cpp src/SelfTestDialogs.cpp src/SelfTestLibrary.cpp src/SelfTestLibraryCell.cpp src/SelfTestEditFlows.cpp src/SelfTestFilmstrip.cpp src/SelfTestLibraryFlows.cpp src/SelfTestLarge.cpp src/SelfTestReview.cpp src/SelfTestLows.cpp
+    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp src/SelfTestRatings.cpp src/SelfTestWorkspace.cpp src/SelfTestPanels.cpp src/SelfTestPerf.cpp src/SelfTestDialogs.cpp src/SelfTestLibrary.cpp src/SelfTestLibraryCell.cpp src/SelfTestEditFlows.cpp src/SelfTestFilmstrip.cpp src/SelfTestLibraryFlows.cpp src/SelfTestLarge.cpp src/SelfTestReview.cpp src/SelfTestFileUrls.cpp src/SelfTestLows.cpp
     src/util.hpp src/util.cpp src/ShiftTap.hpp src/ShiftTap.cpp src/MemoryPressure.hpp src/MemoryPressure.cpp
   RESOURCES
     resources/icon.png
@@ -42,6 +42,14 @@ set_target_properties(FrameKeeper PROPERTIES
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${FK_VERSION_NUMERIC}"
   MACOSX_BUNDLE_ICON_FILE "FrameKeeper.icns"
 )
+# A-L-L13: the App Nap activity while a library is held (Objective-C++ on Apple, a no-op elsewhere)
+if(APPLE)
+  target_sources(FrameKeeper PRIVATE src/AppNap.hpp src/AppNap.mm)
+  set_source_files_properties(src/AppNap.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(FrameKeeper PRIVATE "-framework Foundation")
+else()
+  target_sources(FrameKeeper PRIVATE src/AppNap.hpp src/AppNap.cpp)
+endif()
 if(APPLE)
   set(_icns "${CMAKE_CURRENT_SOURCE_DIR}/resources/FrameKeeper.icns")
   target_sources(FrameKeeper PRIVATE "${_icns}")

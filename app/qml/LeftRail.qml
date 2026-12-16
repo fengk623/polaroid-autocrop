@@ -203,7 +203,11 @@ Rectangle {
                 Section {
                     title: qsTr("Detection")
                     sectionKey: "editLeft.detection"
-                    note: App.currentScan.dpiUsed > 0 ? qsTr("%1 dpi").arg(Math.round(App.currentScan.dpiUsed)) : ""
+                    // M-8: the DPI detection used; when it differs from the file's (estimated from the print size) it says so
+                    note: !(App.currentScan.dpiUsed > 0) ? ""
+                          : (App.currentScan.dpi > 0 && Math.abs(App.currentScan.dpiUsed - App.currentScan.dpi) > 0.02 * App.currentScan.dpi)
+                            ? qsTr("≈ %1 dpi (from the print size)").arg(Math.round(App.currentScan.dpiUsed))
+                            : qsTr("%1 dpi").arg(Math.round(App.currentScan.dpiUsed))
                     // UX-01: the current scan's count (or, without a scan, the default for new scans).
                     // Automatic: the number is greyed out and shows the prints found; the manual value is kept.
                     FkCheck {
