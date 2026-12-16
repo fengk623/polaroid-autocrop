@@ -6400,10 +6400,8 @@ void SelfTest::runDetectSafety() {
     };
 
     app_->newProject();
-    const QVariant target = QVariantMap{{"parent", d}, {"name", QStringLiteral("Detect safety")}};
-    QMetaObject::invokeMethod(window_, "replaceProject", Q_ARG(QVariant, QStringLiteral("newLibrary")),
-                              Q_ARG(QVariant, target));
-    QCoreApplication::processEvents();
+    app_->waitIdle(300000); // jobs of the previous section would make the replace guard ask first
+    app_->newLibrary(d, QStringLiteral("Detect safety"));
     app_->waitIdle(300000);
     const QString folder = app_->libraryFolder();
     const QString roll = QDir(d).filePath(QStringLiteral("roll.tif"));
@@ -6417,7 +6415,10 @@ void SelfTest::runDetectSafety() {
     const QStringList ids = idsOf(QStringLiteral("roll.tif"));
     check(QStringLiteral("U039b setup: a library with a scan of at least two prints"),
           app_->isLibrary() && copied && ids.size() >= 2,
-          QStringLiteral("library %1, prints %2").arg(app_->isLibrary()).arg(ids.size()));
+          QStringLiteral("library %1, prints %2 · %3")
+              .arg(app_->isLibrary())
+              .arg(ids.size())
+              .arg(notes.join(QStringLiteral(" | "))));
     if (ids.size() < 2) {
         disconnect(nc);
         app_->newProject();
@@ -6569,6 +6570,7 @@ void SelfTest::runDetectSafety() {
     if (app_->readOnly() && itemOf(p) && itemOf(q)) {
         app_->selectScan(rollId);
         app_->selectItem(p);
+        app_->waitIdle(300000); // the preview opened by selecting finishes before the catalog is compared
         settle();
         const fk::ItemRecord* pi = itemOf(p);
         const QString ev = pi && !pi->edits.empty() ? toQ(pi->edits.front().editVersionId) : QString();
