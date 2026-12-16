@@ -508,10 +508,10 @@ void SelfTest::runPerformance() {
         settle(200);
     }
 
-    runEditThumbs(base);
+    runEditThumbs(base, 10); // ST-INT-10: 60 switches; the old sampler failed every such run (3–6 samples)
 }
 
-void SelfTest::runEditThumbs(const QString& base) {
+void SelfTest::runEditThumbs(const QString& base, int passes) {
     // U038d (audit-perf #5, left open by U038b): the edit workspace's filmstrip and scan list read their
     // thumbnails (cache decode, scaling) on QML's image loader thread, and a scan switch keeps every
     // thumbnail already shown on screen until its new picture is ready
@@ -520,11 +520,17 @@ void SelfTest::runEditThumbs(const QString& base) {
     auto* provider =
         engine ? dynamic_cast<ThumbProvider*>(engine->imageProvider(QStringLiteral("fk"))) : nullptr;
     const QString folder = makeLibrary(6, QDir(base).filePath(QStringLiteral("libedit")));
-    // a thumbnail cell is empty when its Image draws nothing: not Ready, and not keeping its last picture
-    // while the next one loads (retainWhileLoading keeps the picture of the last Ready state)
+    // a thumbnail cell is empty when its Image is on screen and draws nothing: not Ready, and not keeping its
+    // last picture while the next one loads (retainWhileLoading keeps the picture of the last Ready state).
+    // ST-INT-10 (U059): "on screen" is what the scene graph draws. A filmstrip cell that the ListView is
+    // still creating in the background (QQmlIncubator, for its cache buffer) already sits in the item tree,
+    // visible, but the view culls it until it is complete: its Image has a source and status Null (Image
+    // loads in componentComplete), no size yet and no place in the strip. The old sampler counted that as an
+    // empty cell (1 sample in ~300, whenever a sample fell between two incubation steps); it is counted apart
+    // now.
     QHash<QQuickItem*, bool> everReady;
     QSet<QString> shownKeys, emptyKeys;
-    int samples = 0, empties = 0;
+    int samples = 0, empties = 0, notDrawn = 0;
     auto thumbs = [&] {
         QList<QQuickItem*> out;
         findItemIf([&](QQuickItem* i) {
@@ -534,6 +540,15 @@ void SelfTest::runEditThumbs(const QString& base) {
             return false;
         });
         return out;
+    };
+    // the part of the item inside the window and inside every clipping ancestor (the lists clip)
+    auto onScreen = [&](QQuickItem* img) {
+        if (!img->isVisible() || img->width() <= 0 || img->height() <= 0) return false;
+        QRectF r = img->mapRectToScene(QRectF(0, 0, img->width(), img->height())) &
+                   QRectF(0, 0, window_->width(), window_->height());
+        for (QQuickItem* p = img->parentItem(); p && !r.isEmpty(); p = p->parentItem())
+            if (p->clip()) r &= p->mapRectToScene(p->boundingRect());
+        return !r.isEmpty();
     };
     auto sample = [&] {
         ++samples;
@@ -548,8 +563,16 @@ void SelfTest::runEditThumbs(const QString& base) {
             if (picture) {
                 shownKeys.insert(key);
             } else if (shownKeys.contains(key)) {
+                if (status == 0 || !onScreen(img)) { // a cell still being created, or off screen: not drawn
+                    ++notDrawn;
+                    continue;
+                }
                 ++empties;
                 emptyKeys.insert(key.section(QLatin1Char('/'), -2));
+                if (qEnvironmentVariableIsSet("FK_THUMB_DEBUG"))
+                    qInfo().noquote() << "U059 empty" << samples << img->objectName()
+                                      << img->property("source").toUrl().toString() << "status" << status
+                                      << img->mapRectToScene(QRectF(0, 0, img->width(), img->height()));
             }
         }
     };
@@ -568,8 +591,12 @@ void SelfTest::runEditThumbs(const QString& base) {
     for (const auto& s : app_->project().scans)
         ids.push_back(toQ(s.scanId));
     int switched = 0;
-    for (int pass = 0; pass < 2; ++pass) // the first pass opens each scan, the second finds them in memory
-        for (const QString& id : ids) {
+    // the first pass opens each scan, the later ones find them in memory; every other later pass jumps from
+    // one end of the strip to the other (first, last, second, …), so cells are created in view at once
+    for (int pass = 0; pass < passes; ++pass)
+        for (size_t k = 0; k < ids.size(); ++k) {
+            const size_t j = pass % 2 == 0 ? k : (k % 2 == 0 ? k / 2 : ids.size() - 1 - k / 2);
+            const QString& id = ids[j];
             app_->selectScan(id);
             if (spinUntil(
                     [&] {
@@ -591,26 +618,30 @@ void SelfTest::runEditThumbs(const QString& base) {
     const int uiDec = app_->diskThumbs().decodesOnUiThread() - uiDec0;
     check(QStringLiteral("U038d audit-perf #5: opening a library of 6 scans and stepping through them in the "
                          "edit workspace reads no thumbnail on the UI thread (filmstrip, scan list)"),
-          provider && opened && switched == 2 * static_cast<int>(ids.size()) && uiReq == 0 && uiDec == 0 &&
-              loaderReq > 0,
+          provider && opened && switched == passes * static_cast<int>(ids.size()) && uiReq == 0 &&
+              uiDec == 0 && loaderReq > 0,
           QStringLiteral("%1 of %2 switches shown; requests on the UI thread %3 (cache decodes %4), on the "
                          "loader thread %5")
               .arg(switched)
-              .arg(2 * ids.size())
+              .arg(passes * static_cast<int>(ids.size()))
               .arg(uiReq)
               .arg(uiDec)
               .arg(loaderReq));
     QStringList some = QStringList(emptyKeys.begin(), emptyKeys.end()).mid(0, 4);
-    check(QStringLiteral("U038d a scan switch never shows an empty thumbnail cell for a print or scan whose "
-                         "thumbnail was already shown (filmstrip, scan list)"),
-          opened && samples > 0 && shownKeys.size() >= static_cast<int>(ids.size()) && empties == 0 &&
-              readyAtEnd > 0,
-          QStringLiteral("%1 samples, %2 thumbnails shown, %3 empty samples (%4), %5 drawn at the end")
-              .arg(samples)
-              .arg(shownKeys.size())
-              .arg(empties)
-              .arg(some.join(QStringLiteral(", ")))
-              .arg(readyAtEnd));
+    check(
+        QStringLiteral("U038d a scan switch never shows an empty thumbnail cell for a print or scan whose "
+                       "thumbnail was already shown (filmstrip, scan list)"),
+        opened && samples > 0 && shownKeys.size() >= static_cast<int>(ids.size()) && empties == 0 &&
+            readyAtEnd > 0,
+        QStringLiteral("%1 switches, %2 samples, %3 thumbnails shown, %4 empty samples (%5), %6 drawn at the "
+                       "end; %7 samples of a cell not drawn yet (being created, or off screen)")
+            .arg(switched)
+            .arg(samples)
+            .arg(shownKeys.size())
+            .arg(empties)
+            .arg(some.join(QStringLiteral(", ")))
+            .arg(readyAtEnd)
+            .arg(notDrawn));
     app_->newProject();
     app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
     settle(200);

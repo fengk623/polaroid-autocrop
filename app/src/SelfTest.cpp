@@ -7125,6 +7125,12 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("review")) { // U047: the F17 review's defect checks alone
         runReview();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("thumbs")) { // U059 ST-INT-10: the U038d scan-switch checks alone
+        const QString b = QDir(dir_).filePath(QStringLiteral("thumbs"));
+        QDir().mkpath(b);
+        const int passes = qEnvironmentVariableIntValue("FK_THUMB_PASSES"); // default 10 passes (60 switches)
+        runEditThumbs(b, passes > 0 ? passes : 10);
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lows")) { // U050: the deferred QML lows (behaviour and text fit)
         runLows();
         runLowsText();

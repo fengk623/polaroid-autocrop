@@ -233,7 +233,9 @@ class SelfTest : public QObject {
     int scenarioLargeScan();
     /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
     void runPerformance();
-    void runEditThumbs(const QString& base); // U038d
+    /// U038d: scan switches in the edit workspace (`passes` × 6 scans; every other later pass jumps from one
+    /// end of the strip to the other); `--scenario thumbs` runs it alone (FK_THUMB_PASSES, default 10).
+    void runEditThumbs(const QString& base, int passes);
     /// U038e: a mask change re-blends from the kept samples (timed; compared with the full composite).
     struct CompositeBlend {
         double blendMs = -1, fullMs = -1, blendRequestMs = -1, fullRequestMs = -1;
