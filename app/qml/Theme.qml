@@ -97,6 +97,15 @@ QtObject {
     readonly property int edgeStrip: 8        // §4.1 Edge strips (UX-10): drawn width
     readonly property int edgeStripReach: 6   // §4.1 Edge strips: extra hit area over a neighbour's empty inset
     readonly property int centreMin: 520      // §4.1 Canvas: the rails narrow (to their minimums) to keep this (UX-06)
+    // pro-polish §4.2 / §4.7 (U034) library bar, grid cells, single view
+    readonly property int libraryBar: 36
+    readonly property int thumbSizeMin: 100
+    readonly property int thumbSizeMax: 320
+    readonly property int thumbSizeDefault: 176
+    readonly property int cellCaption: 28     // a grid cell's title and subtitle rows under the thumbnail
+    readonly property int loupeInset: 24      // the single view's picture at fit keeps this from the edges
+    readonly property int loupeChevronW: 40   // edge chevrons' hit area
+    readonly property int loupeChevronH: 64
 
     // §4.3 type scale (never below 11 px: Chinese glyphs)
     readonly property int fontCaption: 11

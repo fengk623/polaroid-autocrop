@@ -142,6 +142,15 @@ class SelfTest : public QObject {
     /// colours meet WCAG contrast (text ≥ 4.5:1, state borders and marks ≥ 3:1) on the surfaces they are
     /// used on, in both themes.
     void runThemeTokens();
+    /// F17 A15–A19 (U034, SelfTestLibrary.cpp): the library bar (≤ 36 px, fits), \ and the filter row, Clear,
+    /// the thumbnail size (slider, Ctrl/⌘ + wheel, kept), the empty states and their ways out, and the single
+    /// view as a loupe (Loading…, surround, Z / click / Space about the pointer, the full-resolution patch, I
+    /// and the brief overlay, edge chevrons).
+    void runLibraryLoupe();
+    /// U034: the library bar fits at 1100 px with the widest rails (scope chips, filter row open) and wider,
+    /// in the process's language; the text scenario runs it in Chinese and at 2× (runLibraryBarText).
+    void checkLibraryBarFit();
+    void runLibraryBarText();
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.

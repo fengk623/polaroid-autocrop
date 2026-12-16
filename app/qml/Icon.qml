@@ -51,7 +51,13 @@ Item {
         "frame": "M4 3 H20 V21 H4 Z M7 6 H17 V15 H7 Z",
         "undo": "M9 14 L4 9 L9 4 M4 9 H14 A6 6 0 0 1 14 21 H9",
         "redo": "M15 14 L20 9 L15 4 M20 9 H10 A6 6 0 0 0 10 21 H15",
-        "snap": "M4 4 H20 V20 H4 Z M8 12 H16 M12 8 V16"
+        "snap": "M4 4 H20 V20 H4 Z M8 12 H16 M12 8 V16",
+        // U034 library bar and empty states
+        "single": "M4 5 H20 V19 H4 Z",
+        "filter": "M4 5 H20 L14 12.5 V19 L10 17 V12.5 Z",
+        "sort": "M7 4 V20 M4 17 L7 20 L10 17 M17 20 V4 M14 7 L17 4 L20 7",
+        "thumbSize": "M3 14 H9 V20 H3 Z M12 4 H21 V13 H12 Z",
+        "search": "M10.5 4 A6.5 6.5 0 1 0 10.51 4 M15.2 15.2 L20 20"
     })
 
     Shape {

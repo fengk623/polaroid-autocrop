@@ -15,10 +15,11 @@ qt_add_qml_module(FrameKeeper
     qml/FkDialog.qml qml/ExportDialog.qml qml/RelinkDialog.qml qml/FinalDialog.qml qml/SettingsDialog.qml
     qml/AboutDialog.qml qml/NameDialog.qml qml/LibraryDialog.qml qml/WorkspaceSwitch.qml qml/LibraryRail.qml qml/HomePage.qml qml/LibraryView.qml qml/LibraryCell.qml qml/LibraryInfo.qml qml/Toasts.qml qml/AppMenuBar.qml qml/MacMenuBar.qml qml/FkSpin.qml
     qml/FkMenu.qml qml/FkMenuItem.qml
+    qml/EmptyState.qml qml/LibrarySingleView.qml
   SOURCES
     src/AppController.hpp src/AppController.cpp src/Models.hpp src/Models.cpp src/Jobs.hpp src/Jobs.cpp
     src/Display.hpp src/Display.cpp src/ScanCanvas.hpp src/ScanCanvas.cpp src/ImageProvider.hpp
-    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp
+    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp src/SelfTestLibrary.cpp
     src/util.hpp src/util.cpp src/ShiftTap.hpp src/ShiftTap.cpp src/MemoryPressure.hpp src/MemoryPressure.cpp
   RESOURCES
     resources/icon.png
