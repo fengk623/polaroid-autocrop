@@ -249,8 +249,9 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
 
 Result<ExportReport> exportRegion(ImageSource& src, const ExportRequest& req, const CancelToken& cancel,
                                   const ProgressFn& progress) {
-    return detail::withNextVersionOnCollision(
-        req, [&](const ExportRequest& r) { return exportOnce(src, r, cancel, progress); });
+    return detail::withNextVersionOnCollision(req, [&](const ExportRequest& r) {
+        return detail::errorsInsteadOfExceptions([&] { return exportOnce(src, r, cancel, progress); });
+    });
 }
 
 namespace detail {

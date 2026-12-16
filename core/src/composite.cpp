@@ -358,12 +358,14 @@ Result<ExportReport> compositeOnce(ImageSource& scan, const CompositeRequest& re
 
 Result<ExportReport> compositeItem(ImageSource& scan, const CompositeRequest& req, const CancelToken& cancel,
                                    const ProgressFn& progress) {
-    return detail::withNextVersionOnCollision(
-        req, [&](const CompositeRequest& r) { return compositeOnce(scan, r, cancel, progress); });
+    return detail::withNextVersionOnCollision(req, [&](const CompositeRequest& r) {
+        return detail::errorsInsteadOfExceptions([&] { return compositeOnce(scan, r, cancel, progress); });
+    });
 }
 
-Result<ImageBuffer> compositeToBuffer(ImageSource& scan, const CompositeRequest& req, double scale,
-                                      const CancelToken& cancel) {
+namespace {
+Result<ImageBuffer> compositeToBufferOnce(ImageSource& scan, const CompositeRequest& req, double scale,
+                                          const CancelToken& cancel) {
     const ImageInfo& info = scan.info();
     Renderer rd(req, info);
     FK_TRY(rd.prepare(scan, scale, cancel));
@@ -375,6 +377,13 @@ Result<ImageBuffer> compositeToBuffer(ImageSource& scan, const CompositeRequest&
         rd.renderRows(v, std::min(kBand, rd.outSize.h - v), out->row(v));
     }
     return out;
+}
+
+} // namespace
+
+Result<ImageBuffer> compositeToBuffer(ImageSource& scan, const CompositeRequest& req, double scale,
+                                      const CancelToken& cancel) {
+    return detail::errorsInsteadOfExceptions([&] { return compositeToBufferOnce(scan, req, scale, cancel); });
 }
 
 // ---- synthetic frame ------------------------------------------------------------------------------
@@ -419,7 +428,8 @@ FrameLayout computeFrameLayout(SizeI pic, const FrameSpec& spec) {
     return l;
 }
 
-Result<ImageBuffer> renderSyntheticFrame(const ImageBuffer& pic, const FrameSpec& spec) {
+namespace {
+Result<ImageBuffer> renderSyntheticFrameOnce(const ImageBuffer& pic, const FrameSpec& spec) {
     FrameLayout l = computeFrameLayout(pic.size(), spec);
     const int ch = pic.channels(), bits = pic.bits(), bs = bits / 8;
     auto outR = ImageBuffer::create(l.canvas.w, l.canvas.h, ch, bits);
@@ -470,6 +480,12 @@ Result<ImageBuffer> renderSyntheticFrame(const ImageBuffer& pic, const FrameSpec
         }
     });
     return res;
+}
+
+} // namespace
+
+Result<ImageBuffer> renderSyntheticFrame(const ImageBuffer& pic, const FrameSpec& spec) {
+    return detail::errorsInsteadOfExceptions([&] { return renderSyntheticFrameOnce(pic, spec); });
 }
 
 Result<std::array<uint16_t, 3>> sampleFrameColor(ImageSource& scan, const Shape& outer, const Shape& inner) {

@@ -97,3 +97,62 @@ TEST(LongPaths, FilesOverMaxPathAreWrittenAndRead) {
                    ec);
 }
 #endif
+
+// ---------------------------------------------------------------- A-P-R8: a throwing worker
+
+TEST(ParallelFor, AWorkerExceptionReachesTheCaller) {
+    std::atomic<int> ran{0};
+    bool caught = false;
+    try {
+        detail::parallelFor(
+            10000,
+            [&](int64_t i) {
+                ++ran;
+                if (i == 17) throw std::runtime_error("worker failed");
+            },
+            4); // threads, whatever this machine has
+    } catch (const std::runtime_error& e) {
+        caught = std::string(e.what()) == "worker failed";
+    }
+    EXPECT_TRUE(caught) << "the first exception is rethrown on the calling thread (no std::terminate)";
+    EXPECT_GT(ran.load(), 0);
+}
+
+// ---------------------------------------------------------------- A-P-R9: Lanczos kernels over 64 taps
+
+namespace {
+/// Straightforward Lanczos-3 with the whole kernel (reference).
+double referenceSample(const std::vector<uint8_t>& img, int64_t w, int64_t h, double x, double y, double k) {
+    auto l3 = [](double v) {
+        v = std::abs(v);
+        if (v < 1e-9) return 1.0;
+        if (v >= 3.0) return 0.0;
+        const double pv = 3.14159265358979323846 * v;
+        return 3.0 * std::sin(pv) * std::sin(pv / 3.0) / (pv * pv);
+    };
+    const double cx = x - 0.5, cy = y - 0.5;
+    double acc = 0, ws = 0;
+    for (int64_t j = static_cast<int64_t>(std::floor(cy - 3 * k)) + 1; j <= std::floor(cy + 3 * k); ++j)
+        for (int64_t i = static_cast<int64_t>(std::floor(cx - 3 * k)) + 1; i <= std::floor(cx + 3 * k); ++i) {
+            const double wgt = l3((i - cx) / k) * l3((j - cy) / k);
+            const int64_t xx = std::clamp<int64_t>(i, 0, w - 1), yy = std::clamp<int64_t>(j, 0, h - 1);
+            acc += wgt * img[static_cast<size_t>(yy * w + xx)] / 255.0;
+            ws += wgt;
+        }
+    return std::clamp(acc / ws, 0.0, 1.0);
+}
+} // namespace
+
+TEST(Lanczos, LargeDownscalesUseTheWholeKernel) {
+    // a vertical edge: a kernel cut on one side moves the result
+    const int64_t w = 400, h = 40;
+    std::vector<uint8_t> img(static_cast<size_t>(w * h));
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x)
+            img[static_cast<size_t>(y * w + x)] = static_cast<uint8_t>(x < 200 ? 0 : (x * 7 + y) % 256);
+    for (double k : {1.0, 3.0, 10.0, 12.0, 25.0}) {
+        float v = 0;
+        detail::lanczosSample(img.data(), w, h, 1, 8, 205.3, 20.0, k, &v);
+        EXPECT_NEAR(v, referenceSample(img, w, h, 205.3, 20.0, k), 1e-5) << "kscale " << k;
+    }
+}

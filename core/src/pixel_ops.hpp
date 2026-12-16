@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <functional>
+#include <new>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -35,8 +37,23 @@ inline float sampleAt(const uint8_t* buf, size_t rowBytes, int ch, int bits, int
 void lanczosSample(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits, double x, double y,
                    double kscale, float* out);
 
-/// Runs fn(i) for i in [0,n) on up to (hardware threads − 1) workers (≥ 1).
+/// Runs fn(i) for i in [0,n) on up to (hardware threads − 1) workers (≥ 1). The first exception a call of
+/// `fn` throws stops the remaining work and is rethrown on the calling thread.
 void parallelFor(int64_t n, const std::function<void(int64_t)>& fn);
+/// Same with at most `maxWorkers` threads (≥ 1).
+void parallelFor(int64_t n, const std::function<void(int64_t)>& fn, int64_t maxWorkers);
+
+/// Runs `body` (returning a Result) and turns an exception that reached it — a worker's bad_alloc rethrown by
+/// parallelFor — into an Error: no exception crosses the core API.
+template <class Body> auto errorsInsteadOfExceptions(Body&& body) -> decltype(body()) {
+    try {
+        return body();
+    } catch (const std::bad_alloc&) {
+        return makeError(Errc::memory_budget, "Out of memory");
+    } catch (const std::exception& e) {
+        return makeError(Errc::internal, "Internal error", e.what());
+    }
+}
 
 /// Converts rows from the working layout (source channels/depth) to the output layout:
 /// channel mapping (drop alpha, grey→RGB), optional colour transform (single conversion), depth.
