@@ -112,6 +112,8 @@ Rectangle {
                 required property var modelData
                 required property int index
                 objectName: "libraryCard"
+                Accessible.role: Accessible.ListItem // A-Q-L13 (the grid's arrows, Enter, F2 and Delete act on it)
+                Accessible.name: modelData.name
                 readonly property bool isSelected: grid.currentIndex === index
                 readonly property bool isCurrent: isSelected && grid.activeFocus
                 width: grid.cellWidth
