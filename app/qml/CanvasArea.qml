@@ -109,6 +109,7 @@ Item {
         border.color: Theme.lineSection
         Image {
             id: navImg
+            objectName: "navigatorImage"
             anchors.fill: parent
             anchors.margins: 4
             // the rotation in the URL reloads the navigator when the whole scan is turned (UX-04)

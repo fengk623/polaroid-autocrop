@@ -81,6 +81,8 @@ class AppController : public QObject {
     QString currentItemId() const { return QString::fromStdString(curItem_); }
     QVariantMap currentScan() const;
     QVariantMap currentItem() const;
+    /// Diagnostics (self-test P3): how often currentItem() was built (each build plans the export).
+    int currentItemBuilds() const { return currentItemBuilds_; }
     QStringList selectedItemIds() const;
     bool busy() const { return jobs_->busy(); }
     QVariantMap settings() const;
@@ -517,6 +519,7 @@ class AppController : public QObject {
     ItemListModel* items_;
     QSettings* qs_;
     QVariantMap settings_;
+    mutable int currentItemBuilds_ = 0;
 };
 
 } // namespace fkapp

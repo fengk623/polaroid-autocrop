@@ -2816,6 +2816,7 @@ QVariantMap AppController::currentScan() const {
 }
 
 QVariantMap AppController::currentItem() const {
+    ++currentItemBuilds_;
     const fk::ItemRecord* it = item(curItem_);
     const fk::ScanRecord* s = scanOf(curItem_);
     if (!it || !s) return {};

@@ -33,7 +33,7 @@ MenuBar {
 
     Menu2 {
         title: qsTr("&File")
-        Item2 { action: Action { text: qsTr("New Project"); shortcut: StandardKey.New; onTriggered: cmd.newProject() } }
+        Item2 { objectName: "menuNewProject"; action: Action { text: qsTr("New Project"); shortcut: StandardKey.New; onTriggered: cmd.newProject() } }
         Item2 { action: Action { text: qsTr("Open Project…"); shortcut: StandardKey.Open; onTriggered: cmd.openProject() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("New Library…"); onTriggered: cmd.newLibrary() } }
