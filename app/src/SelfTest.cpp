@@ -3690,6 +3690,40 @@ void SelfTest::runLibrary() {
               .arg(readOnlyBefore)
               .arg(tookOver));
 
+    // M-6: our own FrameKeeper on this computer crashed (its process is gone): opened for writing, not asked.
+    // The same lock of another user of this computer is still asked about.
+    // (another user first: the library ends up ours and writable, as the steps below expect)
+    for (const bool sameUser : {false, true}) {
+        app_->newProject();
+        std::error_code rmEc;
+        std::filesystem::remove(fk::libraryLockPath(fk::pathFromUtf8(toStd(folder))), rmEc);
+        fk::LockOwner crashed = fk::thisLockOwner();
+        crashed.pid = 999999999; // no such process
+        if (!sameUser) crashed.user = "another-user";
+        fk::acquireLibraryLock(fk::pathFromUtf8(toStd(folder)), crashed);
+        int askedOwn = 0;
+        auto sc3 = connect(app_, &AppController::libraryLockStale, this,
+                           [&](const QString&, const QString&, const QString&) { ++askedOwn; });
+        notes.clear();
+        app_->openLibrary(folder);
+        app_->waitIdle(300000);
+        disconnect(sc3);
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        lock = app_->libraryLockInfo();
+        const QString detail = QStringLiteral("asked %1, read-only %2, ours %3 | %4")
+                                   .arg(askedOwn)
+                                   .arg(app_->readOnly())
+                                   .arg(lock.value("ours").toBool())
+                                   .arg(notes.join(QLatin1String(" | ")));
+        if (sameUser)
+            check(QStringLiteral("M-6 a library left locked by our own FrameKeeper that ended on this "
+                                 "computer opens for writing without asking"),
+                  askedOwn == 0 && !app_->readOnly() && lock.value("ours").toBool(), detail);
+        else
+            check(QStringLiteral("M-6 the ended lock of another user of this computer is still asked about"),
+                  askedOwn == 1 && app_->readOnly() && !lock.value("ours").toBool(), detail);
+    }
+
     // a damaged catalog: offered a readable copy; restoring keeps the damaged file aside
     app_->newProject();
     {

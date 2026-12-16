@@ -406,10 +406,40 @@ TEST(Library, ALockLeftByAnEndedProcessOnThisComputerIsStale) {
     auto a = acquireLibraryLock(lib->folder, me, plus(kT0, 5));
     ASSERT_TRUE(a.ok());
     EXPECT_EQ(a->state, LockState::stale) << "same computer, the process ended: no need to wait 3 minutes";
+    EXPECT_TRUE(a->lock.ended);
     // the same heartbeat on another computer is fresh
     LockOwner elsewhere = me;
     elsewhere.host = "another";
     EXPECT_EQ(acquireLibraryLock(lib->folder, elsewhere, plus(kT0, 5))->state, LockState::held);
+}
+
+TEST(Library, ALockWhoseProcessIdNowBelongsToALaterProcessHasEnded) {
+    // M-6: after a restart the lock's process id may belong to another program (here: this test, which
+    // started long after the lock says it was written). That process did not write it: the lock has ended.
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner before = thisLockOwner(); // this process id, written "in 2001"
+    ASSERT_EQ(acquireLibraryLock(lib->folder, before, "2001-01-01T00:00:00Z")->state, LockState::acquired);
+    ASSERT_TRUE(refreshLibraryLock(lib->folder, before, isoDateTimeNowUtc())); // a fresh heartbeat
+    const LockOwner me = thisLockOwner();
+    const LibraryLock l = readLibraryLock(lib->folder, me); // the real clock
+    EXPECT_TRUE(l.ended) << "a process that started after the lock was written did not write it";
+    EXPECT_TRUE(l.stale);
+    EXPECT_EQ(acquireLibraryLock(lib->folder, me)->state, LockState::stale);
+}
+
+TEST(Library, ALockOfThisRunningProcessHasNotEnded) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner holder = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, holder)->state, LockState::acquired); // the real clock
+    const LockOwner me = thisLockOwner();
+    const LibraryLock l = readLibraryLock(lib->folder, me);
+    EXPECT_FALSE(l.ended);
+    EXPECT_FALSE(l.stale);
+    EXPECT_EQ(acquireLibraryLock(lib->folder, me)->state, LockState::held);
 }
 
 TEST(Library, ALockThatChangedSinceTheUserWasAskedIsNotTakenOver) {

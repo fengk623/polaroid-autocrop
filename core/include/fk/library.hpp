@@ -132,6 +132,7 @@ struct LibraryLock {
     bool ours = false; ///< same token as the caller
     bool stale =
         false; ///< heartbeat older than kLibraryLockStaleSeconds, or a process of this host that ended
+    bool ended = false; ///< written by a process of this computer that is no longer running (M-6)
 };
 LibraryLock readLibraryLock(const std::filesystem::path& folder, const LockOwner& me,
                             const std::string& nowUtc = {});

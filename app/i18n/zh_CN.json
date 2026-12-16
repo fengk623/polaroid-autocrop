@@ -725,6 +725,7 @@
   "The written file is incomplete": "写入的文件不完整",
   "These prints have low confidence and were not reviewed:": "以下相片置信度较低且尚未复核：",
   "This FrameKeeper now writes the library.": "现在由这个 FrameKeeper 写入图库。",
+  "FrameKeeper did not close this library the last time; it is open for writing again.": "FrameKeeper 上次没有正常关闭此图库；现在已可再次写入。",
   "This export would reduce 16-bit data to 8-bit": "此次导出会将 16 位数据降为 8 位",
   "This folder does not exist.": "此文件夹不存在。",
   "This folder is not a FrameKeeper library.": "此文件夹不是 FrameKeeper 图库。",
