@@ -51,8 +51,8 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
 - **Backups**: `.bak` (previous good file, RFC-0017) plus `backups/` rotation: 10 entries, at most one per hour,
   each a readable catalog; the oldest removed after a new one is written successfully.
 - **Recovery snapshots** (unsaved work after a crash): unchanged mechanism (app data `recovery/<key>`), keyed by
-  the **library id** — an imported library keeps the project's id (§6), so the project file and the library would
-  otherwise share one snapshot. The snapshot names the library folder; recovering opens that library (its lock) with
+  the **library id** and the library folder (RFC-0017 §2) — an imported library keeps the project's id (§6), so
+  the project file and the library would otherwise share one snapshot. The snapshot names the library folder; recovering opens that library (its lock) with
   the snapshot's content, unsaved.
 - **Restore order** when the catalog cannot be read: the readable copies — `.bak` and the `backups/` entries —
   the most recently saved first (by the catalog's own `modifiedAt`; on equal times `.bak` first). A history entry
@@ -70,7 +70,9 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
   `{pid, host, user, app, token, startedAt, heartbeatAt}` — the token is random per app session, so a reused
   process id is never mistaken for this session), the heartbeat is refreshed every 60 s and the file removed on
   close. Saving renews it first; a lock that is no longer ours (taken over elsewhere) makes the library read-only
-  here, with Save As still available.
+  here, with Save As still available. Only a readable lock with another token counts as taken over (U039a,
+  A-L-M8): a lock that is gone is created again exclusively (one another instance created meanwhile wins); one
+  that is unreadable is read again, kept while it may be being written, and rewritten once it is 10 s old.
 - A second instance finding a fresh lock opens the library **read-only** and says who holds it. A lock is stale
   when its heartbeat is older than 3 minutes, or when it names this host and a process that no longer exists;
   then the user is asked before taking it over (never silently). Taking over replaces the lock only if it is still

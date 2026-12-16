@@ -10,7 +10,9 @@
 #include "fk/composite.hpp"
 #include "fk/library.hpp"
 #include "fk/project.hpp"
+#include "fk/redetect.hpp"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QObject>
 #include <QRectF>
@@ -42,15 +44,21 @@ class AppController : public QObject {
     Q_PROPERTY(QObject* jobs READ jobsObj CONSTANT)
     Q_PROPERTY(QString currentScanId READ currentScanId NOTIFY selectionChanged)
     Q_PROPERTY(QString currentItemId READ currentItemId NOTIFY selectionChanged)
-    Q_PROPERTY(QVariantMap currentScan READ currentScan NOTIFY currentChanged)
-    Q_PROPERTY(QVariantMap currentItem READ currentItem NOTIFY currentChanged)
+    // P3: QML reads cached copies, rebuilt once per change (and announced only when they differ); C++ callers
+    // of currentScan() / currentItem() / counts() still get them computed afresh
+    Q_PROPERTY(QVariantMap currentScan READ currentScanView NOTIFY currentScanChanged)
+    Q_PROPERTY(QVariantMap currentItem READ currentItemView NOTIFY currentItemChanged)
     Q_PROPERTY(QStringList selectedItemIds READ selectedItemIds NOTIFY selectionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QStringList templates READ templates NOTIFY templatesChanged)
-    Q_PROPERTY(QVariantMap counts READ counts NOTIFY projectChanged)
+    Q_PROPERTY(QVariantMap counts READ countsView NOTIFY countsChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY currentChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY currentChanged)
+    /// F17 H2: a re-detection that would remove prints, waiting for the user (empty when none).
+    Q_PROPERTY(QVariantMap redetectReview READ redetectReview NOTIFY redetectReviewChanged)
+    /// F17 H4: the last removed scan can be put back.
+    Q_PROPERTY(bool canUndoRemoveScan READ canUndoRemoveScan NOTIFY projectChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString buildCommit READ buildCommit CONSTANT)
     Q_PROPERTY(QString buildId READ buildId CONSTANT)
@@ -81,6 +89,11 @@ class AppController : public QObject {
     QString currentItemId() const { return QString::fromStdString(curItem_); }
     QVariantMap currentScan() const;
     QVariantMap currentItem() const;
+    QVariantMap currentScanView() const { return currentScanView_; }
+    QVariantMap currentItemView() const { return currentItemView_; }
+    QVariantMap countsView() const { return countsView_; }
+    /// Diagnostics (self-test P3): how often currentItem() was built (each build plans the export).
+    int currentItemBuilds() const { return currentItemBuilds_; }
     QStringList selectedItemIds() const;
     bool busy() const { return jobs_->busy(); }
     QVariantMap settings() const;
@@ -133,6 +146,8 @@ class AppController : public QObject {
     /// readable, cover (image URL or ""), scans, prints (−1 unknown), opened, modified (local text), current,
     /// inUse (another instance writes it), readOnly}.
     QVariantList libraryCards() const;
+    /// Diagnostic (audit M11): library folders read for the cards since start.
+    int libraryCardDiskReads() const { return cardDiskReads_; }
     /// Writes the open library's cover thumbnail into its cache (when this instance writes the library) and
     /// refreshes libraryCards.
     Q_INVOKABLE void refreshHome();
@@ -184,11 +199,30 @@ class AppController : public QObject {
     Q_INVOKABLE void discardCurrentRecovery();
     /// Writes the recovery snapshot now (normally a few seconds after the last change).
     Q_INVOKABLE void writeRecovery();
+    /// The current work's snapshot file: the one this session last wrote or recovered, else the one it would
+    /// write — named by the document's id and its file (audit H3).
+    Q_INVOKABLE QString currentRecoveryFile() const;
     Q_INVOKABLE void importScans(const QVariantList& urls);
     Q_INVOKABLE void importFolder(const QVariant& url);
-    Q_INVOKABLE void removeScan(const QString& scanId);
-    Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {});
-    Q_INVOKABLE void detectSelectedScans(const QString& templateName = {});
+    /// F17 H4: removes a scan and all its work from the project (never its file); refused read-only. The
+    /// UI asks first (scanDataInfo); undoRemoveScan puts the last removed scan back.
+    Q_INVOKABLE bool removeScan(const QString& scanId);
+    Q_INVOKABLE bool undoRemoveScan();
+    bool canUndoRemoveScan() const;
+    /// F17 H1/H2/H4: what a scan's prints carry (all scans when `scanId` is empty): {name, scans,
+    /// scansWithPrints, prints, rated, picked, labelled, ordered, exported, relinked, finals, strokes,
+    /// manual, userData, lossText}.
+    Q_INVOKABLE QVariantMap scanDataInfo(const QString& scanId) const;
+    /// F17 H2: prints found again keep their id and data; boundaries edited by hand are kept unless
+    /// `replaceManual`; prints not found again are removed only after resolveRedetection.
+    Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {},
+                                bool replaceManual = false);
+    /// Every scan of the project.
+    Q_INVOKABLE void detectAllScans(const QString& templateName = {}, bool replaceManual = false);
+    /// F17 H2: the answer to redetectReview: "remove" (apply, the prints not found again are removed),
+    /// "keep" (apply, they stay) or "cancel" (the scan keeps its prints as they were).
+    Q_INVOKABLE void resolveRedetection(const QString& scanId, const QString& choice);
+    QVariantMap redetectReview() const;
     /// UX-01: the scan's count — automatic (no count warning) or the expected number of prints (1–12, kept
     /// while automatic). Updates the count warning at once; does not detect again.
     Q_INVOKABLE void setScanCount(const QString& scanId, bool autoCount, int expectedCount);
@@ -254,6 +288,12 @@ class AppController : public QObject {
     /// Window drop: projects open, scans import, graded files (our metadata, an export name, or not a TIFF)
     /// relink.
     Q_INVOKABLE void dropFiles(const QVariantList& urls);
+    /// Files the system asks to open (command line, Finder's QFileOpenEvent): the same path as a drop, so a
+    /// project or a library asks about unsaved changes first (audit M5, L4).
+    void openSystemFiles(const QStringList& paths);
+    /// Audit M5: macOS delivers a double-clicked document as QEvent::FileOpen (installed on the
+    /// application).
+    bool eventFilter(QObject* watched, QEvent* event) override;
     /// Reads an ICC profile chosen to interpret a graded file (FK-003): {ok, id "file", label, sha256} or
     /// {ok false, error}. Unreadable profiles are refused.
     Q_INVOKABLE QVariantMap loadIccProfile(const QVariant& url);
@@ -271,6 +311,9 @@ class AppController : public QObject {
 
     // ---- misc ----
     Q_INVOKABLE void revealInFileManager(const QString& path);
+    /// M5: a shortcut as the platform writes it ("Ctrl+N", "⌘N"); a StandardKey (a number in QML) is shown as
+    /// its letter binding when it has one.
+    Q_INVOKABLE QString shortcutText(const QVariant& shortcut) const;
     Q_INVOKABLE QString defaultExportFolder() const;
     Q_INVOKABLE QString fileUrl(const QString& path) const;
     Q_INVOKABLE void notify(const QString& text, const QString& kind = QStringLiteral("info"));
@@ -355,6 +398,12 @@ class AppController : public QObject {
     /// The known libraries or what their cards show changed (U019).
     void librariesChanged();
     void libraryViewChanged();
+    void redetectReviewChanged();
+    /// F17 H4: a scan was removed; QML offers Undo.
+    void scanRemoved(const QString& name);
+    void currentScanChanged();
+    void currentItemChanged();
+    void countsChanged();
 
   private:
     struct ScanRuntime {
@@ -402,15 +451,56 @@ class AppController : public QObject {
     void restore(fk::ItemRecord& it, const Snapshot& s);
     void rebuildModels();
     void refreshItemThumbs(const std::string& scanId);
-    void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl);
+    void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
+                     bool replaceManual = false);
+    /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
+    bool canEdit();
+    // ---- F17 H2: identity-preserving re-detection ----
+    struct DetectResult;
+    struct PendingRedetect {
+        std::shared_ptr<DetectResult> result;
+        fk::RedetectOptions options;
+        quint64 project = 0;
+        std::vector<std::string> removedIds; ///< what the user is asked about
+        fk::ItemDataSummary removedData;
+        int found = 0;
+    };
+    std::map<std::string, PendingRedetect> pendingRedetect_;
+    /// Applies a finished detection to the scan's prints (mergeRedetection) and updates scan and runtime.
+    void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o);
+    QString dataLossText(const fk::ItemDataSummary& d) const;
+    /// F17 M12: names the prints of `itemIds` whose scan file is missing (an error notice); returns how many.
+    int reportMissingScans(const std::vector<std::string>& itemIds);
+    // ---- F17 H4: undo of a removed scan ----
+    struct RemovedScan {
+        fk::ScanRecord scan;
+        size_t position = 0;
+        quint64 project = 0;
+        std::map<std::string, UndoState> undo;
+        std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected;
+    };
+    std::vector<RemovedScan> removedScans_;
+    QElapsedTimer readOnlyNotice_;
     void loadPreview(const std::string& scanId);
     fk::ExportRequest baseExportRequest(const fk::ItemRecord& it, bool fullPrint,
                                         bool allowDepthReduction = false) const;
     /// FK-010: the core's plan of the real output of `it` with the current settings, worded for the UI.
     QVariantMap outputPlan(const fk::ItemRecord& it, bool fullPrint) const;
     QString statusOf(const fk::ItemRecord& it) const;
+    /// Audit M1/H5: a final output of material with `srcBits` would be written with fewer bits.
+    bool finalReducesDepth(int srcBits) const;
     void loadSettings();
+    /// The user's stored value of a setting, in the type of `fallback` (its default).
+    QVariant storedOrDefault(const QString& key, const QVariant& fallback) const;
+    /// Audit M10: the project-level settings (export folder, formats, output parameters…) back to the user's
+    /// own defaults, so that one project's values never carry over into the next or into a new project.
+    void restoreProjectSettingDefaults();
+    /// Audit M7: everything kept per open project (undo histories, previews, checks, offers…) forgotten in
+    /// one place.
+    void resetProjectRuntime();
     QString templatesDir() const;
+    /// The file of the template `name` (made safe as a file name inside templatesDir()).
+    QString templateFile(const QString& name) const;
     std::vector<std::string> resolveItems(const QStringList& ids) const;
 
     fk::Project project_;
@@ -504,10 +594,31 @@ class AppController : public QObject {
     void saveDiskThumbs(const std::string& scanId);
     void loadDiskThumbs(const std::string& scanId);
     /// Recovery snapshots are keyed by the library id for a library (an imported library keeps the
-    /// project's id, so the project and the library would share a key) and by the project id otherwise.
+    /// project's id, so the project and the library would share a key) and by the project id otherwise,
+    /// plus a hash of the document's canonical path (audit H3: Save As copies, Finder copies and a library's
+    /// Save As keep the id; keyed by id alone they overwrote and deleted each other's snapshots). An
+    /// untitled project has no path: its key is the id alone.
     std::string recoveryKey() const;
     QString recoveryDir() const;
-    QString recoveryFileFor(const std::string& projectId) const;
+    QString recoveryFileFor(const std::string& key) const;
+    /// Snapshots of versions before 1.0.0-rc.2 are named by the id alone: renamed once to the new key of
+    /// the document they name (kept as they are when that name is taken).
+    void migrateRecoverySnapshots();
+    /// The snapshot this session last wrote or recovered: removed with the current one when the work is
+    /// saved or discarded (the key changes on Save As).
+    QString recoveryWritten_;
+    /// Audit M11: what the library cards read from disk, per folder, until the next librariesChanged.
+    struct LibraryCardDisk {
+        bool exists = false;
+        std::optional<fk::LibraryManifest> manifest;
+        QString cover;
+        bool inUse = false;
+    };
+    mutable std::map<QString, LibraryCardDisk> cardDisk_;
+    mutable int cardDiskReads_ = 0;
+    const LibraryCardDisk& libraryCardDisk(const QString& folder) const;
+    /// Emits librariesChanged after dropping the cards' disk reads (every emit goes through here).
+    void notifyLibrariesChanged();
     /// Takes over a loaded project (open, restore, recover): runtime state, settings, previews.
     /// `lazy` (a library): previews are decoded when needed, thumbnails come from the library's cache.
     void adoptProject(fk::Project p, const QString& path, bool readOnly, bool dirty, bool lazy = false);
@@ -517,6 +628,11 @@ class AppController : public QObject {
     ItemListModel* items_;
     QSettings* qs_;
     QVariantMap settings_;
+    // ---- P3: what QML reads ----
+    QVariantMap currentScanView_, currentItemView_, countsView_;
+    mutable int currentItemBuilds_ = 0;
+    void refreshCurrentViews();
+    void refreshCounts();
 };
 
 } // namespace fkapp

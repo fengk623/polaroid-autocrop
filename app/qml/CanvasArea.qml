@@ -41,21 +41,19 @@ Item {
     }
 
     // F17 A19: image surround (also View ▸ Canvas Surround and Settings)
-    Menu {
+    FkMenu {
         id: surroundMenu
         objectName: "surroundMenu"
         Repeater {
             model: Theme.surroundChoices
-            MenuItem {
+            FkMenuItem {
                 required property var modelData
                 text: modelData.text
-                checkable: true
-                checked: (App.settings.canvasSurround || "medium") === modelData.value
+                keys: (App.settings.canvasSurround || "medium") === modelData.value ? "✓" : "" // the current one
                 onTriggered: App.setSetting("canvasSurround", modelData.value)
             }
         }
     }
-
     // badges
     Column {
         anchors.top: parent.top
@@ -131,12 +129,22 @@ Item {
         anchors.margins: 12
         color: Theme.surfaceWell
         border.color: Theme.lineSection
+        // P4: read again only when the scan's picture changes (the URL carries a revision; the rotation reloads it
+        // when the whole scan is turned, UX-04), never while hidden, off the UI thread, at the size it is shown
+        property int rev: 0
+        Connections {
+            target: App
+            function onScanImageChanged(id) { if (id === App.currentScanId) nav.rev++ }
+        }
         Image {
             id: navImg
+            objectName: "navigatorImage"
             anchors.fill: parent
             anchors.margins: 4
-            // the rotation in the URL reloads the navigator when the whole scan is turned (UX-04)
-            source: App.currentScanId.length ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + Date.now() : ""
+            source: nav.visible && navImg.visible && App.currentScanId.length
+                    ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + nav.rev : ""
+            sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+            asynchronous: true
             fillMode: Image.PreserveAspectFit
             cache: false
             visible: scanCanvas.mode === "scan"
@@ -210,7 +218,7 @@ Item {
                 visible: App.currentScan.state === "missing" || App.currentScan.state === "error" || App.currentScan.state === "changed"
                 Layout.alignment: Qt.AlignHCenter
                 FkButton { text: qsTr("Relocate…"); onClicked: cmd.relocate() }
-                FkButton { text: qsTr("Remove from project"); onClicked: App.removeScan(App.currentScanId) }
+                FkButton { text: qsTr("Remove from project"); onClicked: cmd.removeScan(App.currentScanId) }
             }
         }
     }

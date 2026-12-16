@@ -1,9 +1,11 @@
 // RFC-0005 / PRD F05 export tests.
 #include <gtest/gtest.h>
 
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/export.hpp"
 #include "fk/hash.hpp"
+#include "fk/metadata.hpp"
 #include "support/test_support.hpp"
 
 #include <tiffio.h>
@@ -499,4 +501,71 @@ TEST(ExportPlan, RoundImageAreaIsTransparentOrFilledAndSaysSo) {
             EXPECT_TRUE(has(plan->notes, "keep the scanned frame"));
         }
     }
+}
+
+// ---------------------------------------------------------------- A-L-M3: the final move never replaces
+
+namespace {
+struct HookReset {
+    ~HookReset() { detail::fileTestHooks() = {}; }
+};
+std::string fileText(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+int tempFiles(const std::filesystem::path& dir) {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(dir))
+        if (e.path().filename().string().find(".fk-tmp-") != std::string::npos) ++n;
+    return n;
+}
+} // namespace
+
+TEST(Export, CommitNeverReplacesAFileCreatedMeanwhile) {
+    HookReset reset;
+    TempDir t;
+    const auto out = t / "print_v001.tif";
+    WriteOptions o;
+    o.bits = 8;
+    o.compression = Compression::none;
+    auto sink = createSink(out, o); // the name is free here
+    ASSERT_TRUE(sink.ok());
+    ASSERT_TRUE((*sink)->begin({4, 4}, 3, 8));
+    std::vector<uint8_t> rows(4 * 4 * 3, 128);
+    ASSERT_TRUE((*sink)->writeRows(rows.data(), 4, 4 * 3));
+    // another app (a second instance, a sync client) writes the same name before our final move
+    detail::fileTestHooks().beforeMove = [](const std::filesystem::path& p) {
+        std::ofstream(p) << "planted";
+    };
+    const auto st = (*sink)->finish();
+    ASSERT_FALSE(st.ok());
+    EXPECT_EQ(st.error().code, Errc::exists);
+    EXPECT_TRUE(fileText(out) == "planted") << "the file created meanwhile was replaced";
+    EXPECT_EQ(tempFiles(t.path()), 0);
+}
+
+TEST(Export, ACollisionAtTheFinalMoveTakesTheNextVersion) {
+    HookReset reset;
+    auto s = makeScan(3, 8);
+    auto src = openTiff(s->path);
+    ASSERT_TRUE(src.ok());
+    int v = 0;
+    auto req = cropRequest(nextFreeVersionPath(s->dir.path(), "scan_P01_EDIT", "tif", &v), 0, 0, 40, 30);
+    req.ids.version = v;
+    ASSERT_EQ(v, 1);
+    bool planted = false;
+    detail::fileTestHooks().beforeMove = [&](const std::filesystem::path& p) {
+        if (planted) return;
+        planted = true;
+        std::ofstream(p) << "planted";
+    };
+    auto rep = exportRegion(**src, req, {}, {});
+    ASSERT_TRUE(rep.ok()) << rep.error().message;
+    EXPECT_TRUE(fileText(s->dir / "scan_P01_EDIT_v001.tif") == "planted") << "replaced";
+    EXPECT_EQ(rep->output.filename().string(), "scan_P01_EDIT_v002.tif");
+    EXPECT_EQ(rep->version, 2);
+    auto xmp = readXmpPacket(rep->output);
+    ASSERT_TRUE(xmp.ok());
+    EXPECT_EQ(parseXmpIds(*xmp).version, 2) << "the file says which version it is";
+    EXPECT_EQ(tempFiles(s->dir.path()), 0);
 }

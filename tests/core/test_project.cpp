@@ -1,6 +1,7 @@
 // RFC-0009 / ADR-0005 / docs/project-format.md: projects, sidecars, relink matching order, templates.
 #include <gtest/gtest.h>
 
+#include "file_safety.hpp"
 #include "fk/project.hpp"
 #include "fk/util.hpp"
 #include "support/test_support.hpp"
@@ -153,6 +154,26 @@ TEST(Project, RelocatesMovedScansByNameAndFingerprint) {
     EXPECT_EQ(relocateScans(p, dir.path(), dir / "new"), 1);
     EXPECT_FALSE(p.scans[0].missing);
     EXPECT_EQ(pathFromUtf8(p.scans[0].path).filename(), "renamed.tif");
+}
+
+// audit M11: the app searches in a background job; cancelling it (quit, another project) stops the search
+TEST(Project, RelocationStopsWhenCancelled) {
+    TempDir dir;
+    const ImageBuffer img = fk::test::makePatternImage(64, 48, 3, 8, 1);
+    std::filesystem::create_directories(dir / "new" / "deep");
+    fk::test::writeTestTiff(dir / "scan.tif", img);
+    Project p = sampleProject(dir / "scan.tif");
+    auto fp = fingerprintFile(dir / "scan.tif");
+    ASSERT_TRUE(fp.ok());
+    p.scans[0].fingerprint = *fp;
+    std::filesystem::rename(dir / "scan.tif", dir / "new" / "deep" / "renamed.tif");
+    p.scans[0].relPath = "nowhere/scan.tif";
+    CancelToken cancel;
+    cancel.cancel();
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &cancel), 0);
+    EXPECT_TRUE(p.scans[0].missing);
+    CancelToken live;
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &live), 1);
 }
 
 TEST(Project, FingerprintDetectsContentChange) {
@@ -1289,3 +1310,146 @@ TEST(MaskChoice, SavedPerPrintAndOlderPrintsKeepTheProjectSetting) {
     EXPECT_FALSE(old->scans[0].items[0].composite.maskSet);
     EXPECT_FALSE(old->scans[0].items[1].composite.maskSet);
 }
+
+// M13 (audit-logic 2026-12-15): system error texts reach the UI as UTF-8 on every system. MSVC's
+// std::system_category().message() is in the ANSI code page (GBK on Chinese Windows), which the app showed as
+// mojibake. Only a Chinese Windows reproduces the garbling; this checks the text is valid UTF-8 everywhere.
+namespace {
+bool validUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        const size_t n = c < 0x80 ? 0 : (c >> 5) == 0x6 ? 1 : (c >> 4) == 0xE ? 2 : (c >> 3) == 0x1E ? 3 : 9;
+        if (n == 9 || i + n >= s.size() + (n == 0)) return n == 0 && i < s.size();
+        for (size_t k = 1; k <= n; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) >> 6) != 0x2) return false;
+        i += n + 1;
+    }
+    return true;
+}
+} // namespace
+
+TEST(Util, SystemErrorTextIsUtf8) {
+#ifdef _WIN32
+    const std::error_code denied(5 /* ERROR_ACCESS_DENIED */, std::system_category());
+#else
+    const std::error_code denied(EACCES, std::generic_category());
+#endif
+    const std::string t = systemErrorText(denied);
+    EXPECT_FALSE(t.empty());
+    EXPECT_TRUE(validUtf8(t)) << t;
+    EXPECT_EQ(t.find('\r'), std::string::npos); // FormatMessage's trailing CR/LF is trimmed
+    EXPECT_EQ(t.find('\n'), std::string::npos);
+    EXPECT_TRUE(systemErrorText(std::error_code()).empty());
+    // the conversion the Windows text goes through
+    EXPECT_EQ(wideToUtf8(L"拒绝访问。"), "\xe6\x8b\x92\xe7\xbb\x9d\xe8\xae\xbf\xe9\x97\xae\xe3\x80\x82");
+}
+// ---------------------------------------------------------------- A-L-M2: atomic writes check every step
+
+namespace {
+std::string readAll(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+int tempFilesIn(const std::filesystem::path& dir) {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(dir))
+        if (pathToUtf8(e.path().filename()).find(".fk-tmp-") != std::string::npos) ++n;
+    return n;
+}
+struct HookReset {
+    ~HookReset() { detail::fileTestHooks() = {}; }
+};
+} // namespace
+
+TEST(Project, AtomicWriteReportsTheRenameError) {
+    TempDir t;
+    // the target is a folder with content: the final rename fails on every system
+    const auto target = t / "catalog.fkproj";
+    std::filesystem::create_directory(target);
+    std::ofstream(target / "inside.txt") << "x";
+    const auto st = writeFileAtomic(target, "{}", false);
+    ASSERT_FALSE(st.ok());
+    EXPECT_EQ(st.error().code, Errc::io_write);
+    EXPECT_FALSE(st.error().detail.empty());
+    EXPECT_NE(st.error().detail, std::error_code().message()) << "the cleanup's success text was reported";
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+TEST(Project, AtomicWriteKeepsTheOldFileWhenCloseFails) {
+    HookReset reset;
+    TempDir t;
+    const auto target = t / "catalog.fkproj";
+    ASSERT_TRUE(writeFileAtomic(target, "good", false));
+    detail::fileTestHooks().failClose = true; // a deferred write error that shows only at close (SMB, NFS)
+    const auto st = writeFileAtomic(target, "truncated", false);
+    EXPECT_FALSE(st.ok());
+    EXPECT_EQ(readAll(target), "good");
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+TEST(Project, AtomicWriteKeepsTheOldFileWhenTheFlushToDiskFails) {
+    HookReset reset;
+    TempDir t;
+    const auto target = t / "catalog.fkproj";
+    ASSERT_TRUE(writeFileAtomic(target, "good", true));
+    detail::fileTestHooks().failSync = true;
+    const auto st = writeFileAtomic(target, "unsynced", true);
+    EXPECT_FALSE(st.ok());
+    if (!st.ok()) {
+        EXPECT_EQ(st.error().code, Errc::io_write);
+    }
+    EXPECT_EQ(readAll(target), "good");
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+// ---------------------------------------------------------------- A-L-M9: one stored form for scan paths
+
+TEST(Project, ResolvedAndLoadedScanPathsUseOneForm) {
+    TempDir t;
+    std::filesystem::create_directories(t / "scans");
+    const auto file = t / "scans" / "a.tif";
+    std::ofstream(file, std::ios::binary) << "not a real scan";
+    Project p = newProject("paths");
+    ScanRecord s;
+    s.scanId = newUuid();
+    s.path = pathToUtf8(t / "moved-away" / "a.tif"); // the project moved together with its scans
+    s.relPath = "scans/a.tif";
+    p.scans.push_back(s);
+    resolveScanPaths(p, t.path());
+    ASSERT_FALSE(p.scans[0].missing);
+    EXPECT_EQ(p.scans[0].path, normalizePathText(p.scans[0].path)) << "found by relPath: the stored form";
+#if defined(_WIN32)
+    EXPECT_EQ(p.scans[0].path.find('\\'), std::string::npos);
+#endif
+    // a project saved by an earlier version with native separators loads in the stored form
+    const std::string native = pathToUtf8(std::filesystem::path(file).make_preferred());
+    p.scans[0].path = native;
+    ASSERT_TRUE(saveProject(p, t / "p.fkproj"));
+    auto back = loadProject(t / "p.fkproj");
+    ASSERT_TRUE(back.ok());
+    EXPECT_EQ(back->scans[0].path, normalizePathText(native));
+    EXPECT_TRUE(samePathText(back->scans[0].path, pathToUtf8(file)));
+}
+
+// ---------------------------------------------------------------- A-P-R6: a read error is not a fingerprint
+
+#if defined(__linux__)
+TEST(SourceIdentity, AShortReadIsAnErrorNotAPartialFingerprint) {
+    // what a file that reads shorter than its size looks like (an I/O error, a file truncated while it is
+    // hashed): Linux sysfs attributes say 4096 bytes and hold a few
+    std::filesystem::path shortFile;
+    for (const char* c : {"/sys/devices/system/cpu/online", "/sys/kernel/uevent_seqnum"}) {
+        std::error_code ec;
+        if (std::filesystem::file_size(c, ec) == 4096 && !ec) {
+            shortFile = c;
+            break;
+        }
+    }
+    ASSERT_FALSE(shortFile.empty()) << "no sysfs attribute to read";
+    auto fp = fingerprintFile(shortFile);
+    EXPECT_FALSE(fp.ok()) << "quick hash of a partial read: " << (fp.ok() ? fp->quickSha256 : "");
+    if (!fp.ok()) {
+        EXPECT_EQ(fp.error().code, Errc::io_read);
+    }
+}
+#endif

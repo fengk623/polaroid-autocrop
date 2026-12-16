@@ -1,6 +1,8 @@
 #include "pixel_ops.hpp"
 
 #include <atomic>
+#include <exception>
+#include <mutex>
 #include <numbers>
 
 namespace fk::detail {
@@ -43,8 +45,15 @@ void lanczosSample(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits, d
     double acc[4] = {0, 0, 0, 0};
     double wsum = 0;
     const size_t rb = static_cast<size_t>(w) * ch * (bits / 8);
-    double wx[64];
-    const int64_t nx = std::min<int64_t>(64, ix1 - ix0 + 1);
+    // A-P-R9: the whole kernel at every scale (6·kscale taps; more than 64 beyond kscale ≈ 10.5)
+    const int64_t nx = ix1 - ix0 + 1;
+    double stackTaps[64];
+    std::vector<double> heapTaps;
+    double* wx = stackTaps;
+    if (nx > 64) {
+        heapTaps.resize(static_cast<size_t>(nx));
+        wx = heapTaps.data();
+    }
     for (int64_t i = 0; i < nx; ++i)
         wx[i] = lanczos3((ix0 + i - cx) / kscale);
     for (int64_t j = iy0; j <= iy1; ++j) {
@@ -66,21 +75,44 @@ void lanczosSample(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits, d
 
 void parallelFor(int64_t n, const std::function<void(int64_t)>& fn) {
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const int64_t workers = std::min<int64_t>(n, std::max<int64_t>(1, static_cast<int64_t>(hw) - 1));
+    parallelFor(n, fn, std::max<int64_t>(1, static_cast<int64_t>(hw) - 1));
+}
+
+void parallelFor(int64_t n, const std::function<void(int64_t)>& fn, int64_t maxWorkers) {
+    const int64_t workers = std::min<int64_t>(n, std::max<int64_t>(1, maxWorkers));
     if (workers <= 1) {
         for (int64_t i = 0; i < n; ++i)
             fn(i);
         return;
     }
+    // A-P-R8: an exception in a worker (bad_alloc) stops the others and is rethrown here, never
+    // std::terminate
     std::atomic<int64_t> next{0};
-    std::vector<std::thread> ts;
-    for (int64_t t = 0; t < workers; ++t)
-        ts.emplace_back([&] {
+    std::mutex failMutex;
+    std::exception_ptr failure;
+    auto work = [&] {
+        try {
             for (int64_t i = next++; i < n; i = next++)
                 fn(i);
-        });
+        } catch (...) {
+            std::lock_guard<std::mutex> lk(failMutex);
+            if (!failure) failure = std::current_exception();
+            next = n;
+        }
+    };
+    std::vector<std::thread> ts;
+    try {
+        for (int64_t t = 0; t < workers; ++t)
+            ts.emplace_back(work);
+    } catch (...) { // a thread could not be started: the started ones finish, then the error goes up
+        next = n;
+        for (auto& t : ts)
+            t.join();
+        throw;
+    }
     for (auto& t : ts)
         t.join();
+    if (failure) std::rethrow_exception(failure);
 }
 
 Status RowConverter::init(int srcChannels, int srcBits, int outChannels, int outBits,

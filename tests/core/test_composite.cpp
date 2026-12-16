@@ -324,7 +324,34 @@ TEST(Composite, LowerDepthNeedsConsent) {
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().code, Errc::needs_confirmation);
     c.adjust.allowDepthReduction = true;
-    EXPECT_TRUE(compositeItem(*f->src, c, {}, {}).ok());
+    auto ok = compositeItem(*f->src, c, {}, {});
+    ASSERT_TRUE(ok.ok());
+    EXPECT_EQ(ok->bits, 16); // the output keeps the scan's depth: no output consent was needed
+}
+
+// M1 (audit-logic 2026-12-15): accepting a graded file of lower depth is not consent to write 8-bit output
+TEST(Composite, OutputDepthReductionNeedsItsOwnConsent) {
+    auto f = makeFixture(fk::test::makePatternImage(320, 240, 3, 16, 4));
+    const Shape outer = Shape::fromQuad(rectQuad(10, 10, 300, 230));
+    const Shape inner = Shape::fromQuad(rectQuad(40, 30, 260, 200));
+    auto edit = exportRegion(*f->src, exportReq(inner, outer.quad, f->dir / "edit.tif"), {}, {});
+    ASSERT_TRUE(edit.ok());
+    auto edited = readImageFile(edit->output);
+    ASSERT_TRUE(edited.ok());
+    for (const FileFormat fmt : {FileFormat::tiff, FileFormat::jpeg}) {
+        auto c = compositeReq(outer, inner, *edit, *edited,
+                              f->dir / (fmt == FileFormat::jpeg ? "final.jpg" : "final.tif"));
+        c.write.format = fmt;
+        c.write.bits = 8;
+        c.adjust.allowDepthReduction = true; // the relink's consent (lower-depth graded file)
+        auto r = compositeItem(*f->src, c, {}, {});
+        ASSERT_FALSE(r.ok()) << "16-bit material written as 8-bit without the output consent";
+        EXPECT_EQ(r.error().code, Errc::needs_confirmation);
+        c.allowOutputDepthReduction = true; // the final dialog's consent
+        auto ok = compositeItem(*f->src, c, {}, {});
+        ASSERT_TRUE(ok.ok()) << ok.error().message;
+        EXPECT_EQ(ok->bits, 8);
+    }
 }
 
 TEST(Composite, RemoveStrokeKeepsScanPixels) {

@@ -1,6 +1,7 @@
 // Libraries (RFC-0018, PRD F16, docs/project-format.md §Libraries).
 #include "fk/library.hpp"
 
+#include "file_safety.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
 #include "fk/product_info.hpp"
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -102,7 +104,7 @@ std::string manifestToJson(const LibraryManifest& m) {
     j["cover"] = m.cover;
     j["sources"] = json::array();
     for (const auto& s : m.sources)
-        j["sources"].push_back({{"path", s.path}, {"relPath", s.relPath}});
+        j["sources"].push_back({{"path", normalizePathText(s.path)}, {"relPath", s.relPath}});
     j["sort"] = json::object();
     if (!m.sortJson.empty()) {
         try {
@@ -144,7 +146,8 @@ Result<LibraryManifest> manifestFromJson(const std::string& text, OpenMode* mode
         m.name = j.value("name", "");
         m.cover = j.value("cover", "");
         for (const auto& s : j.value("sources", json::array()))
-            if (s.is_object()) m.sources.push_back({s.value("path", ""), s.value("relPath", "")});
+            if (s.is_object())
+                m.sources.push_back({normalizePathText(s.value("path", "")), s.value("relPath", "")});
         if (j.contains("sort") && j["sort"].is_object() && !j["sort"].empty()) m.sortJson = j["sort"].dump();
         m.createdAt = j.value("createdAt", "");
         m.openedAt = j.value("openedAt", "");
@@ -225,7 +228,8 @@ bool readsAsProject(const fs::path& file) {
 Status rotateBackups(const fs::path& folder, const std::string& nowIso) {
     std::error_code ec;
     fs::create_directories(libraryBackupDir(folder), ec);
-    if (ec) return makeError(Errc::io_write, "Cannot create the library's backup folder", ec.message());
+    if (ec)
+        return makeError(Errc::io_write, "Cannot create the library's backup folder", systemErrorText(ec));
     const auto existing = backupFiles(folder);
     const int64_t t = isoUtcToEpoch(nowIso);
     if (!existing.empty()) {
@@ -283,8 +287,8 @@ int64_t fileAgeEpoch(const fs::path& p) {
 /// 1 = written, 0 = it already exists, −1 = another error (errno text in `why`).
 int createExclusive(const fs::path& p, const std::string& content, std::string& why) {
 #if defined(_WIN32)
-    const int fd =
-        _wopen(p.wstring().c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    const int fd = _wopen(detail::win32Path(p).c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                          _S_IREAD | _S_IWRITE);
     if (fd < 0) {
         if (errno == EEXIST) return 0;
         why = std::strerror(errno);
@@ -452,7 +456,7 @@ Result<Library> createLibrary(const fs::path& parent, const std::string& name) {
         return makeError(Errc::exists, "A folder with this name already exists", pathToUtf8(dest));
     const fs::path tmp = parent / pathFromUtf8("." + libraryFolderName(name) + ".fk-tmp-" + randomToken(8));
     if (!fs::create_directory(tmp, ec) || ec)
-        return makeError(Errc::io_write, "Cannot create the library folder", ec.message());
+        return makeError(Errc::io_write, "Cannot create the library folder", systemErrorText(ec));
     auto fail = [&](Error e) -> Result<Library> {
         std::error_code ignored;
         fs::remove_all(tmp, ignored); // only the folder made here
@@ -469,7 +473,8 @@ Result<Library> createLibrary(const fs::path& parent, const std::string& name) {
     if (auto st = writeFileAtomic(libraryManifestPath(tmp), manifestToJson(lib.manifest), false); !st)
         return fail(st.error());
     fs::rename(tmp, dest, ec);
-    if (ec) return fail(makeError(Errc::io_write, "Cannot move the new library into place", ec.message()));
+    if (ec)
+        return fail(makeError(Errc::io_write, "Cannot move the new library into place", systemErrorText(ec)));
     lib.folder = dest;
     lib.manifest.savedBy = product::kVersion;
     return lib;
@@ -724,9 +729,34 @@ Result<LockAttempt> acquireLibraryLock(const fs::path& folder, const LockOwner& 
 
 Status refreshLibraryLock(const fs::path& folder, const LockOwner& me, const std::string& nowUtc) {
     const std::string t = now(nowUtc);
-    const LibraryLock l = readLibraryLock(folder, me, t);
-    if (!l.ours) return makeError(Errc::conflict, "Another app instance took over this library");
-    return writeFileAtomic(libraryLockPath(folder), lockToJson(me, l.startedAt, t), false);
+    const fs::path path = libraryLockPath(folder);
+    LibraryLock l = readLibraryLock(folder, me, t);
+    // A-L-M8: a lock that is briefly unreadable (antivirus, a share coming back, a writer half-way) is read
+    // again before anything is decided
+    for (int retry = 0; retry < 3 && l.present && !l.readable; ++retry) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        l = readLibraryLock(folder, me, t);
+    }
+    if (l.ours) return writeFileAtomic(path, lockToJson(me, l.startedAt, t), false);
+    if (l.readable) return makeError(Errc::conflict, "Another app instance took over this library");
+    if (!l.present) {
+        // removed (a sync tool, a share that dropped it): recreated only if nobody else created one meanwhile
+        std::string why;
+        const int r = createExclusive(path, lockToJson(me, t, t), why);
+        if (r < 0) return makeError(Errc::io_write, "The library lock could not be renewed", why);
+        if (r == 1) return {};
+        const LibraryLock now2 = readLibraryLock(folder, me, t);
+        if (now2.ours) return {};
+        if (now2.readable) return makeError(Errc::conflict, "Another app instance took over this library");
+        return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
+    }
+    // still unreadable: nobody else's token is in it. Being written right now → try again at the next
+    // heartbeat; untouched for a while (damaged) → our lock is written again
+    std::error_code ec;
+    const auto mtime = fs::last_write_time(path, ec);
+    if (!ec && fs::file_time_type::clock::now() - mtime > std::chrono::seconds(kUnreadableLockSettleSeconds))
+        return writeFileAtomic(path, lockToJson(me, t, t), false);
+    return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
 }
 
 Result<LockAttempt> takeOverLibraryLock(const fs::path& folder, const LockOwner& me, const LibraryLock& seen,
@@ -809,7 +839,7 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
         parent / pathFromUtf8("." + pathToUtf8(dest.filename()) + ".fk-tmp-" + randomToken(8));
     std::error_code ec;
     if (!fs::create_directory(tmp, ec) || ec)
-        return makeError(Errc::io_write, "Cannot create the library folder", ec.message());
+        return makeError(Errc::io_write, "Cannot create the library folder", systemErrorText(ec));
     auto fail = [&](Error e) -> Result<Library> {
         std::error_code ignored;
         fs::remove_all(tmp, ignored); // only the folder made here; the project is never touched
@@ -826,7 +856,7 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
     // folders the scans came from, for the folder list (references only)
     for (const auto& s : lib.catalog.scans) {
         const fs::path dir = pathFromUtf8(s.path).parent_path();
-        LibrarySource src{pathToUtf8(dir), genericRelative(dir, dest)};
+        LibrarySource src{normalizePathText(pathToUtf8(dir)), genericRelative(dir, dest)};
         if (!dir.empty() && std::find(lib.manifest.sources.begin(), lib.manifest.sources.end(), src) ==
                                 lib.manifest.sources.end())
             lib.manifest.sources.push_back(src);
@@ -846,7 +876,8 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
                               pathToUtf8(libraryCatalogPath(tmp))));
     if (options.failAt == "rename") return fail(makeError(Errc::io_write, "Renaming failed (test)"));
     fs::rename(tmp, dest, ec);
-    if (ec) return fail(makeError(Errc::io_write, "Cannot move the new library into place", ec.message()));
+    if (ec)
+        return fail(makeError(Errc::io_write, "Cannot move the new library into place", systemErrorText(ec)));
     return openLibrary(dest);
 }
 

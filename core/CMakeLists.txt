@@ -8,6 +8,7 @@ set(FK_CORE_SOURCES
   src/version.cpp
   src/common.cpp
   src/util.cpp
+  src/file_safety.cpp
   src/memory.cpp
   src/cache.cpp
   src/image.cpp
@@ -32,6 +33,7 @@ set(FK_CORE_SOURCES
   src/export.cpp
   src/composite.cpp
   src/project.cpp
+  src/redetect.cpp
   src/library.cpp
   src/library_view.cpp
 )

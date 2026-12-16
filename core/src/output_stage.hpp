@@ -7,8 +7,33 @@
 #include "pixel_ops.hpp"
 
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace fk::detail {
+
+/// For an output named `<base>_vNNN.<ext>` and written as version NNN: the next free version path and its
+/// number (nextFreeVersionPath). Otherwise (another naming, a version that does not match) nullopt.
+std::optional<std::pair<std::filesystem::path, int>>
+nextVersionAfterCollision(const std::filesystem::path& out, int version);
+
+/// Runs `once(req)`; when it fails with Errc::exists because a versioned output name was taken meanwhile,
+/// runs it again for the next free version (a few times at most). Fills ExportReport::version.
+template <class Request, class Once> Result<ExportReport> withNextVersionOnCollision(Request req, Once once) {
+    constexpr int kAttempts = 8;
+    for (int attempt = 1;; ++attempt) {
+        auto r = once(req);
+        if (r) {
+            r->version = req.ids.version;
+            return r;
+        }
+        if (r.error().code != Errc::exists || attempt >= kAttempts) return r;
+        auto next = nextVersionAfterCollision(req.output, req.ids.version);
+        if (!next) return r;
+        req.output = next->first;
+        req.ids.version = next->second;
+    }
+}
 
 struct OutputLayout {
     int srcCh = 0, srcBits = 0, outCh = 0, outBits = 0;

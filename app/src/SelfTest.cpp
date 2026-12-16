@@ -24,13 +24,16 @@
 #include <QFontInfo>
 #include <QGlyphRun>
 #include <QGuiApplication>
+#include <QJSEngine>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QLineF>
 #include <QMetaProperty>
 #include <QQmlEngine>
+#include <QQmlListReference>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
@@ -148,6 +151,24 @@ void SelfTest::doubleClick(QQuickItem* item, QPointF local) {
     QCoreApplication::processEvents();
 }
 
+void SelfTest::rightClick(QQuickItem* item, QPointF local) {
+    const QPointF at = item->mapToScene(local), global = item->mapToGlobal(local);
+    inputTs_ += 1000;
+    qt_handleMouseEvent(window_, at, global, Qt::RightButton, Qt::RightButton, QEvent::MouseButtonPress,
+                        Qt::NoModifier, inputTs_);
+    qt_handleMouseEvent(window_, at, global, Qt::NoButton, Qt::RightButton, QEvent::MouseButtonRelease,
+                        Qt::NoModifier, inputTs_ + 50);
+    QCoreApplication::processEvents();
+}
+
+void SelfTest::hover(QQuickItem* item, QPointF local) {
+    const QPointF at = item->mapToScene(local), global = item->mapToGlobal(local);
+    inputTs_ += 40;
+    qt_handleMouseEvent(window_, at, global, Qt::NoButton, Qt::NoButton, QEvent::MouseMove, Qt::NoModifier,
+                        inputTs_);
+    QCoreApplication::processEvents();
+}
+
 QQuickItem* SelfTest::findItemIf(const std::function<bool(QQuickItem*)>& pred) const {
     std::function<QQuickItem*(QQuickItem*)> find = [&](QQuickItem* it) -> QQuickItem* {
         if (!it) return nullptr;
@@ -172,6 +193,21 @@ QObject* SelfTest::findCanvas() const {
 }
 
 namespace {
+/// A QML `var` read from C++ may arrive as a QJSValue: as plain variants (maps, lists).
+QVariant plainVariant(const QVariant& v) {
+    return v.metaType() == QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant() : v;
+}
+/// The entries of a Qt Quick Controls Menu (MenuItem, MenuSeparator), created or not.
+QList<QQuickItem*> menuEntries(QObject* menu) {
+    QList<QQuickItem*> out;
+    const int n = menu ? menu->property("count").toInt() : 0;
+    for (int i = 0; i < n; ++i) {
+        QQuickItem* e = nullptr;
+        QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem*, e), Q_ARG(int, i));
+        if (e) out << e;
+    }
+    return out;
+}
 bool waitFor(const std::function<bool()>& cond, int ms) {
     QElapsedTimer t;
     t.start();
@@ -918,6 +954,32 @@ void SelfTest::runKnownIssues(const QString& exportDir) {
             finals.size() == 1 && fulls.size() == 1 ? meanDifference(finals.first(), fulls.first()) : -1;
         check(QStringLiteral("output converts the chosen profile once: colours as in the scan"),
               diff >= 0 && diff < 0.002, QStringLiteral("mean difference %1").arg(diff, 0, 'f', 5));
+        // audit H5: the synthetic frame reads the graded file with the same confirmed profile (it wrote the
+        // missing embedded one: an untagged file viewers took for sRGB)
+        {
+            const std::string chosenSha = ev ? ev->relinkTransform.iccSha256 : std::string();
+            const QStringList beforeFramed = filesMatching(exportDir, QStringLiteral("*_FRAMED_v*.tif"));
+            app_->setSetting(QStringLiteral("finalMode"), QStringLiteral("synthetic"));
+            app_->exportFinal({itemId}, {});
+            app_->waitIdle(300000);
+            app_->setSetting(QStringLiteral("finalMode"), QStringLiteral("real"));
+            QStringList framed = filesMatching(exportDir, QStringLiteral("*_FRAMED_v*.tif"));
+            for (const auto& b : beforeFramed)
+                framed.removeAll(b);
+            fk::ImageInfo fi;
+            const bool read = framed.size() == 1 && fk::readImageFile(toPath(framed.first()), &fi).ok();
+            fk::Sha256 h;
+            h.update(fi.icc.data(), fi.icc.size());
+            const std::string sha = read && !fi.icc.empty() ? h.finishHex() : std::string();
+            check(QStringLiteral(
+                      "audit H5 synthetic final of a graded file without a profile carries the profile "
+                      "chosen at relink"),
+                  !chosenSha.empty() && sha == chosenSha,
+                  QStringLiteral("files %1, profile %2, chosen %3")
+                      .arg(framed.size())
+                      .arg(QString::fromStdString(sha.empty() ? std::string("none") : sha.substr(0, 12)),
+                           QString::fromStdString(chosenSha.substr(0, 12))));
+        }
     }
 
     // UX-07 (U004, was a known issue): after a restart without saving, the export has no record in the new
@@ -1094,6 +1156,141 @@ void SelfTest::runDataProtection() {
     };
     auto scans = [&] { return app_->counts().value("scans").toInt(); };
 
+    // ---- A-Q (QML audit, U039d): the export dialog's folder, menus behind a modal dialog, toast actions
+    {
+        app_->newProject();
+        app_->importScans({scan_});
+        app_->waitIdle(300000);
+        QCoreApplication::processEvents();
+        QObject* commands = window_->property("commands").value<QObject*>();
+        auto openPopup = [&]() -> QQuickItem* {
+            return findItemIf([](QQuickItem* i) { return i->inherits("QQuickPopupItem") && i->isVisible(); });
+        };
+        const QString folderBefore = app_->settings().value("exportFolder").toString();
+        const QString chosen = QDir(d).filePath(QStringLiteral("chosen"));
+        QDir().mkpath(chosen);
+        if (commands)
+            QMetaObject::invokeMethod(commands, "exportImageAreas",
+                                      Q_ARG(QVariant, QVariant(app_->selectedItemIds())));
+        waitFor([] { return false; }, 300);
+        QQuickItem* exportPopup = openPopup();
+        // "Choose…" ends in App.setExportFolder (Main.qml folderDialog)
+        app_->setExportFolder(QUrl::fromLocalFile(chosen));
+        waitFor([] { return false; }, 200);
+        QString shownFolder;
+        if (exportPopup)
+            findItemIf([&](QQuickItem* i) {
+                if (exportPopup->isAncestorOf(i) && i->isVisible() && i->inherits("QQuickText") &&
+                    QDir::cleanPath(QDir::fromNativeSeparators(i->property("text").toString())) ==
+                        QDir::cleanPath(chosen))
+                    shownFolder = i->property("text").toString();
+                return !shownFolder.isEmpty();
+            });
+        check(
+            QStringLiteral("A-Q-M9 the export dialog shows the folder picked with Choose… while it is open"),
+            exportPopup && !shownFolder.isEmpty(),
+            QStringLiteral("dialog %1, shown folder '%2', chosen %3")
+                .arg(exportPopup != nullptr)
+                .arg(shownFolder, chosen));
+
+        // M14: with the dialog open nothing acts behind it — the macOS menu's items are off (native key
+        // equivalents bypass Qt's popup blocking), and Ctrl+N does nothing elsewhere
+        const bool modal = window_->property("modalOpen").toBool();
+        QQuickItem* macLoader = findItemIf([](QQuickItem* i) {
+            return i->property("source").toString().endsWith(QLatin1String("MacMenuBar.qml"));
+        });
+        QObject* macBar = macLoader ? macLoader->property("item").value<QObject*>() : nullptr;
+        int macItems = 0, macOn = 0;
+        if (macBar) {
+            QQmlListReference menus(macBar, "menus");
+            for (qsizetype m = 0; m < menus.count(); ++m) {
+                QQmlListReference entries(menus.at(m), "items");
+                for (qsizetype k = 0; k < entries.count(); ++k) {
+                    QObject* o = entries.at(k);
+                    // separators (MenuItem.separator) do nothing and keep their default
+                    if (!o || o->property("separator").toBool() ||
+                        QString::fromLatin1(o->metaObject()->className())
+                            .contains(QLatin1String("Separator")))
+                        continue;
+                    ++macItems;
+                    if (o->property("enabled").toBool()) ++macOn;
+                }
+            }
+        }
+        const int scansBefore = app_->counts().value("scans").toInt();
+        key(Qt::Key_N, Qt::ControlModifier, true, QStringLiteral("n"));
+        key(Qt::Key_N, Qt::ControlModifier, false, QStringLiteral("n"));
+        waitFor([] { return false; }, 200);
+        const bool untouched = app_->counts().value("scans").toInt() == scansBefore && scansBefore > 0;
+        check(QStringLiteral(
+                  "A-Q-M14 while a modal dialog is open the menus do nothing behind it (macOS: every "
+                  "native menu item is off)"),
+              modal && untouched &&
+                  (app_->platform() != QLatin1String("macos") || (macItems > 0 && macOn == 0)),
+              QStringLiteral("modal %1, Ctrl+N kept the project %2, macOS menu items %3 (%4 on)")
+                  .arg(modal)
+                  .arg(untouched)
+                  .arg(macItems)
+                  .arg(macOn));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        app_->setSetting(QStringLiteral("exportFolder"), folderBefore);
+        waitFor([] { return false; }, 200);
+
+        // M7: a toast's button runs its own action after an earlier toast has gone
+        QQuickItem* toasts = findItem(QStringLiteral("toasts"));
+        QObject marker;
+        marker.setObjectName(QStringLiteral("not run"));
+        QJSEngine::setObjectOwnership(&marker, QJSEngine::CppOwnership);
+        QQmlEngine* engine = qmlEngine(window_);
+        bool ran = false, oneLeft = false;
+        if (toasts && engine) {
+            QJSValue maker = engine->evaluate(
+                QStringLiteral("(function (o) { return function () { o.objectName = 'ran' } })"));
+            const QJSValue action = maker.call({engine->newQObject(&marker)});
+            QMetaObject::invokeMethod(toasts, "push", Q_ARG(QVariant, QStringLiteral("A")),
+                                      Q_ARG(QVariant, QStringLiteral("info")), Q_ARG(QVariant, QVariant()),
+                                      Q_ARG(QVariant, QVariant()));
+            QMetaObject::invokeMethod(
+                toasts, "push", Q_ARG(QVariant, QStringLiteral("B")), Q_ARG(QVariant, QStringLiteral("info")),
+                Q_ARG(QVariant, QVariant::fromValue(action)), Q_ARG(QVariant, QStringLiteral("Run")));
+            waitFor([] { return false; }, 200);
+            auto toastWith = [&](const QString& text) -> QQuickItem* {
+                for (QQuickItem* t : toasts->childItems())
+                    if (t->isVisible() && t->property("kind").isValid() &&
+                        t->property("text").toString() == text)
+                        return t;
+                return nullptr;
+            };
+            auto partOf = [&](QQuickItem* t, const std::function<bool(QQuickItem*)>& pred) -> QQuickItem* {
+                return t ? findItemIf(
+                               [&](QQuickItem* i) { return t->isAncestorOf(i) && i->isVisible() && pred(i); })
+                         : nullptr;
+            };
+            QQuickItem* closeA = partOf(toastWith(QStringLiteral("A")), [](QQuickItem* i) {
+                return i->property("iconName").toString() == QLatin1String("close");
+            });
+            click(closeA);
+            waitFor([] { return false; }, 200);
+            QQuickItem* runB = partOf(toastWith(QStringLiteral("B")), [](QQuickItem* i) {
+                return i->inherits("QQuickButton") && i->property("text").toString() == QLatin1String("Run");
+            });
+            click(runB);
+            waitFor([] { return false; }, 200);
+            ran = marker.objectName() == QLatin1String("ran");
+            oneLeft = !toastWith(QStringLiteral("A")) && !toastWith(QStringLiteral("B"));
+        }
+        check(QStringLiteral("A-Q-M7 a toast's button runs its own action after an earlier toast was closed"),
+              ran && oneLeft, QStringLiteral("ran %1, both gone %2").arg(ran).arg(oneLeft));
+
+        // consistency: FkButton's never-set "disabledReason" (a disabled control never reports hover) is gone
+        QQuickItem* fkButton = findItemIf([](QQuickItem* i) {
+            return i->inherits("QQuickButton") && i->metaObject()->indexOfProperty("primary") >= 0;
+        });
+        check(QStringLiteral(
+                  "A-Q-C7 buttons promise no explanation they never give (FkButton.disabledReason removed)"),
+              fkButton && fkButton->metaObject()->indexOfProperty("disabledReason") < 0);
+    }
+
     // a project with unsaved work, saved once to a file
     const QString saved = QDir(d).filePath(QStringLiteral("saved.fkproj"));
     app_->newProject();
@@ -1131,10 +1328,10 @@ void SelfTest::runDataProtection() {
     // project's snapshot counts: on a slow scan the 3 s timer also wrote snapshots of earlier phases'
     // projects, which programmatic replacements leave behind like a crash would.
     app_->writeRecovery();
-    const QString ownId = toQ(app_->project().projectId);
+    const QString ownFile = QFileInfo(app_->currentRecoveryFile()).absoluteFilePath();
     auto ownSnapshot = [&] {
         for (const QVariant& v : app_->recoverySnapshots())
-            if (QFileInfo(v.toMap().value("file").toString()).completeBaseName() == ownId)
+            if (QFileInfo(v.toMap().value("file").toString()).absoluteFilePath() == ownFile)
                 return v.toMap().value("file").toString();
         return QString();
     };
@@ -1816,6 +2013,25 @@ void SelfTest::runShapeEditing() {
     app_->redo();
     check(QStringLiteral("UX-03 focus lost mid-drag: the drag is dropped (no change, no undo step)"),
           rec()->outer.quad == t5 && lastStepWasTheDrag);
+    // A-Q-M3: Esc mid-drag cancels the drag (the window's Escape shortcut took the key and the drag went on)
+    {
+        const QPointF from = at(t5.p[2]);
+        mouse(canvas, from, QEvent::MouseButtonPress, Qt::NoModifier);
+        mouse(canvas, from + QPointF(25, 15), QEvent::MouseMove, Qt::NoModifier);
+        key(Qt::Key_Escape, Qt::NoModifier, true);
+        key(Qt::Key_Escape, Qt::NoModifier, false);
+        mouse(canvas, from + QPointF(25, 15), QEvent::MouseButtonRelease, Qt::NoModifier);
+        const fk::Quad afterEsc = rec()->outer.quad;
+        app_->undo();
+        const bool stepWasTheEarlierDrag = rec()->outer.quad == t4;
+        app_->redo();
+        check(QStringLiteral("A-Q-M3 Esc during a boundary drag cancels it (no change, no undo step)"),
+              afterEsc == t5 && rec()->outer.quad == t5 && stepWasTheEarlierDrag,
+              quadText(afterEsc) + QStringLiteral(" · ") + state() +
+                  QStringLiteral(" · window active %1, editing keys %2")
+                      .arg(window_->isActive())
+                      .arg(window_->property("editKeys").toBool()));
+    }
 
     // ---- circle: switched with the tool button, stays round whatever is dragged or nudged
     app_->setInnerKind(itemId, QStringLiteral("ellipse"));
@@ -2519,6 +2735,22 @@ void SelfTest::runScrubFields() {
     check(QStringLiteral("UX-09 a click changes nothing, no keyboard input, no selected text"),
           near(width(), w1) && field->property("readOnly").toBool() &&
               field->property("selectedText").toString().isEmpty());
+    // A-Q-M4: the field the click left focused is read-only: the single-key shortcuts still work (2 = Full
+    // Print)
+    {
+        QObject* cv = findCanvas();
+        const QString modeBefore = cv ? cv->property("mode").toString() : QString();
+        if (cv) cv->setProperty("mode", QStringLiteral("scan"));
+        const bool focused = field->hasActiveFocus();
+        key(Qt::Key_2, Qt::NoModifier, true, QStringLiteral("2"));
+        key(Qt::Key_2, Qt::NoModifier, false, QStringLiteral("2"));
+        const QString modeAfter = cv ? cv->property("mode").toString() : QString();
+        if (cv) cv->setProperty("mode", modeBefore);
+        check(QStringLiteral("A-Q-M4 after a click on a drag-to-adjust field the single-key shortcuts work "
+                             "(2 = Full Print)"),
+              focused && modeAfter == QLatin1String("print") && near(width(), w1),
+              QStringLiteral("field focused %1, view %2").arg(focused).arg(modeAfter));
+    }
     // 3. under the 4 px threshold
     scrubBy(3, 3, 0);
     check(QStringLiteral("UX-09 a 3 px move is not a drag"), near(width(), w1));
@@ -3897,6 +4129,70 @@ void SelfTest::runLibraryGrid() {
               .arg(meta(b, "rating").toInt())
               .arg(meta(b, "pick").toString(), meta(c, "pick").toString()));
 
+    // A-Q-H3: leaving the text labels field with nothing typed writes nothing; a real edit is the shown
+    // print's labels (the field shows only that print's) — it copied them onto every selected print
+    {
+        app_->setLibraryMeta(b, {{"textLabels", QStringList{QStringLiteral("dune")}}});
+        app_->librarySelect(a);
+        app_->librarySelect(b, false, true); // a and b selected, b shown in the information panel
+        settle();
+        QQuickItem* labels = findItem(QStringLiteral("infoLabels"));
+        auto labelsOf = [&](const QString& id) {
+            return meta(id, "textLabels").toStringList().join(QStringLiteral(","));
+        };
+        if (labels) labels->forceActiveFocus();
+        settle();
+        if (gridItem) gridItem->forceActiveFocus();
+        settle();
+        const QString leftA = labelsOf(a), leftB = labelsOf(b);
+        if (labels) {
+            labels->forceActiveFocus();
+            labels->setProperty("text", QStringLiteral("dune, sea "));
+        }
+        settle();
+        if (gridItem) gridItem->forceActiveFocus();
+        settle();
+        const QString editA = labelsOf(a), editB = labelsOf(b);
+        check(QStringLiteral(
+                  "A-Q-H3 text labels: leaving the field unchanged writes nothing; an edit changes the "
+                  "labels of the print shown, not of every selected print"),
+              labels && app_->selectedItemIds().size() >= 2 && leftA == QLatin1String("beach") &&
+                  leftB == QLatin1String("dune") && editA == QLatin1String("beach") &&
+                  editB == QLatin1String("dune,sea"),
+              QStringLiteral("selected %1; after leaving: a '%2', b '%3'; after editing: a '%4', b '%5'")
+                  .arg(app_->selectedItemIds().size())
+                  .arg(leftA, leftB, editA, editB));
+    }
+
+    // A-Q-M11: the ⋯ button of a cell that is not the current one stays shown while the pointer is on it
+    {
+        QQuickItem* cellC = cellOf(c);
+        QQuickItem* more = cellC ? findItemIf([&](QQuickItem* i) {
+            return cellC->isAncestorOf(i) && i->property("iconName").toString() == QLatin1String("more");
+        })
+                                 : nullptr;
+        bool onCell = false;
+        int hiddenSamples = -1;
+        if (cellC && more && app_->currentItemId() != c) {
+            hover(cellC, QPointF(cellC->width() / 2, cellC->height() / 3));
+            settle();
+            onCell = more->isVisible();
+            hover(more, QPointF(more->width() / 2, more->height() / 2));
+            hiddenSamples = 0;
+            for (int k = 0; k < 8; ++k) {
+                waitFor([] { return false; }, 40);
+                if (!more->isVisible()) ++hiddenSamples;
+            }
+            hover(cellC, QPointF(2, 2));
+            if (gridItem) hover(gridItem, QPointF(gridItem->width() - 4, gridItem->height() - 4));
+        }
+        check(QStringLiteral("A-Q-M11 a library cell's ⋯ button stays shown while the pointer is on it"),
+              onCell && hiddenSamples == 0,
+              QStringLiteral("shown over the cell %1, hidden in %2 of 8 samples over the button")
+                  .arg(onCell)
+                  .arg(hiddenSamples));
+    }
+
     // sort and filter
     app_->setLibraryView(QStringLiteral("sort"), QStringLiteral("rating"));
     app_->setLibraryView(QStringLiteral("descending"), true);
@@ -4143,6 +4439,26 @@ void SelfTest::runWorkspaces() {
     settle();
     const bool inEdit = app_->settings().value("workspace").toString() == QLatin1String("edit") &&
                         visible(QStringLiteral("editWorkspace")) && app_->currentItemId() == pick;
+    // A-Q-M1: the print opened from the grid is edited with the keys: the canvas has them (Space pans), the
+    // hidden grid does not (Down changed the print)
+    QQuickItem* canvasItem = qobject_cast<QQuickItem*>(findCanvas());
+    const QString openedId = app_->currentItemId();
+    press(Qt::Key_Down, QString());
+    const bool downKept = app_->currentItemId() == openedId;
+    key(Qt::Key_Space, Qt::NoModifier, true, QStringLiteral(" "));
+    const bool spacePans = canvasItem && canvasItem->property("spaceHeld").toBool();
+    key(Qt::Key_Space, Qt::NoModifier, false, QStringLiteral(" "));
+    check(QStringLiteral(
+              "A-Q-M1 a print opened from the library grid: the canvas has the keys (Space pans, the "
+              "hidden grid no longer changes the print)"),
+          canvasItem && canvasItem->hasActiveFocus() && downKept && spacePans,
+          QStringLiteral("canvas focus %1, Down kept the print %2, Space pans %3, focus in %4")
+              .arg(canvasItem && canvasItem->hasActiveFocus())
+              .arg(downKept)
+              .arg(spacePans)
+              .arg(window_->activeFocusItem()
+                       ? QString::fromLatin1(window_->activeFocusItem()->metaObject()->className())
+                       : QStringLiteral("nothing")));
     press(Qt::Key_G, QStringLiteral("g"));
     const bool backSame = visible(QStringLiteral("libraryGrid")) && app_->currentItemId() == pick &&
                           gridItem && gridItem->property("currentIndex").toInt() == 1;
@@ -4176,17 +4492,22 @@ void SelfTest::runWorkspaces() {
     app_->setOuterNumeric(itemId, 0, before.x() + 3, before.y() + 2);
     const QPointF edited = corner0();
     const bool dirtyBefore = app_->dirty();
+    // the job may also finish during the switch: then it must have finished (files written), not been dropped
+    int written = 0;
+    auto exportDone = connect(app_, &AppController::exportFinished, this,
+                              [&](const QString&, int w, int) { written += w; });
     app_->exportImageAreas({itemId}); // a job running while the workspace changes (detecting again would
                                       // replace the edited print, by design)
     const int jobsBefore = app_->replaceInfo().value("jobs").toInt();
     press(Qt::Key_G, QStringLiteral("g"));
-    const int jobsInLibrary = app_->replaceInfo().value("jobs").toInt();
+    const int jobsInLibrary = app_->replaceInfo().value("jobs").toInt() + (written > 0 ? 1 : 0);
     press(Qt::Key_D, QStringLiteral("d"));
     settle();
     const bool same =
         canvas && qAbs(canvas->property("zoomPercent").toDouble() - zoom) < 0.01 &&
         (canvas->property("navigatorView").toRectF().center() - view.center()).manhattanLength() < 0.01;
     app_->waitIdle(300000);
+    disconnect(exportDone);
     check(QStringLiteral(
               "U021 switching workspaces keeps the zoom, the position, the selection, unsaved changes and "
               "running jobs"),
@@ -4201,6 +4522,144 @@ void SelfTest::runWorkspaces() {
               .arg(jobsBefore)
               .arg(jobsInLibrary)
               .arg(corner0() == edited && edited != before));
+
+    // ---- A-Q (QML audit, U039d): Edit Photos — filmstrip selection, focus after a click, what QML reads
+    {
+        QObject* cv = findCanvas();
+        std::vector<QString> order;
+        for (const auto& s : app_->project().scans)
+            for (const auto& it : s.items)
+                order.push_back(toQ(it.itemId));
+        auto cellOf = [&](const QString& id) {
+            QQuickItem* strip = findItem(QStringLiteral("filmstrip"));
+            return findItemIf([&](QQuickItem* i) {
+                return strip && strip->isAncestorOf(i) && i->inherits("QQuickAbstractButton") &&
+                       i->isVisible() && i->property("itemId").toString() == id;
+            });
+        };
+        auto modClick = [&](QQuickItem* c, Qt::KeyboardModifiers m) {
+            if (!c) return;
+            const QPointF mid(c->width() / 2, c->height() / 3);
+            mouse(c, mid, QEvent::MouseButtonPress, m);
+            mouse(c, mid, QEvent::MouseButtonRelease, m);
+            settle();
+        };
+        auto selected = [&] { return static_cast<int>(app_->selectedItemIds().size()); };
+        // H1: Shift-click extends, Ctrl/⌘-click toggles (each ended with one print selected)
+        if (order.size() >= 3) {
+            app_->selectItem(order[0]);
+            settle();
+            modClick(cellOf(order[1]), Qt::ShiftModifier);
+            const int afterShift = selected();
+            modClick(cellOf(order[2]), Qt::ControlModifier);
+            const int afterCtrl = selected();
+            modClick(cellOf(order[2]), Qt::ControlModifier);
+            const int afterCtrlAgain = selected();
+            check(
+                QStringLiteral(
+                    "A-Q-H1 filmstrip: Shift-click selects the range, Ctrl/⌘-click adds and removes "
+                    "a print (mouse)"),
+                afterShift == 2 && afterCtrl == 3 && afterCtrlAgain == 2,
+                QStringLiteral("selected after Shift-click %1 (expected 2), Ctrl-click %2 (3), again %3 (2)")
+                    .arg(afterShift)
+                    .arg(afterCtrl)
+                    .arg(afterCtrlAgain));
+            app_->selectItem(itemId);
+            settle();
+        } else {
+            skip(QStringLiteral(
+                     "A-Q-H1 filmstrip: Shift-click selects the range, Ctrl/⌘-click adds and removes "
+                     "a print (mouse)"),
+                 QStringLiteral("the scan has fewer than three prints"));
+        }
+
+        // M2: a clicked check box keeps no keyboard focus — Space pans instead of ticking it again
+        app_->setSetting(QStringLiteral("rightTab"), 0);
+        settle();
+        QQuickItem* rev = findItem(QStringLiteral("reviewedCheck"));
+        if (rev)
+            for (QQuickItem* p = rev->parentItem(); p; p = p->parentItem())
+                if (p->inherits("QQuickFlickable")) { // into view
+                    const double y =
+                        rev->mapToItem(p->property("contentItem").value<QQuickItem*>(), QPointF(0, 0)).y();
+                    p->setProperty("contentY", std::max(0.0, y - p->height() / 2));
+                    settle();
+                    break;
+                }
+        auto reviewedNow = [&] { return app_->item(toStd(itemId)) && app_->item(toStd(itemId))->reviewed; };
+        const bool r0 = reviewedNow();
+        const bool clicked = click(rev);
+        settle();
+        const bool r1 = reviewedNow();
+        key(Qt::Key_Space, Qt::NoModifier, true, QStringLiteral(" "));
+        key(Qt::Key_Space, Qt::NoModifier, false, QStringLiteral(" "));
+        settle();
+        const bool r2 = reviewedNow();
+        check(QStringLiteral(
+                  "A-Q-M2 a clicked check box keeps no keyboard focus: Space afterwards does not tick it "
+                  "again"),
+              clicked && r1 != r0 && r2 == r1,
+              QStringLiteral("clicked %1, reviewed %2 → %3 → after Space %4")
+                  .arg(clicked)
+                  .arg(r0)
+                  .arg(r1)
+                  .arg(r2));
+        app_->setReviewed(itemId, r0);
+
+        // P3: one edit builds the current print's map (and plans its export) once, not once per binding
+        const int builds0 = app_->currentItemBuilds();
+        app_->setReviewed(itemId, !r0);
+        QCoreApplication::processEvents();
+        const int builds = app_->currentItemBuilds() - builds0;
+        app_->setReviewed(itemId, r0);
+        check(
+            QStringLiteral("A-Q-P3 one edit builds the current print's data (with its export plan) once for "
+                           "every view that shows it"),
+            builds == 1, QStringLiteral("%1 builds").arg(builds));
+
+        // P4: the navigator reads its picture again only when the scan's picture changes, and not while
+        // hidden
+        cv->setProperty("mode", QStringLiteral("scan"));
+        QMetaObject::invokeMethod(cv, "zoomTo", Q_ARG(double, 100.0));
+        settle();
+        QQuickItem* nav = findItem(QStringLiteral("navigatorImage"));
+        const QString src0 = nav ? nav->property("source").toString() : QString();
+        const fk::ItemRecord* rec = app_->item(toStd(itemId));
+        if (rec) app_->setOuterNumeric(itemId, 0, rec->outer.quad.p[0].x + 1, rec->outer.quad.p[0].y);
+        settle();
+        const QString src1 = nav ? nav->property("source").toString() : QString();
+        app_->undo();
+        QMetaObject::invokeMethod(cv, "fit");
+        settle();
+        const QString hiddenSrc = nav ? nav->property("source").toString() : QStringLiteral("?");
+        check(QStringLiteral("A-Q-P4 the navigator keeps its picture through an edit and loads nothing while "
+                             "hidden"),
+              nav && !src0.isEmpty() && src1 == src0 && hiddenSrc.isEmpty(),
+              QStringLiteral("'%1' → '%2', hidden '%3'").arg(src0, src1, hiddenSrc));
+
+        // M8: an export started in the Library workspace says so there when it is done
+        app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
+        settle();
+        QQuickItem* libraryToasts = findItem(QStringLiteral("libraryToasts"));
+        auto finished = [&] {
+            int n = 0;
+            if (libraryToasts)
+                for (QQuickItem* t : libraryToasts->childItems())
+                    if (t->isVisible() && !t->property("actionText").toString().isEmpty()) ++n;
+            return n;
+        };
+        const int finishedBefore = finished();
+        app_->exportImageAreas({itemId});
+        app_->waitIdle(300000);
+        settle();
+        const int after = finished();
+        app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+        settle();
+        check(
+            QStringLiteral("A-Q-M8 an export started in the Library workspace reports there when it is done"),
+            libraryToasts && after == finishedBefore + 1,
+            QStringLiteral("finished toasts %1 → %2").arg(finishedBefore).arg(after));
+    }
 
     // management lives in the Library workspace: opening and creating projects there; Edit Photos edits
     const bool editHasOpen =
@@ -5000,7 +5459,7 @@ void SelfTest::runLayout() {
         QStringList bad;
         QQuickItem* zoom = findItem(QStringLiteral("topBarZoom"));
         auto topBarFits = [&] { return zoom && rect(zoom).right() <= rect(top).right() + 0.5; };
-        for (const QSize sz : {QSize(1100, 700), QSize(1440, 900), QSize(1920, 1080)}) {
+        for (const QSize sz : {QSize(1100, 640), QSize(1440, 900), QSize(1920, 1080)}) {
             window_->resize(sz);
             settle();
             QString st, f;
@@ -5013,7 +5472,7 @@ void SelfTest::runLayout() {
                            .arg(st, f, zoom ? r2s(rect(zoom)) : QStringLiteral("missing"), r2s(rect(top)));
         }
         check(QStringLiteral(
-                  "UX-10 window at 1100×700 (minimum), 1440×900, 1920×1080: filmstrip full width, rails "
+                  "UX-10 window at 1100×640 (minimum), 1440×900, 1920×1080: filmstrip full width, rails "
                   "and canvas above it, strips on the edges, whole scan at fit, top bar fits"),
               bad.isEmpty(), bad.join(QStringLiteral(" | ")));
         window_->resize(1440, 900);
@@ -5074,15 +5533,36 @@ void SelfTest::runLayout() {
             return it->property("target").toString() == QLatin1String("rightRailWidth") && it->isVisible();
         });
         const int w0 = app_->settings().value("rightRailWidth").toInt();
+        QQuickItem* rightRail = findItem(QStringLiteral("rightRail"));
+        const double shown0 = rightRail ? rightRail->width() : 0;
+        double shownMid = 0;
+        int writesDuringDrag = -1, writesAtRelease = 0;
         if (grip) {
             // scene positions fixed at the press: the grip moves left while the rail widens
             QQuickItem* scene = window_->contentItem();
             const QPointF at = grip->mapToScene(QPointF(grip->width() / 2, grip->height() / 2));
+            int writes = 0;
+            auto counter = connect(app_, &AppController::settingsChanged, this, [&] { ++writes; });
             mouse(scene, at, QEvent::MouseButtonPress);
             for (int k = 1; k <= 4; ++k)
                 mouse(scene, at + QPointF(-10 * k, 0), QEvent::MouseMove);
+            waitFor([] { return false; }, 150); // the layout follows on the next frame
+            writesDuringDrag = writes;
+            shownMid = rightRail ? rightRail->width() : 0;
             mouse(scene, at + QPointF(-40, 0), QEvent::MouseButtonRelease);
+            writesAtRelease = writes - writesDuringDrag;
+            disconnect(counter);
         }
+        // P3 (A-Q-P3): a drag of the grip moved every settings binding on each mouse move
+        check(QStringLiteral(
+                  "A-Q-P3 dragging a rail grip: the rail follows the pointer, the setting is written "
+                  "once, on release"),
+              grip && writesDuringDrag == 0 && writesAtRelease == 1 && shownMid > shown0 + 30,
+              QStringLiteral("writes during the drag %1, at release %2; rail %3 → %4 px mid-drag")
+                  .arg(writesDuringDrag)
+                  .arg(writesAtRelease)
+                  .arg(shown0)
+                  .arg(shownMid));
         click(eL);
         settle();
         const int w1 = app_->settings().value("rightRailWidth").toInt();
@@ -5899,11 +6379,144 @@ int SelfTest::runTextLayout() {
         }
     };
 
-    // ---- the matrix: theme × window size × rails × right-rail tab; then the dialogs
+    // ---- A-Q (QML audit, U039d): shortcuts as the menus write them, names that agree, icons, focus ring
+    {
+        const bool mac = app_->platform() == QLatin1String("macos");
+        auto native = [](const char* portable) {
+            return QKeySequence(QString::fromLatin1(portable), QKeySequence::PortableText)
+                .toString(QKeySequence::NativeText);
+        };
+        // M5: File ▸ New Project shows its shortcut, not the StandardKey's number (Windows, Linux menu bar)
+        QQuickItem* menuLoader = findItemIf([](QQuickItem* i) {
+            return i->property("source").toString().endsWith(QLatin1String("AppMenuBar.qml"));
+        });
+        QObject* menuBar = menuLoader ? menuLoader->property("item").value<QObject*>() : nullptr;
+        if (menuBar) {
+            QQuickItem* newProject = nullptr;
+            QQmlListReference menus(menuBar, "menus");
+            for (qsizetype m = 0; m < menus.count(); ++m)
+                for (QQuickItem* i : menuEntries(menus.at(m)))
+                    if (i->objectName() == QLatin1String("menuNewProject")) newProject = i;
+            QStringList texts;
+            std::function<void(QQuickItem*)> collect = [&](QQuickItem* it) {
+                if (it->inherits("QQuickText")) texts << it->property("text").toString();
+                for (QQuickItem* c : it->childItems())
+                    collect(c);
+            };
+            if (newProject) collect(newProject);
+            const QString expected = native("Ctrl+N");
+            check(QStringLiteral("A-Q-M5 the menu bar shows New Project's shortcut as %1 (not a number)")
+                      .arg(expected),
+                  texts.contains(expected), texts.join(QStringLiteral(" | ")));
+        } else {
+            skip(QStringLiteral("A-Q-M5 the menu bar shows New Project's shortcut (not a number)"),
+                 QStringLiteral("native menu bar (macOS)"));
+        }
+        // L1 + consistency 5: top-bar tooltips name the shortcuts as the menus do; the export button (the
+        // selection) does not claim File ▸ Export Image Areas…'s Ctrl/⌘+E (every print)
+        QQuickItem* topBar = findItem(QStringLiteral("topBar"));
+        auto toolTip = [&](const char* icon) {
+            QQuickItem* b = findItemIf([&](QQuickItem* i) {
+                return topBar && topBar->isAncestorOf(i) &&
+                       i->property("iconName").toString() == QLatin1String(icon);
+            });
+            return b ? b->property("shortcutText").toString() : QStringLiteral("(no button)");
+        };
+        const QString relink = toolTip("relink"), overlays = toolTip("eye"), zoomOut = toolTip("zoomOut"),
+                      exportTip = toolTip("export");
+        const bool tipsAgree = relink == (mac ? QStringLiteral("⌥⌘I") : native("Ctrl+Alt+I")) &&
+                               overlays == (mac ? QStringLiteral("⇧⌘H") : native("Ctrl+Shift+H")) &&
+                               zoomOut == (mac ? QStringLiteral("⌘-") : native("Ctrl+-")) &&
+                               exportTip.isEmpty();
+        check(QStringLiteral(
+                  "A-Q-L1 top-bar tooltips write shortcuts as the menus do; the export-selection button "
+                  "does not show the export-all shortcut"),
+              tipsAgree,
+              QStringLiteral("relink '%1', overlays '%2', zoom out '%3', export '%4'")
+                  .arg(relink, overlays, zoomOut, exportTip));
+        // consistency 4: one name for the relink stage — the right rail's tab, its section and the workflow
+        // step
+        QQuickItem* rightRail = findItem(QStringLiteral("rightRail"));
+        QString tabText, stepText;
+        QStringList sectionTitles;
+        if (rightRail)
+            findItemIf([&](QQuickItem* i) {
+                if (!rightRail->isAncestorOf(i)) return false;
+                if (i->metaObject()->indexOfSignal("activated(QVariant)") >= 0 && tabText.isEmpty()) {
+                    const QVariantList m = plainVariant(i->property("model")).toList();
+                    if (m.size() == 3) tabText = plainVariant(m.at(2)).toMap().value("text").toString();
+                }
+                if (i->metaObject()->indexOfProperty("resettable") >= 0)
+                    sectionTitles << i->property("title").toString();
+                if (i->objectName() == QLatin1String("workflowSteps")) {
+                    const QVariantList n = plainVariant(i->property("names")).toList();
+                    if (n.size() >= 4) stepText = n.at(3).toString();
+                }
+                return false;
+            });
+        check(QStringLiteral(
+                  "A-Q-C4 one name for the relink stage: right-rail tab, its section and the workflow "
+                  "step"),
+              !tabText.isEmpty() && tabText == stepText && sectionTitles.contains(tabText),
+              QStringLiteral("tab '%1', step '%2', sections %3")
+                  .arg(tabText, stepText, sectionTitles.join(QStringLiteral(", "))));
+        // consistency 4: Show, not Reveal (macOS), for the file manager
+        QString revealText;
+        if (QQuickItem* leftRail = findItem(QStringLiteral("leftRail")))
+            findItemIf([&](QQuickItem* i) {
+                if (!leftRail->isAncestorOf(i)) return false;
+                for (QObject* o : i->children())
+                    if (o->inherits("QQuickMenu"))
+                        for (QQuickItem* e : menuEntries(o))
+                            if (e->objectName() == QLatin1String("revealScan"))
+                                revealText = e->property("text").toString();
+                return !revealText.isEmpty();
+            });
+        check(QStringLiteral(
+                  "A-Q-C4 the scan list's menu says Show in Finder / Show in Explorer, as everywhere"),
+              revealText.startsWith(QLatin1String("Show")) || revealText.startsWith(QStringLiteral("在")),
+              revealText.isEmpty() ? QStringLiteral("no such menu item") : revealText);
+        // L12: icons are drawn anti-aliased (curve renderer; the software scene graph uses its own)
+        int shapes = 0, smooth = 0;
+        findItemIf([&](QQuickItem* i) {
+            if (!i->inherits("QQuickShape")) return false;
+            ++shapes;
+            const int idx = i->metaObject()->indexOfProperty("preferredRendererType");
+            const QMetaProperty p = idx >= 0 ? i->metaObject()->property(idx) : QMetaProperty();
+            if (p.isValid() && p.read(i).toInt() == p.enumerator().keyToValue("CurveRenderer") &&
+                i->antialiasing())
+                ++smooth;
+            return false;
+        });
+        check(QStringLiteral("A-Q-L12 icons ask for anti-aliased drawing"), shapes > 0 && smooth == shapes,
+              QStringLiteral("%1 of %2 icon shapes").arg(smooth).arg(shapes));
+        // L14: a rail section's header shows the keyboard focus (Tab)
+        QQuickItem* header = findItemIf([](QQuickItem* i) {
+            return i->isVisible() && i->inherits("QQuickAbstractButton") && i->parentItem() &&
+                   i->parentItem()->metaObject()->indexOfProperty("resettable") >= 0;
+        });
+        int ring = -1;
+        if (header) {
+            header->forceActiveFocus(Qt::TabFocusReason);
+            QCoreApplication::processEvents();
+            if (QQuickItem* bg = header->property("background").value<QQuickItem*>())
+                ring = bg->property("border").value<QObject*>()
+                           ? bg->property("border").value<QObject*>()->property("width").toInt()
+                           : -1;
+            if (QObject* cv = findCanvas()) qobject_cast<QQuickItem*>(cv)->forceActiveFocus();
+        }
+        check(QStringLiteral("A-Q-L14 a rail section header shows the keyboard focus"), header && ring == 2,
+              QStringLiteral("focus ring %1 px").arg(ring));
+    }
+
+    bool menuOk = true, libraryWideOk = true, dialogFits = true;
+    QStringList menuDetail, libraryWideDetail, dialogDetail;
+    // ---- the matrix: theme × window size × rails × right-rail tab; then the dialogs (A-Q-M15: the smallest
+    // size is the minimum window, 1100×640)
     const QString id = app_->currentItemId();
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("light")}) {
         app_->setSetting(QStringLiteral("theme"), theme);
-        for (const QSize sz : {QSize(1100, 700), QSize(1440, 900), QSize(1920, 1080)}) {
+        for (const QSize sz : {QSize(1100, 640), QSize(1440, 900), QSize(1920, 1080)}) {
             window_->resize(sz);
             for (const bool rails : {true, false}) {
                 app_->setSetting(QStringLiteral("showLeftRail"), rails);
@@ -5920,17 +6533,48 @@ int SelfTest::runTextLayout() {
                 }
             }
             if (sz.width() == 1100) snapshot(QStringLiteral("U024-%1-1100").arg(theme));
+            if (sz.width() == 1100) { // A-Q-M6: a context menu (and the palette tooltips and scroll bars draw
+                                      // from) in the app's theme
+                QQuickItem* strip = findItem(QStringLiteral("filmstrip"));
+                QQuickItem* cell = findItemIf([&](QQuickItem* i) {
+                    return strip && strip->isAncestorOf(i) && i->inherits("QQuickAbstractButton") &&
+                           i->isVisible() && i->property("itemId").isValid();
+                });
+                if (cell) rightClick(cell, QPointF(cell->width() / 2, cell->height() / 3));
+                settle();
+                QQuickItem* menuPopup = findItemIf([](QQuickItem* i) {
+                    return i->inherits("QQuickPopupItem") && i->isVisible() && i->parent() &&
+                           i->parent()->inherits("QQuickMenu");
+                });
+                QQuickItem* bg = menuPopup ? menuPopup->property("background").value<QQuickItem*>() : nullptr;
+                const QColor menuColor = bg ? bg->property("color").value<QColor>() : QColor();
+                QObject* pal = window_->property("palette").value<QObject*>();
+                const QColor palWindow = pal ? pal->property("window").value<QColor>() : QColor();
+                const QColor palTip = pal ? pal->property("toolTipBase").value<QColor>() : QColor();
+                const QColor panel = window_->color();
+                const bool themed = bg && menuColor == panel && palWindow == panel && palTip == panel;
+                menuOk = menuOk && themed;
+                menuDetail << QStringLiteral("%1: menu %2, palette window %3, tooltip %4, panel %5")
+                                  .arg(theme, menuColor.name(), palWindow.name(), palTip.name(),
+                                       panel.name());
+                if (menuPopup) {
+                    inspect(QStringLiteral("%1 1100×640 filmstrip context menu").arg(theme));
+                    snapshot(QStringLiteral("A-Q-M6-menu-%1").arg(theme));
+                    QMetaObject::invokeMethod(menuPopup->parent(), "close");
+                    settle();
+                }
+            }
         }
     }
     app_->setSetting(QStringLiteral("showLeftRail"), true);
     app_->setSetting(QStringLiteral("showRightRail"), true);
-    window_->resize(1100, 700);
+    window_->resize(1100, 640);
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("light")}) {
         app_->setSetting(QStringLiteral("theme"), theme);
         for (const char* open : {"showSettings", "showAbout"}) {
             QMetaObject::invokeMethod(window_, open);
             settle();
-            inspect(QStringLiteral("%1 1100×700 dialog %2").arg(theme, QString::fromLatin1(open)));
+            inspect(QStringLiteral("%1 1100×640 dialog %2").arg(theme, QString::fromLatin1(open)));
             QMetaObject::invokeMethod(window_, "closeDialogs");
         }
         QObject* commands = window_->property("commands").value<QObject*>();
@@ -5938,7 +6582,7 @@ int SelfTest::runTextLayout() {
             app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
             window_->setProperty("homeShown", true);
             settle();
-            inspect(QStringLiteral("%1 1100×700 home page").arg(theme));
+            inspect(QStringLiteral("%1 1100×640 home page").arg(theme));
             const QString lib = QDir(dir_).filePath(QStringLiteral("text-library-%1").arg(theme));
             QDir(lib).removeRecursively();
             QDir().mkpath(lib);
@@ -5947,21 +6591,55 @@ int SelfTest::runTextLayout() {
                 app_->waitIdle(300000);
                 window_->setProperty("homeShown", false);
                 settle();
-                inspect(QStringLiteral("%1 1100×700 library grid").arg(theme));
+                inspect(QStringLiteral("%1 1100×640 library grid").arg(theme));
                 if (theme == QLatin1String("dark")) snapshot(QStringLiteral("U020-library-1100"));
+                { // A-Q-M10: the widest rails at the minimum window: the centre keeps its minimum, its bars
+                  // fit
+                    app_->setSetting(QStringLiteral("leftRailWidth"), 380);
+                    app_->setSetting(QStringLiteral("rightRailWidth"), 420);
+                    settle();
+                    inspect(QStringLiteral("%1 1100×640 library grid, widest rails").arg(theme));
+                    QQuickItem* lv = findItem(QStringLiteral("libraryView"));
+                    QStringList outside;
+                    if (lv) {
+                        const QRectF lr = rect(lv);
+                        findItemIf([&](QQuickItem* i) {
+                            if (!lv->isAncestorOf(i) || !shown(i) || visiblePart(i).isEmpty()) return false;
+                            if (!(i->inherits("QQuickControl") || isTextItem(i))) return false;
+                            const QRectF r = rect(i);
+                            if (r.left() < lr.left() - 1 || r.right() > lr.right() + 1)
+                                outside << QStringLiteral("%1 %2–%3")
+                                               .arg(where(i))
+                                               .arg(r.left(), 0, 'f', 0)
+                                               .arg(r.right(), 0, 'f', 0);
+                            return false;
+                        });
+                    }
+                    libraryWideOk = libraryWideOk && lv && lv->width() >= 519 && outside.isEmpty();
+                    libraryWideDetail
+                        << QStringLiteral("%1: centre %2 px%3")
+                               .arg(theme)
+                               .arg(lv ? lv->width() : 0)
+                               .arg(outside.isEmpty() ? QString()
+                                                      : QStringLiteral(", outside: ") +
+                                                            outside.mid(0, 4).join(QStringLiteral("; ")));
+                    app_->setSetting(QStringLiteral("leftRailWidth"), 254);
+                    app_->setSetting(QStringLiteral("rightRailWidth"), 300);
+                    settle();
+                }
                 app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("single"));
                 settle();
-                inspect(QStringLiteral("%1 1100×700 library single").arg(theme));
+                inspect(QStringLiteral("%1 1100×640 library single").arg(theme));
                 app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("grid"));
                 app_->setLibraryView(QStringLiteral("show"), QStringLiteral("scans"));
                 settle();
-                inspect(QStringLiteral("%1 1100×700 library scans").arg(theme));
+                inspect(QStringLiteral("%1 1100×640 library scans").arg(theme));
                 app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
                 if (!app_->project().scans.empty())
                     app_->setLibraryView(QStringLiteral("scanId"), toQ(app_->project().scans.front().scanId));
                 app_->setLibraryView(QStringLiteral("folder"), QFileInfo(scan_).absolutePath());
                 settle();
-                inspect(QStringLiteral("%1 1100×700 library limited to a scan and a folder").arg(theme));
+                inspect(QStringLiteral("%1 1100×640 library limited to a scan and a folder").arg(theme));
                 app_->setLibraryView(QStringLiteral("scanId"), QString());
                 app_->setLibraryView(QStringLiteral("folder"), QString());
                 app_->discardCurrentRecovery();
@@ -5973,7 +6651,7 @@ int SelfTest::runTextLayout() {
         if (commands) { // UX-05: New Library dialog
             QMetaObject::invokeMethod(commands, "newLibrary");
             settle();
-            inspect(QStringLiteral("%1 1100×700 dialog new library").arg(theme));
+            inspect(QStringLiteral("%1 1100×640 dialog new library").arg(theme));
             if (theme == QLatin1String("dark")) snapshot(QStringLiteral("U018-new-library-dialog"));
             QMetaObject::invokeMethod(window_, "closeDialogs");
         }
@@ -5981,10 +6659,116 @@ int SelfTest::runTextLayout() {
             QMetaObject::invokeMethod(commands, "exportImageAreas",
                                       Q_ARG(QVariant, QVariant(QStringList{id})));
             settle();
-            inspect(QStringLiteral("%1 1100×700 dialog export").arg(theme));
+            inspect(QStringLiteral("%1 1100×640 dialog export").arg(theme));
             if (theme == QLatin1String("dark")) snapshot(QStringLiteral("U024-export-dialog"));
+            // A-Q-M12 / L5: 40 unreviewed prints and the 16 → 8-bit question: the dialog stays inside the
+            // window (its list scrolls), the wrapped check box gets its height
+            QQuickItem* popup =
+                findItemIf([](QQuickItem* i) { return i->inherits("QQuickPopupItem") && i->isVisible(); });
+            if (popup && popup->parent()) {
+                QVariantMap plan = app_->prepareExport({id});
+                QVariantList many;
+                for (int i = 0; i < 40; ++i)
+                    many << QVariantMap{{"label", QStringLiteral("P%1").arg(i + 1)},
+                                        {"scan", QStringLiteral("a-scan-with-a-long-file-name.tif")}};
+                plan[QStringLiteral("unreviewed")] = many;
+                plan[QStringLiteral("reducesDepth")] = true;
+                popup->parent()->setProperty("plan", plan);
+                settle();
+                inspect(QStringLiteral("%1 1100×640 dialog export, 40 unreviewed prints").arg(theme));
+                const QRectF pr = rect(popup);
+                double lowest = 0;
+                QString cut;
+                findItemIf([&](QQuickItem* i) {
+                    if (!popup->isAncestorOf(i) || !shown(i)) return false;
+                    if (i->inherits("QQuickButton")) lowest = std::max(lowest, rect(i).bottom());
+                    if (i->inherits("QQuickCheckBox")) {
+                        QQuickItem* ci = i->property("contentItem").value<QQuickItem*>();
+                        if (ci && ci->implicitHeight() > i->height() + 0.5)
+                            cut = QStringLiteral("check box %1 px for %2 px of text")
+                                      .arg(i->height())
+                                      .arg(ci->implicitHeight());
+                    }
+                    return false;
+                });
+                dialogFits = dialogFits && pr.top() >= -0.5 && pr.bottom() <= window_->height() + 0.5 &&
+                             lowest > 0 && lowest <= window_->height() && cut.isEmpty();
+                dialogDetail << QStringLiteral("%1: dialog %2–%3, buttons end %4 (window %5)%6")
+                                    .arg(theme)
+                                    .arg(pr.top(), 0, 'f', 0)
+                                    .arg(pr.bottom(), 0, 'f', 0)
+                                    .arg(lowest, 0, 'f', 0)
+                                    .arg(window_->height())
+                                    .arg(cut.isEmpty() ? QString() : QStringLiteral(", ") + cut);
+                if (theme == QLatin1String("dark")) snapshot(QStringLiteral("A-Q-M12-export-dialog"));
+            } else {
+                dialogFits = false;
+                dialogDetail << QStringLiteral("%1: no export dialog").arg(theme);
+            }
             QMetaObject::invokeMethod(window_, "closeDialogs");
         }
+    }
+
+    // A-Q-L2: the right rail scrolls through the shown tab only, from its top
+    {
+        window_->resize(1100, 640);
+        QQuickItem* rail = findItem(QStringLiteral("rightRail"));
+        QQuickItem* stack = rail ? findItemIf([&](QQuickItem* i) {
+            return rail->isAncestorOf(i) && i->inherits("QQuickStackLayout");
+        })
+                                 : nullptr;
+        QQuickItem* flick = stack && stack->parentItem() ? stack->parentItem()->parentItem() : nullptr;
+        QStringList per;
+        bool ok = flick && flick->inherits("QQuickFlickable");
+        for (int tab = 0; ok && tab < 3; ++tab) {
+            app_->setSetting(QStringLiteral("rightTab"), tab);
+            settle();
+            const QList<QQuickItem*> pages = stack->childItems();
+            const double want = tab < pages.size() ? pages[tab]->implicitHeight() : -1;
+            const double has = flick->property("contentHeight").toDouble();
+            per << QStringLiteral("tab %1: %2 / %3 px, at %4")
+                       .arg(tab)
+                       .arg(has, 0, 'f', 0)
+                       .arg(want, 0, 'f', 0)
+                       .arg(flick->property("contentY").toDouble(), 0, 'f', 0);
+            ok = std::abs(has - want) < 1 && flick->property("contentY").toDouble() < 0.5;
+            if (tab == 0)
+                flick->setProperty("contentY", std::max(0.0, has - flick->height())); // scrolled down
+        }
+        app_->setSetting(QStringLiteral("rightTab"), 0);
+        check(QStringLiteral("A-Q-L2 the right rail scrolls through the shown tab only, from its top"), ok,
+              per.join(QStringLiteral("; ")));
+    }
+    // A-Q-L4: a long toast stays inside its column (the canvas between the rails)
+    {
+        QQuickItem* toasts = findItem(QStringLiteral("toasts"));
+        if (toasts) {
+            QMetaObject::invokeMethod(
+                toasts, "push",
+                Q_ARG(QVariant, QStringLiteral("A long notification: %1")
+                                    .arg(QString(QStringLiteral("word ")).repeated(40))),
+                Q_ARG(QVariant, QStringLiteral("error")), Q_ARG(QVariant, QVariant()),
+                Q_ARG(QVariant, QVariant()));
+            settle();
+        }
+        double widest = 0;
+        if (toasts)
+            for (QQuickItem* t : toasts->childItems())
+                if (t->isVisible() && t->property("kind").isValid()) widest = std::max(widest, t->width());
+        check(QStringLiteral("A-Q-L4 a long toast stays inside its column"),
+              toasts && widest > 0 && widest <= toasts->width() + 0.5,
+              QStringLiteral("toast %1 px in a %2 px column")
+                  .arg(widest, 0, 'f', 0)
+                  .arg(toasts ? toasts->width() : 0, 0, 'f', 0));
+        if (toasts)
+            for (QQuickItem* t : toasts->childItems())
+                if (QQuickItem* close = t->property("kind").isValid() ? findItemIf([&](QQuickItem* i) {
+                        return t->isAncestorOf(i) &&
+                               i->property("iconName").toString() == QLatin1String("close");
+                    })
+                                                                      : nullptr)
+                    click(close);
+        settle();
     }
 
     QStringList byKind[4];
@@ -6023,6 +6807,22 @@ int SelfTest::runTextLayout() {
     check(QStringLiteral("FK-009 key controls (strips, top bar, view switch, zoom, workflow steps) are not "
                          "covered"),
           byKind[3].isEmpty(), list(byKind[3]));
+    check(QStringLiteral(
+              "A-Q-M6 context menus, tooltips and scroll bars follow the app's theme (dark and light)"),
+          menuOk, menuDetail.join(QStringLiteral("; ")));
+    check(QStringLiteral(
+              "A-Q-M10 Library workspace at the minimum window with the widest rails: the centre keeps "
+              "its minimum and its bars fit"),
+          libraryWideOk, libraryWideDetail.join(QStringLiteral("; ")));
+    check(QStringLiteral(
+              "A-Q-M12 a long export dialog stays inside the window (its list scrolls); L5 a wrapped "
+              "check box label gets its height"),
+          dialogFits, dialogDetail.join(QStringLiteral("; ")));
+    check(
+        QStringLiteral("A-Q-M15 the minimum window fits a 1920×1080 laptop at 150 % (1280×720 logical, about "
+                       "640 px inside the taskbar and title bar)"),
+        window_->minimumWidth() <= 1100 && window_->minimumHeight() <= 640,
+        QStringLiteral("minimum %1×%2").arg(window_->minimumWidth()).arg(window_->minimumHeight()));
     restore();
     return static_cast<int>(problems.size());
 }
@@ -6094,6 +6894,12 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("freeze")) { // U029: the FEATURE-FREEZE regression section alone
         runFreezeRegression();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("detectsafety")) { // U039b: re-detection, removal, read-only, skipped
+        runDetectSafety();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
+        runLifecycle();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
         runLibrary();
@@ -6987,7 +7793,9 @@ int SelfTest::run() {
     runToolbar();
     runThemeTokens();
     runCanvasChrome();
+    runDetectSafety();
     runTextLayout();
+    runLifecycle();
 
     QJsonObject report{{"product", "FrameKeeper"},
                        {"version", app_->version()},
@@ -7007,6 +7815,384 @@ int SelfTest::run() {
     QFile f(QDir(dir_).filePath(QStringLiteral("report.json")));
     if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(report).toJson());
     return allOk_ ? 0 : 1;
+}
+
+} // namespace fkapp
+
+namespace fkapp {
+
+void SelfTest::runDetectSafety() {
+    const QString d = QDir(dir_).filePath(QStringLiteral("detect-safety"));
+    QDir(d).removeRecursively();
+    QDir().mkpath(d);
+    auto settle = [] { waitFor([] { return false; }, 250); };
+    QStringList notes;
+    auto nc = connect(app_, &AppController::notification, this,
+                      [&](const QString& text, const QString&) { notes << text; });
+    auto scanNamed = [&](const QString& name) -> const fk::ScanRecord* {
+        for (const auto& s : app_->project().scans)
+            if (QFileInfo(toQ(s.path)).fileName() == name) return &s;
+        return nullptr;
+    };
+    auto itemOf = [&](const QString& id) -> const fk::ItemRecord* {
+        for (const auto& s : app_->project().scans)
+            for (const auto& it : s.items)
+                if (toQ(it.itemId) == id) return &it;
+        return nullptr;
+    };
+    auto idsOf = [&](const QString& name) {
+        QStringList ids;
+        if (const fk::ScanRecord* s = scanNamed(name))
+            for (const auto& it : s->items)
+                ids << toQ(it.itemId);
+        return ids;
+    };
+    QObject* commands = window_ ? window_->property("commands").value<QObject*>() : nullptr;
+    auto dialogShown = [&](const char* name) {
+        QObject* o = window_ ? window_->findChild<QObject*>(QString::fromLatin1(name)) : nullptr;
+        return o && o->property("visible").toBool();
+    };
+
+    app_->newProject();
+    app_->waitIdle(300000); // jobs of the previous section would make the replace guard ask first
+    app_->newLibrary(d, QStringLiteral("Detect safety"));
+    app_->waitIdle(300000);
+    const QString folder = app_->libraryFolder();
+    const QString roll = QDir(d).filePath(QStringLiteral("roll.tif"));
+    const QString roll2 = QDir(d).filePath(QStringLiteral("roll2.tif"));
+    const bool copied = QFile::copy(scan_, roll) && QFile::copy(scan_, roll2);
+    app_->importScans({roll});
+    app_->waitIdle(300000);
+    settle();
+    const fk::ScanRecord* rs = scanNamed(QStringLiteral("roll.tif"));
+    const QString rollId = rs ? toQ(rs->scanId) : QString();
+    const QStringList ids = idsOf(QStringLiteral("roll.tif"));
+    check(QStringLiteral("U039b setup: a library with a scan of at least two prints"),
+          app_->isLibrary() && copied && ids.size() >= 2,
+          QStringLiteral("library %1, prints %2 · %3")
+              .arg(app_->isLibrary())
+              .arg(ids.size())
+              .arg(notes.join(QStringLiteral(" | "))));
+    if (ids.size() < 2) {
+        disconnect(nc);
+        app_->newProject();
+        return;
+    }
+    const QString p = ids[0], q = ids[1];
+
+    // H2: rating, colour label, manual order and an export of a print survive detecting the scan again
+    app_->setLibraryMeta(p, {{"rating", 4}, {"colorLabel", QStringLiteral("green")}, {"manualOrder", 3}});
+    app_->exportImageAreas({p});
+    app_->waitIdle(300000);
+    const size_t editsBefore = itemOf(p) ? itemOf(p)->edits.size() : 0;
+    app_->detectScan(rollId);
+    app_->waitIdle(300000);
+    settle();
+    {
+        const fk::ItemRecord* it = itemOf(p);
+        const QStringList after = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral(
+                  "U039b H2 detecting a scan again keeps the id, rating, label, order and exports of "
+                  "every print found again"),
+              after == ids && it && it->library.rating == 4 && it->library.colorLabel == "green" &&
+                  it->library.manualOrder == 3 && editsBefore == 1 && it->edits.size() == editsBefore,
+              QStringLiteral("ids kept %1 (%2 → %3), rating %4, label %5, exports %6 → %7")
+                  .arg(after == ids)
+                  .arg(ids.size())
+                  .arg(after.size())
+                  .arg(it ? it->library.rating : -1)
+                  .arg(it ? toQ(it->library.colorLabel) : QString())
+                  .arg(editsBefore)
+                  .arg(it ? static_cast<int>(it->edits.size()) : -1));
+    }
+
+    // H2: an Outer edited by hand stays as edited when the scan is detected again
+    {
+        const fk::ItemRecord* it = itemOf(q);
+        const fk::Vec2 c0 = it ? it->outer.quad.p[0] : fk::Vec2{};
+        app_->setOuterNumeric(q, 0, c0.x + 3, c0.y);
+        app_->detectScan(rollId);
+        app_->waitIdle(300000);
+        settle();
+        it = itemOf(q);
+        check(QStringLiteral("U039b H2 detecting again keeps an Outer edited by hand"),
+              it && it->outerSource == fk::BoundarySource::manual &&
+                  std::abs(it->outer.quad.p[0].x - (c0.x + 3)) < 1e-9,
+              QStringLiteral("print kept %1, source %2, corner x %3 (edited to %4)")
+                  .arg(it != nullptr)
+                  .arg(it ? QString::fromLatin1(fk::boundarySourceName(it->outerSource)) : QString())
+                  .arg(it ? it->outer.quad.p[0].x : -1)
+                  .arg(c0.x + 3));
+    }
+
+    // H1: "Detect again" on a scan that is not the current one asks about that scan
+    std::vector<fk::Shape> outers;
+    if (const fk::ScanRecord* s = scanNamed(QStringLiteral("roll.tif")))
+        for (const auto& it : s->items)
+            outers.push_back(it.outer);
+    const QString single = QDir(d).filePath(QStringLiteral("single.tif"));
+    const QString blank = QDir(d).filePath(QStringLiteral("blank.tif"));
+    const bool made = writeCountScans(scan_, outers, single, blank);
+    app_->importScans({blank});
+    app_->waitIdle(300000);
+    const fk::ScanRecord* bs = scanNamed(QStringLiteral("blank.tif"));
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        if (bs) app_->selectScan(toQ(bs->scanId));
+        settle();
+        const bool invoked =
+            commands && QMetaObject::invokeMethod(commands, "detectAgain", Q_ARG(QVariant, rollId),
+                                                  Q_ARG(QVariant, QString()));
+        QCoreApplication::processEvents();
+        const bool asked = dialogShown("redetectConfirm");
+        app_->waitIdle(300000);
+        settle();
+        check(QStringLiteral("U039b H1 Detect again on a scan with prints asks first, also while a scan with "
+                             "no prints is selected"),
+              made && bs && bs->items.empty() && invoked && asked &&
+                  idsOf(QStringLiteral("roll.tif")) == before,
+              QStringLiteral("blank scan %1 (prints %2), asked %3, prints unchanged %4")
+                  .arg(bs != nullptr)
+                  .arg(bs ? static_cast<int>(bs->items.size()) : -1)
+                  .arg(asked)
+                  .arg(idsOf(QStringLiteral("roll.tif")) == before));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+    }
+
+    // H4: removing a scan from the scan list asks first and says what is lost
+    {
+        const bool invoked =
+            commands && QMetaObject::invokeMethod(commands, "removeScan", Q_ARG(QVariant, rollId));
+        QCoreApplication::processEvents();
+        QObject* dlg = window_ ? window_->findChild<QObject*>(QStringLiteral("removeScanConfirm")) : nullptr;
+        const QString message = dlg ? dlg->property("message").toString() : QString();
+        check(QStringLiteral("U039b H4 removing a scan asks first and names its prints, ratings and exports"),
+              invoked && dlg && dlg->property("visible").toBool() && scanNamed(QStringLiteral("roll.tif")) &&
+                  message.contains(QString::number(ids.size())) &&
+                  message.contains(QStringLiteral("roll.tif")),
+              message);
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+    }
+
+    // H2: a print that is not found again is removed only after asking (Cancel / Keep them / Remove)
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        const QString r = before.last();
+        // its Outer moved by hand onto bare scanner glass: no detection overlaps it any more
+        app_->setOuter(
+            r, QVariantMap{{"kind", QStringLiteral("quad")},
+                           {"points", QVariantList{QVariantList{4.0, 4.0}, QVariantList{40.0, 4.0},
+                                                   QVariantList{40.0, 40.0}, QVariantList{4.0, 40.0}}}});
+        app_->setLibraryMeta(r, {{"rating", 2}});
+        auto detectAndAsk = [&] {
+            app_->detectScan(rollId);
+            app_->waitIdle(300000);
+            settle();
+            return dialogShown("redetectReviewDialog");
+        };
+        const bool asked = detectAndAsk();
+        const QVariantMap review = app_->redetectReview();
+        const bool untouchedWhileAsked = idsOf(QStringLiteral("roll.tif")) == before;
+        app_->resolveRedetection(rollId, QStringLiteral("cancel"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const bool cancelKept = idsOf(QStringLiteral("roll.tif")) == before;
+        check(QStringLiteral("U039b H2 a print not found again is removed only after asking; the question "
+                             "names how many and what they carry; Cancel keeps every print"),
+              asked && untouchedWhileAsked && cancelKept && review.value("removed").toInt() == 1 &&
+                  review.value("message").toString().contains(QStringLiteral("roll.tif")) &&
+                  review.value("userData").toBool(),
+              QStringLiteral("asked %1, untouched %2, kept on cancel %3 · %4")
+                  .arg(asked)
+                  .arg(untouchedWhileAsked)
+                  .arg(cancelKept)
+                  .arg(review.value("message").toString()));
+        const bool askedKeep = detectAndAsk();
+        app_->resolveRedetection(rollId, QStringLiteral("keep"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const QStringList kept = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral("U039b H2 Keep them keeps the print not found again and adds the new detection"),
+              askedKeep && kept.size() == before.size() + 1 && kept.contains(r) &&
+                  itemOf(r)->library.rating == 2 && itemOf(p) && itemOf(p)->library.rating == 4,
+              QStringLiteral("prints %1 → %2, kept %3")
+                  .arg(before.size())
+                  .arg(kept.size())
+                  .arg(kept.contains(r)));
+        const bool askedRemove = detectAndAsk();
+        app_->resolveRedetection(rollId, QStringLiteral("remove"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const QStringList removed = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral("U039b H2 Remove removes only the print not found again"),
+              askedRemove && removed.size() == before.size() && !removed.contains(r) && removed.contains(p) &&
+                  (r == q || removed.contains(q)) && app_->redetectReview().isEmpty(),
+              QStringLiteral("prints %1, removed %2").arg(removed.size()).arg(!removed.contains(r)));
+        // a boundary edited by hand is replaced only when that was chosen (on a two-print scan the print
+        // edited above may be the one just removed: edit another one)
+        QString hand;
+        for (const QString& id : idsOf(QStringLiteral("roll.tif")))
+            if (id != p && hand.isEmpty()) hand = id;
+        if (const fk::ItemRecord* hi = itemOf(hand))
+            app_->setOuterNumeric(hand, 0, hi->outer.quad.p[0].x + 3, hi->outer.quad.p[0].y);
+        const bool madeManual = itemOf(hand) && itemOf(hand)->outerSource == fk::BoundarySource::manual;
+        app_->detectScan(rollId, QString(), true);
+        app_->waitIdle(300000);
+        settle();
+        const fk::ItemRecord* qi = itemOf(hand);
+        check(
+            QStringLiteral("U039b H2 detecting again with \"replace hand-edited boundaries\" replaces them, "
+                           "keeping the print"),
+            madeManual && qi && qi->outerSource != fk::BoundarySource::manual,
+            qi ? QString::fromLatin1(fk::boundarySourceName(qi->outerSource)) : QStringLiteral("print gone"));
+    }
+
+    // H4: a removed scan comes back with its prints and their data (Undo in the notice)
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        QString removedName;
+        auto rc =
+            connect(app_, &AppController::scanRemoved, this, [&](const QString& n) { removedName = n; });
+        const bool removed = app_->removeScan(rollId) && !scanNamed(QStringLiteral("roll.tif"));
+        disconnect(rc);
+        const bool offered = app_->canUndoRemoveScan();
+        const bool back = app_->undoRemoveScan();
+        app_->waitIdle(300000);
+        settle();
+        const fk::ItemRecord* pi = itemOf(p);
+        check(QStringLiteral("U039b H4 a removed scan can be put back with its prints, ratings and exports"),
+              removed && removedName == QLatin1String("roll.tif") && offered && back &&
+                  idsOf(QStringLiteral("roll.tif")) == before && pi && pi->library.rating == 4 &&
+                  pi->edits.size() == 1 && !app_->canUndoRemoveScan(),
+              QStringLiteral("removed %1 (%2), offered %3, back %4, prints %5/%6")
+                  .arg(removed)
+                  .arg(removedName)
+                  .arg(offered)
+                  .arg(back)
+                  .arg(idsOf(QStringLiteral("roll.tif")).size())
+                  .arg(before.size()));
+    }
+
+    // M12: an export that skips prints of a missing scan names them
+    app_->importScans({roll2});
+    app_->waitIdle(300000);
+    app_->rotateScan(rollId, 1); // a whole-scan step in the history (opened read-only below)
+    const bool saved = app_->saveProject();
+    app_->newProject();
+    const QString moved = QDir(d).filePath(QStringLiteral("roll2-moved.tif"));
+    const bool renamed = QFile::rename(roll2, moved);
+    app_->openLibrary(folder);
+    app_->waitIdle(300000);
+    settle();
+    {
+        const fk::ScanRecord* r2 = scanNamed(QStringLiteral("roll2.tif"));
+        const int skipped = r2 ? static_cast<int>(r2->items.size()) : 0;
+        int written = -1, failed = -1;
+        auto ec = connect(app_, &AppController::exportFinished, this, [&](const QString&, int w, int f) {
+            written = w;
+            failed = f;
+        });
+        notes.clear();
+        app_->exportImageAreas({});
+        app_->waitIdle(300000);
+        settle();
+        disconnect(ec);
+        const QString all = notes.join(QStringLiteral(" | "));
+        check(QStringLiteral("U039b M12 an export names the prints it skips because their scan is missing"),
+              saved && renamed && r2 && r2->missing && skipped > 0 && failed >= skipped &&
+                  all.contains(QStringLiteral("roll2.tif")),
+              QStringLiteral("missing %1, prints on it %2, written %3, failed %4 · %5")
+                  .arg(r2 && r2->missing)
+                  .arg(skipped)
+                  .arg(written)
+                  .arg(failed)
+                  .arg(all));
+    }
+
+    // M6 (and H4): in a library another FrameKeeper has open, no edit changes the catalog or marks it unsaved
+    app_->saveProject();
+    app_->newProject();
+    fk::LockOwner other = fk::thisLockOwner();
+    other.host = "other-computer";
+    other.user = "someone";
+    fk::acquireLibraryLock(fk::pathFromUtf8(toStd(folder)), other);
+    app_->openLibrary(folder);
+    app_->waitIdle(300000);
+    settle();
+    const QString formatBefore = app_->settings().value("exportFormat").toString();
+    // the scan's prints as they are now (independent of what re-detection did above)
+    const QStringList current = idsOf(QStringLiteral("roll.tif"));
+    const QString mp = current.value(0), mq = current.value(1);
+    if (app_->readOnly() && itemOf(mp) && itemOf(mq)) {
+        app_->selectScan(rollId);
+        app_->selectItem(mp);
+        app_->waitIdle(300000); // the preview opened by selecting finishes before the catalog is compared
+        settle();
+        const fk::ItemRecord* pi = itemOf(mp);
+        const QString ev = pi && !pi->edits.empty() ? toQ(pi->edits.front().editVersionId) : QString();
+        auto unchanged = [&](const QString& what, const std::function<void()>& edit) {
+            const std::string before = fk::projectToJson(app_->project());
+            const int scans = static_cast<int>(app_->project().scans.size());
+            edit();
+            app_->waitIdle(300000);
+            QCoreApplication::processEvents();
+            const bool same = fk::projectToJson(app_->project()) == before;
+            check(QStringLiteral("U039b M6 read-only library: %1 changes nothing").arg(what),
+                  same && !app_->dirty() && static_cast<int>(app_->project().scans.size()) == scans,
+                  QStringLiteral("catalog unchanged %1, unsaved %2").arg(same).arg(app_->dirty()));
+        };
+        unchanged(QStringLiteral("excluding a print"), [&] {
+            if (const fk::ItemRecord* it = itemOf(mp)) app_->setExcluded(mp, !it->excluded);
+        });
+        unchanged(QStringLiteral("excluding the selection"), [&] { app_->toggleExcludedSelection(); });
+        unchanged(QStringLiteral("marking reviewed"), [&] {
+            if (const fk::ItemRecord* it = itemOf(mp)) app_->setReviewed(mp, !it->reviewed);
+        });
+        unchanged(QStringLiteral("turning a print upright"), [&] { app_->rotateUpright(mp, 1); });
+        unchanged(QStringLiteral("resetting to the detected boundaries"), [&] { app_->resetToDetected(mq); });
+        unchanged(QStringLiteral("changing the print count"), [&] {
+            if (const fk::ScanRecord* sr = scanNamed(QStringLiteral("roll.tif")))
+                app_->setScanCount(rollId, !sr->autoCount, 5);
+        });
+        unchanged(QStringLiteral("relocating missing scans"),
+                  [&] { app_->relocateMissing(QUrl::fromLocalFile(d)); });
+        unchanged(QStringLiteral("undo"), [&] { app_->undo(); });
+        unchanged(QStringLiteral("redo"), [&] { app_->redo(); });
+        unchanged(QStringLiteral("a project setting (export format)"), [&] {
+            app_->setSetting(QStringLiteral("exportFormat"), formatBefore == QLatin1String("png")
+                                                                 ? QStringLiteral("tif")
+                                                                 : QStringLiteral("png"));
+        });
+        app_->setSetting(QStringLiteral("exportFormat"), formatBefore);
+        unchanged(QStringLiteral("applying a relink"), [&] {
+            app_->applyRelink({QVariantMap{{"accept", true},
+                                           {"ok", true},
+                                           {"itemId", mp},
+                                           {"editVersionId", ev},
+                                           {"file", roll},
+                                           {"sha256", QStringLiteral("00")},
+                                           {"source", QStringLiteral("user_target")}}});
+        });
+        unchanged(QStringLiteral("an export (not recorded)"), [&] { app_->exportImageAreas({mp}); });
+        unchanged(QStringLiteral("a per-print mask"),
+                  [&] { app_->setItemMaskMode(mp, QStringLiteral("hard_edge")); });
+        unchanged(QStringLiteral("a rating"), [&] { app_->setLibraryMeta(mp, {{"rating", 1}}); });
+        unchanged(QStringLiteral("detecting again"), [&] { app_->detectScan(rollId); });
+        unchanged(QStringLiteral("detecting all scans"), [&] { app_->detectAllScans(); });
+        unchanged(QStringLiteral("putting back a removed scan"), [&] { app_->undoRemoveScan(); });
+        check(QStringLiteral("U039b M6 read-only library: no undo offered, the scan list offers no removal"),
+              !app_->canUndo() && !app_->canRedo() && !app_->canUndoRemoveScan(),
+              QStringLiteral("undo %1, redo %2").arg(app_->canUndo()).arg(app_->canRedo()));
+        // last: on code without the guard it removes the scan the other checks use
+        unchanged(QStringLiteral("removing a scan"), [&] { app_->removeScan(rollId); });
+    } else {
+        check(QStringLiteral("U039b M6 setup: the library opens read-only while another FrameKeeper has it"),
+              false, QStringLiteral("read-only %1").arg(app_->readOnly()));
+    }
+    app_->newProject();
+    fk::releaseLibraryLock(fk::pathFromUtf8(toStd(folder)), other);
+    app_->setSetting(QStringLiteral("exportFormat"), formatBefore);
+    disconnect(nc);
 }
 
 } // namespace fkapp

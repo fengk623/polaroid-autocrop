@@ -26,12 +26,15 @@ Item {
     signal activate(string id, string kind)
     signal selectRequested(string id, int mods)
     Component.onCompleted: App.libraryRequestThumb(scanId)
+    // M11: hover over the cell and everything on it (the MouseArea lost it to the ⋯ button above it: the button
+    // hid itself under the pointer)
+    HoverHandler { id: cellHover }
 
     Rectangle {
         anchors.fill: parent
         anchors.margins: 5
         radius: 6
-        color: cell.selected ? Theme.selectionFill : (ma.containsMouse ? Theme.hoverOverlay : Theme.surfacePanel)
+        color: cell.selected ? Theme.selectionFill : (cellHover.hovered ? Theme.hoverOverlay : Theme.surfacePanel)
         border.width: cell.current ? 2 : 0
         border.color: Theme.accent
         ColumnLayout {
@@ -110,22 +113,23 @@ Item {
             onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) cell.activate(cell.entryId, cell.kind) }
         }
         ToolBtn {
+            objectName: "libraryCellMenu"
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 2
-            visible: ma.containsMouse || cell.current
+            visible: cellHover.hovered || cell.current
             iconName: "more"
             tip: qsTr("More")
             onClicked: { cell.selectRequested(cell.entryId, 0); menu.popup() }
         }
-        Menu {
+        FkMenu {
             id: menu
-            MenuItem { text: cell.kind === "scan" ? qsTr("Show Its Prints") : qsTr("Edit in Edit Photos"); onTriggered: cell.activate(cell.entryId, cell.kind) }
+            FkMenuItem { text: cell.kind === "scan" ? qsTr("Show Its Prints") : qsTr("Edit in Edit Photos"); onTriggered: cell.activate(cell.entryId, cell.kind) }
             MenuSeparator {}
-            MenuItem { text: qsTr("Move to Start"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "first") }
-            MenuItem { text: qsTr("Move Earlier"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "earlier") }
-            MenuItem { text: qsTr("Move Later"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "later") }
-            MenuItem { text: qsTr("Move to End"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "last") }
+            FkMenuItem { text: qsTr("Move to Start"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "first") }
+            FkMenuItem { text: qsTr("Move Earlier"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "earlier") }
+            FkMenuItem { text: qsTr("Move Later"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "later") }
+            FkMenuItem { text: qsTr("Move to End"); enabled: !App.readOnly; onTriggered: App.libraryMove(cell.entryId, "last") }
         }
     }
 }

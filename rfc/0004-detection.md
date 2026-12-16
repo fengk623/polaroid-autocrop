@@ -137,6 +137,24 @@ in-app hint).
 ## Ordering
 Rows by clustering print centres on y (tolerance ½ median print height), left→right within a row.
 
+## Re-detection (F17 H2, U039b)
+Detecting a scan again never rebuilds its prints blindly (`fk/redetect.hpp`, `mergeRedetection`):
+- New detections are matched to the current prints by the intersection over union of the Outers in scan
+  coordinates (quads exactly, ellipses as 64-gons; `shapeIoU`), every pair with IoU ≥ `kRedetectMinIoU` = 0.5,
+  best first, one partner each; ties go to the lower current index, then the lower new index. Prints on a flatbed
+  do not overlap, so a print found again overlaps its old Outer far above 0.5 and a neighbour never reaches it.
+- A matched print keeps its id, index, label, upright, excluded flag, exports and relinks, final output, mask and
+  strokes, library data and history; only automatic and template boundaries are replaced (the app makes that one
+  undo step), with the new film type, confidences and reasons. Boundaries edited by hand are kept unless the user
+  ticks "also replace the boundaries edited by hand". A print whose boundaries changed is marked reviewed only if
+  the new detection is confident (as a new print is).
+- Prints not found again are reported with what they carry (`ItemDataSummary`: ratings, picks, labels, manual
+  order, exports, relinks, final outputs, strokes, hand-edited boundaries); the app removes them only after the
+  user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel").
+- New detections get new ids and the smallest index not used by a kept print nor by a removed print that was
+  exported (export file names carry the index, and relinking by file name uses it). Indices may therefore have
+  gaps; the format is unchanged.
+
 ## Templates
 `fk.template/1`: slots with relative quads (outer, inner), film type, DPI at creation. Applying: scale to the
 new scan, then stage B snapping; snap offset > 1.5 mm lowers confidence.

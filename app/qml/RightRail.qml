@@ -1,4 +1,4 @@
-// Right rail "Item": how, for the current print. Tabs Boundaries · Export · Return (ui-reference §4.10).
+// Right rail "Item": how, for the current print. Tabs Boundaries · Export · Relink (ui-reference §4.10).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -76,7 +76,7 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 8
             value: App.settings.rightTab
-            model: [{ text: qsTr("Boundaries"), value: 0 }, { text: qsTr("Export"), value: 1 }, { text: qsTr("Return"), value: 2 }]
+            model: [{ text: qsTr("Boundaries"), value: 0 }, { text: qsTr("Export"), value: 1 }, { text: qsTr("Relink"), value: 2 }]
             onActivated: (v) => App.setSetting("rightTab", v)
         }
         Text {
@@ -90,10 +90,14 @@ Rectangle {
         }
         Item { visible: !rail.hasItem; Layout.fillHeight: true }
         Flickable {
+            id: tabScroll
             visible: rail.hasItem
             Layout.fillWidth: true
             Layout.fillHeight: true
-            contentHeight: stack.implicitHeight
+            // L2: the shown tab's height (StackLayout's is the tallest tab's: the others scrolled into blank
+            // space), from its top
+            contentHeight: stack.currentIndex >= 0 && stack.currentIndex < stack.children.length
+                           ? stack.children[stack.currentIndex].implicitHeight : stack.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
@@ -101,6 +105,7 @@ Rectangle {
                 id: stack
                 width: rail.width
                 currentIndex: App.settings.rightTab
+                onCurrentIndexChanged: tabScroll.contentY = 0
                 // ---------------- Boundaries ----------------
                 ColumnLayout {
                     spacing: 0
@@ -205,7 +210,7 @@ Rectangle {
                             Text { text: (rail.it.upright || 0) + "°"; font.pixelSize: Theme.fontBody; color: Theme.textPrimary; Layout.preferredWidth: 36; horizontalAlignment: Text.AlignHCenter }
                             ToolBtn { iconName: "rotateRight"; tip: qsTr("Turn This Print Upright Right"); shortcutText: cmd.mod + "]"; onClicked: App.rotateUpright(rail.it.id, 1) }
                         }
-                        FkCheck { text: qsTr("Reviewed"); checked: rail.it.reviewed === true; onToggled: App.setReviewed(rail.it.id, checked) }
+                        FkCheck { objectName: "reviewedCheck"; text: qsTr("Reviewed"); checked: rail.it.reviewed === true; onToggled: App.setReviewed(rail.it.id, checked) }
                         FkCheck { text: qsTr("Exclude from batch"); checked: rail.it.excluded === true; onToggled: App.setExcluded(rail.it.id, checked) }
                     }
                     Section {
@@ -366,11 +371,11 @@ Rectangle {
                         }
                     }
                 }
-                // ---------------- Return ----------------
+                // ---------------- Relink ----------------
                 ColumnLayout {
                     spacing: 0
                     Section {
-                        title: qsTr("Re-import")
+                        title: qsTr("Relink")
                         note: rail.it.relinked ? qsTr("relinked") : (rail.it.edits && rail.it.edits.length ? qsTr("exported") : qsTr("not exported"))
                         Repeater {
                             model: rail.it.edits || []

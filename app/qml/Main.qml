@@ -18,7 +18,9 @@ ApplicationWindow {
     font.pixelSize: Theme.fontBody
 
     readonly property bool isMac: App.platform === "macos"
+    // M4: a read-only field (a scrub field before its double-click) has the focus but takes no typing
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.hasOwnProperty("cursorPosition")
+                                   && !activeFocusItem.readOnly
     // UX-05/06 (U019): "library" (home page) or "edit" (the canvas); remembered between sessions
     readonly property string workspace: App.settings.workspace === "library" ? "library" : "edit"
     // single-key editing shortcuts only act where their canvas is shown
@@ -27,6 +29,33 @@ ApplicationWindow {
     property bool homeShown: false
     readonly property bool showHome: !App.isLibrary || homeShown
     readonly property bool libraryKeys: !typing && workspace === "library" && !showHome
+    // M1: the canvas takes the keys when Edit Photos is shown (the hidden library grid kept them: arrows changed
+    // the print, Space did not pan); the library view takes them back when it is shown (LibraryView)
+    onWorkspaceChanged: if (workspace === "edit") Qt.callLater(() => canvasArea.canvas.forceActiveFocus())
+    // M14: a modal dialog is open (the native macOS menu's key equivalents are not blocked by Qt's popups)
+    readonly property bool modalOpen: modalDialogs.some((d) => d.visible)
+
+    // M6: context menus, tooltips and scroll bars of the Basic style draw from the palette: the app's theme
+    palette {
+        window: Theme.surfacePanel
+        windowText: Theme.textPrimary
+        base: Theme.controlFill
+        alternateBase: Theme.surfaceWell
+        text: Theme.textPrimary
+        button: Theme.controlFill
+        buttonText: Theme.textPrimary
+        brightText: Theme.textPrimary
+        highlight: Theme.selectionFill
+        highlightedText: Theme.textPrimary
+        toolTipBase: Theme.surfacePanel
+        toolTipText: Theme.textPrimary
+        placeholderText: Theme.textTertiary
+        light: Theme.selectionFill
+        midlight: Theme.selectionFill
+        mid: Theme.textTertiary
+        dark: Theme.textSecondary
+        link: Theme.accent
+    }
 
     Binding {
         target: Theme
@@ -40,6 +69,9 @@ ApplicationWindow {
     QtObject {
         id: cmd
         readonly property string mod: win.isMac ? "⌘" : "Ctrl+"
+        // L1: as the menus write them (the Mac order is ⌥⌘ / ⇧⌘; Windows and Linux spell the words)
+        readonly property string altMod: win.isMac ? "⌥⌘" : "Ctrl+Alt+"
+        readonly property string shiftMod: win.isMac ? "⇧⌘" : "Ctrl+Shift+"
         function importScans() { scanDialog.open() }
         function importFolder() { folderDialog.purpose = "import"; folderDialog.open() }
         // FK-001: every way of replacing the open project goes through win.replaceProject (save / don't save / cancel)
@@ -72,12 +104,18 @@ ApplicationWindow {
         // target-first relink: with a print id only that print is considered (UX-07)
         function relink(target) { relinkFileDialog.target = target || ""; relinkFileDialog.open() }
         function exportFinal(ids) { finalDialog.openFor(ids === undefined ? App.selectedItemIds : ids) }
+        // F17 H1: the question is about the scan being detected (its prints), never the current one
         function detectAgain(scanId, tmpl) {
-            if (App.currentScan.itemCount > 0) { pendingDetect = { scan: scanId, tmpl: tmpl || "", all: false }; redetectConfirm.open() }
-            else App.detectScan(scanId, tmpl || "")
+            const info = App.scanDataInfo(scanId)
+            if (info.prints > 0) redetectConfirm.ask({ scan: scanId, tmpl: tmpl || "", all: false, info: info })
+            else App.detectScan(scanId, tmpl || "", false)
         }
-        function detectAll(tmpl) { pendingDetect = { scan: "", tmpl: tmpl || "", all: true }; redetectConfirm.open() }
-        property var pendingDetect: ({})
+        function detectAll(tmpl) { redetectConfirm.ask({ scan: "", tmpl: tmpl || "", all: true, info: App.scanDataInfo("") }) }
+        // F17 H4: removing a scan asks first and says what goes with it (refused read-only)
+        function removeScan(scanId) {
+            if (App.readOnly) { App.removeScan(scanId); return }
+            removeScanConfirm.ask(scanId, App.scanDataInfo(scanId))
+        }
         function saveTemplate() { nameDialog.title = qsTr("Save template"); nameDialog.label = qsTr("Template name"); nameDialog.text = ""; nameDialog.open() }
         function cancelJob(id) { App.cancelJob(id) }
         function toggleLeft() { App.setSetting("showLeftRail", !App.settings.showLeftRail) }
@@ -140,7 +178,7 @@ ApplicationWindow {
     // a selected handle owns the arrows (Shift = 10 px nudge), also with Shift (UX-03)
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }
-    Shortcut { sequence: "Escape"; enabled: win.editKeys; onActivated: canvasArea.canvas.tool = "select" }
+    Shortcut { sequence: "Escape"; enabled: win.editKeys && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
     // UX-05/06 (U019): G = Library, D = Edit Photos (as in Lightroom)
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: App.setSetting("workspace", "edit") }
@@ -190,11 +228,13 @@ ApplicationWindow {
 
     // ---------------------------------------------------------------- menus
     Loader {
+        objectName: "macMenuLoader"
         active: win.isMac
         source: "MacMenuBar.qml"
         onLoaded: { item.cmd = cmd; item.canvas = canvasArea.canvas; item.win = win }
     }
     menuBar: Loader {
+        objectName: "menuBarLoader"
         active: !win.isMac
         source: "AppMenuBar.qml"
         onLoaded: { item.cmd = cmd; item.canvas = canvasArea.canvas; item.win = win }
@@ -203,13 +243,19 @@ ApplicationWindow {
     // ---------------------------------------------------------------- layout
     // UX-06: the centre column keeps Theme.centreMin; when the window is too narrow for the rails' widths, both
     // rails narrow (towards their minimums, in proportion to what they can give) without changing the stored widths
-    readonly property var railWidths: {
-        const showL = App.settings.showLeftRail, showR = App.settings.showRightRail
-        const L = showL ? App.settings.leftRailWidth : 0, R = showR ? App.settings.rightRailWidth : 0
-        const room = width - 2 * Theme.edgeStrip - (showL ? 1 : 0) - (showR ? 1 : 0) - Theme.centreMin
+    readonly property var railWidths: fitRails(
+        App.settings.showLeftRail ? (leftGrip.dragWidth >= 0 ? leftGrip.dragWidth : App.settings.leftRailWidth) : 0,
+        App.settings.showRightRail ? (rightGrip.dragWidth >= 0 ? rightGrip.dragWidth : App.settings.rightRailWidth) : 0,
+        2 * Theme.edgeStrip)
+    // M10: the Library workspace keeps the centre's minimum the same way (its rails: libraries, information)
+    readonly property var libraryRailWidths: fitRails(App.settings.leftRailWidth, showHome ? 0 : App.settings.rightRailWidth, 0)
+    /// The widths of the left and right rails (0 = not shown) that leave the centre Theme.centreMin; `fixed` is
+    /// what else the row holds besides the rails' 1 px lines.
+    function fitRails(L, R, fixed) {
+        const room = width - fixed - (L > 0 ? 1 : 0) - (R > 0 ? 1 : 0) - Theme.centreMin
         const excess = L + R - room
         if (excess <= 0) return [L, R]
-        const gl = showL ? L - Theme.leftRailMin : 0, gr = showR ? R - Theme.rightRailMin : 0
+        const gl = L > 0 ? L - Theme.leftRailMin : 0, gr = R > 0 ? R - Theme.rightRailMin : 0
         if (gl + gr <= 0) return [L, R]
         const k = Math.min(1, excess / (gl + gr))
         return [Math.round(L - gl * k), Math.round(R - gr * k)]
@@ -229,7 +275,7 @@ ApplicationWindow {
             cmd: cmd
             home: win.showHome
             onHomeRequested: (h) => win.homeShown = h
-            Layout.preferredWidth: App.settings.leftRailWidth
+            Layout.preferredWidth: win.libraryRailWidths[0]
             Layout.fillHeight: true
         }
         Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
@@ -260,7 +306,7 @@ ApplicationWindow {
         Rectangle { visible: !win.showHome; Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
         LibraryInfo {
             visible: !win.showHome
-            Layout.preferredWidth: App.settings.rightRailWidth
+            Layout.preferredWidth: win.libraryRailWidths[1]
             Layout.fillHeight: true
         }
     }
@@ -290,7 +336,7 @@ ApplicationWindow {
                 Layout.preferredWidth: win.railWidths[0]
                 Layout.fillHeight: true
             }
-            RailGrip { visible: leftRail.visible; target: "leftRailWidth"; current: win.railWidths[0]; minW: Theme.leftRailMin; maxW: Theme.leftRailMax; defW: Theme.leftRailDefault; sign: 1 }
+            RailGrip { id: leftGrip; objectName: "leftRailGrip"; visible: leftRail.visible; target: "leftRailWidth"; current: win.railWidths[0]; minW: Theme.leftRailMin; maxW: Theme.leftRailMax; defW: Theme.leftRailDefault; sign: 1 }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -311,7 +357,7 @@ ApplicationWindow {
                     }
                 }
             }
-            RailGrip { visible: rightRail.visible; target: "rightRailWidth"; current: win.railWidths[1]; minW: Theme.rightRailMin; maxW: Theme.rightRailMax; defW: Theme.rightRailDefault; sign: -1 }
+            RailGrip { id: rightGrip; objectName: "rightRailGrip"; visible: rightRail.visible; target: "rightRailWidth"; current: win.railWidths[1]; minW: Theme.rightRailMin; maxW: Theme.rightRailMax; defW: Theme.rightRailDefault; sign: -1 }
             RightRail {
                 id: rightRail
                 objectName: "rightRail"
@@ -447,7 +493,18 @@ ApplicationWindow {
     }
     FkDialog {
         id: redetectConfirm
-        title: qsTr("Detect again?")
+        objectName: "redetectConfirm"
+        property var pending: ({})
+        function ask(p) { pending = p; replaceManualCheck.checked = false; open() }
+        readonly property var info: pending.info || ({})
+        readonly property string message: !pending.info ? ""
+            : (pending.all
+               ? qsTr("All %n scan(s) of the project are detected again.", "", info.scans || 0) + " "
+                 + qsTr("Prints found again keep their ratings, labels, exports and relinks; their detected boundaries are replaced.")
+               : qsTr("“%1” is detected again.").arg(info.name) + " "
+                 + qsTr("Its %n print(s) keep their ratings, labels, exports and relinks when they are found again; their detected boundaries are replaced.", "", info.prints || 0))
+              + " " + qsTr("If a print is not found again, you are asked before it is removed.")
+        title: pending.all ? qsTr("Detect all scans again?") : qsTr("Detect again?")
         contentItem: ColumnLayout {
             spacing: 10
             Text {
@@ -455,19 +512,96 @@ ApplicationWindow {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontBody
                 color: Theme.textPrimary
-                text: qsTr("Detected and edited boundaries of this scan will be replaced. Exported files stay on disk but lose their link to the new prints.")
+                text: redetectConfirm.message
+            }
+            FkCheck {
+                id: replaceManualCheck
+                objectName: "replaceManualCheck"
+                visible: (redetectConfirm.info.manual || 0) > 0
+                text: qsTr("Also replace the boundaries edited by hand (%n print(s))", "", redetectConfirm.info.manual || 0)
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 FkButton { text: qsTr("Cancel"); onClicked: redetectConfirm.close() }
                 FkButton {
                     primary: true
-                    text: qsTr("Detect again")
+                    text: redetectConfirm.pending.all ? qsTr("Detect all") : qsTr("Detect again")
                     onClicked: {
+                        const p = redetectConfirm.pending
+                        const replace = replaceManualCheck.visible && replaceManualCheck.checked
                         redetectConfirm.close()
-                        if (cmd.pendingDetect.all) App.detectSelectedScans(cmd.pendingDetect.tmpl)
-                        else App.detectScan(cmd.pendingDetect.scan, cmd.pendingDetect.tmpl)
+                        if (p.all) App.detectAllScans(p.tmpl, replace)
+                        else App.detectScan(p.scan, p.tmpl, replace)
                     }
+                }
+            }
+        }
+    }
+    // F17 H2: a re-detection that did not find some prints again: they go only when the user says so
+    FkDialog {
+        id: redetectReviewDialog
+        objectName: "redetectReviewDialog"
+        property string scanId: ""
+        property string choice: ""
+        readonly property var review: App.redetectReview
+        readonly property string message: review.message || ""
+        function refresh() {
+            const r = App.redetectReview // read now: the binding above may update after this handler
+            if (r.scanId && !visible) { scanId = r.scanId; choice = ""; open() }
+            else if (!r.scanId && visible) close() // answered elsewhere (or the project was replaced)
+        }
+        function answer(c) { choice = c; close() }
+        onClosed: {
+            const id = scanId, c = choice || "cancel"
+            scanId = ""; choice = ""
+            if (id.length) App.resolveRedetection(id, c)
+            Qt.callLater(refresh)
+        }
+        title: qsTr("Some prints were not found again")
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
+                text: redetectReviewDialog.message
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                FkButton { text: qsTr("Cancel"); onClicked: redetectReviewDialog.answer("cancel") }
+                FkButton { objectName: "redetectKeep"; text: qsTr("Keep them"); onClicked: redetectReviewDialog.answer("keep") }
+                FkButton {
+                    objectName: "redetectRemove"
+                    primary: true
+                    text: qsTr("Remove %n print(s)", "", redetectReviewDialog.review.removed || 0)
+                    onClicked: redetectReviewDialog.answer("remove")
+                }
+            }
+        }
+    }
+    FkDialog {
+        id: removeScanConfirm
+        objectName: "removeScanConfirm"
+        property string scanId: ""
+        property var info: ({})
+        function ask(id, i) { scanId = id; info = i; open() }
+        readonly property string message: !info.name ? ""
+            : qsTr("“%1” and its %n print(s) leave the project; the scan file is not touched.", "", info.prints || 0).arg(info.name)
+              + ((info.prints || 0) > 0 ? " " + qsTr("Removed with it: %1.").arg(info.lossText) : "")
+              + " " + qsTr("You can undo this right after.")
+        title: qsTr("Remove from project?")
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
+                text: removeScanConfirm.message
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                FkButton { text: qsTr("Cancel"); onClicked: removeScanConfirm.close() }
+                FkButton {
+                    objectName: "removeScanAccept"
+                    primary: true
+                    text: qsTr("Remove")
+                    onClicked: { removeScanConfirm.close(); App.removeScan(removeScanConfirm.scanId) }
                 }
             }
         }
@@ -476,15 +610,21 @@ ApplicationWindow {
     Connections {
         target: App
         function onNotification(text, kind) { (win.workspace === "library" ? libraryToasts : toasts).push(text, kind) }
+        function onRedetectReviewChanged() { redetectReviewDialog.refresh() }
+        function onScanRemoved(name) {
+            (win.workspace === "library" ? libraryToasts : toasts).push(qsTr("Removed %1 from the project.").arg(name), "info",
+                                                                     function() { App.undoRemoveScan() }, qsTr("Undo"))
+        }
         function onRelinkResults(rows) { relinkDialog.show(rows) }
         function onOpenRequested(url) { win.replaceProject("openUrl", url) }
         function onBackupAvailable(path, backupName, backupTime) { backupDialog.show(path, backupName, backupTime) }
         function onLibraryLockStale(host, user, lastSeen) { staleLockDialog.show(host, user, lastSeen) }
         function onRelinkRowUpdated(row) { relinkDialog.updateRow(row) }
         function onExportFinished(folder, written, failed) {
-            toasts.push(failed > 0 ? qsTr("%1 written, %2 failed.").arg(written).arg(failed) : qsTr("%n file(s) written.", "", written),
+            // M8: in the workspace that is shown (the library has an Export button too)
+            (win.workspace === "library" ? libraryToasts : toasts).push(failed > 0 ? qsTr("%1 written, %2 failed.").arg(written).arg(failed) : qsTr("%n file(s) written.", "", written),
                         failed > 0 ? "warning" : "info", function() { App.revealInFileManager(folder) },
-                        win.isMac ? qsTr("Reveal") : qsTr("Show"))
+                        qsTr("Show"))
         }
     }
 
@@ -506,24 +646,25 @@ ApplicationWindow {
         pendingReplace = { action: action, url: url || "", unsaved: info.unsaved, jobs: info.jobs }
         replaceConfirm.open()
     }
+    /// Returns whether the replacement happened (audit L9: "Don't save" drops the snapshot only then).
     function doReplace(action, url) {
-        if (action === "new") App.newProject()
+        if (action === "new") { App.newProject(); return true }
         // U021: a new or opened project file is edited in Edit Photos (the Library workspace shows libraries)
-        else if (action === "newEdit") { App.newProject(); App.setSetting("workspace", "edit") }
-        else if (action === "openUrl") {
-            if (App.openProject(url)) {
-                if (App.isLibrary) win.homeShown = false
-                else App.setSetting("workspace", "edit")
-            }
+        if (action === "newEdit") { App.newProject(); App.setSetting("workspace", "edit"); return true }
+        if (action === "openUrl") {
+            if (!App.openProject(url)) return false
+            if (App.isLibrary) win.homeShown = false
+            else App.setSetting("workspace", "edit")
+            return true
         }
-        else if (action === "restore") App.restoreBackup(url)
-        else if (action === "openLibrary") { if (App.openLibrary(url)) win.homeShown = false }
+        if (action === "restore") return App.restoreBackup(url)
         // U020: entering a library from the home page shows its prints in the Library workspace
-        else if (action === "enterLibrary") { if (App.openLibrary(url)) win.homeShown = false }
-        else if (action === "newLibrary") { if (App.newLibrary(url.parent, url.name)) win.homeShown = false }
-        else if (action === "importLibrary") { if (App.importProjectAsLibrary(url.project, url.parent, url.name)) win.homeShown = false }
-        else if (action === "recover") App.recoverSnapshot(url)
-        else if (action === "quit") { quitConfirmed = true; win.close() }
+        if (action === "openLibrary" || action === "enterLibrary") { if (!App.openLibrary(url)) return false; win.homeShown = false; return true }
+        if (action === "newLibrary") { if (!App.newLibrary(url.parent, url.name)) return false; win.homeShown = false; return true }
+        if (action === "importLibrary") { if (!App.importProjectAsLibrary(url.project, url.parent, url.name)) return false; win.homeShown = false; return true }
+        if (action === "recover") return App.recoverSnapshot(url)
+        if (action === "quit") { quitConfirmed = true; win.close(); return true }
+        return false
     }
     /// "save", "dontsave" or "cancel".
     function finishReplace(choice) {
@@ -532,8 +673,10 @@ ApplicationWindow {
         replaceConfirm.close()
         if (!p || choice === "cancel") return
         if (choice === "dontsave") {
-            App.discardCurrentRecovery()
-            doReplace(p.action, p.url)
+            // audit L9: the unsaved work's snapshot goes only once the replacement succeeded; a failed open
+            // keeps the project open, unsaved, with its snapshot
+            const snapshot = App.currentRecoveryFile()
+            if (doReplace(p.action, p.url)) App.discardSnapshot(snapshot)
             return
         }
         if (App.projectPath.length === 0) { saveThen = p; projectSaveDialog.open(); return }
@@ -655,7 +798,7 @@ ApplicationWindow {
     function showSettings() { settingsDialog.open() }
     readonly property var commands: cmd // self-test: the same commands as the menus
     readonly property var modalDialogs: [relinkDialog, exportDialog, finalDialog, settingsDialog, aboutDialog,
-                                         nameDialog, redetectConfirm, replaceConfirm, backupDialog, recoveryDialog,
+                                         nameDialog, redetectConfirm, redetectReviewDialog, removeScanConfirm, replaceConfirm, backupDialog, recoveryDialog,
                                          libraryDialog, staleLockDialog, renameDialog]
     function closeDialogs() {
         for (const d of modalDialogs)

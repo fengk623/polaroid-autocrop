@@ -19,7 +19,8 @@ class SinkBase : public ImageSink {
     const std::filesystem::path& finalPath() const override { return final_; }
 
   protected:
-    /// fsync the temp file, then rename it to the final path without overwriting.
+    /// fsync the temp file, then move it to the final path with renameNoReplace (Errc::exists when the
+    /// final path appeared meanwhile; the temp file is removed then).
     Status commit();
     void removeTemp();
     Status checkRows(int64_t n) const;
@@ -31,8 +32,5 @@ class SinkBase : public ImageSink {
     int64_t rowsWritten_ = 0;
     bool begun_ = false, done_ = false;
 };
-
-/// Flushes file contents to disk (best effort).
-void syncFile(const std::filesystem::path& p);
 
 } // namespace fk::detail

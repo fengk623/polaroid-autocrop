@@ -104,8 +104,10 @@ int main(int argc, char* argv[]) {
     parser.addOption(liveOpt);
     QCommandLineOption scenarioOpt(
         QStringLiteral("scenario"),
-        QStringLiteral("With --self-test: reproduce a reported flow (relink, count, upright, miniswhite) or "
-                       "measure memory over a batch (memory; --scan <directory>)."),
+        QStringLiteral(
+            "With --self-test: reproduce a reported flow (relink, count, upright, miniswhite), run "
+            "one section (text, freeze, library, lifecycle) or measure memory over a batch (memory; "
+            "--scan <directory>)."),
         QStringLiteral("name"));
     parser.addOption(scenarioOpt);
     parser.addPositionalArgument(QStringLiteral("files"),
@@ -160,6 +162,9 @@ int main(int argc, char* argv[]) {
         displayPoll->start();
     }
 
+    // audit M5: a document double-clicked in Finder arrives as QEvent::FileOpen, also at launch
+    app.installEventFilter(&controller);
+
     if (parser.isSet(selfTestOpt)) {
         fkapp::SelfTest t(&controller, window, parser.value(selfTestOpt), parser.value(scanOpt));
         const int rc = parser.isSet(scenarioOpt) ? t.runScenario(parser.value(scenarioOpt)) : t.run();
@@ -168,14 +173,9 @@ int main(int argc, char* argv[]) {
         return rc;
     }
 
-    // files given on the command line (or by the OS file association)
-    QVariantList scans;
-    for (const QString& f : parser.positionalArguments()) {
-        if (f.endsWith(QStringLiteral(".fkproj")))
-            controller.openProject(f);
-        else
-            scans << f;
-    }
-    if (!scans.isEmpty()) controller.importScans(scans);
+    // files given on the command line (or by the OS file association): the same path as a drop (audit L4: a
+    // project opens in Edit Photos after the unsaved-changes question, a library in the Library workspace,
+    // any letter case)
+    controller.openSystemFiles(parser.positionalArguments());
     return app.exec();
 }

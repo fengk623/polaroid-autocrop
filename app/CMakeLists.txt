@@ -14,10 +14,11 @@ qt_add_qml_module(FrameKeeper
     qml/TopBar.qml qml/LeftRail.qml qml/RightRail.qml qml/Filmstrip.qml qml/CanvasArea.qml qml/RailGrip.qml qml/EdgeStrip.qml qml/WorkflowSteps.qml
     qml/FkDialog.qml qml/ExportDialog.qml qml/RelinkDialog.qml qml/FinalDialog.qml qml/SettingsDialog.qml
     qml/AboutDialog.qml qml/NameDialog.qml qml/LibraryDialog.qml qml/WorkspaceSwitch.qml qml/LibraryRail.qml qml/HomePage.qml qml/LibraryView.qml qml/LibraryCell.qml qml/LibraryInfo.qml qml/Toasts.qml qml/AppMenuBar.qml qml/MacMenuBar.qml qml/FkSpin.qml
+    qml/FkMenu.qml qml/FkMenuItem.qml
   SOURCES
     src/AppController.hpp src/AppController.cpp src/Models.hpp src/Models.cpp src/Jobs.hpp src/Jobs.cpp
     src/Display.hpp src/Display.cpp src/ScanCanvas.hpp src/ScanCanvas.cpp src/ImageProvider.hpp
-    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp
+    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp
     src/util.hpp src/util.cpp src/ShiftTap.hpp src/ShiftTap.cpp src/MemoryPressure.hpp src/MemoryPressure.cpp
   RESOURCES
     resources/icon.png
@@ -45,6 +46,9 @@ if(APPLE)
 elseif(WIN32)
   configure_file(packaging/windows/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
   target_sources(FrameKeeper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+  if(MSVC) # long paths (A-L-M4); the linker merges it into its manifest
+    target_sources(FrameKeeper PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/FrameKeeper.manifest")
+  endif()
 endif()
 
 install(TARGETS FrameKeeper BUNDLE DESTINATION . RUNTIME DESTINATION .)

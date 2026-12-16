@@ -272,7 +272,10 @@ int exportTurns(const ScanRecord& scan, const ItemRecord& item, bool applyUprigh
 /// UX-04: turns the whole-scan view by `delta` quarter turns (normalised to 0–3).
 void rotateScanView(ScanRecord& s, int delta);
 /// Finds missing scans in `folder` by file name, then by quick fingerprint. Returns how many were relocated.
-int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder);
+/// `cancel` stops the search (what was found until then is kept): the app runs it as a background job, a
+/// large or offline folder must not freeze the window (audit M11).
+int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder,
+                  const CancelToken* cancel = nullptr);
 /// Resolves `relPath` against the project folder when `path` is missing.
 void resolveScanPaths(Project& p, const std::filesystem::path& projectDir);
 

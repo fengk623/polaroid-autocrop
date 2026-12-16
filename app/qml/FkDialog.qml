@@ -9,6 +9,8 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     padding: 16
     width: Math.min(560, (parent ? parent.width : 800) - 80)
+    // M12: never taller than the window (a long content scrolls or shrinks inside, the buttons stay reachable)
+    height: Math.min(implicitHeight, (parent ? parent.height : 600) - 40)
     closePolicy: Popup.CloseOnEscape
     background: Rectangle {
         color: Theme.surfacePanel

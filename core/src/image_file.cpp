@@ -1,4 +1,5 @@
 // PNG/JPEG readers and writers, whole-file decoding, sink factory (RFC-0003).
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
@@ -32,7 +33,7 @@ std::unique_ptr<ImageSink> makeTiffSink(const std::filesystem::path& p, const Wr
 std::FILE* openFile(const std::filesystem::path& p, const char* mode) {
 #if defined(_WIN32)
     std::wstring wm(mode, mode + std::strlen(mode));
-    return _wfopen(p.wstring().c_str(), wm.c_str());
+    return _wfopen(detail::win32Path(p).c_str(), wm.c_str()); // `\\?\` when long (A-L-M4)
 #else
     return std::fopen(p.c_str(), mode);
 #endif
@@ -576,6 +577,7 @@ Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& final
     const auto dir = finalPath.parent_path().empty() ? std::filesystem::path(".") : finalPath.parent_path();
     if (!std::filesystem::is_directory(dir, ec))
         return makeError(Errc::not_found, "Output folder does not exist", pathToUtf8(dir));
+    detail::removeStaleTempFilesOnce(dir); // A-P-R3: ours, left by a crash, untouched for a day
     switch (opt.format) {
     case FileFormat::tiff:
         return makeTiffSink(finalPath, opt, false);

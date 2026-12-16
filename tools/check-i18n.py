@@ -33,7 +33,9 @@ def collect() -> list[str]:
     for f in sorted((ROOT / "app" / "src").glob("*.cpp")):
         text = f.read_text(encoding="utf-8")
         found += [join_literals(r) for r in re.findall(r"(?<![A-Za-z_])tr\(\s*" + STRS, text)]
-    for f in sorted((ROOT / "core" / "src").rglob("*.cpp")):
+    # core error messages, also those made in headers (cancelledError() in fk/common.hpp) and by the app
+    core = sorted((ROOT / "core" / "src").rglob("*.cpp")) + sorted((ROOT / "core" / "include").rglob("*.hpp"))
+    for f in core + sorted((ROOT / "app" / "src").glob("*.cpp")):
         text = f.read_text(encoding="utf-8")
         found += [join_literals(r) for r in re.findall(r"makeError\(\s*Errc::\w+,\s*" + STRS, text)]
     out, seen = [], set()
