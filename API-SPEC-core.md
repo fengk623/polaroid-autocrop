@@ -151,6 +151,13 @@ double edgeChange(const ImageBuffer& composite, const ImageBuffer& scanOnly, con
 `ScanRecord::rotation` (UX-04, quarter turns clockwise, display only); `void rotateScanView(ScanRecord&, int delta)`;
 `int exportTurns(const ScanRecord&, const ItemRecord&, bool applyUpright)` — a print's upright when uprights are
 applied, else the scan's view rotation, never both; `void updateCountWarning(ScanRecord&)` (UX-01).
+Re-detection (`fk/redetect.hpp`, F17 H2, RFC-0004 §Re-detection): `double shapeIoU(const Shape&, const Shape&)`;
+`RedetectPlan planRedetection(const std::vector<ItemRecord>& old, const std::vector<DetectedItem>& found,
+double minIoU = kRedetectMinIoU)` (`kRedetectMinIoU` = 0.5); `RedetectResult mergeRedetection(old, found,
+const RedetectOptions& = {})` — `RedetectOptions{replaceManual, keepUnmatched, minIoU}`, `RedetectResult{items,
+plan, keptIds, changedIds, addedIds, removedIds, removedData}`; `ItemDataSummary summarizeItemData(const
+ItemRecord&)` and `(const std::vector<ItemRecord>&)` count ratings, picks, labels, manual order, exports, relinks,
+final outputs, strokes and hand-edited boundaries (`hasUserData()`).
 Compatibility (FK-014, `docs/project-format.md` §Compatibility): `Project::savedBy` (the `app.version` that last
 saved the file); `ProjectSettings::unknownJson`, `ScanRecord::unknownJson`, `ItemRecord::unknownJson` and
 `Sidecar::unknownJson` hold the keys a later version wrote and this one does not read (a JSON object or empty),

@@ -124,6 +124,10 @@ class SelfTest : public QObject {
     /// overflows or overlaps at any window size and rail width (it compacts in a fixed order); the centre
     /// column keeps its minimum; the workflow steps follow the current print and lead to each step.
     void runToolbar();
+    /// F17 U039b: re-detection keeps prints found again (H2) and asks about the scan it re-detects (H1);
+    /// removing a scan asks first (H4); a read-only library refuses every edit (M6); exports name the prints
+    /// they skip (M12).
+    void runDetectSafety();
     /// FK-009 (U024): every visible text has glyphs in its font (no boxes), stays inside its box and its
     /// clipping parent (no cut words), key controls are not covered; dark and light, three window sizes,
     /// rails shown and folded, the three right-rail tabs and the main dialogs. Language and scale come from

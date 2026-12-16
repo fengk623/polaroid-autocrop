@@ -39,6 +39,10 @@ All files: UTF-8 JSON, LF, 2-space indent, keys in lower camelCase. Unknown keys
   "iccProfiles": [{"sha256": "hex", "description": "Adobe RGB (1998)…", "data": "base64 of the ICC bytes"}]
 }
 ```
+`items[].index` and `label`: the position given at the first detection (P01, P02…). Since F17 (H2, U039b)
+detecting a scan again keeps the index, label and id of every print found again and gives new prints the
+smallest free index, so indices can have gaps; versions before read such projects unchanged (RFC-0004
+§Re-detection).
 `exportRecords` (since 0.6.0-alpha.3, UX-07): one record per export, with exactly the fields of a sidecar (§4):
 the exported geometry snapshot, sizes, bit depth, ICC, file name and SHA-256, content signature. Relinking takes
 the geometry from here, so no `.fk.json` is needed beside the graded file. `edits[].sidecar` is empty unless the

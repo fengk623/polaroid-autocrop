@@ -6093,6 +6093,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("freeze")) { // U029: the FEATURE-FREEZE regression section alone
         runFreezeRegression();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("detectsafety")) { // U039b: re-detection, removal, read-only, skipped
+        runDetectSafety();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
         runLibrary();
         runHome();
@@ -6554,6 +6557,7 @@ int SelfTest::run() {
     runLayout();
     runToolbar();
     runThemeTokens();
+    runDetectSafety();
     runTextLayout();
 
     QJsonObject report{{"product", "FrameKeeper"},
@@ -6574,6 +6578,384 @@ int SelfTest::run() {
     QFile f(QDir(dir_).filePath(QStringLiteral("report.json")));
     if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(report).toJson());
     return allOk_ ? 0 : 1;
+}
+
+} // namespace fkapp
+
+namespace fkapp {
+
+void SelfTest::runDetectSafety() {
+    const QString d = QDir(dir_).filePath(QStringLiteral("detect-safety"));
+    QDir(d).removeRecursively();
+    QDir().mkpath(d);
+    auto settle = [] { waitFor([] { return false; }, 250); };
+    QStringList notes;
+    auto nc = connect(app_, &AppController::notification, this,
+                      [&](const QString& text, const QString&) { notes << text; });
+    auto scanNamed = [&](const QString& name) -> const fk::ScanRecord* {
+        for (const auto& s : app_->project().scans)
+            if (QFileInfo(toQ(s.path)).fileName() == name) return &s;
+        return nullptr;
+    };
+    auto itemOf = [&](const QString& id) -> const fk::ItemRecord* {
+        for (const auto& s : app_->project().scans)
+            for (const auto& it : s.items)
+                if (toQ(it.itemId) == id) return &it;
+        return nullptr;
+    };
+    auto idsOf = [&](const QString& name) {
+        QStringList ids;
+        if (const fk::ScanRecord* s = scanNamed(name))
+            for (const auto& it : s->items)
+                ids << toQ(it.itemId);
+        return ids;
+    };
+    QObject* commands = window_ ? window_->property("commands").value<QObject*>() : nullptr;
+    auto dialogShown = [&](const char* name) {
+        QObject* o = window_ ? window_->findChild<QObject*>(QString::fromLatin1(name)) : nullptr;
+        return o && o->property("visible").toBool();
+    };
+
+    app_->newProject();
+    app_->waitIdle(300000); // jobs of the previous section would make the replace guard ask first
+    app_->newLibrary(d, QStringLiteral("Detect safety"));
+    app_->waitIdle(300000);
+    const QString folder = app_->libraryFolder();
+    const QString roll = QDir(d).filePath(QStringLiteral("roll.tif"));
+    const QString roll2 = QDir(d).filePath(QStringLiteral("roll2.tif"));
+    const bool copied = QFile::copy(scan_, roll) && QFile::copy(scan_, roll2);
+    app_->importScans({roll});
+    app_->waitIdle(300000);
+    settle();
+    const fk::ScanRecord* rs = scanNamed(QStringLiteral("roll.tif"));
+    const QString rollId = rs ? toQ(rs->scanId) : QString();
+    const QStringList ids = idsOf(QStringLiteral("roll.tif"));
+    check(QStringLiteral("U039b setup: a library with a scan of at least two prints"),
+          app_->isLibrary() && copied && ids.size() >= 2,
+          QStringLiteral("library %1, prints %2 · %3")
+              .arg(app_->isLibrary())
+              .arg(ids.size())
+              .arg(notes.join(QStringLiteral(" | "))));
+    if (ids.size() < 2) {
+        disconnect(nc);
+        app_->newProject();
+        return;
+    }
+    const QString p = ids[0], q = ids[1];
+
+    // H2: rating, colour label, manual order and an export of a print survive detecting the scan again
+    app_->setLibraryMeta(p, {{"rating", 4}, {"colorLabel", QStringLiteral("green")}, {"manualOrder", 3}});
+    app_->exportImageAreas({p});
+    app_->waitIdle(300000);
+    const size_t editsBefore = itemOf(p) ? itemOf(p)->edits.size() : 0;
+    app_->detectScan(rollId);
+    app_->waitIdle(300000);
+    settle();
+    {
+        const fk::ItemRecord* it = itemOf(p);
+        const QStringList after = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral(
+                  "U039b H2 detecting a scan again keeps the id, rating, label, order and exports of "
+                  "every print found again"),
+              after == ids && it && it->library.rating == 4 && it->library.colorLabel == "green" &&
+                  it->library.manualOrder == 3 && editsBefore == 1 && it->edits.size() == editsBefore,
+              QStringLiteral("ids kept %1 (%2 → %3), rating %4, label %5, exports %6 → %7")
+                  .arg(after == ids)
+                  .arg(ids.size())
+                  .arg(after.size())
+                  .arg(it ? it->library.rating : -1)
+                  .arg(it ? toQ(it->library.colorLabel) : QString())
+                  .arg(editsBefore)
+                  .arg(it ? static_cast<int>(it->edits.size()) : -1));
+    }
+
+    // H2: an Outer edited by hand stays as edited when the scan is detected again
+    {
+        const fk::ItemRecord* it = itemOf(q);
+        const fk::Vec2 c0 = it ? it->outer.quad.p[0] : fk::Vec2{};
+        app_->setOuterNumeric(q, 0, c0.x + 3, c0.y);
+        app_->detectScan(rollId);
+        app_->waitIdle(300000);
+        settle();
+        it = itemOf(q);
+        check(QStringLiteral("U039b H2 detecting again keeps an Outer edited by hand"),
+              it && it->outerSource == fk::BoundarySource::manual &&
+                  std::abs(it->outer.quad.p[0].x - (c0.x + 3)) < 1e-9,
+              QStringLiteral("print kept %1, source %2, corner x %3 (edited to %4)")
+                  .arg(it != nullptr)
+                  .arg(it ? QString::fromLatin1(fk::boundarySourceName(it->outerSource)) : QString())
+                  .arg(it ? it->outer.quad.p[0].x : -1)
+                  .arg(c0.x + 3));
+    }
+
+    // H1: "Detect again" on a scan that is not the current one asks about that scan
+    std::vector<fk::Shape> outers;
+    if (const fk::ScanRecord* s = scanNamed(QStringLiteral("roll.tif")))
+        for (const auto& it : s->items)
+            outers.push_back(it.outer);
+    const QString single = QDir(d).filePath(QStringLiteral("single.tif"));
+    const QString blank = QDir(d).filePath(QStringLiteral("blank.tif"));
+    const bool made = writeCountScans(scan_, outers, single, blank);
+    app_->importScans({blank});
+    app_->waitIdle(300000);
+    const fk::ScanRecord* bs = scanNamed(QStringLiteral("blank.tif"));
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        if (bs) app_->selectScan(toQ(bs->scanId));
+        settle();
+        const bool invoked =
+            commands && QMetaObject::invokeMethod(commands, "detectAgain", Q_ARG(QVariant, rollId),
+                                                  Q_ARG(QVariant, QString()));
+        QCoreApplication::processEvents();
+        const bool asked = dialogShown("redetectConfirm");
+        app_->waitIdle(300000);
+        settle();
+        check(QStringLiteral("U039b H1 Detect again on a scan with prints asks first, also while a scan with "
+                             "no prints is selected"),
+              made && bs && bs->items.empty() && invoked && asked &&
+                  idsOf(QStringLiteral("roll.tif")) == before,
+              QStringLiteral("blank scan %1 (prints %2), asked %3, prints unchanged %4")
+                  .arg(bs != nullptr)
+                  .arg(bs ? static_cast<int>(bs->items.size()) : -1)
+                  .arg(asked)
+                  .arg(idsOf(QStringLiteral("roll.tif")) == before));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+    }
+
+    // H4: removing a scan from the scan list asks first and says what is lost
+    {
+        const bool invoked =
+            commands && QMetaObject::invokeMethod(commands, "removeScan", Q_ARG(QVariant, rollId));
+        QCoreApplication::processEvents();
+        QObject* dlg = window_ ? window_->findChild<QObject*>(QStringLiteral("removeScanConfirm")) : nullptr;
+        const QString message = dlg ? dlg->property("message").toString() : QString();
+        check(QStringLiteral("U039b H4 removing a scan asks first and names its prints, ratings and exports"),
+              invoked && dlg && dlg->property("visible").toBool() && scanNamed(QStringLiteral("roll.tif")) &&
+                  message.contains(QString::number(ids.size())) &&
+                  message.contains(QStringLiteral("roll.tif")),
+              message);
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+    }
+
+    // H2: a print that is not found again is removed only after asking (Cancel / Keep them / Remove)
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        const QString r = before.last();
+        // its Outer moved by hand onto bare scanner glass: no detection overlaps it any more
+        app_->setOuter(
+            r, QVariantMap{{"kind", QStringLiteral("quad")},
+                           {"points", QVariantList{QVariantList{4.0, 4.0}, QVariantList{40.0, 4.0},
+                                                   QVariantList{40.0, 40.0}, QVariantList{4.0, 40.0}}}});
+        app_->setLibraryMeta(r, {{"rating", 2}});
+        auto detectAndAsk = [&] {
+            app_->detectScan(rollId);
+            app_->waitIdle(300000);
+            settle();
+            return dialogShown("redetectReviewDialog");
+        };
+        const bool asked = detectAndAsk();
+        const QVariantMap review = app_->redetectReview();
+        const bool untouchedWhileAsked = idsOf(QStringLiteral("roll.tif")) == before;
+        app_->resolveRedetection(rollId, QStringLiteral("cancel"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const bool cancelKept = idsOf(QStringLiteral("roll.tif")) == before;
+        check(QStringLiteral("U039b H2 a print not found again is removed only after asking; the question "
+                             "names how many and what they carry; Cancel keeps every print"),
+              asked && untouchedWhileAsked && cancelKept && review.value("removed").toInt() == 1 &&
+                  review.value("message").toString().contains(QStringLiteral("roll.tif")) &&
+                  review.value("userData").toBool(),
+              QStringLiteral("asked %1, untouched %2, kept on cancel %3 · %4")
+                  .arg(asked)
+                  .arg(untouchedWhileAsked)
+                  .arg(cancelKept)
+                  .arg(review.value("message").toString()));
+        const bool askedKeep = detectAndAsk();
+        app_->resolveRedetection(rollId, QStringLiteral("keep"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const QStringList kept = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral("U039b H2 Keep them keeps the print not found again and adds the new detection"),
+              askedKeep && kept.size() == before.size() + 1 && kept.contains(r) &&
+                  itemOf(r)->library.rating == 2 && itemOf(p) && itemOf(p)->library.rating == 4,
+              QStringLiteral("prints %1 → %2, kept %3")
+                  .arg(before.size())
+                  .arg(kept.size())
+                  .arg(kept.contains(r)));
+        const bool askedRemove = detectAndAsk();
+        app_->resolveRedetection(rollId, QStringLiteral("remove"));
+        QMetaObject::invokeMethod(window_, "closeDialogs");
+        settle();
+        const QStringList removed = idsOf(QStringLiteral("roll.tif"));
+        check(QStringLiteral("U039b H2 Remove removes only the print not found again"),
+              askedRemove && removed.size() == before.size() && !removed.contains(r) && removed.contains(p) &&
+                  (r == q || removed.contains(q)) && app_->redetectReview().isEmpty(),
+              QStringLiteral("prints %1, removed %2").arg(removed.size()).arg(!removed.contains(r)));
+        // a boundary edited by hand is replaced only when that was chosen (on a two-print scan the print
+        // edited above may be the one just removed: edit another one)
+        QString hand;
+        for (const QString& id : idsOf(QStringLiteral("roll.tif")))
+            if (id != p && hand.isEmpty()) hand = id;
+        if (const fk::ItemRecord* hi = itemOf(hand))
+            app_->setOuterNumeric(hand, 0, hi->outer.quad.p[0].x + 3, hi->outer.quad.p[0].y);
+        const bool madeManual = itemOf(hand) && itemOf(hand)->outerSource == fk::BoundarySource::manual;
+        app_->detectScan(rollId, QString(), true);
+        app_->waitIdle(300000);
+        settle();
+        const fk::ItemRecord* qi = itemOf(hand);
+        check(
+            QStringLiteral("U039b H2 detecting again with \"replace hand-edited boundaries\" replaces them, "
+                           "keeping the print"),
+            madeManual && qi && qi->outerSource != fk::BoundarySource::manual,
+            qi ? QString::fromLatin1(fk::boundarySourceName(qi->outerSource)) : QStringLiteral("print gone"));
+    }
+
+    // H4: a removed scan comes back with its prints and their data (Undo in the notice)
+    {
+        const QStringList before = idsOf(QStringLiteral("roll.tif"));
+        QString removedName;
+        auto rc =
+            connect(app_, &AppController::scanRemoved, this, [&](const QString& n) { removedName = n; });
+        const bool removed = app_->removeScan(rollId) && !scanNamed(QStringLiteral("roll.tif"));
+        disconnect(rc);
+        const bool offered = app_->canUndoRemoveScan();
+        const bool back = app_->undoRemoveScan();
+        app_->waitIdle(300000);
+        settle();
+        const fk::ItemRecord* pi = itemOf(p);
+        check(QStringLiteral("U039b H4 a removed scan can be put back with its prints, ratings and exports"),
+              removed && removedName == QLatin1String("roll.tif") && offered && back &&
+                  idsOf(QStringLiteral("roll.tif")) == before && pi && pi->library.rating == 4 &&
+                  pi->edits.size() == 1 && !app_->canUndoRemoveScan(),
+              QStringLiteral("removed %1 (%2), offered %3, back %4, prints %5/%6")
+                  .arg(removed)
+                  .arg(removedName)
+                  .arg(offered)
+                  .arg(back)
+                  .arg(idsOf(QStringLiteral("roll.tif")).size())
+                  .arg(before.size()));
+    }
+
+    // M12: an export that skips prints of a missing scan names them
+    app_->importScans({roll2});
+    app_->waitIdle(300000);
+    app_->rotateScan(rollId, 1); // a whole-scan step in the history (opened read-only below)
+    const bool saved = app_->saveProject();
+    app_->newProject();
+    const QString moved = QDir(d).filePath(QStringLiteral("roll2-moved.tif"));
+    const bool renamed = QFile::rename(roll2, moved);
+    app_->openLibrary(folder);
+    app_->waitIdle(300000);
+    settle();
+    {
+        const fk::ScanRecord* r2 = scanNamed(QStringLiteral("roll2.tif"));
+        const int skipped = r2 ? static_cast<int>(r2->items.size()) : 0;
+        int written = -1, failed = -1;
+        auto ec = connect(app_, &AppController::exportFinished, this, [&](const QString&, int w, int f) {
+            written = w;
+            failed = f;
+        });
+        notes.clear();
+        app_->exportImageAreas({});
+        app_->waitIdle(300000);
+        settle();
+        disconnect(ec);
+        const QString all = notes.join(QStringLiteral(" | "));
+        check(QStringLiteral("U039b M12 an export names the prints it skips because their scan is missing"),
+              saved && renamed && r2 && r2->missing && skipped > 0 && failed >= skipped &&
+                  all.contains(QStringLiteral("roll2.tif")),
+              QStringLiteral("missing %1, prints on it %2, written %3, failed %4 · %5")
+                  .arg(r2 && r2->missing)
+                  .arg(skipped)
+                  .arg(written)
+                  .arg(failed)
+                  .arg(all));
+    }
+
+    // M6 (and H4): in a library another FrameKeeper has open, no edit changes the catalog or marks it unsaved
+    app_->saveProject();
+    app_->newProject();
+    fk::LockOwner other = fk::thisLockOwner();
+    other.host = "other-computer";
+    other.user = "someone";
+    fk::acquireLibraryLock(fk::pathFromUtf8(toStd(folder)), other);
+    app_->openLibrary(folder);
+    app_->waitIdle(300000);
+    settle();
+    const QString formatBefore = app_->settings().value("exportFormat").toString();
+    // the scan's prints as they are now (independent of what re-detection did above)
+    const QStringList current = idsOf(QStringLiteral("roll.tif"));
+    const QString mp = current.value(0), mq = current.value(1);
+    if (app_->readOnly() && itemOf(mp) && itemOf(mq)) {
+        app_->selectScan(rollId);
+        app_->selectItem(mp);
+        app_->waitIdle(300000); // the preview opened by selecting finishes before the catalog is compared
+        settle();
+        const fk::ItemRecord* pi = itemOf(mp);
+        const QString ev = pi && !pi->edits.empty() ? toQ(pi->edits.front().editVersionId) : QString();
+        auto unchanged = [&](const QString& what, const std::function<void()>& edit) {
+            const std::string before = fk::projectToJson(app_->project());
+            const int scans = static_cast<int>(app_->project().scans.size());
+            edit();
+            app_->waitIdle(300000);
+            QCoreApplication::processEvents();
+            const bool same = fk::projectToJson(app_->project()) == before;
+            check(QStringLiteral("U039b M6 read-only library: %1 changes nothing").arg(what),
+                  same && !app_->dirty() && static_cast<int>(app_->project().scans.size()) == scans,
+                  QStringLiteral("catalog unchanged %1, unsaved %2").arg(same).arg(app_->dirty()));
+        };
+        unchanged(QStringLiteral("excluding a print"), [&] {
+            if (const fk::ItemRecord* it = itemOf(mp)) app_->setExcluded(mp, !it->excluded);
+        });
+        unchanged(QStringLiteral("excluding the selection"), [&] { app_->toggleExcludedSelection(); });
+        unchanged(QStringLiteral("marking reviewed"), [&] {
+            if (const fk::ItemRecord* it = itemOf(mp)) app_->setReviewed(mp, !it->reviewed);
+        });
+        unchanged(QStringLiteral("turning a print upright"), [&] { app_->rotateUpright(mp, 1); });
+        unchanged(QStringLiteral("resetting to the detected boundaries"), [&] { app_->resetToDetected(mq); });
+        unchanged(QStringLiteral("changing the print count"), [&] {
+            if (const fk::ScanRecord* sr = scanNamed(QStringLiteral("roll.tif")))
+                app_->setScanCount(rollId, !sr->autoCount, 5);
+        });
+        unchanged(QStringLiteral("relocating missing scans"),
+                  [&] { app_->relocateMissing(QUrl::fromLocalFile(d)); });
+        unchanged(QStringLiteral("undo"), [&] { app_->undo(); });
+        unchanged(QStringLiteral("redo"), [&] { app_->redo(); });
+        unchanged(QStringLiteral("a project setting (export format)"), [&] {
+            app_->setSetting(QStringLiteral("exportFormat"), formatBefore == QLatin1String("png")
+                                                                 ? QStringLiteral("tif")
+                                                                 : QStringLiteral("png"));
+        });
+        app_->setSetting(QStringLiteral("exportFormat"), formatBefore);
+        unchanged(QStringLiteral("applying a relink"), [&] {
+            app_->applyRelink({QVariantMap{{"accept", true},
+                                           {"ok", true},
+                                           {"itemId", mp},
+                                           {"editVersionId", ev},
+                                           {"file", roll},
+                                           {"sha256", QStringLiteral("00")},
+                                           {"source", QStringLiteral("user_target")}}});
+        });
+        unchanged(QStringLiteral("an export (not recorded)"), [&] { app_->exportImageAreas({mp}); });
+        unchanged(QStringLiteral("a per-print mask"),
+                  [&] { app_->setItemMaskMode(mp, QStringLiteral("hard_edge")); });
+        unchanged(QStringLiteral("a rating"), [&] { app_->setLibraryMeta(mp, {{"rating", 1}}); });
+        unchanged(QStringLiteral("detecting again"), [&] { app_->detectScan(rollId); });
+        unchanged(QStringLiteral("detecting all scans"), [&] { app_->detectAllScans(); });
+        unchanged(QStringLiteral("putting back a removed scan"), [&] { app_->undoRemoveScan(); });
+        check(QStringLiteral("U039b M6 read-only library: no undo offered, the scan list offers no removal"),
+              !app_->canUndo() && !app_->canRedo() && !app_->canUndoRemoveScan(),
+              QStringLiteral("undo %1, redo %2").arg(app_->canUndo()).arg(app_->canRedo()));
+        // last: on code without the guard it removes the scan the other checks use
+        unchanged(QStringLiteral("removing a scan"), [&] { app_->removeScan(rollId); });
+    } else {
+        check(QStringLiteral("U039b M6 setup: the library opens read-only while another FrameKeeper has it"),
+              false, QStringLiteral("read-only %1").arg(app_->readOnly()));
+    }
+    app_->newProject();
+    fk::releaseLibraryLock(fk::pathFromUtf8(toStd(folder)), other);
+    app_->setSetting(QStringLiteral("exportFormat"), formatBefore);
+    disconnect(nc);
 }
 
 } // namespace fkapp
