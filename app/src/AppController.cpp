@@ -280,9 +280,6 @@ AppController::AppController(QObject* parent)
     lockTimer_ = new QTimer(this);
     lockTimer_->setInterval(fk::kLibraryLockHeartbeatSeconds * 1000);
     connect(lockTimer_, &QTimer::timeout, this, &AppController::refreshLibraryLock);
-    // audit M11: the home page's library cards read each library's files once per refresh; connected before
-    // QML's bindings, so they see the fresh state
-    connect(this, &AppController::librariesChanged, this, [this] { cardDisk_.clear(); });
     migrateRecoverySnapshots();
     newProject();
 }
@@ -976,7 +973,7 @@ bool AppController::saveProject() {
         discardCurrentRecovery();
         writeLibraryCover();
         Q_EMIT projectChanged();
-        Q_EMIT librariesChanged();
+        notifyLibrariesChanged();
         return true;
     }
     if (projectPath_.isEmpty()) return false; // QML asks for a path first
@@ -1042,7 +1039,7 @@ void AppController::closeLibrary() {
     libraryFolder_.clear();
     library_ = {};
     staleLock_ = {};
-    if (was) Q_EMIT librariesChanged();
+    if (was) notifyLibrariesChanged();
 }
 
 std::string AppController::recoveryKey() const {
@@ -1169,7 +1166,7 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                   "Unsaved Work…"),
                QStringLiteral("warning"));
     Q_EMIT projectChanged();
-    Q_EMIT librariesChanged();
+    notifyLibrariesChanged();
     return true;
 }
 
@@ -1346,6 +1343,13 @@ void AppController::writeLibraryCover() {
 
 void AppController::refreshHome() {
     writeLibraryCover();
+    notifyLibrariesChanged();
+}
+
+void AppController::notifyLibrariesChanged() {
+    // audit M11: what the cards read is dropped first — QML's bindings run before any slot connected to the
+    // signal, so a slot could not clear it in time
+    cardDisk_.clear();
     Q_EMIT librariesChanged();
 }
 
@@ -1422,7 +1426,7 @@ bool AppController::renameLibrary(const QVariant& folderUrl, const QString& name
         project_.name = library_.name; // the window title; the catalog takes it at the next save
         Q_EMIT projectChanged();
     }
-    Q_EMIT librariesChanged();
+    notifyLibrariesChanged();
     return true;
 }
 
@@ -1431,7 +1435,7 @@ void AppController::forgetLibrary(const QVariant& folderUrl) {
     QStringList recent = settings_.value("recentLibraries").toStringList();
     recent.removeAll(folder);
     setSetting(QStringLiteral("recentLibraries"), recent);
-    Q_EMIT librariesChanged();
+    notifyLibrariesChanged();
 }
 
 // ---- the library workspace (U020) -------------------------------------------------------------------------

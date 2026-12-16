@@ -550,6 +550,8 @@ class AppController : public QObject {
     mutable std::map<QString, LibraryCardDisk> cardDisk_;
     mutable int cardDiskReads_ = 0;
     const LibraryCardDisk& libraryCardDisk(const QString& folder) const;
+    /// Emits librariesChanged after dropping the cards' disk reads (every emit goes through here).
+    void notifyLibrariesChanged();
     /// Takes over a loaded project (open, restore, recover): runtime state, settings, previews.
     /// `lazy` (a library): previews are decoded when needed, thumbnails come from the library's cache.
     void adoptProject(fk::Project p, const QString& path, bool readOnly, bool dirty, bool lazy = false);
