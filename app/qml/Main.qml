@@ -212,6 +212,8 @@ ApplicationWindow {
         for (let i = 0; i < list.length; ++i) out.push(String(list[i]))
         return out
     }
+    // W-M2: File ▸ Import Scans' list, also run by the self-test "fileurls" with a real list<url>
+    function importChosenScans(list) { App.importScans(win.urlStrings(list)) }
     function panelKeysFocus(item) {
         for (let p = item; p; p = p.parent)
             if (p === canvasArea.canvas || p === filmstrip || p.objectName === "libraryGrid" || p.objectName === "librarySingle" || p.objectName === "libraryFilmstrip")
@@ -498,7 +500,7 @@ ApplicationWindow {
         title: qsTr("Import scans")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("TIFF scans (*.tif *.tiff)")]
-        onAccepted: { win.rememberFolder(selectedFiles[0], false); App.importScans(win.urlStrings(selectedFiles)) }
+        onAccepted: { win.rememberFolder(selectedFiles[0], false); win.importChosenScans(selectedFiles) }
     }
     FileDialog {
         currentFolder: win.dialogFolder

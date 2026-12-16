@@ -83,7 +83,7 @@ struct RedetectResult {
 /// flags, upright, exports, relinks, final output, mask and strokes, library data and history stay; only
 /// automatic and template boundaries (and the detection's film type, confidences and reasons) are replaced.
 /// Boundaries edited by hand are kept unless `replaceManual`. A print whose boundaries changed is no longer
-/// marked reviewed unless the new detection is confident (as for a new print). New detections get
+/// marked reviewed (W-12: `reviewed` is a person's mark; detection never sets it). New detections get
 /// new ids (`newUuid`), `itemFromDetection` defaults and the smallest index not used by a kept print nor by a
 /// removed print that was exported (export file names carry the index).
 RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::vector<DetectedItem>& found,

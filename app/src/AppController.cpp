@@ -67,10 +67,25 @@ uint64_t imageBytes(const QImage& i) {
     return i.isNull() ? 0 : static_cast<uint64_t>(i.sizeInBytes());
 }
 
+/// W-12 (#70): `reviewed` is a person's mark (detection never sets it). A print of high confidence nobody
+/// reviewed is accepted automatically; any other print nobody reviewed needs a look before export.
+bool needsReview(const fk::ItemRecord& it) {
+    return !it.reviewed && it.confidence < fk::kHighConfidence;
+}
+
 QString confidenceClass(double c) {
     if (c >= fk::kHighConfidence) return QStringLiteral("high");
     if (c >= fk::kLowConfidence) return QStringLiteral("medium");
     return QStringLiteral("low");
+}
+
+/// W-12 (#70): a person's review, an automatic acceptance and the two kinds of print that need a look read
+/// differently
+QString reviewStatus(const fk::ItemRecord& it) {
+    if (it.reviewed) return AppController::tr("Reviewed");
+    if (it.confidence >= fk::kHighConfidence) return AppController::tr("Accepted automatically");
+    if (it.confidence >= fk::kLowConfidence) return AppController::tr("Check recommended");
+    return AppController::tr("Review required");
 }
 
 QString sourceName(fk::BoundarySource s) {
@@ -2036,7 +2051,7 @@ QVariantMap AppController::libraryLoupe(const QString& id) const {
         else if (!it->edits.empty())
             status << tr("Exported");
         else
-            status << (it->reviewed ? tr("Reviewed") : tr("Review required"));
+            status << reviewStatus(*it);
         if (confidenceClass(it->confidence) == QLatin1String("low")) status << tr("Low confidence");
     } else {
         status << tr("%n print(s)", "", static_cast<int>(s->items.size()));
@@ -2392,8 +2407,13 @@ void AppController::importScans(const QVariantList& urls) {
     QStringList already; // ST-U041-1: skipped because the project or library has them (said, not silent)
     for (const QVariant& u : urls) {
         const QString path = localPath(u);
-        const QString suffix = QFileInfo(path).suffix().toLower();
-        if (suffix != QLatin1String("tif") && suffix != QLatin1String("tiff")) {
+        if (QFileInfo(path).fileName().isEmpty()) { // W-M2: said as what it is, not as "not a TIFF"
+            notify(tr("A file could not be imported: no file path reached FrameKeeper (%1).")
+                       .arg(u.toString().isEmpty() ? QString::fromLatin1(u.typeName()) : u.toString()),
+                   QStringLiteral("warning"));
+            continue;
+        }
+        if (!isTiffScanName(path)) {
             notify(tr("Skipped %1: only TIFF scans can be imported.").arg(QFileInfo(path).fileName()),
                    QStringLiteral("warning"));
             continue;
@@ -3747,7 +3767,7 @@ void AppController::rebuildModels() {
         row.thumb = QStringLiteral("image://fk/scan/%1?%2").arg(row.scanId).arg(r ? r->rev : 0);
         row.itemCount = static_cast<int>(s.items.size());
         for (const auto& it : s.items)
-            if (!it.reviewed && !it.excluded) ++row.needReview;
+            if (needsReview(it) && !it.excluded) ++row.needReview;
         row.current = s.scanId == curScan_;
         for (const auto& it : s.items) {
             ItemRow ir;
@@ -3900,7 +3920,7 @@ QVariantMap AppController::counts() const {
             ++prints;
             if (it.excluded)
                 ++excluded;
-            else if (!it.reviewed)
+            else if (needsReview(it))
                 ++review;
             if (!it.edits.empty()) ++exported;
             if (std::any_of(it.edits.begin(), it.edits.end(),
@@ -4685,10 +4705,14 @@ QVariantMap AppController::prepareExport(const QStringList& itemIds) {
     QVariantList unreviewed;
     for (const auto& id : ids) {
         const fk::ItemRecord* it = item(id);
-        if (it && !it->reviewed && it->confidence < fk::kLowConfidence)
+        // W-12 (#70): every print nobody reviewed that is not of high confidence — "check recommended" ones
+        // too
+        if (it && needsReview(*it))
             unreviewed << QVariantMap{{"id", toQ(id)},
                                       {"label", toQ(it->label)},
-                                      {"scan", QFileInfo(toQ(scanOf(id)->path)).fileName()}};
+                                      {"scan", QFileInfo(toQ(scanOf(id)->path)).fileName()},
+                                      {"confidence", confidenceClass(it->confidence)},
+                                      {"status", reviewStatus(*it)}};
     }
     // FK-010: prompts follow the core's plan of each output
     bool reduces = false;

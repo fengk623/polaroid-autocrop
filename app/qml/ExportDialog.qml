@@ -1,4 +1,5 @@
-// Export image areas: scope, folder, unreviewed low-confidence prints listed before writing (F04/F05).
+// Export image areas: scope, folder, prints nobody reviewed that are not of high confidence listed before
+// writing (F04/F05, W-12).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -69,7 +70,8 @@ FkDialog {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontBody
                 color: Theme.error
-                text: qsTr("These prints have low confidence and were not reviewed:")
+                // W-12 (#70): "check recommended" prints nobody reviewed are named too, each with its status
+                text: qsTr("Nobody has reviewed these prints, and detection was not sure of their boundaries:")
             }
             // M12: a long list scrolls (40 such prints pushed the buttons out of the window)
             ListView {
@@ -82,7 +84,7 @@ FkDialog {
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 model: d.plan.unreviewed || []
-                delegate: Text { required property var modelData; width: ListView.view.width; elide: Text.ElideRight; text: "⚠ " + modelData.label + " · " + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
+                delegate: Text { required property var modelData; width: ListView.view.width; elide: Text.ElideRight; text: "⚠ " + modelData.label + " · " + (modelData.status ? modelData.status + " · " : "") + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
             }
         }
         // U036: the explanation folds away so it never pushes the buttons down (spec §4.14)

@@ -7103,10 +7103,11 @@ int SelfTest::runScenario(const QString& name) {
         runThemeTokens(); // U030: the theme tokens and their contrast go with the text checks
         const int textProblems = runTextLayout();
         runLabelColumn(); // U032 A9: the label column in this language (needs a print in the edit workspace)
-        runLibraryBarText();  // U034: the library bar fits in this language and scale (opens a library)
-        runLibraryCellText(); // U034b: the grid cell's footer fits the smallest cell in this language and
-                              // scale
-        runLowsText();        // U050: the status card and the Geometry control at the 280 px rail
+        runLibraryBarText();   // U034: the library bar fits in this language and scale (opens a library)
+        runLibraryCellText();  // U034b: the grid cell's footer fits the smallest cell in this language and
+                               // scale
+        runLowsText();         // U050: the status card and the Geometry control at the 280 px rail
+        runShortcutKeyNames(); // W-8: shortcut key names in this language
         rc = textProblems == 0 && allOk_ ? 0 : 1;
     } else if (name == QLatin1String("theme")) { // U030: the theme token and contrast checks alone
         runThemeTokens();
@@ -7119,6 +7120,7 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("panels")) { // U032: rail sections and number fields alone
         runPanels();
+        rc = allOk_ ? 0 : 1; // W-1: these returned 2 ("FAILED") even when every check passed
     } else if (name == QLatin1String("perf")) { // U038b: the app-side performance checks alone
         runPerformance();
         rc = allOk_ ? 0 : 1;
@@ -7131,6 +7133,7 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("fileurls")) { // M-2: file-panel lists reach relinking by name
         runFileUrls();
+        runReviewMarks(); // W-12
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
@@ -7140,6 +7143,7 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("workspace")) { // U031: workspace switch, activity, top bar, toasts
         runWorkspaceActivity();
+        rc = allOk_ ? 0 : 1; // W-1: these returned 2 ("FAILED") even when every check passed
     } else if (name == QLatin1String("dialogs")) { // U036: dialog buttons, home page keys, Tab
         runDialogsHome();
         rc = allOk_ ? 0 : 1;
@@ -7157,13 +7161,24 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("ratings")) { // U033: ratings, labels, flags, HUD, info panel alone
         runRatings();
+        rc = allOk_ ? 0 : 1; // W-1: these returned 2 ("FAILED") even when every check passed
     } else if (name == QLatin1String("libraryflows")) { // U041: library-workflow bugs alone
         runLibraryFlows();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("loupe")) { // U034: the library bar, empty states and single view alone
         runLibraryLoupe();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("failprobe")) { // W-1 (#72): a scenario whose own result says 0 but a
+        // check failed — CI runs it to prove that the exit code and the last line follow every check
+        check(QStringLiteral("W-1 failprobe: this check fails on purpose"), false,
+              QStringLiteral("the exit code must be non-zero and the log must say FAILED"));
+        rc = 0;
+    } else {
+        qWarning().noquote() << "self-test: unknown scenario" << name;
     }
+    // W-1 (#72): any failed check fails the scenario, whatever the scenario itself returned (largescan
+    // returned 0 with a failed check: "self-test passed", exit code 0)
+    if (rc == 0 && !allOk_) rc = 1;
     QJsonObject report{
         {"scenario", name},
         {"version", app_->version()},
@@ -8076,11 +8091,13 @@ int SelfTest::run() {
     runLifecycle();
     runEditFlows(); // U040
     runWorkspaceActivity();
-    runPerformance(); // U038b
-    runReview();      // U047
-    runLows();        // U050
-    runLowsText();    // U050 (also in the text scenario)
-    runFileUrls();    // M-2 (Mac acceptance)
+    runPerformance();      // U038b
+    runReview();           // U047
+    runLows();             // U050
+    runLowsText();         // U050 (also in the text scenario)
+    runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
+    runReviewMarks();      // W-12 (Windows acceptance)
+    runShortcutKeyNames(); // W-8 (Windows acceptance)
     runDialogsHome();
 
     QJsonObject report{{"product", "FrameKeeper"},

@@ -21,7 +21,7 @@ qt_add_qml_module(FrameKeeper
   SOURCES
     src/AppController.hpp src/AppController.cpp src/Models.hpp src/Models.cpp src/Jobs.hpp src/Jobs.cpp
     src/Display.hpp src/Display.cpp src/ScanCanvas.hpp src/ScanCanvas.cpp src/ImageProvider.hpp
-    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp src/SelfTestRatings.cpp src/SelfTestWorkspace.cpp src/SelfTestPanels.cpp src/SelfTestPerf.cpp src/SelfTestDialogs.cpp src/SelfTestLibrary.cpp src/SelfTestLibraryCell.cpp src/SelfTestEditFlows.cpp src/SelfTestFilmstrip.cpp src/SelfTestLibraryFlows.cpp src/SelfTestLarge.cpp src/SelfTestReview.cpp src/SelfTestFileUrls.cpp src/SelfTestLows.cpp
+    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp src/SelfTestRatings.cpp src/SelfTestWorkspace.cpp src/SelfTestPanels.cpp src/SelfTestPerf.cpp src/SelfTestDialogs.cpp src/SelfTestLibrary.cpp src/SelfTestLibraryCell.cpp src/SelfTestEditFlows.cpp src/SelfTestFilmstrip.cpp src/SelfTestLibraryFlows.cpp src/SelfTestLarge.cpp src/SelfTestReview.cpp src/SelfTestFileUrls.cpp src/SelfTestLows.cpp src/SelfTestWinAcceptance.cpp
     src/util.hpp src/util.cpp src/ShiftTap.hpp src/ShiftTap.cpp src/MemoryPressure.hpp src/MemoryPressure.cpp
   RESOURCES
     resources/icon.png

@@ -246,6 +246,13 @@ jobs:
             QT_QPA_PLATFORM=offscreen "$APP" --self-test "$PWD/build/selftest/miniswhite$b" --scan "$PWD/build/selftest-miw$b.tif" \
               --scenario miniswhite 2>&1 | tee -a build/selftest.log
           done
+          # W-1 (#72): a scenario with a failed check exits non-zero and says FAILED (largescan said "passed", 0)
+          if QT_QPA_PLATFORM=offscreen "$APP" --self-test "$PWD/build/selftest/failprobe" --scan "$PWD/build/selftest-scan.tif" \
+              --scenario failprobe > build/failprobe.log 2>&1; then
+            echo "::error title=W-1 self-test exit code::--scenario failprobe failed a check but exited 0"; exit 1
+          fi
+          grep -q "self-test FAILED" build/failprobe.log || { echo "::error title=W-1 self-test exit code::--scenario failprobe did not say FAILED"; tail -5 build/failprobe.log; exit 1; }
+          echo "W-1: --scenario failprobe exits non-zero and says FAILED"
           # FK-009 (U024): text and layout checks also in Chinese and at 1.5× / 2× (English 1× ran above)
           for v in "zh_CN 1" "zh_CN 2" "en 1.5"; do
             set -- $v

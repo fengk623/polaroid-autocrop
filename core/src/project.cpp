@@ -968,7 +968,7 @@ ItemRecord itemFromDetection(const DetectedItem& d, int index) {
     it.outerConfidence = d.outerConfidence;
     it.innerConfidence = d.innerConfidence;
     it.reasons = d.reasons;
-    it.reviewed = d.confidence >= kLowConfidence;
+    it.reviewed = false; // W-12 (#70): a person's mark only; detection never sets it, however confident
     const bool templ = std::find(d.reasons.begin(), d.reasons.end(), "template") != d.reasons.end();
     it.outerSource = it.innerSource = templ ? BoundarySource::templated : BoundarySource::automatic;
     return it;
