@@ -914,6 +914,32 @@ void SelfTest::runKnownIssues(const QString& exportDir) {
             finals.size() == 1 && fulls.size() == 1 ? meanDifference(finals.first(), fulls.first()) : -1;
         check(QStringLiteral("output converts the chosen profile once: colours as in the scan"),
               diff >= 0 && diff < 0.002, QStringLiteral("mean difference %1").arg(diff, 0, 'f', 5));
+        // audit H5: the synthetic frame reads the graded file with the same confirmed profile (it wrote the
+        // missing embedded one: an untagged file viewers took for sRGB)
+        {
+            const std::string chosenSha = ev ? ev->relinkTransform.iccSha256 : std::string();
+            const QStringList beforeFramed = filesMatching(exportDir, QStringLiteral("*_FRAMED_v*.tif"));
+            app_->setSetting(QStringLiteral("finalMode"), QStringLiteral("synthetic"));
+            app_->exportFinal({itemId}, {});
+            app_->waitIdle(300000);
+            app_->setSetting(QStringLiteral("finalMode"), QStringLiteral("real"));
+            QStringList framed = filesMatching(exportDir, QStringLiteral("*_FRAMED_v*.tif"));
+            for (const auto& b : beforeFramed)
+                framed.removeAll(b);
+            fk::ImageInfo fi;
+            const bool read = framed.size() == 1 && fk::readImageFile(toPath(framed.first()), &fi).ok();
+            fk::Sha256 h;
+            h.update(fi.icc.data(), fi.icc.size());
+            const std::string sha = read && !fi.icc.empty() ? h.finishHex() : std::string();
+            check(QStringLiteral(
+                      "audit H5 synthetic final of a graded file without a profile carries the profile "
+                      "chosen at relink"),
+                  !chosenSha.empty() && sha == chosenSha,
+                  QStringLiteral("files %1, profile %2, chosen %3")
+                      .arg(framed.size())
+                      .arg(QString::fromStdString(sha.empty() ? std::string("none") : sha.substr(0, 12)),
+                           QString::fromStdString(chosenSha.substr(0, 12))));
+        }
     }
 
     // UX-07 (U004, was a known issue): after a restart without saving, the export has no record in the new
@@ -1127,10 +1153,10 @@ void SelfTest::runDataProtection() {
     // project's snapshot counts: on a slow scan the 3 s timer also wrote snapshots of earlier phases'
     // projects, which programmatic replacements leave behind like a crash would.
     app_->writeRecovery();
-    const QString ownId = toQ(app_->project().projectId);
+    const QString ownFile = QFileInfo(app_->currentRecoveryFile()).absoluteFilePath();
     auto ownSnapshot = [&] {
         for (const QVariant& v : app_->recoverySnapshots())
-            if (QFileInfo(v.toMap().value("file").toString()).completeBaseName() == ownId)
+            if (QFileInfo(v.toMap().value("file").toString()).absoluteFilePath() == ownFile)
                 return v.toMap().value("file").toString();
         return QString();
     };
@@ -5877,6 +5903,9 @@ int SelfTest::runScenario(const QString& name) {
     else if (name == QLatin1String("freeze")) { // U029: the FEATURE-FREEZE regression section alone
         runFreezeRegression();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
+        runLifecycle();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
         runLibrary();
         runHome();
@@ -6338,6 +6367,7 @@ int SelfTest::run() {
     runLayout();
     runToolbar();
     runTextLayout();
+    runLifecycle();
 
     QJsonObject report{{"product", "FrameKeeper"},
                        {"version", app_->version()},

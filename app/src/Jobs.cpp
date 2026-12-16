@@ -19,7 +19,15 @@ bool isActive(const QString& state) {
 }
 } // namespace
 
+namespace {
+std::atomic<int> liveJobs{0};
+} // namespace
+
 struct JobRunner::Job {
+    Job() { ++liveJobs; }
+    ~Job() { --liveJobs; }
+    Job(const Job&) = delete;
+    Job& operator=(const Job&) = delete;
     int id = 0;
     Lane lane = Lane::io;
     uint64_t estimate = 0;
@@ -113,6 +121,10 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
         }));
     Q_EMIT busyChanged();
     return id;
+}
+
+int JobRunner::liveJobCount() {
+    return liveJobs.load();
 }
 
 uint64_t JobRunner::reservedBytes() const {

@@ -124,6 +124,10 @@ class SelfTest : public QObject {
     /// overflows or overlaps at any window size and rail width (it compacts in a fixed order); the centre
     /// column keeps its minimum; the workflow steps follow the current print and lead to each step.
     void runToolbar();
+    /// Audit-logic 2026-12-15 (U039c): recovery snapshots of copies, the final output's depth consent and
+    /// profile, files opened by the system, per-project state and settings, file system work off the UI
+    /// thread (SelfTestLifecycle.cpp).
+    void runLifecycle();
     /// FK-009 (U024): every visible text has glyphs in its font (no boxes), stays inside its box and its
     /// clipping parent (no cut words), key controls are not covered; dark and light, three window sizes,
     /// rails shown and folded, the three right-rail tabs and the main dialogs. Language and scale come from

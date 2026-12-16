@@ -772,6 +772,10 @@ QString AppController::recoveryFileFor(const std::string& projectId) const {
     return QDir(recoveryDir()).filePath(toQ(projectId) + QStringLiteral(".fkrecovery"));
 }
 
+QString AppController::currentRecoveryFile() const {
+    return recoveryFileFor(recoveryKey());
+}
+
 void AppController::writeRecovery() {
     if (!dirty_ || project_.scans.empty() || readOnly_) return;
     QDir().mkpath(recoveryDir());
@@ -1243,6 +1247,7 @@ QVariantList AppController::libraryCards() const {
                    : QLocale().toString(QDateTime::fromSecsSinceEpoch(t).toLocalTime(), QLocale::ShortFormat);
     };
     for (const QString& folder : settings_.value("recentLibraries").toStringList()) {
+        ++cardDiskReads_;
         const auto path = toPath(folder);
         const bool exists = QFileInfo(folder).isDir();
         auto m = exists ? fk::readLibraryManifest(path) : fk::Result<fk::LibraryManifest>(fk::Error{});

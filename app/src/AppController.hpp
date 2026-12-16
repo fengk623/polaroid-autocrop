@@ -133,6 +133,8 @@ class AppController : public QObject {
     /// readable, cover (image URL or ""), scans, prints (−1 unknown), opened, modified (local text), current,
     /// inUse (another instance writes it), readOnly}.
     QVariantList libraryCards() const;
+    /// Diagnostic (audit M11): library folders read for the cards since start.
+    int libraryCardDiskReads() const { return cardDiskReads_; }
     /// Writes the open library's cover thumbnail into its cache (when this instance writes the library) and
     /// refreshes libraryCards.
     Q_INVOKABLE void refreshHome();
@@ -184,6 +186,8 @@ class AppController : public QObject {
     Q_INVOKABLE void discardCurrentRecovery();
     /// Writes the recovery snapshot now (normally a few seconds after the last change).
     Q_INVOKABLE void writeRecovery();
+    /// The current work's snapshot file (self-test hook).
+    Q_INVOKABLE QString currentRecoveryFile() const;
     Q_INVOKABLE void importScans(const QVariantList& urls);
     Q_INVOKABLE void importFolder(const QVariant& url);
     Q_INVOKABLE void removeScan(const QString& scanId);
@@ -517,6 +521,7 @@ class AppController : public QObject {
     ItemListModel* items_;
     QSettings* qs_;
     QVariantMap settings_;
+    mutable int cardDiskReads_ = 0;
 };
 
 } // namespace fkapp
