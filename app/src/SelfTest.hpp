@@ -110,6 +110,10 @@ class SelfTest : public QObject {
     /// = apply and go to the next item (grid, single view, edit filmstrip), the HUD with its count, the key's
     /// scope (selection in the grid, the current item elsewhere), the information panel's order and rows.
     void runRatings();
+    /// F17 U035b (pro-polish §4.8, SelfTestFilmstrip.cpp): the filmstrip under the library single view (a
+    /// click shows that print, it follows the view), the current ring with its gap round the thumbnail, stars
+    /// and label bar with the option only, the height dragged at the top hairline (96–200 px, stored).
+    void runFilmstrip();
     /// UX-06 part 2 (U021): the A1 flow from a new library to an edited print and back to it; switching
     /// workspaces keeps zoom, position, selection, unsaved changes and running jobs; opening and creating
     /// projects live in the Library workspace and a project opens in Edit Photos.

@@ -627,8 +627,11 @@ void SelfTest::runLibraryLoupe() {
             const double s = sv->property("scale").toDouble();
             return QPointF((p.x() - picture->x()) / s, (p.y() - picture->y()) / s);
         };
-        const QPointF p(stage->width() / 2 + picture->width() * 0.2,
-                        stage->height() / 2 - picture->height() * 0.15);
+        // near the middle: at 100 % a point near an edge is clamped (the picture never leaves the frame),
+        // which is right but is not what this check is about; the filmstrip under the view made the old 0.2
+        // clamp
+        const QPointF p(stage->width() / 2 + picture->width() * 0.08,
+                        stage->height() / 2 - picture->height() * 0.06);
         hover(stage, p);
         spin(100);
         const double fit = zoom();

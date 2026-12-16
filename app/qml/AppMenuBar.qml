@@ -87,6 +87,7 @@ MenuBar {
         Item2 { action: Action { text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() } }
         Item2 { action: Action { text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() } }
         Item2 { action: Action { text: qsTr("Filmstrip"); shortcut: "Ctrl+Alt+3"; onTriggered: cmd.toggleFilmstrip() } }
+        Item2 { objectName: "menuFilmstripRatings"; text: qsTr("Ratings and Labels in Filmstrip"); keys: App.settings.filmstripRatings !== false ? "✓" : ""; onTriggered: App.setSetting("filmstripRatings", App.settings.filmstripRatings === false) }
         Item2 { action: Action { text: qsTr("All Panels"); shortcut: "Ctrl+Alt+0"; onTriggered: cmd.toggleAll() } }
         Item2 { action: Action { text: qsTr("Full Screen"); shortcut: "F11"; onTriggered: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen } }
         Item2 { text: qsTr("Reset Layout"); onTriggered: cmd.resetLayout() }

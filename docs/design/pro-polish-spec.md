@@ -379,6 +379,14 @@ spend time on those — they are listed so they are consciously skipped.
   ratings/picks (L6, L7); browser placed below (C5).
 - **Benefit**: one consistent "where am I / what's next" strip across workspaces.
 - **Rank**: (a)+(b) **M × M**; (c)–(e) **M × S**.
+- **Implemented (U035b)**: (a) `Filmstrip { library: true }` under the single view (`LibraryView.qml`), model
+  `App.libraryGrid`; a click selects and shows the print (the single view keeps the keys), double-click opens it;
+  it follows `showFilmstrip` (Ctrl+Alt+3). Not under the grid. (b) cell fill `cellFill` / `cellHover` /
+  `cellSelected` + `cellSelectedBorder` / `cellCurrent`, current = `cellCurrentGap` 1 px + `cellCurrentRing`
+  2 px round the drawn picture. (c) `RatingStars` (set stars only) + 3 px label bar, setting `filmstripRatings`
+  (default on), View ▸ Ratings and Labels in Filmstrip (a flat item next to View ▸ Filmstrip, which keeps its
+  Ctrl+Alt+3). (e) setting `filmstripHeight` 96–200 (default 148, Reset Layout restores it), shared by both
+  workspaces. (d) breadcrumb header: open.
 
 ### 4.9 Canvas (edit) and image surround
 - **Current**: surround fixed to `Theme.surfaceCanvas` `#5B5C5F` (`CanvasArea.qml:19`); edit-target badge

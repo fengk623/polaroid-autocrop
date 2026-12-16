@@ -358,6 +358,8 @@ const QVariantMap& settingDefaults() {
         {"showLeftRail", true},
         {"showRightRail", true},
         {"showFilmstrip", true},
+        {"filmstripHeight", 148},   // F17 U035b (§4.8 e): filmstrip height, 96–200 px
+        {"filmstripRatings", true}, // F17 U035b (§4.8 c): stars and colour label bar on filmstrip cells
         {"rightTab", 0},
         {"recentProjects", QStringList{}},
         {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first

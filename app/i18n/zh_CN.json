@@ -270,6 +270,7 @@
   "File type": "文件类型",
   "Film type": "相纸类型",
   "Filmstrip": "胶片条",
+  "Ratings and Labels in Filmstrip": "胶片条显示星级与标签",
   "Final export of %n print(s)": "最终导出 %n 张相片",
   "Final output": "最终输出",
   "Finds instant prints in flatbed scans, exports the image area for grading, and puts the graded image back into the real scanned frame.": "在平板扫描件中识别拍立得相片，导出画面区域用于调色，再将调色后的图像放回真实扫描相框中。",

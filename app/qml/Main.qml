@@ -136,6 +136,7 @@ ApplicationWindow {
         function resetLayout() {
             App.setSetting("leftRailWidth", Theme.leftRailDefault); App.setSetting("rightRailWidth", Theme.rightRailDefault)
             App.setSetting("showLeftRail", true); App.setSetting("showRightRail", true); App.setSetting("showFilmstrip", true)
+            App.setSetting("filmstripHeight", Theme.filmstrip) // U035b: the filmstrip's default height
         }
         function filmTypeName(id) {
             return ({ "polaroid_600": qsTr("Polaroid 600 / i-Type / SX-70"), "polaroid_round": qsTr("Polaroid round frame"),
@@ -192,7 +193,7 @@ ApplicationWindow {
     // (rails, dialogs, fields) Tab keeps moving the focus (accessibility)
     function panelKeysFocus(item) {
         for (let p = item; p; p = p.parent)
-            if (p === canvasArea.canvas || p === filmstrip || p.objectName === "libraryGrid" || p.objectName === "librarySingle")
+            if (p === canvasArea.canvas || p === filmstrip || p.objectName === "libraryGrid" || p.objectName === "librarySingle" || p.objectName === "libraryFilmstrip")
                 return true
         return false
     }
