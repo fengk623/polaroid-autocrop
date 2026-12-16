@@ -144,16 +144,25 @@ Result<Fingerprint> fingerprintFile(const std::filesystem::path& p, bool full, c
     const std::string sz = std::to_string(fp.size);
     h.update(sz.data(), sz.size());
     std::vector<uint8_t> buf(1 << 20);
+    // A-P-R6: a short read (an I/O error, a file shorter than its size) is an error, never the hash of a part
+    auto readError = [&] {
+        std::fclose(f);
+        return makeError(Errc::io_read, "Read error while hashing file", pathToUtf8(p));
+    };
+    const size_t head = static_cast<size_t>(std::min<uint64_t>(buf.size(), fp.size));
     size_t n = std::fread(buf.data(), 1, buf.size(), f);
+    if (n != head) return readError();
     h.update(buf.data(), n);
     if (fp.size > buf.size()) {
         const uint64_t tail = std::min<uint64_t>(buf.size(), fp.size - buf.size());
 #if defined(_WIN32)
-        _fseeki64(f, -static_cast<int64_t>(tail), SEEK_END);
+        const int sought = _fseeki64(f, -static_cast<int64_t>(tail), SEEK_END);
 #else
-        fseeko(f, -static_cast<off_t>(tail), SEEK_END);
+        const int sought = fseeko(f, -static_cast<off_t>(tail), SEEK_END);
 #endif
+        if (sought != 0) return readError();
         n = std::fread(buf.data(), 1, static_cast<size_t>(tail), f);
+        if (n != tail) return readError();
         h.update(buf.data(), n);
     }
     std::fclose(f);

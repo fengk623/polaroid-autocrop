@@ -1378,3 +1378,26 @@ TEST(Project, ResolvedAndLoadedScanPathsUseOneForm) {
     EXPECT_EQ(back->scans[0].path, normalizePathText(native));
     EXPECT_TRUE(samePathText(back->scans[0].path, pathToUtf8(file)));
 }
+
+// ---------------------------------------------------------------- A-P-R6: a read error is not a fingerprint
+
+#if defined(__linux__)
+TEST(SourceIdentity, AShortReadIsAnErrorNotAPartialFingerprint) {
+    // what a file that reads shorter than its size looks like (an I/O error, a file truncated while it is
+    // hashed): Linux sysfs attributes say 4096 bytes and hold a few
+    std::filesystem::path shortFile;
+    for (const char* c : {"/sys/devices/system/cpu/online", "/sys/kernel/uevent_seqnum"}) {
+        std::error_code ec;
+        if (std::filesystem::file_size(c, ec) == 4096 && !ec) {
+            shortFile = c;
+            break;
+        }
+    }
+    ASSERT_FALSE(shortFile.empty()) << "no sysfs attribute to read";
+    auto fp = fingerprintFile(shortFile);
+    EXPECT_FALSE(fp.ok()) << "quick hash of a partial read: " << (fp.ok() ? fp->quickSha256 : "");
+    if (!fp.ok()) {
+        EXPECT_EQ(fp.error().code, Errc::io_read);
+    }
+}
+#endif
