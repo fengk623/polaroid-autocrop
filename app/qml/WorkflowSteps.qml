@@ -92,7 +92,7 @@ Item {
                                 name: "check"
                                 size: 14
                                 stroke: 2
-                                color: Theme.onAccent
+                                color: Theme.textOnAccent
                             }
                             Text {
                                 visible: !w.done[step.index]

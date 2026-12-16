@@ -73,7 +73,7 @@ Item {
                 width: 10; height: 10; radius: 2
                 color: "transparent"
                 border.width: 2
-                border.color: scanCanvas.editTarget === "inner" ? "#F2C744" : "#3D8BFF"
+                border.color: scanCanvas.editTarget === "inner" ? Theme.overlayInner : Theme.overlayOuter
             }
             Text {
                 id: editText

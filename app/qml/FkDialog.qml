@@ -29,5 +29,5 @@ Dialog {
             color: Theme.textPrimary
         }
     }
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45) }
+    Overlay.modal: Rectangle { color: Theme.modalDim }
 }

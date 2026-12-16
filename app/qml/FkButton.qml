@@ -19,14 +19,14 @@ Button {
             visible: b.iconName.length > 0
             name: b.iconName
             size: 16
-            color: b.primary ? Theme.onAccent : Theme.textPrimary
+            color: b.primary ? Theme.textOnAccent : Theme.textPrimary
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
             objectName: "buttonLabel" // FK-009: a button label must not be cut (self-test)
             text: b.text
             font: b.font
-            color: b.primary ? Theme.onAccent : Theme.textPrimary
+            color: b.primary ? Theme.textOnAccent : Theme.textPrimary
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
         }

@@ -129,6 +129,11 @@ class SelfTest : public QObject {
     /// rails shown and folded, the three right-rail tabs and the main dialogs. Language and scale come from
     /// the process (CI runs English and Chinese, 1× and 2×). Returns the number of problems.
     int runTextLayout();
+    /// F17 A1/A3 (U030): every Theme token resolves in the dark and the light theme (no undefined value, no
+    /// transparent colour where none is intended, the light theme maps every role), and the text and state
+    /// colours meet WCAG contrast (text ≥ 4.5:1, state borders and marks ≥ 3:1) on the surfaces they are
+    /// used on, in both themes.
+    void runThemeTokens();
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.
