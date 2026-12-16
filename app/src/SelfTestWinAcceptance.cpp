@@ -28,48 +28,45 @@ void SelfTest::runReviewMarks() {
             if (it.reviewed) ++reviewedAfterDetection;
         }
     check(QStringLiteral("W-12 detection marks no print reviewed (reviewed is a person's mark)"),
-          ids.size() >= 3 && reviewedAfterDetection == 0,
+          !ids.isEmpty() && reviewedAfterDetection == 0,
           QStringLiteral("%1 prints, %2 marked reviewed").arg(ids.size()).arg(reviewedAfterDetection));
-    if (ids.size() < 3) return;
-    // one print of each kind, as the owner's scans had them: check recommended (80 %), review required
-    // (36 %), high confidence (accepted automatically)
-    auto rec = [&](const QString& id) -> fk::ItemRecord* {
-        for (auto& s : p.scans)
-            for (auto& it : s.items)
-                if (toQ(it.itemId) == id) return &it;
-        return nullptr;
-    };
-    rec(ids[0])->confidence = 0.80;
-    rec(ids[1])->confidence = 0.36;
-    rec(ids[2])->confidence = 0.95;
-    const auto status = [&](const QString& id) { return app_->libraryLoupe(id).value("status").toString(); };
-    auto listed = [&] {
-        QStringList out;
+    if (ids.isEmpty()) return;
+    // one print given each kind of confidence in turn, as the owner's scans had them (any scan with a print
+    // works: the Windows package job's scan has two): check recommended (80 %), review required (36 %), high
+    // (accepted automatically)
+    const QString id = ids.first();
+    fk::ItemRecord* rec = nullptr;
+    for (auto& s : p.scans)
+        for (auto& it : s.items)
+            if (toQ(it.itemId) == id) rec = &it;
+    const auto status = [&] { return app_->libraryLoupe(id).value("status").toString(); };
+    const auto listed = [&] {
         for (const QVariant& v : app_->prepareExport({}).value("unreviewed").toList())
-            out << v.toMap().value("id").toString();
-        return out;
+            if (v.toMap().value("id").toString() == id) return true;
+        return false;
     };
-    const QStringList before = listed();
-    const QString s0 = status(ids[0]), s1 = status(ids[1]), s2 = status(ids[2]);
+    QStringList st;
+    QList<bool> in;
+    for (const double c : {0.80, 0.36, 0.95}) {
+        rec->confidence = c;
+        st << status();
+        in << listed();
+    }
     check(QStringLiteral(
               "W-12 the export warning names prints nobody reviewed that are \"check recommended\" or "
               "\"review required\", not those accepted automatically"),
-          before.contains(ids[0]) && before.contains(ids[1]) && !before.contains(ids[2]),
-          QStringLiteral("listed %1 of 3 (80 %: %2, 36 %: %3, 95 %: %4)")
-              .arg(before.size())
-              .arg(before.contains(ids[0]))
-              .arg(before.contains(ids[1]))
-              .arg(before.contains(ids[2])));
+          in[0] && in[1] && !in[2],
+          QStringLiteral("listed at 80 %: %1, 36 %: %2, 95 %: %3").arg(in[0]).arg(in[1]).arg(in[2]));
     check(QStringLiteral("W-12 an automatic acceptance reads differently from a person's review"),
-          s2 == tr("Accepted automatically") && s0.contains(tr("Check recommended")) &&
-              s1.contains(tr("Review required")) && !s0.contains(tr("Reviewed")),
-          QStringLiteral("80 %: \"%1\" · 36 %: \"%2\" · 95 %: \"%3\"").arg(s0, s1, s2));
-    app_->setReviewed(ids[0], true);
-    const QStringList after = listed();
+          st[2] == tr("Accepted automatically") && st[0].contains(tr("Check recommended")) &&
+              st[1].contains(tr("Review required")) && !st[0].contains(tr("Reviewed")),
+          QStringLiteral("80 %: \"%1\" · 36 %: \"%2\" · 95 %: \"%3\"").arg(st[0], st[1], st[2]));
+    rec->confidence = 0.80;
+    app_->setReviewed(id, true);
     check(QStringLiteral(
               "W-12 a print a person marked reviewed reads \"Reviewed\" and leaves the export warning"),
-          !after.contains(ids[0]) && after.contains(ids[1]) && status(ids[0]).contains(tr("Reviewed")),
-          QStringLiteral("listed %1; status \"%2\"").arg(after.size()).arg(status(ids[0])));
+          !listed() && status().contains(tr("Reviewed")),
+          QStringLiteral("listed %1; status \"%2\"").arg(listed()).arg(status()));
     app_->newProject();
 }
 
