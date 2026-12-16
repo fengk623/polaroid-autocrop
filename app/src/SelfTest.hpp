@@ -142,6 +142,10 @@ class SelfTest : public QObject {
     /// colours meet WCAG contrast (text ≥ 4.5:1, state borders and marks ≥ 3:1) on the surfaces they are
     /// used on, in both themes.
     void runThemeTokens();
+    /// F17 A20–A22 (U036, SelfTestDialogs.cpp): every dialog's buttons in both platform orders, Enter / Esc
+    /// and the destructive default, the home page's keys and relative dates, Tab / Shift+Tab hiding the
+    /// panels from the canvas and the library grid while Tab in a rail or a dialog still moves the focus.
+    void runDialogsHome();
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.

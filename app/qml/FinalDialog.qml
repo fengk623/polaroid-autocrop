@@ -52,19 +52,16 @@ FkDialog {
             color: Theme.textTertiary
             text: qsTr("Folder: %1").arg(d.plan.folder || "")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-            FkButton { text: qsTr("Cancel"); onClicked: d.close() }
-            FkButton {
-                primary: true
-                enabled: (d.plan.ready || []).length > 0 && (!outDepthBox.visible || outDepthBox.checked)
-                text: qsTr("Export")
-                onClicked: {
-                    d.close()
-                    App.exportFinal(d.ids, { "scale": scaleBox.checked, "accept_lower_depth": depthBox.checked,
-                                             "reduce_output_depth": outDepthBox.checked })
-                }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            primaryName: "finalConfirm"
+            primaryEnabled: (d.plan.ready || []).length > 0 && (!outDepthBox.visible || outDepthBox.checked)
+            primaryText: qsTr("Export")
+            onAccepted: {
+                d.close()
+                App.exportFinal(d.ids, { "scale": scaleBox.checked, "accept_lower_depth": depthBox.checked,
+                                         "reduce_output_depth": outDepthBox.checked })
             }
         }
     }

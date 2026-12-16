@@ -6899,6 +6899,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("dialogs")) { // U036: dialog buttons, home page keys, Tab
+        runDialogsHome();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("library")) { // U018–U019: the library sections alone
         runLibrary();
         runHome();
@@ -7363,6 +7366,7 @@ int SelfTest::run() {
     runDetectSafety();
     runTextLayout();
     runLifecycle();
+    runDialogsHome();
 
     QJsonObject report{{"product", "FrameKeeper"},
                        {"version", app_->version()},

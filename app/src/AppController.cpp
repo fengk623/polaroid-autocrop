@@ -1389,6 +1389,21 @@ const AppController::LibraryCardDisk& AppController::libraryCardDisk(const QStri
     return cardDisk_.emplace(folder, std::move(d)).first->second;
 }
 
+QString AppController::relativeTime(qint64 then, qint64 now) const {
+    if (now < 0) now = QDateTime::currentSecsSinceEpoch();
+    const qint64 s = std::max<qint64>(0, now - then);
+    const qint64 minute = 60, hour = 60 * minute, day = 24 * hour;
+    if (s < minute) return tr("just now");
+    if (s < hour) return s < 2 * minute ? tr("1 minute ago") : tr("%1 minutes ago").arg(s / minute);
+    if (s < day) return s < 2 * hour ? tr("1 hour ago") : tr("%1 hours ago").arg(s / hour);
+    const qint64 days = s / day;
+    if (days < 2) return tr("yesterday");
+    if (days < 7) return tr("%1 days ago").arg(days);
+    if (days < 30) return days < 14 ? tr("1 week ago") : tr("%1 weeks ago").arg(days / 7);
+    if (days < 365) return days < 60 ? tr("1 month ago") : tr("%1 months ago").arg(days / 30);
+    return days < 730 ? tr("1 year ago") : tr("%1 years ago").arg(days / 365);
+}
+
 QVariantList AppController::libraryCards() const {
     QVariantList out;
     auto when = [](const std::string& iso) {
@@ -1396,6 +1411,19 @@ QVariantList AppController::libraryCards() const {
         return t < 0
                    ? QString()
                    : QLocale().toString(QDateTime::fromSecsSinceEpoch(t).toLocalTime(), QLocale::ShortFormat);
+    };
+    // U036: the tooltip's full date, the meta line's relative time
+    auto full = [](const std::string& iso) {
+        const qint64 t = fk::isoUtcToEpoch(iso);
+        if (t < 0) return QString();
+        const QDateTime dt = QDateTime::fromSecsSinceEpoch(t).toLocalTime();
+        const QLocale loc;
+        return loc.toString(dt.date(), QLocale::LongFormat) + QStringLiteral(" ") +
+               loc.toString(dt.time(), QLocale::ShortFormat);
+    };
+    auto ago = [this](const std::string& iso) {
+        const qint64 t = fk::isoUtcToEpoch(iso);
+        return t < 0 ? QString() : relativeTime(t);
     };
     for (const QString& folder : settings_.value("recentLibraries").toStringList()) {
         const LibraryCardDisk& d = libraryCardDisk(folder);
@@ -1413,6 +1441,9 @@ QVariantList AppController::libraryCards() const {
             {"prints", current ? counts().value("prints").toInt() : (m ? m->printCount : -1)},
             {"opened", m ? when(current ? library_.openedAt : m->openedAt) : QString()},
             {"modified", m ? when(current ? library_.modifiedAt : m->modifiedAt) : QString()},
+            {"openedAgo", m ? ago(current ? library_.openedAt : m->openedAt) : QString()},
+            {"openedFull", m ? full(current ? library_.openedAt : m->openedAt) : QString()},
+            {"modifiedFull", m ? full(current ? library_.modifiedAt : m->modifiedAt) : QString()},
             {"current", current},
             {"inUse", d.inUse},
             {"readOnly", current && readOnly_}};

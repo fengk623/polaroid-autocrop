@@ -121,6 +121,13 @@ ApplicationWindow {
         function toggleLeft() { App.setSetting("showLeftRail", !App.settings.showLeftRail) }
         function toggleRight() { App.setSetting("showRightRail", !App.settings.showRightRail) }
         function toggleFilmstrip() { App.setSetting("showFilmstrip", !App.settings.showFilmstrip) }
+        // U036: Tab — both side rails (shown if both were hidden, else hidden)
+        function toggleRails() {
+            const on = !(App.settings.showLeftRail || App.settings.showRightRail)
+            App.setSetting("showLeftRail", on); App.setSetting("showRightRail", on)
+        }
+        // U036: Tab in the Library workspace (it has no filmstrip): its two rails, for this session
+        function toggleLibraryRails() { win.libraryRailsHidden = !win.libraryRailsHidden }
         function toggleAll() {
             const on = !(App.settings.showLeftRail || App.settings.showRightRail || App.settings.showFilmstrip)
             App.setSetting("showLeftRail", on); App.setSetting("showRightRail", on); App.setSetting("showFilmstrip", on)
@@ -178,7 +185,20 @@ ApplicationWindow {
     // a selected handle owns the arrows (Shift = 10 px nudge), also with Shift (UX-03)
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }
-    Shortcut { sequence: "Escape"; enabled: win.editKeys && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
+    // U036: not with a dialog open — Esc is its Cancel (window shortcuts are not blocked by Qt's modal popups)
+    Shortcut { sequence: "Escape"; enabled: win.editKeys && !win.modalOpen && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
+    // F17 A22 (U036, spec §4.17): Tab hides / shows both side rails, Shift+Tab the rails and the filmstrip — only
+    // while the canvas, the library grid or single view, or the filmstrip has the keyboard focus; anywhere else
+    // (rails, dialogs, fields) Tab keeps moving the focus (accessibility)
+    function panelKeysFocus(item) {
+        for (let p = item; p; p = p.parent)
+            if (p === canvasArea.canvas || p === filmstrip || p.objectName === "libraryGrid" || p.objectName === "librarySingle")
+                return true
+        return false
+    }
+    readonly property bool panelKeys: !typing && !modalOpen && panelKeysFocus(activeFocusItem)
+    Shortcut { sequence: "Tab"; enabled: win.panelKeys; onActivated: win.workspace === "library" ? cmd.toggleLibraryRails() : cmd.toggleRails() }
+    Shortcut { sequence: "Shift+Tab"; enabled: win.panelKeys; onActivated: win.workspace === "library" ? cmd.toggleLibraryRails() : cmd.toggleAll() }
     // UX-05/06 (U019): G = Library, D = Edit Photos (as in Lightroom)
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: App.setSetting("workspace", "edit") }
@@ -248,7 +268,9 @@ ApplicationWindow {
         App.settings.showRightRail ? (rightGrip.dragWidth >= 0 ? rightGrip.dragWidth : App.settings.rightRailWidth) : 0,
         2 * Theme.edgeStrip)
     // M10: the Library workspace keeps the centre's minimum the same way (its rails: libraries, information)
-    readonly property var libraryRailWidths: fitRails(App.settings.leftRailWidth, showHome ? 0 : App.settings.rightRailWidth, 0)
+    readonly property var libraryRailWidths: fitRails(libraryRailsHidden && !showHome ? 0 : App.settings.leftRailWidth,
+                                                      showHome || libraryRailsHidden ? 0 : App.settings.rightRailWidth, 0)
+    property bool libraryRailsHidden: false // U036: Tab in the library grid or single view
     /// The widths of the left and right rails (0 = not shown) that leave the centre Theme.centreMin; `fixed` is
     /// what else the row holds besides the rails' 1 px lines.
     function fitRails(L, R, fixed) {
@@ -272,13 +294,14 @@ ApplicationWindow {
         visible: win.workspace === "library"
         LibraryRail {
             objectName: "libraryRail"
+            visible: !win.libraryRailsHidden || win.showHome
             cmd: cmd
             home: win.showHome
             onHomeRequested: (h) => win.homeShown = h
             Layout.preferredWidth: win.libraryRailWidths[0]
             Layout.fillHeight: true
         }
-        Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
+        Rectangle { visible: !win.libraryRailsHidden || win.showHome; Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -303,9 +326,9 @@ ApplicationWindow {
                 width: Math.min(parent.width - 40, 600)
             }
         }
-        Rectangle { visible: !win.showHome; Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
+        Rectangle { visible: !win.showHome && !win.libraryRailsHidden; Layout.fillHeight: true; implicitWidth: 1; color: Theme.lineRegion }
         LibraryInfo {
-            visible: !win.showHome
+            visible: !win.showHome && !win.libraryRailsHidden
             Layout.preferredWidth: win.libraryRailWidths[1]
             Layout.fillHeight: true
         }
@@ -477,12 +500,12 @@ ApplicationWindow {
             else App.importFolder(selectedFolder)
         }
     }
-    ExportDialog { id: exportDialog; onChooseFolder: cmd.chooseExportFolder() }
+    ExportDialog { id: exportDialog; objectName: "exportDialog"; onChooseFolder: cmd.chooseExportFolder() }
     RelinkDialog { id: relinkDialog }
     FinalDialog { id: finalDialog }
     SettingsDialog { id: settingsDialog }
     AboutDialog { id: aboutDialog }
-    NameDialog { id: nameDialog; onDone: (t) => App.saveTemplate(t) }
+    NameDialog { id: nameDialog; objectName: "templateNameDialog"; onDone: (t) => App.saveTemplate(t) }
     NameDialog {
         id: renameDialog
         objectName: "renameLibraryDialog"
@@ -520,19 +543,19 @@ ApplicationWindow {
                 visible: (redetectConfirm.info.manual || 0) > 0
                 text: qsTr("Also replace the boundaries edited by hand (%n print(s))", "", redetectConfirm.info.manual || 0)
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton { text: qsTr("Cancel"); onClicked: redetectConfirm.close() }
-                FkButton {
-                    primary: true
-                    text: redetectConfirm.pending.all ? qsTr("Detect all") : qsTr("Detect again")
-                    onClicked: {
-                        const p = redetectConfirm.pending
-                        const replace = replaceManualCheck.visible && replaceManualCheck.checked
-                        redetectConfirm.close()
-                        if (p.all) App.detectAllScans(p.tmpl, replace)
-                        else App.detectScan(p.scan, p.tmpl, replace)
-                    }
+            // U036: replaces detected boundaries — Cancel is the default; the primary names the verb
+            FkButtonRow {
+                Layout.fillWidth: true
+                dialog: redetectConfirm
+                destructive: true
+                primaryName: "redetectAccept"
+                primaryText: redetectConfirm.pending.all ? qsTr("Detect All") : qsTr("Detect Again")
+                onAccepted: {
+                    const p = redetectConfirm.pending
+                    const replace = replaceManualCheck.visible && replaceManualCheck.checked
+                    redetectConfirm.close()
+                    if (p.all) App.detectAllScans(p.tmpl, replace)
+                    else App.detectScan(p.scan, p.tmpl, replace)
                 }
             }
         }
@@ -564,16 +587,17 @@ ApplicationWindow {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
                 text: redetectReviewDialog.message
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton { text: qsTr("Cancel"); onClicked: redetectReviewDialog.answer("cancel") }
-                FkButton { objectName: "redetectKeep"; text: qsTr("Keep them"); onClicked: redetectReviewDialog.answer("keep") }
-                FkButton {
-                    objectName: "redetectRemove"
-                    primary: true
-                    text: qsTr("Remove %n print(s)", "", redetectReviewDialog.review.removed || 0)
-                    onClicked: redetectReviewDialog.answer("remove")
-                }
+            FkButtonRow {
+                Layout.fillWidth: true
+                dialog: redetectReviewDialog
+                destructive: true
+                primaryName: "redetectRemove"
+                primaryText: qsTr("Remove %n print(s)", "", redetectReviewDialog.review.removed || 0)
+                alternateName: "redetectKeep"
+                alternateText: qsTr("Keep Them")
+                onAccepted: redetectReviewDialog.answer("remove")
+                onAlternate: redetectReviewDialog.answer("keep")
+                // Cancel / Esc: rejected → closed with no choice → "cancel"
             }
         }
     }
@@ -594,15 +618,13 @@ ApplicationWindow {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
                 text: removeScanConfirm.message
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton { text: qsTr("Cancel"); onClicked: removeScanConfirm.close() }
-                FkButton {
-                    objectName: "removeScanAccept"
-                    primary: true
-                    text: qsTr("Remove")
-                    onClicked: { removeScanConfirm.close(); App.removeScan(removeScanConfirm.scanId) }
-                }
+            FkButtonRow {
+                Layout.fillWidth: true
+                dialog: removeScanConfirm
+                destructive: true
+                primaryName: "removeScanAccept"
+                primaryText: qsTr("Remove")
+                onAccepted: { removeScanConfirm.close(); App.removeScan(removeScanConfirm.scanId) }
             }
         }
     }
@@ -698,17 +720,18 @@ ApplicationWindow {
                                                     : qsTr("Continue?"))
                         + (win.pendingReplace.jobs > 0 ? " " + qsTr("%n background task(s) will be cancelled.", "", win.pendingReplace.jobs) : "")
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton {
-                    text: win.pendingReplace && win.pendingReplace.unsaved ? qsTr("Don't save") : qsTr("Continue")
-                    onClicked: win.finishReplace("dontsave")
-                }
-                FkButton { text: qsTr("Cancel"); onClicked: win.finishReplace("cancel") }
-                FkButton {
-                    visible: win.pendingReplace !== null && win.pendingReplace.unsaved
-                    primary: true; text: qsTr("Save"); onClicked: win.finishReplace("save")
-                }
+            // unsaved: Save (default) · Don't Save · Cancel; only jobs running: Continue (default) · Cancel
+            FkButtonRow {
+                readonly property bool unsaved: win.pendingReplace !== null && win.pendingReplace.unsaved
+                Layout.fillWidth: true
+                dialog: replaceConfirm
+                primaryName: unsaved ? "replaceSave" : "replaceContinue"
+                primaryText: unsaved ? qsTr("Save") : qsTr("Continue")
+                alternateName: "replaceDontSave"
+                alternateText: unsaved ? qsTr("Don't Save") : ""
+                onAccepted: win.finishReplace(unsaved ? "save" : "dontsave")
+                onAlternate: win.finishReplace("dontsave")
+                onCancelled: win.finishReplace("cancel")
             }
         }
     }
@@ -729,10 +752,12 @@ ApplicationWindow {
                        : qsTr("A backup from the last save is available (%1, %2). Restore it? The damaged file is kept next to it under a new name."))
                       .arg(backupDialog.backupName).arg(backupDialog.backupTime)
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton { text: qsTr("Cancel"); onClicked: backupDialog.close() }
-                FkButton { primary: true; text: qsTr("Restore backup"); onClicked: { backupDialog.close(); win.replaceProject("restore", backupDialog.path) } }
+            FkButtonRow {
+                Layout.fillWidth: true
+                dialog: backupDialog
+                primaryName: "restoreBackup"
+                primaryText: qsTr("Restore Backup")
+                onAccepted: { backupDialog.close(); win.replaceProject("restore", backupDialog.path) }
             }
         }
     }
@@ -752,10 +777,15 @@ ApplicationWindow {
                 text: qsTr("FrameKeeper on %1 (user %2) had this library open and has not been seen since %3 — it probably quit unexpectedly. The library is open read-only. Take it over? If that FrameKeeper is in fact still running, its unsaved changes can no longer be saved into the library.")
                       .arg(staleLockDialog.host).arg(staleLockDialog.user).arg(staleLockDialog.lastSeen)
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton { text: qsTr("Keep read-only"); onClicked: staleLockDialog.close() }
-                FkButton { primary: true; text: qsTr("Take over"); onClicked: { staleLockDialog.close(); App.takeOverLibrary() } }
+            // taking over may lose the other instance's unsaved changes: Keep Read-Only is the default
+            FkButtonRow {
+                Layout.fillWidth: true
+                dialog: staleLockDialog
+                destructive: true
+                cancelText: qsTr("Keep Read-Only")
+                primaryName: "takeOverLibrary"
+                primaryText: qsTr("Take Over")
+                onAccepted: { staleLockDialog.close(); App.takeOverLibrary() }
             }
         }
     }
@@ -785,9 +815,11 @@ ApplicationWindow {
                     FkButton { primary: true; text: qsTr("Recover"); onClicked: { recoveryDialog.close(); win.replaceProject("recover", modelData.file) } }
                 }
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                FkButton { text: qsTr("Later"); onClicked: recoveryDialog.close() }
+            FkButtonRow {
+                Layout.fillWidth: true
+                dialog: recoveryDialog
+                showPrimary: false
+                cancelText: qsTr("Later")
             }
         }
     }
@@ -799,7 +831,7 @@ ApplicationWindow {
     readonly property var commands: cmd // self-test: the same commands as the menus
     readonly property var modalDialogs: [relinkDialog, exportDialog, finalDialog, settingsDialog, aboutDialog,
                                          nameDialog, redetectConfirm, redetectReviewDialog, removeScanConfirm, replaceConfirm, backupDialog, recoveryDialog,
-                                         libraryDialog, staleLockDialog, renameDialog]
+                                         libraryDialog, staleLockDialog, renameDialog, homePage.removeConfirm]
     function closeDialogs() {
         for (const d of modalDialogs)
             d.close()

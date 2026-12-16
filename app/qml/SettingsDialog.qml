@@ -88,9 +88,13 @@ FkDialog {
             color: Theme.textTertiary
             text: qsTr("FrameKeeper works offline: it never uploads images and sends no usage data.")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            FkButton { primary: true; text: qsTr("Done"); onClicked: d.close() }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            showCancel: false
+            primaryName: "settingsDone"
+            primaryText: qsTr("Done")
+            onAccepted: d.close()
         }
     }
 }
