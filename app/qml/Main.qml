@@ -182,21 +182,46 @@ ApplicationWindow {
     // UX-05/06 (U019): G = Library, D = Edit Photos (as in Lightroom)
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: App.setSetting("workspace", "edit") }
-    // U020: in the library — E one at a time, 0–5 stars, 6–9 colour labels, P / X / U pick, reject, unflag
+    // U020: in the library — E one at a time, 0–5 stars, 6–9 colour labels, P / X / U pick, reject, unflag.
+    // F17 U033 (A11–A13): in the grid a key applies to every selected print, in the single view only to the print
+    // shown; Shift + the same key applies and moves to the next one — also in Edit Photos, to the current print
+    // (there the plain digits stay the canvas views and X excludes). A HUD on the image confirms each key.
     Shortcut { sequence: "E"; enabled: !win.typing && App.isLibrary; onActivated: { App.setSetting("workspace", "library"); win.homeShown = false; App.setLibraryView("mode", "single") } }
-    Shortcut { sequence: "0"; enabled: win.libraryKeys; onActivated: App.libraryApply({ rating: 0 }) }
-    Shortcut { sequence: "1"; enabled: win.libraryKeys; onActivated: App.libraryApply({ rating: 1 }) }
-    Shortcut { sequence: "2"; enabled: win.libraryKeys; onActivated: App.libraryApply({ rating: 2 }) }
-    Shortcut { sequence: "3"; enabled: win.libraryKeys; onActivated: App.libraryApply({ rating: 3 }) }
-    Shortcut { sequence: "4"; enabled: win.libraryKeys; onActivated: App.libraryApply({ rating: 4 }) }
-    Shortcut { sequence: "5"; enabled: win.libraryKeys; onActivated: App.libraryApply({ rating: 5 }) }
-    Shortcut { sequence: "6"; enabled: win.libraryKeys; onActivated: App.libraryApply({ colorLabel: "red" }) }
-    Shortcut { sequence: "7"; enabled: win.libraryKeys; onActivated: App.libraryApply({ colorLabel: "yellow" }) }
-    Shortcut { sequence: "8"; enabled: win.libraryKeys; onActivated: App.libraryApply({ colorLabel: "green" }) }
-    Shortcut { sequence: "9"; enabled: win.libraryKeys; onActivated: App.libraryApply({ colorLabel: "blue" }) }
-    Shortcut { sequence: "P"; enabled: win.libraryKeys; onActivated: App.libraryApply({ pick: "picked" }) }
-    Shortcut { sequence: "X"; enabled: win.libraryKeys; onActivated: App.libraryApply({ pick: "rejected" }) }
-    Shortcut { sequence: "U"; enabled: win.libraryKeys; onActivated: App.libraryApply({ pick: "none" }) }
+    readonly property string rateScope: workspace === "edit" ? "edit" : (App.libraryView.mode === "single" ? "current" : "selection")
+    readonly property bool rateShiftKeys: libraryKeys || (editKeys && App.currentItemId.length > 0)
+    function rateKey(values, advance) {
+        const scope = rateScope
+        const n = App.libraryApplyKey(values, scope, advance)
+        if (n <= 0) return
+        if (scope === "edit") editHud.show(values, n, false)
+        else libraryHud.show(values, n, App.libraryView.show === "scans")
+    }
+    Shortcut { sequence: "0"; enabled: win.libraryKeys; onActivated: win.rateKey({ rating: 0 }, false) }
+    Shortcut { sequence: "1"; enabled: win.libraryKeys; onActivated: win.rateKey({ rating: 1 }, false) }
+    Shortcut { sequence: "2"; enabled: win.libraryKeys; onActivated: win.rateKey({ rating: 2 }, false) }
+    Shortcut { sequence: "3"; enabled: win.libraryKeys; onActivated: win.rateKey({ rating: 3 }, false) }
+    Shortcut { sequence: "4"; enabled: win.libraryKeys; onActivated: win.rateKey({ rating: 4 }, false) }
+    Shortcut { sequence: "5"; enabled: win.libraryKeys; onActivated: win.rateKey({ rating: 5 }, false) }
+    Shortcut { sequence: "6"; enabled: win.libraryKeys; onActivated: win.rateKey({ colorLabel: "red" }, false) }
+    Shortcut { sequence: "7"; enabled: win.libraryKeys; onActivated: win.rateKey({ colorLabel: "yellow" }, false) }
+    Shortcut { sequence: "8"; enabled: win.libraryKeys; onActivated: win.rateKey({ colorLabel: "green" }, false) }
+    Shortcut { sequence: "9"; enabled: win.libraryKeys; onActivated: win.rateKey({ colorLabel: "blue" }, false) }
+    Shortcut { sequence: "P"; enabled: win.libraryKeys; onActivated: win.rateKey({ pick: "picked" }, false) }
+    Shortcut { sequence: "X"; enabled: win.libraryKeys; onActivated: win.rateKey({ pick: "rejected" }, false) }
+    Shortcut { sequence: "U"; enabled: win.libraryKeys; onActivated: win.rateKey({ pick: "none" }, false) }
+    Shortcut { sequence: "Shift+0"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ rating: 0 }, true) }
+    Shortcut { sequence: "Shift+1"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ rating: 1 }, true) }
+    Shortcut { sequence: "Shift+2"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ rating: 2 }, true) }
+    Shortcut { sequence: "Shift+3"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ rating: 3 }, true) }
+    Shortcut { sequence: "Shift+4"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ rating: 4 }, true) }
+    Shortcut { sequence: "Shift+5"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ rating: 5 }, true) }
+    Shortcut { sequence: "Shift+6"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ colorLabel: "red" }, true) }
+    Shortcut { sequence: "Shift+7"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ colorLabel: "yellow" }, true) }
+    Shortcut { sequence: "Shift+8"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ colorLabel: "green" }, true) }
+    Shortcut { sequence: "Shift+9"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ colorLabel: "blue" }, true) }
+    Shortcut { sequence: "Shift+P"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ pick: "picked" }, true) }
+    Shortcut { sequence: "Shift+X"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ pick: "rejected" }, true) }
+    Shortcut { sequence: "Shift+U"; enabled: win.rateShiftKeys; onActivated: win.rateKey({ pick: "none" }, true) }
     // UX-03: a lone tap of Shift switches the edited boundary (Outer ↔ Inner). Holding Shift only constrains a
     // drag; Shift+click, Shift+arrows, Shift+wheel and Shift shortcuts never switch (ShiftTap). Not while typing,
     // not with a dialog or menu open, never mid-drag (the canvas refuses).
@@ -294,6 +319,13 @@ ApplicationWindow {
                 anchors.fill: parent
                 visible: !win.showHome && win.workspace === "library"
             }
+            Hud { // U033 (A12): what a rating, label or pick key did, centred low over the grid or the picture
+                id: libraryHud
+                objectName: "libraryHud"
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Math.max(64, parent.height * 0.14)
+            }
             Toasts {
                 id: libraryToasts
                 objectName: "libraryToasts"
@@ -347,6 +379,13 @@ ApplicationWindow {
                     cmd: cmd
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Hud { // U033 (A12): a Shift + rating, label or pick key, centred low over the canvas
+                        id: editHud
+                        objectName: "editHud"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: Math.max(64, parent.height * 0.14)
+                    }
                     Toasts {
                         id: toasts
                         objectName: "toasts"

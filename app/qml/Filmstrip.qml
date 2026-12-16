@@ -54,6 +54,9 @@ Rectangle {
             required property bool finalExported
             required property bool current
             required property bool selected
+            required property int rating     // U033: the library's rating, pick and colour label
+            required property string pick
+            required property string colorLabel
             width: Math.min(162, Math.max(72, img.implicitWidth > 0 ? img.implicitWidth * 108 / Math.max(1, img.implicitHeight) : 88))
             height: list.height
             hoverEnabled: true
@@ -129,6 +132,26 @@ Rectangle {
                             Icon { visible: cell.excluded; name: "excluded"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
                         }
                     }
+                    Icon { // U033: pick flag, top left
+                        objectName: "cellFlag"
+                        visible: cell.pick === "picked" || cell.pick === "rejected"
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 3
+                        name: cell.pick === "picked" ? "flag" : "reject"
+                        size: Theme.iconStatus
+                        stroke: 1.4
+                        color: cell.pick === "picked" ? Theme.glyphOnScrim : Theme.error
+                        fill: cell.pick === "picked" ? Theme.glyphOnScrim : "transparent"
+                    }
+                    Rectangle { // U033: colour label bar along the thumbnail's bottom edge
+                        visible: cell.colorLabel.length > 0 && cell.colorLabel !== "none"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 3
+                        color: Theme.labelColors[cell.colorLabel] || "transparent"
+                    }
                     Rectangle {
                         anchors.fill: parent
                         color: "transparent"
@@ -137,13 +160,35 @@ Rectangle {
                     }
                     Icon { visible: cell.selected && !cell.current; name: "check"; size: 14; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 3 }
                 }
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 16
-                    text: cell.label + " · " + cell.scanName
-                    elide: Text.ElideMiddle
-                    font.pixelSize: Theme.fontCaption
-                    color: cell.confidence === "low" && !cell.reviewed ? Theme.error : (cell.current ? Theme.textPrimary : Theme.textSecondary)
+                    spacing: Theme.spacingXs
+                    Text {
+                        Layout.fillWidth: true
+                        text: cell.label + " · " + cell.scanName
+                        elide: Text.ElideMiddle
+                        font.pixelSize: Theme.fontCaption
+                        color: cell.confidence === "low" && !cell.reviewed ? Theme.error : (cell.current ? Theme.textPrimary : Theme.textSecondary)
+                    }
+                    Row { // U033: the rating as one drawn star and its number (the cell is too narrow for five)
+                        objectName: "cellRating"
+                        visible: cell.rating > 0
+                        spacing: Theme.spacing2xs
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "star"
+                            size: Theme.iconInline
+                            stroke: 1.4
+                            color: Theme.ratingStarFilled
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: cell.rating
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textSecondary
+                        }
+                    }
                 }
             }
             background: Rectangle { color: cell.hovered ? Theme.hoverOverlay : "transparent"; radius: 2 }

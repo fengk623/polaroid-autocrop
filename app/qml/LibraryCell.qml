@@ -41,6 +41,7 @@ Item {
             anchors.fill: parent
             anchors.margins: 6
             spacing: 3
+            z: 1 // above the cell's MouseArea: only the hover stars take clicks, the rest passes through
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -67,13 +68,16 @@ Item {
                     color: Theme.labelColors[cell.colorLabel] || Theme.textTertiary
                     border.color: Theme.surfacePanel
                 }
-                Text { // pick flag
+                Icon { // pick flag (U033: drawn, not a glyph)
+                    objectName: "cellFlag"
                     visible: cell.pick === "picked" || cell.pick === "rejected"
                     anchors.left: parent.left
                     anchors.top: parent.top
-                    text: cell.pick === "picked" ? "⚑" : "✕"
-                    font.pixelSize: Theme.iconStatus
+                    name: cell.pick === "picked" ? "flag" : "reject"
+                    size: Theme.iconStatus
+                    stroke: 1.4
                     color: cell.pick === "picked" ? Theme.textPrimary : Theme.error
+                    fill: cell.pick === "picked" ? Theme.textPrimary : "transparent"
                 }
             }
             Text {
@@ -94,10 +98,14 @@ Item {
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textTertiary
                 }
-                Text {
-                    text: cell.rating > 0 ? "★".repeat(cell.rating) : ""
-                    font.pixelSize: Theme.fontCaption
-                    color: Theme.warning
+                // U033: icon stars (14); on hover the empty ones show and a click rates this cell's entry
+                RatingStars {
+                    Layout.rightMargin: Theme.hit - 4 // clear of the ⋯ button in the corner
+                    value: cell.rating
+                    size: Theme.iconStatus
+                    showEmpty: cellHover.hovered && !App.readOnly
+                    interactive: cellHover.hovered && !App.readOnly
+                    onPicked: (v) => App.setLibraryMeta(cell.entryId, { rating: v })
                 }
             }
         }

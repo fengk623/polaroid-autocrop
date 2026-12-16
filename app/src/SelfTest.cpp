@@ -6905,7 +6905,11 @@ int SelfTest::runScenario(const QString& name) {
         runLibrary();
         runHome();
         runLibraryGrid();
+        runRatings();
         runWorkspaces();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("ratings")) { // U033: ratings, labels, flags, HUD, info panel alone
+        runRatings();
         rc = allOk_ ? 0 : 1;
     }
     QJsonObject report{
@@ -7357,6 +7361,7 @@ int SelfTest::run() {
     runLibrary();
     runHome();
     runLibraryGrid();
+    runRatings();
     runWorkspaces();
     runFreezeRegression();
     runLayout();

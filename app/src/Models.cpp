@@ -113,6 +113,12 @@ QVariant ItemListModel::data(const QModelIndex& index, int role) const {
         return r.scanCell;
     case EditsRole:
         return r.edits;
+    case RatingRole:
+        return r.rating;
+    case PickRole:
+        return r.pick;
+    case ColorLabelRole:
+        return r.colorLabel;
     default:
         return {};
     }
@@ -127,7 +133,9 @@ QHash<int, QByteArray> ItemListModel::roleNames() const {
             {ExportedRole, "exported"},     {RelinkedRole, "relinked"},
             {CompositedRole, "composited"}, {FinalExportedRole, "finalExported"},
             {CurrentRole, "current"},       {SelectedRole, "selected"},
-            {ScanCellRole, "scanCell"},     {EditsRole, "edits"}};
+            {ScanCellRole, "scanCell"},     {EditsRole, "edits"},
+            {RatingRole, "rating"},         {PickRole, "pick"},
+            {ColorLabelRole, "colorLabel"}};
 }
 
 void ItemListModel::setRows(std::vector<ItemRow> rows) {

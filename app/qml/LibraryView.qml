@@ -84,8 +84,9 @@ Rectangle {
                 Text { text: qsTr("Show"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
                 FkCombo {
                     objectName: "libraryMinRating"
-                    model: [{ text: qsTr("Any rating"), value: 0 }, { text: "★ 1+", value: 1 }, { text: "★ 2+", value: 2 },
-                            { text: "★ 3+", value: 3 }, { text: "★ 4+", value: 4 }, { text: "★ 5", value: 5 }]
+                    // U033 (F17 A10): words, not star glyphs (a glyph the font lacks draws a box, AGENTS.md T24)
+                    model: [{ text: qsTr("Any rating"), value: 0 }, { text: qsTr("1+ stars"), value: 1 }, { text: qsTr("2+ stars"), value: 2 },
+                            { text: qsTr("3+ stars"), value: 3 }, { text: qsTr("4+ stars"), value: 4 }, { text: qsTr("5 stars"), value: 5 }]
                     value: view.v.minRating
                     onPicked: (x) => App.setLibraryView("minRating", x)
                 }
