@@ -6,6 +6,9 @@
    literal (#rgb/#rrggbb/#aarrggbb strings, named colours, Qt.rgba/hsla/hsva with literal channels) and no
    numeric font size (font.pixelSize / font.pointSize with a number in the expression).
 3. Theme.qml and the token table of docs/ui-reference.md §4.2 carry the same dark/light values.
+4. F17 A10 (U033): no QML view draws a rating, flag or label as a Unicode glyph (★ ☆ ⚑ ⚐ ✕ ✖ ∅): stars, flags
+   and the "no label" swatch are icons (Icon.qml, RatingStars, FlagButtons, ColorLabelPicker), so they never
+   fall back to a box (AGENTS.md T24).
 """
 import re, subprocess, sys
 from pathlib import Path
@@ -139,6 +142,14 @@ if THEME.exists() and DOC.exists():
     for name in doc:
         if name not in theme:
             bad.append(f"docs/ui-reference.md §4.2: `{name}` has dark/light values but Theme.qml has no such token")
+
+# ---- 4. rating / flag / label glyphs (F17 A10)
+GLYPHS = "★☆⚑⚐✕✖∅"
+for qml in sorted(QML_DIR.glob("*.qml")):
+    for n, line in enumerate(qml.read_text(encoding="utf-8").splitlines(), 1):
+        code = strip_comment(line)
+        for g in sorted(set(c for c in code if c in GLYPHS)):
+            bad.append(f"app/qml/{qml.name}:{n}: glyph {g} (U+{ord(g):04X}) drawn as text; use the icons (F17 A10)")
 
 for b in bad:
     print("repo check:", b)

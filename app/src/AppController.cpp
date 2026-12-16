@@ -1263,11 +1263,10 @@ fk::LibraryMeta* metaOf(fk::Project& p, const std::string& id) {
 }
 } // namespace
 
-bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values) {
-    if (readOnly_) return false;
-    fk::LibraryMeta* m = metaOf(project_, toStd(id));
-    if (!m) return false;
-    fk::LibraryMeta next = *m;
+namespace {
+/// `values` (setLibraryMeta's keys) over `cur`; false when a value is not allowed.
+bool mergeLibraryMeta(const fk::LibraryMeta& cur, const QVariantMap& values, fk::LibraryMeta& next) {
+    next = cur;
     static const QStringList picks{QStringLiteral("none"), QStringLiteral("picked"),
                                    QStringLiteral("rejected")};
     static const QStringList colors{QStringLiteral("none"),   QStringLiteral("red"),
@@ -1298,6 +1297,16 @@ bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values)
         if (!ok || o < 0) return false;
         next.manualOrder = o;
     }
+    return true;
+}
+} // namespace
+
+bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values) {
+    if (readOnly_) return false;
+    fk::LibraryMeta* m = metaOf(project_, toStd(id));
+    if (!m) return false;
+    fk::LibraryMeta next;
+    if (!mergeLibraryMeta(*m, values, next)) return false;
     if (next == *m) return true;
     *m = next;
     touch(false);
@@ -1635,17 +1644,54 @@ void AppController::librarySelect(const QString& id, bool extend, bool toggle) {
 }
 
 bool AppController::libraryApply(const QVariantMap& values) {
-    if (readOnly_) return false;
+    return libraryApplyKey(values, QStringLiteral("selection"), false) > 0;
+}
+
+int AppController::libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance) {
+    if (readOnly_) return 0;
+    const bool edit = scope == QLatin1String("edit");
+    const bool scans = !edit && libraryView().value("show").toString() == QLatin1String("scans");
     QStringList ids;
-    if (libraryView().value("show").toString() == QLatin1String("scans"))
-        ids << toQ(curScan_);
-    else
+    if (scans) {
+        if (!curScan_.empty()) ids << toQ(curScan_);
+    } else if (scope == QLatin1String("selection")) {
         ids = selectedItemIds();
-    if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
-    bool ok = !ids.isEmpty();
-    for (const QString& id : ids)
-        ok = setLibraryMeta(id, values) && ok;
-    return ok;
+        if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
+    } else if (!curItem_.empty()) {
+        ids << toQ(curItem_);
+    }
+    if (ids.isEmpty()) return 0;
+    // the next entry, taken before the change: a filter may hide the changed one
+    QString next;
+    if (advance) {
+        QStringList order;
+        if (edit) {
+            for (const auto& s : project_.scans)
+                for (const auto& it : s.items)
+                    order << toQ(it.itemId);
+        } else if (libraryGrid_) {
+            order = libraryGrid_->ids();
+        }
+        const qsizetype at = order.indexOf(toQ(scans ? curScan_ : curItem_));
+        if (at >= 0 && at + 1 < order.size()) next = order.at(at + 1);
+    }
+    std::vector<std::pair<fk::LibraryMeta*, fk::LibraryMeta>> changes;
+    for (const QString& id : ids) {
+        fk::LibraryMeta* m = metaOf(project_, toStd(id));
+        fk::LibraryMeta merged;
+        if (!m || !mergeLibraryMeta(*m, values, merged)) return 0;
+        if (!(merged == *m)) changes.emplace_back(m, merged);
+    }
+    for (auto& [m, merged] : changes)
+        *m = merged;
+    if (!changes.empty()) touch(false); // one rebuild for the whole selection
+    if (!next.isEmpty()) {
+        if (edit)
+            selectItem(next);
+        else
+            librarySelect(next);
+    }
+    return static_cast<int>(ids.size());
 }
 
 void AppController::libraryMove(const QString& id, const QString& where) {
@@ -3112,6 +3158,9 @@ void AppController::rebuildModels() {
             ir.current = it.itemId == curItem_;
             ir.selected = std::find(selection_.begin(), selection_.end(), it.itemId) != selection_.end();
             ir.edits = static_cast<int>(it.edits.size());
+            ir.rating = it.library.rating;
+            ir.pick = toQ(it.library.pick);
+            ir.colorLabel = toQ(it.library.colorLabel);
             irows.push_back(ir);
         }
     }

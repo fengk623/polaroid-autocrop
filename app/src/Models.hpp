@@ -22,6 +22,8 @@ struct ItemRow {
     bool reviewed = false, excluded = false, exported = false, relinked = false, composited = false,
          finalExported = false, current = false, selected = false, scanCell = false;
     int edits = 0;
+    int rating = 0; // U033: the library data drawn on the filmstrip cell
+    QString pick, colorLabel;
 };
 
 class ScanListModel : public QAbstractListModel {
@@ -81,7 +83,10 @@ class ItemListModel : public QAbstractListModel {
         CurrentRole,
         SelectedRole,
         ScanCellRole,
-        EditsRole
+        EditsRole,
+        RatingRole,
+        PickRole,
+        ColorLabelRole
     };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(rows_.size()); }

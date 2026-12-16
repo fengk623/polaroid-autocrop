@@ -170,6 +170,13 @@ class AppController : public QObject {
     /// Library data for the selection: the selected prints, or the current scan in the scans list
     /// (setLibraryMeta's keys).
     Q_INVOKABLE bool libraryApply(const QVariantMap& values);
+    /// F17 A11–A13 (U033): a rating, colour label or pick given with a key. `scope` "selection" (the grid):
+    /// every selected print; "current" (the single view): only the print shown; "edit" (Edit Photos, the
+    /// filmstrip): only the current print; in the library's scans list the current scan. With `advance` the
+    /// next entry (grid order; filmstrip order in Edit Photos) becomes the current one, taken before the
+    /// change (a filter may hide the changed entry). Returns how many entries it was applied to (0: refused,
+    /// read-only or nothing current); the catalog changes once.
+    Q_INVOKABLE int libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance);
     /// Manual order: moves `id` "first", "earlier", "later" or "last" in the shown list (switches the sort to
     /// manual, numbering every entry in the order shown).
     Q_INVOKABLE void libraryMove(const QString& id, const QString& where);
