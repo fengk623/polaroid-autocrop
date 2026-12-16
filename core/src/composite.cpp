@@ -199,6 +199,7 @@ struct Renderer {
         const double kscale = std::max(1.0, outToScan.m[0] != 0 || outToScan.m[1] != 0
                                                 ? std::hypot(outToScan.m[0], outToScan.m[3])
                                                 : 1.0);
+        const detail::Lanczos3 scanKernel(kscale), editKernel(1.0);
         detail::parallelFor(n, [&](int64_t r) {
             const int64_t v = v0 + r;
             uint8_t* row = rows + static_cast<size_t>(r) * px * outSize.w;
@@ -213,8 +214,7 @@ struct Renderer {
                         std::clamp<int64_t>(static_cast<int64_t>(std::floor(p.y)) - R.y, 0, R.h - 1);
                     std::memcpy(o, region.data() + sy * regionRow + sx * px, px);
                 } else {
-                    detail::lanczosSample(region.data(), R.w, R.h, ch, bits, p.x - R.x, p.y - R.y, kscale,
-                                          sv);
+                    scanKernel.sample(region.data(), R.w, R.h, ch, bits, p.x - R.x, p.y - R.y, sv);
                     for (int c = 0; c < ch; ++c)
                         detail::storeSample(o + c * bs, bits, sv[c]);
                 }
@@ -238,7 +238,7 @@ struct Renderer {
                     for (int c = 0; c < edCh; ++c)
                         ev[c] = ed.samplef(ex, ey, c);
                 } else {
-                    detail::lanczosSample(ed.data(), ed.width(), ed.height(), edCh, bits, q.x, q.y, 1.0, ev);
+                    editKernel.sample(ed.data(), ed.width(), ed.height(), edCh, bits, q.x, q.y, ev);
                 }
                 for (int c = 0; c < edCh; ++c) {
                     const float s = detail::sampleAt(o, px, ch, bits, 0, 0, c);
@@ -452,11 +452,12 @@ Result<ImageBuffer> renderSyntheticFrame(const ImageBuffer& pic, const FrameSpec
     const double sx = static_cast<double>(padded->width()) / T.w,
                  sy = static_cast<double>(padded->height()) / T.h;
     const double k = std::max(1.0, std::max(sx, sy));
+    const detail::Lanczos3 kernel(k);
     detail::parallelFor(T.h, [&](int64_t y) {
         for (int64_t x = 0; x < T.w; ++x) {
             float v[4];
-            detail::lanczosSample(padded->data(), padded->width(), padded->height(), ch, bits, (x + 0.5) * sx,
-                                  (y + 0.5) * sy, k, v);
+            kernel.sample(padded->data(), padded->width(), padded->height(), ch, bits, (x + 0.5) * sx,
+                          (y + 0.5) * sy, v);
             for (int c = 0; c < ch; ++c)
                 detail::storeSample(res.row(y) + (x * ch + c) * bs, bits, v[c]);
         }

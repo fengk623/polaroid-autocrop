@@ -28,6 +28,9 @@ int cmdEval(const std::vector<std::string>& args);
 int cmdRealEval(const std::vector<std::string>& args);
 int cmdMaskEval(const std::vector<std::string>& args);
 
+struct Args;
+int cmdBench(const Args& a);
+
 struct Args {
     std::vector<std::string> positional;
     std::vector<std::pair<std::string, std::string>> opts;

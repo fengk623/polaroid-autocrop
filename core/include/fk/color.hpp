@@ -57,6 +57,12 @@ struct PixelLayout {
     bool alpha = false;
 };
 
+class Transform;
+namespace detail {
+struct MatrixShaperRgb8;
+bool usesFastPath(const Transform& t); ///< tests and benchmarks (color_internal.hpp)
+} // namespace detail
+
 /// Colour transform; apply() is thread-safe for distinct buffers.
 class Transform {
   public:
@@ -67,8 +73,10 @@ class Transform {
     bool valid() const { return impl_ != nullptr; }
 
   private:
+    friend bool detail::usesFastPath(const Transform& t);
     struct Impl {
         void* handle = nullptr;
+        std::shared_ptr<const detail::MatrixShaperRgb8> fast; ///< checked fast path (color.cpp), or null
         ~Impl();
     };
     std::shared_ptr<Impl> impl_;

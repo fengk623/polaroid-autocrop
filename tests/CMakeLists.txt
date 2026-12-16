@@ -36,6 +36,9 @@ target_link_libraries(test_compat PRIVATE nlohmann_json::nlohmann_json)
 target_compile_definitions(test_compat PRIVATE FK_COMPAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/compat")
 # FK-013 (U027): API-SPEC-core.md and the headers agree (compile-time signatures, stable names)
 fk_add_gtest(test_api_contract core core/test_api_contract.cpp)
+# Perf audit fast paths (U038a): SHA-256 back ends, parallel decoding, Lanczos-3, optimised 8-bit transforms
+fk_add_gtest(test_perf_paths core core/test_perf_paths.cpp)
+target_include_directories(test_perf_paths PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
 
 # Known issues (Stage A): a test that states the v1.0 behaviour and fails on the current code was registered with
 # WILL_FAIL until the fixing unit moved it into the regular suite (docs/v1/TRACEABILITY.md). All three core known

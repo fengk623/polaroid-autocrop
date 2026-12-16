@@ -214,6 +214,10 @@ Constants: `kLibrarySchemaVersion = 1`, `kLibraryBackupsKept = 10`, `kLibraryBac
 ## 8. Colour, metadata, cache, jobs, diagnostics, capabilities
 See RFC-0012/13/14/10/15 and ADR-0007. Key types: `Profile`, `Transform`, `MetadataSet`, `PrivacyPreset {keep_all_safe=0, remove_location=1, remove_identity=2}`,
 `MemoryStats`, `BufferAccounting`, `CacheLedger` (below).
+`Transform` precision (RFC-0012 §Precision and speed): 16-bit/float → 8-bit RGB between matrix-shaper profiles runs
+a checked table fast path (≤ 1 code from the full pipeline); `bool detail::usesFastPath(const Transform&)` reports
+it (tests, `fkcli bench display`). `sha256File`/`Sha256` pick x86 SHA-NI or ARMv8 SHA2 at run time, with the
+portable code as fallback; digests are identical (U038a).
 Planned, not built: a disk cache (`DiskCache`, ADR-0006), a core job queue (`JobQueue`; jobs run in the app,
 `app/src/Jobs.cpp`, RFC-0010), capability profiles (`Capabilities {desktop_full, mobile_lite}`, ADR-0007; planned).
 

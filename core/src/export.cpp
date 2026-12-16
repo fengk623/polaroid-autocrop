@@ -209,6 +209,7 @@ Result<ExportReport> exportRegion(ImageSource& src, const ExportRequest& req, co
         const size_t regionRow = srcPx * static_cast<size_t>(R.w);
         const double kscale = std::max(1.0, 1.0 / g.scale);
         const int ch = in.channels, bits = in.bitsPerSample;
+        const detail::Lanczos3 kernel(kscale);
         for (int64_t v0 = 0; v0 < g.outSize.h; v0 += kBand) {
             if (cancel.cancelled()) return fail(cancelledError());
             const int64_t n = std::min(kBand, g.outSize.h - v0);
@@ -225,8 +226,7 @@ Result<ExportReport> exportRegion(ImageSource& src, const ExportRequest& req, co
                         std::memcpy(row + u * srcPx, region.data() + sy * regionRow + sx * srcPx, srcPx);
                     } else {
                         float vals[4];
-                        detail::lanczosSample(region.data(), R.w, R.h, ch, bits, p.x - R.x, p.y - R.y, kscale,
-                                              vals);
+                        kernel.sample(region.data(), R.w, R.h, ch, bits, p.x - R.x, p.y - R.y, vals);
                         for (int c = 0; c < ch; ++c)
                             detail::storeSample(row + u * srcPx + c * (bits / 8), bits, vals[c]);
                     }
