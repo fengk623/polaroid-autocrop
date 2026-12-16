@@ -18,6 +18,12 @@ FkDialog {
         depthBox.checked = false
         open()
     }
+    // M9: "Choose…" changes the folder while the dialog is open: show where the files will really go
+    Connections {
+        target: App
+        enabled: d.visible
+        function onSettingsChanged() { d.plan = App.prepareExport(d.ids) }
+    }
     contentItem: ColumnLayout {
         spacing: 10
         Text {
@@ -44,7 +50,7 @@ FkDialog {
         RowLayout {
             Layout.fillWidth: true
             Text { text: qsTr("Folder"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
-            Text { Layout.fillWidth: true; text: d.plan.folder || ""; elide: Text.ElideMiddle; font.pixelSize: Theme.fontCaption; color: Theme.textPrimary }
+            Text { objectName: "exportFolderText"; Layout.fillWidth: true; text: d.plan.folder || ""; elide: Text.ElideMiddle; font.pixelSize: Theme.fontCaption; color: Theme.textPrimary }
             FkButton { text: qsTr("Choose…"); onClicked: d.chooseFolder() }
         }
         FkCheck {
@@ -56,6 +62,7 @@ FkDialog {
         ColumnLayout {
             visible: (d.plan.unreviewed || []).length > 0
             Layout.fillWidth: true
+            Layout.fillHeight: true
             spacing: 4
             Text {
                 Layout.fillWidth: true
@@ -64,9 +71,18 @@ FkDialog {
                 color: Theme.error
                 text: qsTr("These prints have low confidence and were not reviewed:")
             }
-            Repeater {
+            // M12: a long list scrolls (40 such prints pushed the buttons out of the window)
+            ListView {
+                objectName: "exportUnreviewed"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(contentHeight, 160)
+                Layout.minimumHeight: Math.min(contentHeight, 48)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 model: d.plan.unreviewed || []
-                Text { required property var modelData; text: "⚠ " + modelData.label + " · " + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
+                delegate: Text { required property var modelData; width: ListView.view.width; elide: Text.ElideRight; text: "⚠ " + modelData.label + " · " + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
             }
         }
         Text {
@@ -81,6 +97,7 @@ FkDialog {
             spacing: 8
             FkButton { text: qsTr("Cancel"); onClicked: d.close() }
             FkButton {
+                objectName: "exportConfirm"
                 primary: true
                 text: (d.plan.unreviewed || []).length > 0 ? qsTr("Export anyway") : qsTr("Export")
                 enabled: d.plan.reducesDepth !== true || depthBox.checked

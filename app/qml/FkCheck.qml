@@ -4,7 +4,9 @@ import QtQuick.Controls.Basic
 
 CheckBox {
     id: c
-    implicitHeight: Theme.hit
+    // L5: a wrapped two-line label gets its height
+    implicitHeight: Math.max(Theme.hit, implicitContentHeight + topPadding + bottomPadding)
+    focusPolicy: Qt.TabFocus // M2: Space after a click must not toggle the box again
     font.pixelSize: Theme.fontBody
     spacing: 8
     indicator: Rectangle {

@@ -160,7 +160,22 @@ Rectangle {
                         color: Theme.textPrimary
                         text: (rail.info.textLabels || []).join(", ")
                         background: Rectangle { radius: Theme.radius; color: Theme.controlFill; border.color: labels.activeFocus ? Theme.accent : Theme.controlStroke; border.width: labels.activeFocus ? 2 : 1 }
-                        onEditingFinished: App.libraryApply({ textLabels: text.split(/[,，]/) })
+                        // H3: the field shows this print's (or scan's) labels, so an edit is this one's labels; leaving
+                        // the field without changing them writes nothing (it copied them onto every selected print)
+                        onEditingFinished: {
+                            const typed = text.split(/[,，]/).map((x) => x.trim()).filter((x) => x.length > 0)
+                            const shown = (rail.info.textLabels || [])
+                            if (rail.id.length === 0 || typed.join("\n") === shown.join("\n")) return
+                            App.setLibraryMeta(rail.id, { textLabels: typed })
+                        }
+                    }
+                    Text {
+                        visible: !rail.scansList && App.selectedItemIds.length > 1
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Text labels belong to the print shown; stars, pick and colour apply to all %n selected prints.", "", App.selectedItemIds.length)
+                        font.pixelSize: Theme.fontCaption
+                        color: Theme.textTertiary
                     }
                 }
             }

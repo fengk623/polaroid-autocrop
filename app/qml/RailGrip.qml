@@ -11,6 +11,8 @@ Item {
     property int defW: 300
     property int sign: 1
     property int current: 0 // the width shown (narrower than the stored one in a narrow window, UX-06)
+    // P3: the width while dragging (-1 otherwise); the setting is written once, on release
+    property int dragWidth: -1
     Layout.preferredWidth: 1
     Layout.fillHeight: true
     z: 10
@@ -28,7 +30,13 @@ Item {
         onPositionChanged: (m) => {
             if (!pressed) return
             const dx = mapToGlobal(m.x, 0).x - startX
-            App.setSetting(g.target, Math.max(g.minW, Math.min(g.maxW, Math.round(startW + g.sign * dx))))
+            g.dragWidth = Math.max(g.minW, Math.min(g.maxW, Math.round(startW + g.sign * dx)))
+        }
+        onReleased: finish()
+        onCanceled: finish()
+        function finish() {
+            if (g.dragWidth >= 0) App.setSetting(g.target, g.dragWidth)
+            g.dragWidth = -1
         }
         onDoubleClicked: App.setSetting(g.target, g.defW)
     }

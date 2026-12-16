@@ -23,6 +23,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QLocale>
 #include <QProcess>
 #include <QStandardPaths>
@@ -276,6 +277,12 @@ AppController::AppController(QObject* parent)
     lockTimer_ = new QTimer(this);
     lockTimer_->setInterval(fk::kLibraryLockHeartbeatSeconds * 1000);
     connect(lockTimer_, &QTimer::timeout, this, &AppController::refreshLibraryLock);
+    // P3: the maps QML binds to are rebuilt once when they may have changed, not on every read
+    connect(this, &AppController::currentChanged, this, &AppController::refreshCurrentViews);
+    connect(this, &AppController::selectionChanged, this, &AppController::refreshCurrentViews);
+    connect(this, &AppController::settingsChanged, this, &AppController::refreshCurrentViews); // output plan
+    connect(this, &AppController::compositePreviewReady, this, &AppController::refreshCurrentViews);
+    connect(this, &AppController::projectChanged, this, &AppController::refreshCounts);
     newProject();
 }
 
@@ -4525,6 +4532,47 @@ void AppController::deleteTemplate(const QString& name) {
 }
 
 // ---- misc ---------------------------------------------------------------------------------------------
+
+void AppController::refreshCurrentViews() {
+    QVariantMap scan = currentScan(), item = currentItem();
+    if (scan != currentScanView_) {
+        currentScanView_ = std::move(scan);
+        Q_EMIT currentScanChanged();
+    }
+    if (item != currentItemView_) {
+        currentItemView_ = std::move(item);
+        Q_EMIT currentItemChanged();
+    }
+}
+
+void AppController::refreshCounts() {
+    QVariantMap c = counts();
+    if (c == countsView_) return;
+    countsView_ = std::move(c);
+    Q_EMIT countsChanged();
+}
+
+QString AppController::shortcutText(const QVariant& shortcut) const {
+    QKeySequence seq;
+    if (shortcut.metaType().id() == QMetaType::QString) {
+        seq = QKeySequence(shortcut.toString(), QKeySequence::PortableText);
+    } else if (shortcut.metaType() == QMetaType::fromType<QKeySequence>()) {
+        seq = shortcut.value<QKeySequence>();
+    } else {
+        bool ok = false;
+        const int key = shortcut.toInt(&ok);
+        if (!ok || key <= 0) return {};
+        const QList<QKeySequence> all =
+            QKeySequence::keyBindings(static_cast<QKeySequence::StandardKey>(key));
+        for (const QKeySequence& k : all)
+            if (k.count() == 1 && k[0].key() >= Qt::Key_A && k[0].key() <= Qt::Key_Z) {
+                seq = k;
+                break;
+            }
+        if (seq.isEmpty() && !all.isEmpty()) seq = all.first();
+    }
+    return seq.toString(QKeySequence::NativeText);
+}
 
 void AppController::revealInFileManager(const QString& path) {
     const QFileInfo fi(path);

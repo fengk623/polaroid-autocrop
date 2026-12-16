@@ -170,13 +170,13 @@ Rectangle {
                                 acceptedButtons: Qt.RightButton
                                 onTapped: scanMenu.popup()
                             }
-                            Menu {
+                            FkMenu {
                                 id: scanMenu
-                                MenuItem { text: qsTr("Detect again"); onTriggered: cmd.detectAgain(row.scanId) }
-                                MenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); onTriggered: App.rotateScan(row.scanId, -1) }
-                                MenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); onTriggered: App.rotateScan(row.scanId, 1) }
-                                MenuItem { text: App.platform === "macos" ? qsTr("Reveal in Finder") : qsTr("Show in Explorer"); onTriggered: App.revealInFileManager(row.path) }
-                                MenuItem { text: qsTr("Remove from project"); onTriggered: App.removeScan(row.scanId) }
+                                FkMenuItem { text: qsTr("Detect again"); onTriggered: cmd.detectAgain(row.scanId) }
+                                FkMenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); onTriggered: App.rotateScan(row.scanId, -1) }
+                                FkMenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); onTriggered: App.rotateScan(row.scanId, 1) }
+                                FkMenuItem { text: App.platform === "macos" ? qsTr("Show in Finder") : qsTr("Show in Explorer"); onTriggered: App.revealInFileManager(row.path) }
+                                FkMenuItem { text: qsTr("Remove from project"); onTriggered: App.removeScan(row.scanId) }
                             }
                         }
                     }

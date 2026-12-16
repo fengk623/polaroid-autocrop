@@ -33,6 +33,7 @@ Rectangle {
             implicitHeight: 40
             color: Theme.surfacePanel
             RowLayout {
+                objectName: "libraryToolbar"
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
@@ -52,7 +53,8 @@ Rectangle {
                     onActivated: (x) => App.setLibraryView("show", x)
                 }
                 Item { Layout.fillWidth: true }
-                Text { text: qsTr("Sort"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
+                // M10: at the centre's minimum the label goes (the combo says what it sorts by)
+                Text { visible: view.width >= 600; text: qsTr("Sort"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
                 FkCombo {
                     objectName: "librarySort"
                     model: App.librarySortOptions()
@@ -78,6 +80,7 @@ Rectangle {
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
                 spacing: 8
+                objectName: "libraryFilterBar"
                 Text { text: qsTr("Show"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
                 FkCombo {
                     objectName: "libraryMinRating"
@@ -186,10 +189,11 @@ Rectangle {
             currentIndex: { App.libraryView; return App.libraryGrid.indexOf(view.currentId) }
             onCurrentIndexChanged: {
                 const id = App.libraryGrid.idAt(currentIndex)
-                if (id.length && id !== view.currentId && activeFocus) App.librarySelect(id)
+                // M1: only while the grid is shown (hidden, it kept the keys and changed the edited print)
+                if (id.length && id !== view.currentId && activeFocus && view.visible && grid.visible) App.librarySelect(id)
             }
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            Keys.onReturnPressed: view.open(App.libraryGrid.idAt(currentIndex), view.scansList ? "scan" : "print")
+            Keys.onReturnPressed: if (view.visible) view.open(App.libraryGrid.idAt(currentIndex), view.scansList ? "scan" : "print")
             delegate: LibraryCell {
                 cmd: view.cmd
                 width: grid.cellWidth

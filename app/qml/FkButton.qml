@@ -6,16 +6,13 @@ Button {
     id: b
     property bool primary: false
     property string iconName: ""
-    property string disabledReason: ""
     implicitHeight: Theme.buttonH
     leftPadding: Theme.padding
     rightPadding: Theme.padding
     font.pixelSize: Theme.fontBody
     opacity: enabled ? 1 : Theme.disabledOpacity
     hoverEnabled: true
-    ToolTip.visible: hovered && (!enabled && disabledReason.length > 0)
-    ToolTip.text: disabledReason
-    ToolTip.delay: 600
+    focusPolicy: Qt.TabFocus // M2: a click leaves the keyboard focus where it was (Space pans, never re-clicks)
     contentItem: Row {
         spacing: 6
         Icon {

@@ -39,6 +39,7 @@ Rectangle {
 
         delegate: AbstractButton {
             id: cell
+            objectName: "filmstripCell"
             required property string itemId
             required property string label
             required property string scanName
@@ -56,30 +57,35 @@ Rectangle {
             width: Math.min(162, Math.max(72, img.implicitWidth > 0 ? img.implicitWidth * 108 / Math.max(1, img.implicitHeight) : 88))
             height: list.height
             hoverEnabled: true
+            focusPolicy: Qt.TabFocus // M2: a click leaves the keyboard focus (Space pans the canvas)
             Accessible.name: label + " " + scanName
             ToolTip.visible: hovered
             ToolTip.delay: 600
             ToolTip.text: label + " · " + scanName + "\n" + cmd.statusText(cell)
-            onClicked: App.selectItem(itemId, false, false)
-            onDoubleClicked: canvas.mode = "print"
-            TapHandler {
-                acceptedModifiers: Qt.ShiftModifier
-                onTapped: App.selectItem(cell.itemId, true, false)
+            onClicked: App.selectItem(itemId, false, false) // the keyboard (Tab, then Space); the mouse: below
+            // H1: one handler reads the modifiers (a button click and a modifier tap both ran, the plain click first)
+            MouseArea {
+                anchors.fill: parent
+                z: 1
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: (m) => {
+                    if (m.button === Qt.RightButton) {
+                        App.selectItem(cell.itemId, false, false)
+                        ctx.popup()
+                        return
+                    }
+                    App.selectItem(cell.itemId, (m.modifiers & Qt.ShiftModifier) !== 0,
+                                   (m.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0)
+                }
+                onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) strip.canvas.mode = "print" }
             }
-            TapHandler {
-                acceptedModifiers: Qt.ControlModifier | Qt.MetaModifier
-                onTapped: App.selectItem(cell.itemId, false, true)
-            }
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: { App.selectItem(cell.itemId, false, false); ctx.popup() }
-            }
-            Menu {
+            FkMenu {
                 id: ctx
-                MenuItem { text: qsTr("Mark reviewed"); onTriggered: App.setReviewed(cell.itemId, true) }
-                MenuItem { text: cell.excluded ? qsTr("Include") : qsTr("Exclude"); onTriggered: App.setExcluded(cell.itemId, !cell.excluded) }
-                MenuItem { text: qsTr("Reset to detected"); onTriggered: App.resetToDetected(cell.itemId) }
-                MenuItem { text: qsTr("Export image area…"); onTriggered: cmd.exportImageAreas([cell.itemId]) }
+                objectName: "filmstripMenu"
+                FkMenuItem { text: qsTr("Mark reviewed"); onTriggered: App.setReviewed(cell.itemId, true) }
+                FkMenuItem { text: cell.excluded ? qsTr("Include") : qsTr("Exclude"); onTriggered: App.setExcluded(cell.itemId, !cell.excluded) }
+                FkMenuItem { text: qsTr("Reset to detected"); onTriggered: App.resetToDetected(cell.itemId) }
+                FkMenuItem { text: qsTr("Export image area…"); onTriggered: cmd.exportImageAreas([cell.itemId]) }
             }
             contentItem: ColumnLayout {
                 spacing: 4

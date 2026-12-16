@@ -47,7 +47,7 @@ QtObject {
     readonly property int rightRailMin: 280
     readonly property int rightRailMax: 420
     readonly property int minWindowW: 1100
-    readonly property int minWindowH: 700
+    readonly property int minWindowH: 640     // M15: 1920×1080 at 150 % = 1280×720 logical, ≈ 640 client px under the taskbar and title bar
     readonly property int edgeStrip: 8        // §4.1 Edge strips (UX-10): drawn width
     readonly property int edgeStripReach: 6   // §4.1 Edge strips: extra hit area over a neighbour's empty inset
     readonly property int centreMin: 520      // §4.1 Canvas: the rails narrow (to their minimums) to keep this (UX-06)

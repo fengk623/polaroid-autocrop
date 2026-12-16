@@ -153,13 +153,13 @@ Rectangle {
                         tip: qsTr("More")
                         onClicked: { home.selected = cell.modelData.folder; cardMenu.popup() }
                     }
-                    Menu {
+                    FkMenu {
                         id: cardMenu
-                        MenuItem { text: qsTr("Open"); enabled: cell.modelData.exists; onTriggered: home.cmd.enterLibrary(cell.modelData.folder) }
-                        MenuItem { text: qsTr("Rename…"); enabled: cell.modelData.exists && cell.modelData.readable && !cell.modelData.inUse; onTriggered: home.cmd.renameLibrary(cell.modelData.folder, cell.modelData.name) }
-                        MenuItem { text: App.platform === "macos" ? qsTr("Show in Finder") : qsTr("Show in Explorer"); enabled: cell.modelData.exists; onTriggered: App.revealInFileManager(cell.modelData.folder) }
+                        FkMenuItem { text: qsTr("Open"); enabled: cell.modelData.exists; onTriggered: home.cmd.enterLibrary(cell.modelData.folder) }
+                        FkMenuItem { text: qsTr("Rename…"); enabled: cell.modelData.exists && cell.modelData.readable && !cell.modelData.inUse; onTriggered: home.cmd.renameLibrary(cell.modelData.folder, cell.modelData.name) }
+                        FkMenuItem { text: App.platform === "macos" ? qsTr("Show in Finder") : qsTr("Show in Explorer"); enabled: cell.modelData.exists; onTriggered: App.revealInFileManager(cell.modelData.folder) }
                         MenuSeparator {}
-                        MenuItem { text: qsTr("Remove from List"); onTriggered: App.forgetLibrary(cell.modelData.folder) }
+                        FkMenuItem { text: qsTr("Remove from List"); onTriggered: App.forgetLibrary(cell.modelData.folder) }
                     }
                 }
             }

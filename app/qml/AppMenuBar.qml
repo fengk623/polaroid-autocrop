@@ -16,20 +16,9 @@ MenuBar {
         background: Rectangle { color: mbi.highlighted ? Theme.hoverOverlay : "transparent" }
     }
 
-    component Item2: MenuItem {
-        id: mi
-        property string keys: ""
-        implicitHeight: 26
-        contentItem: Item {
-            implicitWidth: lbl.implicitWidth + keysText.implicitWidth + 40
-            Text { id: lbl; text: mi.text.replace("&", ""); anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.fontBody; color: Theme.textPrimary; opacity: mi.enabled ? 1 : Theme.disabledOpacity }
-            Text { id: keysText; text: mi.keys || (mi.action && mi.action.shortcut ? mi.action.shortcut.toString() : ""); anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.fontCaption; color: Theme.textTertiary }
-        }
-        background: Rectangle { color: mi.highlighted ? Theme.selectionFill : "transparent" }
-    }
-    component Menu2: Menu {
-        background: Rectangle { implicitWidth: 280; color: Theme.surfacePanel; border.color: Theme.lineSection; radius: Theme.radius }
-    }
+    // M6: the shared themed menu (also every context menu); M5: shortcuts shown in the platform's words
+    component Item2: FkMenuItem {}
+    component Menu2: FkMenu { minWidth: 280 }
 
     Menu2 {
         title: qsTr("&File")
@@ -68,7 +57,7 @@ MenuBar {
     Menu2 {
         title: qsTr("&View")
         Item2 { action: Action { text: qsTr("Zoom In"); onTriggered: canvas.zoomStep(1) } keys: "Ctrl+=" }
-        Item2 { action: Action { text: qsTr("Zoom Out"); onTriggered: canvas.zoomStep(-1) } keys: "Ctrl+−" }
+        Item2 { action: Action { text: qsTr("Zoom Out"); onTriggered: canvas.zoomStep(-1) } keys: "Ctrl+-" }
         Item2 { action: Action { text: qsTr("Fit"); shortcut: "Ctrl+0"; onTriggered: canvas.fit() } }
         Item2 { action: Action { text: qsTr("100 %"); shortcut: "Ctrl+1"; onTriggered: canvas.zoomTo(100) } }
         Item2 { text: qsTr("Toggle Fit ↔ 100 %"); keys: "Z"; onTriggered: canvas.toggleFit() }
