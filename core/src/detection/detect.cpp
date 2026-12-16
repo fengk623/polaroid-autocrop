@@ -380,6 +380,19 @@ double borderTolMm(double border) {
     return std::max(3.0, 0.5 * border);
 }
 
+/// Depth (mm) of lines that are mostly picture (non-frame fraction ≥ 0.5) between the outer edge and 1 mm
+/// before a candidate inner edge at `innerMm`: a border wrongly predicted on the thin side runs into the
+/// picture (BUG-MAC-1: an Instax Mini turned 180° by the film-type choice).
+double imageInBorderMm(const SideProfile& sp, double mmpp, double innerMm) {
+    int n = 0;
+    for (size_t i = 0; i < sp.frac.size(); ++i) {
+        const double d = (sp.band0 + static_cast<double>(i)) * mmpp;
+        if (d > innerMm - 1.0) break;
+        if (sp.frac[i] >= 0.5) ++n;
+    }
+    return n * mmpp;
+}
+
 TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                       const std::array<SideProfile, 4>& prof, const std::array<std::array<float, 3>, 4>& F,
                       const std::array<float, 4>& tau) {
@@ -416,6 +429,8 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                 } else {
                     const EdgePick e = edgeNear(prof[i], b / mmpp, borderTolMm(b) / mmpp);
                     tc.edges[i] = e;
+                    const double img = imageInBorderMm(prof[i], mmpp, e.found ? e.depthPx * mmpp : b);
+                    score += std::min(6.0, 0.5 * img);
                     if (!e.found)
                         score += 3.0;
                     else
@@ -861,15 +876,24 @@ bool scanIsOneCard(double wmm, double hmm) {
 
 /// Thin background margins along the scan border of a single-print scan (proxy px per side: top, right,
 /// bottom, left). A margin is a band at the border whose colour differs from the frame band 3–4 mm inside
-/// and that ends within 3 mm.
+/// and that ends within 3 mm. A band coloured like another side's frame band is frame, not background: on a
+/// print with thin side borders (an Instax Mini cropped in the scanner, ≈ 3 mm) the band 3–4 mm inside is
+/// already the picture, and the whole border would otherwise be trimmed off the outer (BUG-MAC-1).
 std::array<double, 4> scanMargins(const LabImage& lab, double mmpp) {
     std::array<double, 4> out{0, 0, 0, 0};
     const double mm = 1.0 / mmpp;
     const int maxD = static_cast<int>(4.0 * mm);
+    using Col = std::array<double, 3>;
+    auto dE = [](const Col& a, const Col& b) {
+        const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    std::array<Col, 4> frame{}, margin{};
+    std::array<bool, 4> measured{false, false, false, false};
     for (int side = 0; side < 4; ++side) {
         const bool horiz = side == 0 || side == 2;
         const int64_t len = horiz ? lab.w : lab.h;
-        std::vector<std::array<double, 3>> P;
+        std::vector<Col> P;
         for (int d = 0; d < maxD; ++d) {
             double acc[3] = {0, 0, 0};
             int n = 0;
@@ -903,24 +927,32 @@ std::array<double, 4> scanMargins(const LabImage& lab, double mmpp) {
             P.push_back({acc[0] / n, acc[1] / n, acc[2] / n});
         }
         if (P.size() < static_cast<size_t>(3.5 * mm)) continue;
-        std::array<double, 3> F{0, 0, 0};
+        Col F{0, 0, 0};
         int nf = 0;
         for (size_t d = static_cast<size_t>(3.0 * mm); d < P.size(); ++d, ++nf)
             for (int q = 0; q < 3; ++q)
                 F[q] += P[d][q];
         for (int q = 0; q < 3; ++q)
             F[q] /= std::max(1, nf);
-        auto dE = [&](size_t d) {
-            const double a = P[d][0] - F[0], b = P[d][1] - F[1], c = P[d][2] - F[2];
-            return std::sqrt(a * a + b * b + c * c);
-        };
-        const double edge = dE(0);
+        frame[side] = F;
+        measured[side] = true;
+        const double edge = dE(P[0], F);
         if (edge < 6.0) continue; // the border is frame coloured: no margin
         for (size_t d = 1; d < static_cast<size_t>(3.0 * mm); ++d)
-            if (dE(d) < 0.5 * edge && (d + 1 >= P.size() || dE(d + 1) < 0.5 * edge)) {
+            if (dE(P[d], F) < 0.5 * edge && (d + 1 >= P.size() || dE(P[d + 1], F) < 0.5 * edge)) {
                 out[side] = static_cast<double>(d);
+                Col m{0, 0, 0};
+                for (size_t k = 0; k < d; ++k)
+                    for (int q = 0; q < 3; ++q)
+                        m[q] += P[k][q] / static_cast<double>(d);
+                margin[side] = m;
                 break;
             }
+    }
+    for (int side = 0; side < 4; ++side) {
+        if (out[side] <= 0) continue;
+        for (int other = 0; other < 4; ++other)
+            if (other != side && measured[other] && dE(margin[side], frame[other]) < 6.0) out[side] = 0;
     }
     return out;
 }
