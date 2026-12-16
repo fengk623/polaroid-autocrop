@@ -6904,6 +6904,8 @@ int SelfTest::runScenario(const QString& name) {
         rc = scenarioMemory();
     else if (name == QLatin1String("canvasperf"))
         rc = scenarioCanvasPerf();
+    else if (name == QLatin1String("timings")) // U038b: measurements for PERFORMANCE-BUDGET.md
+        rc = scenarioTimings();
     else if (name ==
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
     {
@@ -6922,6 +6924,8 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("panels")) { // U032: rail sections and number fields alone
         runPanels();
+    } else if (name == QLatin1String("perf")) { // U038b: the app-side performance checks alone
+        runPerformance();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
@@ -7847,6 +7851,7 @@ int SelfTest::run() {
     runTextLayout();
     runLifecycle();
     runWorkspaceActivity();
+    runPerformance(); // U038b
 
     QJsonObject report{{"product", "FrameKeeper"},
                        {"version", app_->version()},

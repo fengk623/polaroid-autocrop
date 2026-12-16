@@ -171,6 +171,7 @@
   "Composite / final output": "合成 / 最终输出",
   "Composite preview %1": "合成预览 %1",
   "Composite preview failed": "合成预览失败",
+  "The scan could not be read to the end to record its fingerprint (%1); it was not detected.": "无法完整读取扫描文件以记录其指纹（%1），未进行检测。",
   "Composite preview failed: %1": "合成预览失败：%1",
   "Compression": "压缩",
   "Confidence": "置信度",

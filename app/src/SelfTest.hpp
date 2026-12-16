@@ -196,6 +196,13 @@ class SelfTest : public QObject {
     /// release. Paint ms (ScanCanvas::paint alone) and frame ms (input → frame swapped) per move: median,
     /// p90, max; plus layer rebuilds and scrolls.
     QJsonObject measureCanvasFrames(QQuickItem* canvas, QPointF from, QPointF step, int frames);
+    /// U038b: what the user waits for (import, project open, scan switches, full view, composite preview,
+    /// a library of FK_BENCH_LIBRARY scans) in <dir>/scenario-timings.json (SelfTestPerf.cpp).
+    int scenarioTimings();
+    /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
+    void runPerformance();
+    /// A library of `n` scans in `dir` (n names of one small scan, cached thumbnails copied); its folder.
+    QString makeLibrary(int n, const QString& dir);
     QJsonArray observations_;
 
     AppController* app_;

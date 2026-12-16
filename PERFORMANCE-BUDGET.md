@@ -128,6 +128,32 @@ machines (GPU renderer, 4K/5K displays) are not measured (HV).
 
 Gate: self-test "U038c the canvas paints a drag frame within 16 ms" (p90 of 30 drag frames at fit, CI's 300 DPI scan
 in a 1440 × 900 window, and no layer rebuild during the drag). 16 ms is one 60 Hz frame; measured here ≈ 2 ms.
+### 3.4 App-side waits, U038b (perf audit #2, #3, #5, #6, #10), cloud Linux VM
+Machine: cloud Linux VM, 2 vCPU, 7 GB RAM, Ubuntu 24.04, RelWithDebInfo build, Qt 6.8.3 offscreen with the
+**software** Qt Quick renderer (no GPU). These numbers are from that machine only. Before = `unit/U030-polish`
+73096ce plus the scenario only, after = U038b's app changes on the same core (before U038a was merged); each run
+alone while holding the build lock. Command: `FK_BENCH_LIBRARY=300,1000 FrameKeeper --self-test DIR --scan
+scan400.tif --scenario timings` (`scenarioTimings`; fkfixture `--dpi 400 --count 4 --seed 3 --bits 16`, 108 MB,
+LZW strips; the library is N names of a quarter-size 8-bit copy, 4 prints each, thumbnails cached). One run each.
+
+| Wait | Before | After | Note |
+| --- | --- | --- | --- |
+| Import → first picture / detection done | 2326 / 2348 ms | 1961 / 2704 ms | the picture now comes before the result; the detection total was not faster in this single run |
+| Project of 6 scans: open → scan on screen | 1737 ms | 1754 ms | — |
+| Same, 5 clicks while it opens → last clicked scan shown | 10148 ms | 5072 ms | the clicked scan goes first; other scans still read for their thumbnails (low priority) |
+| 5 clicks through scans not in memory → last shown | not measured (the first run's scenario ended on a scan still in memory) | 2093 ms, superseded openings cancelled | self-test: 3 of 4 openings `cancelled` (before: all `succeeded`) |
+| Full-resolution view, 5 pans 200 ms apart → Full after the last pan | 2800 ms | 807 ms | superseded requests cancelled |
+| Composite preview after a mask change (400 dpi print) | 1979–2106 ms | 1221–1424 ms | first preview ≈ 2.1 s both; pixels identical (self-test) |
+| Library 300 / 1000 scans: open (UI thread blocked) | 660 / 2525 ms | 181 / 418 ms | thumbnails read when shown, on the image loader thread |
+| Thumbnails held in memory after open | 283 / 945 MB | 0.9 / 0.9 MB | malloc in use after open: 486 → 119 MB / 1189 → 165 MB |
+| Rating click (mean / max of 20) | 4.4 / 8.3 ms; 29.4 / 44.2 ms | 3.4 / 5.8 ms; 11.5 / 24.7 ms | only the changed cell is announced |
+| Selection click (mean of 20) | 7.7 / 47.8 ms | 6.6 / 18.7 ms | — |
+| Recovery snapshot, UI thread | 88 / 296 ms | 0.6 / 1.7 ms (copy; written on the io lane in 64 / 163 ms) | — |
+
+Not done: the audit's < 0.2 s mask re-blend needs cached samples inside the core renderer (a new core API; U038b
+may not change `core/`), so the mask change still composites once at preview size. The scan list and filmstrip
+still load their thumbnails synchronously (36 / 72 of 98 / 211 disk reads ran on the UI thread). Not measured:
+macOS, Windows, real scans, a GPU renderer.
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

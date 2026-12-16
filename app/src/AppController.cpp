@@ -28,6 +28,7 @@
 #include <QKeySequence>
 #include <QLocale>
 #include <QProcess>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTransform>
 #include <QUrl>
@@ -37,6 +38,9 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -276,7 +280,8 @@ AppController::AppController(QObject* parent)
     recoveryTimer_ = new QTimer(this);
     recoveryTimer_->setSingleShot(true);
     recoveryTimer_->setInterval(3000);
-    connect(recoveryTimer_, &QTimer::timeout, this, &AppController::writeRecovery);
+    recoveryWriter_ = std::make_shared<RecoveryWriter>();
+    connect(recoveryTimer_, &QTimer::timeout, this, &AppController::writeRecoveryInBackground);
     // UX-05 (RFC-0018 §5): the open library's lock is renewed while this instance writes it
     lockOwner_ = fk::thisLockOwner();
     libraryGrid_ = new LibraryGridModel(this); // U020
@@ -565,7 +570,7 @@ void AppController::applyDisplayProfile(const DisplayProfileInfo& p) {
     previewGen_.clear();
     // the scan on screen is read again now (a detection or an opening in flight notices the change itself)
     if (auto f = rt_.find(curScan_); f != rt_.end() && f->second.state == QLatin1String("ready"))
-        loadPreview(curScan_);
+        loadPreview(curScan_, 1, true);
     rebuildModels();
     Q_EMIT displayProfileChanged();
     Q_EMIT scanImageChanged(toQ(curScan_));
@@ -681,6 +686,14 @@ void AppController::resetProjectRuntime() {
     pendingAlignments_.clear();
     knownIcc_.clear();
     recoveryWritten_.clear(); // the previous document's snapshot stays for the next session (a crash)
+    openJobs_.clear();
+    detectJobs_.clear();
+    detailJobs_.clear();
+    compositeInputs_.clear();
+    diskThumbs_.clear();
+    diskThumbsIndexed_ = false;
+    pendingThumbRequests_.clear();
+    diskThumbFiles_.clear();
 }
 
 bool AppController::openProject(const QVariant& url) {
@@ -777,10 +790,9 @@ void AppController::adoptProject(fk::Project p, const QString& path, bool readOn
     Q_EMIT projectChanged();
     Q_EMIT settingsChanged();
     // U020 (FK-005): a library decodes a scan only when it is shown; its thumbnails come from the library's
-    // cache
-    if (!lazy)
-        for (const auto& s : project_.scans)
-            if (!s.missing && !s.changed) loadPreview(s.scanId);
+    // cache. Audit-perf #3: a project too — the scan on screen is opened first, the others when a list shows
+    // them (libraryRequestThumb, low priority), never all queued at once
+    (void)lazy;
     if (!project_.scans.empty()) selectScan(toQ(project_.scans.front().scanId));
     if (dirty_) recoveryTimer_->start();
 }
@@ -902,30 +914,85 @@ void AppController::migrateRecoverySnapshots() {
     }
 }
 
-void AppController::writeRecovery() {
-    if (!dirty_ || project_.scans.empty() || readOnly_) return;
-    QDir().mkpath(recoveryDir());
-    QJsonObject o;
-    o["schema"] = QStringLiteral("fk.recovery/1");
-    o["projectPath"] = projectPath_;
-    if (isLibrary()) o["libraryFolder"] = libraryFolder_; // recovered into the same library (UX-05)
-    o["name"] = toQ(project_.name);
-    o["savedAt"] = toQ(fk::isoDateTimeNowUtc());
-    o["project"] = QJsonDocument::fromJson(QByteArray::fromStdString(fk::projectToJson(project_))).object();
-    const QString file = recoveryFileFor(recoveryKey());
-    const auto st = fk::writeFileAtomic(toPath(file),
-                                        QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString(), false);
+bool AppController::writeRecoveryFile(RecoveryWriter& w, quint64 seq, const QString& dir, const QString& file,
+                                      const std::string& text) {
+    std::lock_guard<std::mutex> lk(w.m);
+    if (seq <= w.discarded || seq < w.written) return false;
+    QDir().mkpath(dir);
+    const auto st = fk::writeFileAtomic(toPath(file), text, false);
     if (!st.ok()) {
         qWarning("recovery snapshot not written: %s", st.error().message.c_str());
-        return;
+        return false;
     }
+    w.written = seq;
+    return true;
+}
+
+std::string AppController::recoveryText(const QString& projectPath, const QString& libraryFolder,
+                                        const std::string& name, const std::string& projectJson) {
+    QJsonObject o;
+    o["schema"] = QStringLiteral("fk.recovery/1");
+    o["projectPath"] = projectPath;
+    if (!libraryFolder.isEmpty()) o["libraryFolder"] = libraryFolder; // recovered into the same library
+    o["name"] = toQ(name);
+    o["savedAt"] = toQ(fk::isoDateTimeNowUtc());
+    // the project's own JSON goes in as it is: parsing and writing it again cost as much as making it
+    std::string text = QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString();
+    text.pop_back(); // '}'
+    text += ",\"project\":";
+    text += projectJson;
+    text += '}';
+    return text;
+}
+
+void AppController::recoveryWritten(const QString& file) {
     // the document's key changed (Save As, first save): the earlier snapshot of this work is replaced
     if (!recoveryWritten_.isEmpty() && recoveryWritten_ != file) QFile::remove(recoveryWritten_);
     recoveryWritten_ = file;
 }
 
+void AppController::writeRecovery() {
+    if (!dirty_ || project_.scans.empty() || readOnly_) return;
+    const quint64 seq = ++recoverySeq_;
+    const QString file = recoveryFileFor(recoveryKey());
+    if (writeRecoveryFile(*recoveryWriter_, seq, recoveryDir(), file,
+                          recoveryText(projectPath_, isLibrary() ? libraryFolder_ : QString(), project_.name,
+                                       fk::projectToJson(project_))))
+        recoveryWritten(file);
+}
+
+void AppController::writeRecoveryInBackground() {
+    if (!dirty_ || project_.scans.empty() || readOnly_) return;
+    const quint64 seq = ++recoverySeq_;
+    const QString file = recoveryFileFor(recoveryKey()), dir = recoveryDir();
+    const QString path = projectPath_, library = isLibrary() ? libraryFolder_ : QString();
+    // a copy of the project: the UI keeps editing while it is written
+    auto copy = std::make_shared<const fk::Project>(project_);
+    auto writer = recoveryWriter_;
+    auto ok = std::make_shared<bool>(false);
+    const JobSnapshot snap = snapshotFor({}, {});
+    jobs_->start(
+        Lane::io, QString(),
+        [copy, writer, ok, seq, file, dir, path, library](JobContext&) {
+            *ok = writeRecoveryFile(*writer, seq, dir, file,
+                                    recoveryText(path, library, copy->name, fk::projectToJson(*copy)));
+        },
+        [this, ok, seq, file, snap](const JobOutcome&) -> JobDone {
+            if (!*ok || !sameProject(snap)) return JobApply::outdated;
+            {
+                std::lock_guard<std::mutex> lk(recoveryWriter_->m);
+                if (seq <= recoveryWriter_->discarded) return JobApply::outdated;
+            }
+            recoveryWritten(file);
+            return JobApply::applied;
+        });
+}
+
 void AppController::discardCurrentRecovery() {
     if (recoveryTimer_) recoveryTimer_->stop();
+    // a snapshot being written now ends first; those not written yet never will be
+    std::lock_guard<std::mutex> lk(recoveryWriter_->m);
+    recoveryWriter_->discarded = recoverySeq_;
     QFile::remove(recoveryFileFor(recoveryKey()));
     if (!recoveryWritten_.isEmpty()) QFile::remove(recoveryWritten_);
     recoveryWritten_.clear();
@@ -1129,15 +1196,17 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
     const bool recovered = content.has_value();
     fk::Project p = recovered ? std::move(*content) : std::move(lib->catalog);
     p.name = lib->manifest.name; // the window shows the library's name
-    // Qt's form of the path ('/' on every system), like every other path the app shows or compares
+    // Qt's form of the path ('/' on every system), like every other path the app shows or compares; lists
+    // that ask for thumbnails meanwhile wait for the listing of the library's cache (indexDiskThumbs)
+    openingLibrary_ = true;
     adoptProject(std::move(p), QDir(folder).filePath(QStringLiteral("catalog.fkproj")), false, recovered,
                  true);
+    openingLibrary_ = false;
     // adoptProject released the previous library (newProject); from here on this one is open
     libraryFolder_ = folder;
     library_ = lib->manifest;
     loadLibraryView();
-    for (const auto& s : project_.scans)
-        if (!s.missing) loadDiskThumbs(s.scanId);
+    indexDiskThumbs(); // audit-perf #5: listed on the io lane, read when shown (never all decoded here)
     bool readOnly = info.mode == fk::OpenMode::read_only;
     if (readOnly) {
         notify(tr("This library was saved by a later version of FrameKeeper and is opened read-only."),
@@ -1370,12 +1439,14 @@ void AppController::writeLibraryCover() {
     auto r = rt_.find(scanId);
     if (r == rt_.end()) return;
     auto t = r->second.itemThumbs.find(itemId);
-    if (t == r->second.itemThumbs.end() || t->second.isNull())
-        return; // not shown yet: the next save writes it
+    QImage cover = t == r->second.itemThumbs.end() ? QImage() : t->second;
+    if (cover.isNull()) // audit-perf #5: cached thumbnails are no longer all held in memory
+        if (auto e = diskThumbs_.find(QStringLiteral("item/") + toQ(itemId))) cover = QImage(e->file);
+    if (cover.isNull()) return; // not shown yet: the next save writes it
     const QString dir = QDir(libraryFolder_).filePath(QStringLiteral("cache"));
     QDir().mkpath(dir);
     const QString tmp = QDir(dir).filePath(QStringLiteral("cover.jpg.tmp"));
-    if (t->second.save(tmp, "JPG", 88)) {
+    if (cover.save(tmp, "JPG", 88)) {
         QFile::remove(QDir(dir).filePath(QStringLiteral("cover.jpg")));
         QFile::rename(tmp, QDir(dir).filePath(QStringLiteral("cover.jpg")));
     }
@@ -1608,11 +1679,22 @@ void AppController::rebuildLibraryGrid() {
         if (fk::matchesLibraryFilter(e, f)) shown.push_back(std::move(e));
     const auto order = fk::sortLibraryEntries(
         shown, fk::librarySortKeyFrom(toStd(v.value("sort").toString())), v.value("descending").toBool());
+    // audit-perf #5: one pass builds the lookups (a scan or print by id), so the rows cost O(N), not O(N²)
+    std::unordered_map<std::string, const fk::ScanRecord*> scanById;
+    std::unordered_map<std::string, const fk::ItemRecord*> itemById;
+    scanById.reserve(project_.scans.size());
+    for (const auto& sc : project_.scans) {
+        scanById.emplace(sc.scanId, &sc);
+        for (const auto& it : sc.items)
+            itemById.emplace(it.itemId, &it);
+    }
+    const std::unordered_set<std::string> selected(selection_.begin(), selection_.end());
     std::vector<LibraryRow> rows;
     rows.reserve(order.size());
     for (size_t i : order) {
         const fk::LibraryEntry& e = shown[i];
-        const fk::ScanRecord* s = findScan(e.scanId);
+        const auto sf = scanById.find(e.scanId);
+        const fk::ScanRecord* s = sf == scanById.end() ? nullptr : sf->second;
         const ScanRuntime* r = nullptr;
         if (auto f2 = rt_.find(e.scanId); f2 != rt_.end()) r = &f2->second;
         LibraryRow row;
@@ -1620,12 +1702,13 @@ void AppController::rebuildLibraryGrid() {
         row.scanId = toQ(e.scanId);
         row.kind = e.print ? QStringLiteral("print") : QStringLiteral("scan");
         if (e.print) {
-            const fk::ItemRecord* it = item(e.id);
+            const auto itf = itemById.find(e.id);
+            const fk::ItemRecord* it = itf == itemById.end() ? nullptr : itf->second;
             row.title = it ? toQ(it->label) : QString();
             row.subtitle = toQ(e.fileName);
             row.thumb = QStringLiteral("image://fk/item/%1?%2").arg(row.id).arg(r ? r->rev : 0);
             row.current = e.id == curItem_;
-            row.selected = std::find(selection_.begin(), selection_.end(), e.id) != selection_.end();
+            row.selected = selected.count(e.id) > 0;
             row.excluded = it && it->excluded;
         } else {
             row.title = toQ(e.fileName);
@@ -1749,24 +1832,30 @@ void AppController::libraryRequestPreview(const QString& scanId) {
     const fk::ScanRecord* s = findScan(id);
     if (!s || s->missing) return;
     ScanRuntime& r = rt_[id];
-    if (r.display.isNull() && r.state != QLatin1String("loading") && r.state != QLatin1String("detecting") &&
-        r.state != QLatin1String("changed") && r.state != QLatin1String("error"))
-        loadPreview(id);
+    if (r.display.isNull() && r.state != QLatin1String("detecting") && r.state != QLatin1String("changed") &&
+        r.state != QLatin1String("error"))
+        loadPreview(id, 1, true); // merged with an opening in flight
 }
 
 void AppController::libraryRequestThumb(const QString& scanId) {
     const std::string id = toStd(scanId);
     const fk::ScanRecord* s = findScan(id);
     if (!s || s->missing) return;
-    ScanRuntime& r = rt_[id];
-    bool have = !r.thumb.isNull();
-    for (const auto& it : s->items)
-        have = have && r.itemThumbs.count(it.itemId);
-    if (have || !r.display.isNull()) return;
-    if (r.state == QLatin1String("loading") || r.state == QLatin1String("detecting") ||
-        r.state == QLatin1String("changed") || r.state == QLatin1String("error"))
+    // a library's cached thumbnails are known once its folder was listed (indexDiskThumbs)
+    if ((isLibrary() || openingLibrary_) && !diskThumbsIndexed_) {
+        pendingThumbRequests_.insert(id);
         return;
-    loadPreview(id);
+    }
+    ScanRuntime& r = rt_[id];
+    bool have = !r.thumb.isNull() || diskThumbs_.contains(QStringLiteral("scan/") + scanId);
+    for (const auto& it : s->items)
+        have = have && (r.itemThumbs.count(it.itemId) ||
+                        diskThumbs_.contains(QStringLiteral("item/") + toQ(it.itemId)));
+    if (have || !r.display.isNull()) return;
+    if (r.state == QLatin1String("detecting") || r.state == QLatin1String("changed") ||
+        r.state == QLatin1String("error"))
+        return;
+    loadPreview(id, -1, false); // audit-perf #3: thumbnails after the scan on screen
 }
 
 QString AppController::thumbFile(const fk::ScanRecord& s, const fk::ItemRecord* it) const {
@@ -1798,45 +1887,111 @@ void AppController::saveDiskThumbs(const std::string& scanId) {
     auto r = rt_.find(scanId);
     if (!s || r == rt_.end() || s->fingerprint.quickSha256.empty()) return;
     const QString dir = QDir(libraryFolder_).filePath(QStringLiteral("cache/thumbs"));
-    QDir().mkpath(dir);
+    // audit-perf #5: encoded and written on the io lane; the pictures are shared copies (QImage), the older
+    // files of the same print or scan are known (diskThumbFiles_), so the folder is not listed each time
+    struct Write {
+        QImage img;
+        QString file;
+        QStringList older; ///< file names to remove
+        QString id;
+        bool listOlder = false; ///< not known yet (the folder listing has not ended): listed in the job
+    };
+    auto writes = std::make_shared<std::vector<Write>>();
     auto keep = [&](const QImage& img, const QString& file, const QString& id) {
-        if (img.isNull() || QFileInfo::exists(file)) return;
-        // older pictures of the same print or scan are dropped (their boundaries changed)
-        for (const QString& old : QDir(dir).entryList({id + QStringLiteral("-*.jpg")}, QDir::Files))
-            QFile::remove(QDir(dir).filePath(old));
-        const QString tmp = file + QStringLiteral(".tmp");
-        if (img.save(tmp, "JPG", 85)) QFile::rename(tmp, file);
+        if (img.isNull()) return;
+        const QString name = QFileInfo(file).fileName();
+        QStringList& known = diskThumbFiles_[id];
+        if (known.contains(name)) return; // already cached
+        Write w{img, file, {}, id, !diskThumbsIndexed_};
+        for (const QString& old : known)
+            if (old != name) w.older << old;
+        known = QStringList{name};
+        writes->push_back(std::move(w));
     };
     keep(r->second.thumb, thumbFile(*s, nullptr), toQ(s->scanId));
     for (const auto& it : s->items)
         if (auto t = r->second.itemThumbs.find(it.itemId); t != r->second.itemThumbs.end())
             keep(t->second, thumbFile(*s, &it), toQ(it.itemId));
+    if (writes->empty()) return;
+    jobs_->start(Lane::io, QString(), [writes, dir](JobContext&) {
+        static std::mutex order; // one writer at a time: two saves of one print never interleave
+        std::lock_guard<std::mutex> lk(order);
+        QDir().mkpath(dir);
+        for (const Write& w : *writes) {
+            if (QFileInfo::exists(w.file)) continue;
+            // older pictures of the same print or scan are dropped (their boundaries changed)
+            QStringList older = w.older;
+            if (w.listOlder) older = QDir(dir).entryList({w.id + QStringLiteral("-*.jpg")}, QDir::Files);
+            for (const QString& old : older)
+                if (old != QFileInfo(w.file).fileName()) QFile::remove(QDir(dir).filePath(old));
+            const QString tmp = w.file + QStringLiteral(".tmp");
+            if (w.img.save(tmp, "JPG", 85)) QFile::rename(tmp, w.file);
+        }
+    });
 }
 
-void AppController::loadDiskThumbs(const std::string& scanId) {
-    const fk::ScanRecord* s = findScan(scanId);
-    if (!s || !isLibrary() || s->fingerprint.quickSha256.empty()) return;
-    ScanRuntime& r = rt_[scanId];
-    bool any = false;
-    if (r.thumb.isNull()) {
-        QImage img(thumbFile(*s, nullptr));
-        if (!img.isNull()) {
-            r.thumb = img;
-            any = true;
-        }
+void AppController::indexDiskThumbs() {
+    diskThumbs_.clear();
+    diskThumbFiles_.clear();
+    diskThumbsIndexed_ = false;
+    if (!isLibrary()) return;
+    // the file each thumbnail would have (named by what it shows), worked out here; the folder is listed on
+    // the io lane; the pictures are read only when a list shows them (ThumbProvider, image loader thread)
+    struct Want {
+        QString key, name;
+        std::string scanId;
+        int rotation = 0;
+    };
+    auto wants = std::make_shared<std::vector<Want>>();
+    for (const auto& s : project_.scans) {
+        if (s.missing || s.fingerprint.quickSha256.empty()) continue;
+        wants->push_back({QStringLiteral("scan/") + toQ(s.scanId),
+                          QFileInfo(thumbFile(s, nullptr)).fileName(), s.scanId, s.rotation});
+        for (const auto& it : s.items)
+            wants->push_back({QStringLiteral("item/") + toQ(it.itemId),
+                              QFileInfo(thumbFile(s, &it)).fileName(), s.scanId, 0});
     }
-    for (const auto& it : s->items)
-        if (!r.itemThumbs.count(it.itemId)) {
-            QImage img(thumbFile(*s, &it));
-            if (!img.isNull()) {
-                r.itemThumbs[it.itemId] = img;
-                any = true;
+    const QString dir = QDir(libraryFolder_).filePath(QStringLiteral("cache/thumbs"));
+    auto present = std::make_shared<QStringList>();
+    const JobSnapshot snap = snapshotFor({}, {});
+    jobs_->start(
+        Lane::io, QString(),
+        [dir, present](JobContext&) {
+            *present = QDir(dir).entryList({QStringLiteral("*.jpg")}, QDir::Files);
+        },
+        [this, wants, present, dir, snap](const JobOutcome& o) -> JobDone {
+            if (o.cancelled || !sameProject(snap) || !isLibrary()) return JobApply::outdated;
+            const QSet<QString> files(present->begin(), present->end());
+            for (const QString& f : *present) // a print's or scan's files: "<id>-<what it shows>.jpg"
+                if (const qsizetype dash = f.lastIndexOf(QLatin1Char('-')); dash > 0)
+                    diskThumbFiles_[f.left(dash)] << f;
+            const auto profile = std::make_shared<const fk::Profile>(currentDisplayProfile().profile);
+            std::set<std::string> found;
+            for (const Want& w : *wants) {
+                if (!files.contains(w.name)) continue;
+                const fk::ScanRecord* s = findScan(w.scanId);
+                if (!s) continue;
+                auto r = rt_.find(w.scanId);
+                // a thumbnail made in this session (memory) wins over the cached file
+                const bool inMemory =
+                    r != rt_.end() && (w.key.startsWith(QLatin1String("scan/"))
+                                           ? !r->second.thumb.isNull()
+                                           : r->second.itemThumbs.count(toStd(w.key.mid(5))) > 0);
+                if (inMemory) continue;
+                diskThumbs_.set(w.key, {QDir(dir).filePath(w.name), s->rotation, profile});
+                found.insert(w.scanId);
             }
-        }
-    if (any) {
-        ++r.rev;
-        noteScanImages(scanId);
-    }
+            for (const auto& id : found)
+                ++rt_[id].rev;
+            diskThumbsIndexed_ = true;
+            rebuildModels();
+            const std::set<std::string> asked = std::move(pendingThumbRequests_);
+            pendingThumbRequests_.clear();
+            for (const auto& id : asked)
+                libraryRequestThumb(toQ(id));
+            return JobApply::applied;
+        },
+        0, 1);
 }
 
 QVariantMap AppController::libraryInfo(const QString& id) {
@@ -2147,7 +2302,7 @@ void AppController::relocateMissing(const QVariant& folderUrl) {
                 s->changeReason.clear();
                 rt_[s->scanId].state = QStringLiteral("pending");
                 rt_[s->scanId].error.clear();
-                loadPreview(s->scanId);
+                loadPreview(s->scanId, -1, false);
                 ++n;
             }
             notify(tr("Relocated %n scan(s).", nullptr, n));
@@ -2189,9 +2344,34 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     auto res = std::make_shared<DetectResult>();
     const JobSnapshot snap = snapshotFor(scanId, {});
     const QString title = tr("Detecting prints — %1").arg(QFileInfo(toQ(path)).fileName());
-    jobs_->start(
+    // Audit-perf #2: the picture is shown as soon as the proxy is read, before detection ends (the state
+    // stays "detecting": no prints, no export until the result is applied)
+    auto showProxy = [this, scanId, snap](QImage display, QString profile, fk::ImageInfo info, int scale) {
+        fk::ScanRecord* sr = findScan(scanId);
+        if (!sr || !sameProject(snap)) return;
+        ScanRuntime& r = rt_[scanId];
+        // FK-011: made for a display profile that is no longer current; a picture already shown stays
+        if (r.state != QLatin1String("detecting") || !r.display.isNull() || display.isNull() ||
+            profile != currentDisplayProfile().id)
+            return;
+        if (sr->info.width <= 0) {
+            sr->info = info; // what the file is (the canvas maps the proxy onto it); applied again at the end
+            sr->info.icc.clear();
+        }
+        r.display = std::move(display);
+        r.proxyScale = scale;
+        r.thumb = boxDownscale(r.display, kThumbLong);
+        ++r.rev;
+        noteScanImages(scanId);
+        rebuildModels();
+        Q_EMIT scanImageChanged(toQ(scanId));
+    };
+    const bool failFingerprint = failFingerprintForTest_;
+    QObject* uiThread = this;
+    const int priority = scanId == curScan_ ? 1 : 0;
+    detectJobs_[scanId] = jobs_->start(
         Lane::detect, title,
-        [res, path, expected, safety, tmpl, known](JobContext& ctx) {
+        [res, path, expected, safety, tmpl, known, showProxy, failFingerprint, uiThread](JobContext& ctx) {
             // FK-007: a scan detected before must still be the same file (its exports refer to it)
             if (!known.quickSha256.empty()) {
                 const fk::IdentityCheck c =
@@ -2212,14 +2392,39 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             res->meta = (*src)->metadata();
             res->iccSha =
                 res->info.icc.empty() ? "" : fk::sha256Hex(res->info.icc.data(), res->info.icc.size());
-            // the whole file is hashed once at import (streamed), so later checks see any change
-            if (auto fp = fk::fingerprintFile(fk::pathFromUtf8(path), true, &ctx.cancel)) res->fp = *fp;
+            // the whole file is hashed once at import (streamed), so later checks see any change; audit R6:
+            // a hash that fails is an error shown to the user, never an empty fingerprint stored silently
+            auto fp = failFingerprint
+                          ? fk::Result<fk::Fingerprint>(fk::makeError(fk::Errc::io_read, "test: read error"))
+                          : fk::fingerprintFile(fk::pathFromUtf8(path), true, &ctx.cancel);
+            if (ctx.cancel.cancelled()) return;
+            if (!fp) {
+                res->error =
+                    tr("The scan could not be read to the end to record its fingerprint (%1); it was "
+                       "not detected.")
+                        .arg(errText(fp.error()));
+                return;
+            }
+            res->fp = *fp;
             auto proxy = fk::buildProxy(**src, 3000, ctx.cancel, [&](double f, std::string_view) {
                 ctx.progress(0.5 * f, tr("Reading"));
             });
             if (!proxy) {
                 res->error = errText(proxy.error());
                 return;
+            }
+            {
+                DisplayConverter conv;
+                if (conv.init(res->info)) {
+                    res->display = conv.convertProxy(*proxy);
+                    res->displayProfile = conv.profileId();
+                }
+                res->proxyScale = proxy->scale;
+                QMetaObject::invokeMethod(
+                    uiThread,
+                    [showProxy, img = res->display, prof = res->displayProfile, info = res->info,
+                     scale = res->proxyScale]() { showProxy(img, prof, info, scale); },
+                    Qt::QueuedConnection);
             }
             fk::DetectParams p;
             p.expectedCount = expected;
@@ -2233,17 +2438,12 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                 return;
             }
             res->det = std::move(*det);
-            DisplayConverter conv;
-            if (conv.init(res->info)) {
-                res->display = conv.convertProxy(*proxy);
-                res->displayProfile = conv.profileId();
-            }
-            res->proxyScale = proxy->scale;
             res->ok = true;
         },
         [this, res, scanId, snap, replaceManual](const JobOutcome& o) -> JobDone {
             fk::ScanRecord* s = findScan(scanId);
             if (!s || !sameProject(snap)) return JobApply::outdated; // scan removed or project replaced
+            detectJobs_.erase(scanId);
             ScanRuntime& r = rt_[scanId];
             if (o.cancelled) {
                 r.state = s->items.empty() ? QStringLiteral("error") : QStringLiteral("ready");
@@ -2299,7 +2499,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             applyDetection(scanId, *res, opt);
             return JobApply::applied;
         },
-        scanWorkBytes(*s));
+        scanWorkBytes(*s), priority);
 }
 
 void AppController::applyDetection(const std::string& scanId, const DetectResult& res,
@@ -2371,7 +2571,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
     r.error.clear();
     ++r.rev;
     refreshItemThumbs(scanId);
-    if (staleDisplay && curScan_ == scanId) loadPreview(scanId);
+    if (staleDisplay && curScan_ == scanId) loadPreview(scanId, 1, true);
     dirty_ = true;
     if (recoveryTimer_) recoveryTimer_->start();
     if (curScan_ == scanId && !s->items.empty() && item(curItem_) == nullptr)
@@ -2506,18 +2706,26 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
     applyDetection(id, *pr.result, o);
 }
 
-void AppController::loadPreview(const std::string& scanId) {
+void AppController::loadPreview(const std::string& scanId, int priority, bool forDisplay) {
     const fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     ScanRuntime& r = rt_[scanId];
-    if (r.state == QLatin1String("loading")) return;
+    if (r.state == QLatin1String("loading")) {
+        // already opening: wanted for the thumbnails too (kept when the scan is left), or wanted first now
+        if (auto f = openJobs_.find(scanId); f != openJobs_.end()) {
+            f->second.forDisplay = f->second.forDisplay && forDisplay;
+            if (priority > 0) jobs_->raise(f->second.id, priority);
+        }
+        return;
+    }
     r.state = QStringLiteral("loading");
     ++previewDecodes_; // U020 diagnostics (self-test: the grid never decodes every scan)
     const std::string path = s->path;
     const fk::Fingerprint known = s->fingerprint;
     auto res = std::make_shared<DetectResult>();
     const JobSnapshot snap = snapshotFor(scanId, {});
-    jobs_->start(
+    auto self = std::make_shared<int>(0);
+    *self = jobs_->start(
         Lane::detect, tr("Opening %1").arg(QFileInfo(toQ(path)).fileName()),
         [res, path, known](JobContext& ctx) {
             // FK-007: verify the file against its fingerprint (streamed, off the UI thread) before showing it
@@ -2556,12 +2764,19 @@ void AppController::loadPreview(const std::string& scanId) {
             res->proxyScale = proxy->scale;
             res->ok = true;
         },
-        [this, res, scanId, snap](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, self](const JobOutcome& o) -> JobDone {
             if (!findScan(scanId) || !sameProject(snap)) return JobApply::outdated;
+            bool superseded = false;
+            if (auto f = openJobs_.find(scanId); f != openJobs_.end() && f->second.id == *self) {
+                superseded = f->second.superseded;
+                openJobs_.erase(f);
+            }
             ScanRuntime& r = rt_[scanId];
             if (o.cancelled) {
                 r.state = QStringLiteral("pending");
                 rebuildModels();
+                // stopped because another scan was shown, and the user came back to it meanwhile
+                if (superseded && curScan_ == scanId && r.display.isNull()) loadPreview(scanId, 1, true);
                 return JobApply::applied;
             }
             if (!res->ok) {
@@ -2580,7 +2795,7 @@ void AppController::loadPreview(const std::string& scanId) {
             if (res->displayProfile != currentDisplayProfile().id) {
                 // FK-011: converted for a display profile that is no longer current: read it again
                 r.state = QStringLiteral("pending");
-                if (curScan_ == scanId) loadPreview(scanId);
+                if (curScan_ == scanId) loadPreview(scanId, 1, true);
                 return JobApply::outdated;
             }
             r.display = res->display;
@@ -2601,7 +2816,8 @@ void AppController::loadPreview(const std::string& scanId) {
             Q_EMIT scanImageChanged(toQ(scanId));
             return JobApply::applied;
         },
-        scanWorkBytes(*s));
+        scanWorkBytes(*s), priority);
+    openJobs_[scanId] = {*self, forDisplay};
 }
 
 void AppController::detectScan(const QString& scanId, const QString& templateName, bool replaceManual) {
@@ -2646,19 +2862,37 @@ void AppController::selectScan(const QString& scanId) {
     const std::string id = toStd(scanId);
     const fk::ScanRecord* s = findScan(id);
     if (!s) return;
+    const std::string before = curScan_;
     curScan_ = id;
     if (!item(curItem_) || scanOf(curItem_) != s)
         curItem_ = s->items.empty() ? std::string() : s->items.front().itemId;
     selection_.clear();
     if (!curItem_.empty()) selection_.push_back(curItem_);
+    reprioritiseOnScreen(before);
     ScanRuntime& r = rt_[id];
     if (r.display.isNull() && r.state != QLatin1String("detecting") && r.state != QLatin1String("missing") &&
         r.state != QLatin1String("changed"))
-        loadPreview(id);
+        loadPreview(id, 1, true);
     rebuildModels();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
     Q_EMIT scanImageChanged(scanId);
+}
+
+void AppController::reprioritiseOnScreen(const std::string& before) {
+    if (before == curScan_) return;
+    // audit-perf #3: the scan left behind no longer goes first; an opening only the canvas wanted stops
+    if (auto f = openJobs_.find(before); f != openJobs_.end()) {
+        if (f->second.forDisplay) {
+            f->second.superseded = true;
+            jobs_->cancel(f->second.id); // its `done` sets it back to "pending"
+        } else
+            jobs_->raise(f->second.id, -1); // still wanted for its thumbnails
+    }
+    if (auto f = detectJobs_.find(before); f != detectJobs_.end()) jobs_->raise(f->second, 0);
+    // the scan on screen goes before everything queued on the detect lane
+    if (auto f = openJobs_.find(curScan_); f != openJobs_.end()) jobs_->raise(f->second.id, 1);
+    if (auto f = detectJobs_.find(curScan_); f != detectJobs_.end()) jobs_->raise(f->second, 1);
 }
 
 void AppController::selectItem(const QString& itemId, bool extend, bool toggle) {
@@ -2687,10 +2921,15 @@ void AppController::selectItem(const QString& itemId, bool extend, bool toggle) 
         selection_.assign(1, id);
     }
     const bool scanChanged = curScan_ != s->scanId;
+    const std::string before = curScan_;
     curScan_ = s->scanId;
     curItem_ = id;
+    reprioritiseOnScreen(before);
     ScanRuntime& r = rt_[curScan_];
-    if (scanChanged && r.display.isNull() && r.state == QLatin1String("ready")) loadPreview(curScan_);
+    // audit-perf #3: projects open their scans when shown, so a print of a scan not read yet opens it too
+    if (scanChanged && r.display.isNull() && r.state != QLatin1String("detecting") &&
+        r.state != QLatin1String("missing") && r.state != QLatin1String("changed"))
+        loadPreview(curScan_, 1, true);
     rebuildModels();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
@@ -2859,6 +3098,8 @@ void AppController::rotateScan(const QString& scanId, int delta) {
 void AppController::afterScanRotation(const std::string& scanId) {
     // the view only: no boundary, export record or file changes; thumbnails and the canvas turn at once
     ++rt_[scanId].rev;
+    if (const fk::ScanRecord* s = findScan(scanId))
+        diskThumbs_.setRotation(QStringLiteral("scan/") + toQ(scanId), s->rotation);
     touch(false);
     Q_EMIT scanImageChanged(toQ(scanId));
 }
@@ -3132,6 +3373,8 @@ QString AppController::statusOf(const fk::ItemRecord& it) const {
 void AppController::rebuildModels() {
     std::vector<ScanRow> srows;
     std::vector<ItemRow> irows;
+    srows.reserve(project_.scans.size());
+    const std::unordered_set<std::string> selected(selection_.begin(), selection_.end());
     for (const auto& s : project_.scans) {
         const ScanRuntime* r = nullptr;
         if (auto f = rt_.find(s.scanId); f != rt_.end()) r = &f->second;
@@ -3153,7 +3396,6 @@ void AppController::rebuildModels() {
         for (const auto& it : s.items)
             if (!it.reviewed && !it.excluded) ++row.needReview;
         row.current = s.scanId == curScan_;
-        srows.push_back(row);
         for (const auto& it : s.items) {
             ItemRow ir;
             ir.itemId = toQ(it.itemId);
@@ -3175,13 +3417,14 @@ void AppController::rebuildModels() {
             ir.composited = !it.composite.lastOutput.empty();
             ir.finalExported = !it.finalExport.empty();
             ir.current = it.itemId == curItem_;
-            ir.selected = std::find(selection_.begin(), selection_.end(), it.itemId) != selection_.end();
+            ir.selected = selected.count(it.itemId) > 0;
             ir.edits = static_cast<int>(it.edits.size());
             ir.rating = it.library.rating;
             ir.pick = toQ(it.library.pick);
             ir.colorLabel = toQ(it.library.colorLabel);
-            irows.push_back(ir);
+            irows.push_back(std::move(ir));
         }
+        srows.push_back(std::move(row));
     }
     scans_->setRows(std::move(srows));
     items_->setRows(std::move(irows));
@@ -3209,7 +3452,9 @@ void AppController::refreshItemThumbs(const std::string& scanId) {
         }
         r.itemThumbs[it.itemId] =
             crop.scaledToHeight(std::min(kItemThumbH, crop.height()), Qt::SmoothTransformation);
+        diskThumbs_.remove(QStringLiteral("item/") + toQ(it.itemId)); // the picture in memory is shown now
     }
+    if (!r.thumb.isNull()) diskThumbs_.remove(QStringLiteral("scan/") + toQ(scanId));
     ++r.rev;
     noteScanImages(scanId); // FK-005: proxy and thumbnails counted in the cache budget
     saveDiskThumbs(scanId); // U020: a library keeps them for the next time it opens
@@ -3409,7 +3654,8 @@ AppController::CanvasScan AppController::canvasScan() const {
     return c;
 }
 
-void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done) {
+void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done,
+                                  const QObject* requester) {
     const fk::ScanRecord* s = findScan(curScan_);
     if (!s || s->missing || outW <= 0 || outH <= 0) return;
     ScanRuntime& rt = rt_[curScan_];
@@ -3422,7 +3668,12 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
     const std::string scanId = curScan_;
     // FK-005: one scan's decoded strips take at most a quarter of the cache budget
     const uint64_t decodeBudget = std::min<uint64_t>(96 * kMB, cache_.budget() / 4);
-    jobs_->start(
+    // audit-perf #3: the view moved on — the request it replaces stops (queued: at once; running: at its next
+    // row), so the newest view does not wait for stale ones behind the scan's source lock
+    if (requester)
+        if (auto f = detailJobs_.find(requester); f != detailJobs_.end()) jobs_->cancel(f->second);
+    auto self = std::make_shared<int>(0);
+    *self = jobs_->start(
         Lane::io, QString(),
         [=](JobContext& ctx) {
             std::lock_guard<std::mutex> lk(*mtx);
@@ -3479,8 +3730,11 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
             *result = std::move(img);
             *cached = src.cachedBytes();
         },
-        [this, result, srcHolder, cached, profileUsed, decodeBudget, r, generation, done,
-         scanId](const JobOutcome& o) -> JobDone {
+        [this, result, srcHolder, cached, profileUsed, decodeBudget, r, generation, done, scanId, requester,
+         self](const JobOutcome& o) -> JobDone {
+            if (auto f = detailJobs_.find(requester);
+                requester && f != detailJobs_.end() && f->second == *self)
+                detailJobs_.erase(f);
             if (auto f = rt_.find(scanId); f != rt_.end() && *srcHolder) {
                 if (!f->second.source) f->second.source = *srcHolder;
                 // the size measured at the end of the read; a job that stopped early counts its upper bound
@@ -3492,6 +3746,44 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
                 done(*result, r, generation); // the canvas checks its generation
             return JobApply::applied;
         });
+    if (requester) detailJobs_[requester] = *self;
+}
+
+struct AppController::CompositeInputs {
+    std::string key;
+    fk::FileStamp scanStamp, gradedStamp;
+    fk::ImageBuffer edited; ///< the graded file, decoded and verified
+    fk::ImageInfo ei;
+    std::vector<uint8_t> editedIcc;
+    fk::EditAdjust adjust;
+    fk::ImageBuffer scanOnly; ///< the scan alone on the preview grid
+    uint64_t bytes() const {
+        return static_cast<uint64_t>(edited.rowBytes()) * static_cast<uint64_t>(edited.height()) +
+               static_cast<uint64_t>(scanOnly.rowBytes()) * static_cast<uint64_t>(scanOnly.height());
+    }
+};
+
+std::string AppController::compositeInputKey(const fk::ScanRecord& s, const fk::ItemRecord& it,
+                                             const fk::EditVersion& ev, const fk::Result<fk::Sidecar>& record,
+                                             const fk::IccStore& icc) {
+    // everything the inputs are made from, the mask, the strokes and the library data left out
+    fk::Project p;
+    fk::ScanRecord sc = s;
+    sc.library = {};
+    fk::ItemRecord one = it;
+    one.composite = {};
+    one.library = {};
+    sc.items = {one};
+    p.scans = {sc};
+    p.iccProfiles = icc;
+    std::string key = fk::projectToJson(p) + "|" + ev.relinkedPath + "|" + ev.relinkedSha256;
+    if (record) {
+        for (double v : record->geometry.scanToOut.m)
+            key += "|" + std::to_string(v);
+        key += "|" + std::to_string(record->exportSize.w) + "x" + std::to_string(record->exportSize.h) +
+               (record->geometry.resampled ? "r" : "e");
+    }
+    return key;
 }
 
 void AppController::requestCompositePreview(const QString& itemId) {
@@ -3522,16 +3814,34 @@ void AppController::requestCompositePreview(const QString& itemId) {
     auto change = std::make_shared<double>(0.0);
     auto maskUsed = std::make_shared<fk::MaskParams>();
     auto previewProfile = std::make_shared<QString>();
+    // audit-perf #6: what does not depend on the mask (the verified, decoded graded file, its profile and
+    // adjustment, the scan alone on the preview grid) is kept for the print and reused while neither file's
+    // stamp nor anything it was made from changed — a mask change then only composites again
+    const std::string inputKey = compositeInputKey(scanCopy, itemCopy, evCopy, record, iccStore);
+    std::shared_ptr<const CompositeInputs> cachedInputs;
+    if (auto f = compositeInputs_.find(id); f != compositeInputs_.end() && f->second->key == inputKey)
+        cachedInputs = f->second;
+    auto madeInputs = std::make_shared<std::shared_ptr<const CompositeInputs>>();
+    auto reused = std::make_shared<bool>(false);
     const JobSnapshot snap = snapshotFor(s->scanId, id);
     auto self = std::make_shared<int>(0);
     previewJob_[id] = *self = jobs_->start(
         Lane::exportJob, tr("Composite preview %1").arg(toQ(it->label)),
         [=](JobContext& ctx) {
-            if (QString e = ScanGuard().verify(scanCopy, ctx.cancel); !e.isEmpty()) {
-                *err = e;
-                return;
-            }
-            auto src = fk::openTiff(fk::pathFromUtf8(scanPath));
+            const auto scanFile = fk::pathFromUtf8(scanPath), gradedFile = fk::pathFromUtf8(editPath);
+            std::shared_ptr<const CompositeInputs> in = cachedInputs;
+            // stamp-validated within the session, as a job's own ScanGuard (RFC-0009): a file written since
+            // is read and verified again
+            if (in &&
+                (fk::fileStamp(scanFile) != in->scanStamp || fk::fileStamp(gradedFile) != in->gradedStamp))
+                in.reset();
+            const fk::FileStamp scanStamp = fk::fileStamp(scanFile), gradedStamp = fk::fileStamp(gradedFile);
+            if (!in)
+                if (QString e = ScanGuard().verify(scanCopy, ctx.cancel); !e.isEmpty()) {
+                    *err = e;
+                    return;
+                }
+            auto src = fk::openTiff(scanFile);
             if (!src) {
                 *err = errText(src.error());
                 return;
@@ -3541,22 +3851,8 @@ void AppController::requestCompositePreview(const QString& itemId) {
                 *err = errText(sc.error());
                 return;
             }
-            fk::ImageInfo ei;
-            auto gradedSha = fk::sha256File(fk::pathFromUtf8(editPath), &ctx.cancel);
-            auto edited = fk::readImageFile(fk::pathFromUtf8(editPath), &ei);
-            if (!edited) {
-                *err = errText(edited.error());
-                return;
-            }
-            std::string regraded;
-            if (!gradedSha) {
-                *err = errText(gradedSha.error());
-                return;
-            }
-            if (QString e = verifyGraded(evCopy, *sc, *edited, ei, *gradedSha, regraded); !e.isEmpty()) {
-                *err = e;
-                return;
-            }
+            const fk::RectI b = fk::boundingRect(itemCopy.outer);
+            const double scale = std::min(1.0, 2400.0 / static_cast<double>(std::max(b.w, b.h)));
             fk::CompositeRequest req;
             req.outerRegion = itemCopy.outer;
             req.frame = itemCopy.outer.quad;
@@ -3564,19 +3860,50 @@ void AppController::requestCompositePreview(const QString& itemId) {
             req.scanToEdit = sc->geometry.scanToOut;
             req.editSize = sc->exportSize;
             req.editExact = !sc->geometry.resampled;
-            req.edited = &*edited;
-            auto prof = fk::gradedProfile(ei, evCopy.relinkTransform, *sc, (*src)->info().icc, iccStore);
-            if (!prof) {
-                *err = errText(prof.error());
-                return;
-            }
-            req.editedIcc = *prof;
-            if (!relinkAdjust(evCopy, *sc, *edited, ei, true, true, req.adjust, *err)) return;
             req.mask = maskParamsOf(itemCopy, scanCopy, st); // the same as the final output (UX-08)
             *maskUsed = req.mask;
             req.strokes = itemCopy.composite.strokes;
-            const fk::RectI b = fk::boundingRect(itemCopy.outer);
-            const double scale = std::min(1.0, 2400.0 / static_cast<double>(std::max(b.w, b.h)));
+            std::shared_ptr<CompositeInputs> made;
+            if (in) {
+                *reused = true;
+                req.edited = &in->edited;
+                req.editedIcc = in->editedIcc;
+                req.adjust = in->adjust;
+            } else {
+                made = std::make_shared<CompositeInputs>();
+                made->key = inputKey;
+                made->scanStamp = scanStamp;
+                made->gradedStamp = gradedStamp;
+                auto gradedSha = fk::sha256File(gradedFile, &ctx.cancel);
+                auto edited = fk::readImageFile(gradedFile, &made->ei);
+                if (!edited) {
+                    *err = errText(edited.error());
+                    return;
+                }
+                std::string regraded;
+                if (!gradedSha) {
+                    *err = errText(gradedSha.error());
+                    return;
+                }
+                if (QString e = verifyGraded(evCopy, *sc, *edited, made->ei, *gradedSha, regraded);
+                    !e.isEmpty()) {
+                    *err = e;
+                    return;
+                }
+                made->edited = std::move(*edited);
+                auto prof =
+                    fk::gradedProfile(made->ei, evCopy.relinkTransform, *sc, (*src)->info().icc, iccStore);
+                if (!prof) {
+                    *err = errText(prof.error());
+                    return;
+                }
+                made->editedIcc = *prof;
+                if (!relinkAdjust(evCopy, *sc, made->edited, made->ei, true, true, made->adjust, *err))
+                    return;
+                req.edited = &made->edited;
+                req.editedIcc = made->editedIcc;
+                req.adjust = made->adjust;
+            }
             auto buf = fk::compositeToBuffer(**src, req, scale, ctx.cancel);
             if (!buf) {
                 *err = errText(buf.error());
@@ -3584,11 +3911,22 @@ void AppController::requestCompositePreview(const QString& itemId) {
             }
             // UX-08: how strongly the grade changes the picture at the edge (the same view without the
             // grade); above kStrongEdgeChange the mask alone cannot promise a seamless edge — the user is
-            // asked to check
-            fk::CompositeRequest plain = req;
-            plain.mask = {fk::MaskMode::preserve_edge, 0, 1e12};
-            plain.strokes.clear();
-            if (auto scanOnly = fk::compositeToBuffer(**src, plain, scale, ctx.cancel))
+            // asked to check. The scan alone does not depend on the mask: made once per print
+            const fk::ImageBuffer* scanOnly = in ? &in->scanOnly : nullptr;
+            if (made) {
+                fk::CompositeRequest plain = req;
+                plain.mask = {fk::MaskMode::preserve_edge, 0, 1e12};
+                plain.strokes.clear();
+                if (auto so = fk::compositeToBuffer(**src, plain, scale, ctx.cancel)) {
+                    made->scanOnly = std::move(*so);
+                    scanOnly = &made->scanOnly;
+                }
+                // kept only when neither file changed while it was read
+                if (scanOnly && fk::fileStamp(scanFile) == scanStamp &&
+                    fk::fileStamp(gradedFile) == gradedStamp)
+                    *madeInputs = made;
+            }
+            if (scanOnly && !scanOnly->empty())
                 *change = fk::edgeChange(*buf, *scanOnly, itemCopy.inner,
                                          {static_cast<double>(b.x), static_cast<double>(b.y)}, scale,
                                          scanDpi(scanCopy) > 0 ? scanDpi(scanCopy) / 25.4 : 300.0 / 25.4);
@@ -3605,9 +3943,21 @@ void AppController::requestCompositePreview(const QString& itemId) {
                                 reinterpret_cast<uint32_t*>(img.scanLine(static_cast<int>(y))));
             *out = std::move(img);
         },
-        [this, out, err, change, maskUsed, previewProfile, id, snap, self](const JobOutcome& o) -> JobDone {
+        [this, out, err, change, maskUsed, previewProfile, id, snap, self, madeInputs,
+         reused](const JobOutcome& o) -> JobDone {
             if (auto f = previewJob_.find(id); f != previewJob_.end() && f->second == *self)
                 previewJob_.erase(f);
+            // the inputs read for this print are kept (this print only), also when the mask changed meanwhile
+            if (*madeInputs && sameProject(snap) && item(id)) {
+                for (const auto& [other, in] : compositeInputs_)
+                    if (other != id) cache_.erase("compositeinput:" + other);
+                compositeInputs_.clear();
+                compositeInputs_[id] = *madeInputs;
+                noteCache("compositeinput:" + id, (*madeInputs)->bytes());
+            } else if (*reused) {
+                ++compositeInputReuses_;
+                cache_.touch("compositeinput:" + id);
+            }
             // a request arrived while this ran: serve it now, with the current state
             // (started here, not queued: whoever waits for the jobs to finish also waits for this one)
             if (previewPending_.erase(id) && sameProject(snap)) requestCompositePreview(toQ(id));
@@ -3708,6 +4058,8 @@ void AppController::dropCacheEntry(const std::string& key) {
         // shown again → computed again (the canvas asks for it)
         compositePreviews_.erase(id);
         previewGen_.erase(id);
+    } else if (kind == "compositeinput") {
+        compositeInputs_.erase(id); // read again by the next preview
     }
 }
 
@@ -3715,8 +4067,11 @@ void AppController::forgetScanCaches(const std::string& scanId) {
     for (const char* kind : {"display:", "source:", "thumb:"})
         cache_.erase(kind + scanId);
     if (const fk::ScanRecord* s = findScan(scanId))
-        for (const auto& it : s->items)
+        for (const auto& it : s->items) {
             cache_.erase("composite:" + it.itemId);
+            cache_.erase("compositeinput:" + it.itemId);
+            compositeInputs_.erase(it.itemId);
+        }
 }
 
 void AppController::onMemoryPressure() {
@@ -3725,6 +4080,9 @@ void AppController::onMemoryPressure() {
     // current scan's proxy and the current print's preview): the decoded strips of the current scan too
     for (const auto& k : cache_.shrinkTo(0))
         dropCacheEntry(k);
+    for (const auto& [id, in] : compositeInputs_)
+        cache_.erase("compositeinput:" + id);
+    compositeInputs_.clear();
     if (!curScan_.empty() && cache_.contains("source:" + curScan_)) {
         cache_.erase("source:" + curScan_);
         dropCacheEntry("source:" + curScan_);
@@ -3772,7 +4130,7 @@ QVariantMap AppController::memoryReport() const {
     r["cacheMB"] = mb(cache_.bytes());
     r["fixedMB"] = mb(cache_.fixedBytes());
     r["reservedMB"] = mb(cache_.reserved());
-    for (const char* kind : {"display", "source", "composite", "thumb", "canvas"}) {
+    for (const char* kind : {"display", "source", "composite", "compositeinput", "thumb", "canvas"}) {
         const std::string prefix = kind == std::string("canvas") ? "canvas" : std::string(kind) + ":";
         r[QStringLiteral("%1MB").arg(QLatin1String(kind))] = mb(cache_.bytes(prefix));
         r[QStringLiteral("%1Count").arg(QLatin1String(kind))] = static_cast<int>(cache_.count(prefix));

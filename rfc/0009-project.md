@@ -54,6 +54,11 @@ file overwritten after relinking was composited without any check.
   turn (≥ 0.80), the same embedded profile (recorded since this version). Same picture → a normal re-grade: used, the
   new hash recorded, the user told. Otherwise refused with the reason (size, picture, profile) — relink again.
   Relinks of versions before 0.6.0-alpha.5 (no confirmed transform) are refused when their file changed.
+- **Composite preview reuse (U038b, audit-perf #6):** the composite preview keeps, for the current print only, the
+  verified and decoded graded file, its profile and adjustment and the scan alone on the preview grid. A later
+  preview of the same print (a mask change) reuses them while the scan's and the graded file's `FileStamp` are the
+  ones taken before they were verified and nothing they were made from changed — the stamp rule of a job, extended to
+  the session for this preview only. Outputs (exports, final) always verify in full.
 - Renamed or moved scans are found only by content (`relocateScans`, fingerprint), never by name alone.
 
 Limits: Relocate still fingerprints candidate files on the UI thread (first/last MiB each, as before).

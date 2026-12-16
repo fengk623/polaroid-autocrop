@@ -116,6 +116,13 @@ once, and a grid cell that is on screen asks for its scan when neither memory no
 (measured in the self-test: twelve scans, 36 prints, 25 cells on screen: 1 scan decoded with the cache, 9
 without). A 100-scan memory measurement belongs to HV-05.
 
+U038b (audit-perf #5): opening a library no longer decodes its cached thumbnails on the UI thread. One listing of
+`cache/thumbs` on the io lane tells which files exist; the image provider reads a cell's JPEG on QML's image loader
+thread when the cell is shown (`DiskThumbIndex`; a thumbnail made in the session stays in memory and wins).
+Thumbnails are encoded and written on the io lane, replacing the known older files of the same id without listing
+the folder. Grid rebuilds use id maps (O(N)) and announce only the rows that changed. Measured in
+PERFORMANCE-BUDGET.md §3.3; self-test `runPerformance`.
+
 ## 9. Save semantics (Q2: manual saving kept)
 Today saving is manual (RFC-0017 §1). Libraries are long-lived collections; the plan requires a separate review
 before any automatic saving (PLAN §2 #3). Proposal for v1.0: **keep manual saving** inside libraries, plus recovery
