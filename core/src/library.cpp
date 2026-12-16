@@ -225,7 +225,8 @@ bool readsAsProject(const fs::path& file) {
 Status rotateBackups(const fs::path& folder, const std::string& nowIso) {
     std::error_code ec;
     fs::create_directories(libraryBackupDir(folder), ec);
-    if (ec) return makeError(Errc::io_write, "Cannot create the library's backup folder", ec.message());
+    if (ec)
+        return makeError(Errc::io_write, "Cannot create the library's backup folder", systemErrorText(ec));
     const auto existing = backupFiles(folder);
     const int64_t t = isoUtcToEpoch(nowIso);
     if (!existing.empty()) {
@@ -452,7 +453,7 @@ Result<Library> createLibrary(const fs::path& parent, const std::string& name) {
         return makeError(Errc::exists, "A folder with this name already exists", pathToUtf8(dest));
     const fs::path tmp = parent / pathFromUtf8("." + libraryFolderName(name) + ".fk-tmp-" + randomToken(8));
     if (!fs::create_directory(tmp, ec) || ec)
-        return makeError(Errc::io_write, "Cannot create the library folder", ec.message());
+        return makeError(Errc::io_write, "Cannot create the library folder", systemErrorText(ec));
     auto fail = [&](Error e) -> Result<Library> {
         std::error_code ignored;
         fs::remove_all(tmp, ignored); // only the folder made here
@@ -469,7 +470,8 @@ Result<Library> createLibrary(const fs::path& parent, const std::string& name) {
     if (auto st = writeFileAtomic(libraryManifestPath(tmp), manifestToJson(lib.manifest), false); !st)
         return fail(st.error());
     fs::rename(tmp, dest, ec);
-    if (ec) return fail(makeError(Errc::io_write, "Cannot move the new library into place", ec.message()));
+    if (ec)
+        return fail(makeError(Errc::io_write, "Cannot move the new library into place", systemErrorText(ec)));
     lib.folder = dest;
     lib.manifest.savedBy = product::kVersion;
     return lib;
@@ -809,7 +811,7 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
         parent / pathFromUtf8("." + pathToUtf8(dest.filename()) + ".fk-tmp-" + randomToken(8));
     std::error_code ec;
     if (!fs::create_directory(tmp, ec) || ec)
-        return makeError(Errc::io_write, "Cannot create the library folder", ec.message());
+        return makeError(Errc::io_write, "Cannot create the library folder", systemErrorText(ec));
     auto fail = [&](Error e) -> Result<Library> {
         std::error_code ignored;
         fs::remove_all(tmp, ignored); // only the folder made here; the project is never touched
@@ -846,7 +848,8 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
                               pathToUtf8(libraryCatalogPath(tmp))));
     if (options.failAt == "rename") return fail(makeError(Errc::io_write, "Renaming failed (test)"));
     fs::rename(tmp, dest, ec);
-    if (ec) return fail(makeError(Errc::io_write, "Cannot move the new library into place", ec.message()));
+    if (ec)
+        return fail(makeError(Errc::io_write, "Cannot move the new library into place", systemErrorText(ec)));
     return openLibrary(dest);
 }
 

@@ -186,7 +186,8 @@ class AppController : public QObject {
     Q_INVOKABLE void discardCurrentRecovery();
     /// Writes the recovery snapshot now (normally a few seconds after the last change).
     Q_INVOKABLE void writeRecovery();
-    /// The current work's snapshot file (self-test hook).
+    /// The current work's snapshot file: the one this session last wrote or recovered, else the one it would
+    /// write — named by the document's id and its file (audit H3).
     Q_INVOKABLE QString currentRecoveryFile() const;
     Q_INVOKABLE void importScans(const QVariantList& urls);
     Q_INVOKABLE void importFolder(const QVariant& url);
@@ -258,6 +259,12 @@ class AppController : public QObject {
     /// Window drop: projects open, scans import, graded files (our metadata, an export name, or not a TIFF)
     /// relink.
     Q_INVOKABLE void dropFiles(const QVariantList& urls);
+    /// Files the system asks to open (command line, Finder's QFileOpenEvent): the same path as a drop, so a
+    /// project or a library asks about unsaved changes first (audit M5, L4).
+    void openSystemFiles(const QStringList& paths);
+    /// Audit M5: macOS delivers a double-clicked document as QEvent::FileOpen (installed on the
+    /// application).
+    bool eventFilter(QObject* watched, QEvent* event) override;
     /// Reads an ICC profile chosen to interpret a graded file (FK-003): {ok, id "file", label, sha256} or
     /// {ok false, error}. Unreadable profiles are refused.
     Q_INVOKABLE QVariantMap loadIccProfile(const QVariant& url);
@@ -413,8 +420,20 @@ class AppController : public QObject {
     /// FK-010: the core's plan of the real output of `it` with the current settings, worded for the UI.
     QVariantMap outputPlan(const fk::ItemRecord& it, bool fullPrint) const;
     QString statusOf(const fk::ItemRecord& it) const;
+    /// Audit M1/H5: a final output of material with `srcBits` would be written with fewer bits.
+    bool finalReducesDepth(int srcBits) const;
     void loadSettings();
+    /// The user's stored value of a setting, in the type of `fallback` (its default).
+    QVariant storedOrDefault(const QString& key, const QVariant& fallback) const;
+    /// Audit M10: the project-level settings (export folder, formats, output parameters…) back to the user's
+    /// own defaults, so that one project's values never carry over into the next or into a new project.
+    void restoreProjectSettingDefaults();
+    /// Audit M7: everything kept per open project (undo histories, previews, checks, offers…) forgotten in
+    /// one place.
+    void resetProjectRuntime();
     QString templatesDir() const;
+    /// The file of the template `name` (made safe as a file name inside templatesDir()).
+    QString templateFile(const QString& name) const;
     std::vector<std::string> resolveItems(const QStringList& ids) const;
 
     fk::Project project_;
@@ -508,10 +527,29 @@ class AppController : public QObject {
     void saveDiskThumbs(const std::string& scanId);
     void loadDiskThumbs(const std::string& scanId);
     /// Recovery snapshots are keyed by the library id for a library (an imported library keeps the
-    /// project's id, so the project and the library would share a key) and by the project id otherwise.
+    /// project's id, so the project and the library would share a key) and by the project id otherwise,
+    /// plus a hash of the document's canonical path (audit H3: Save As copies, Finder copies and a library's
+    /// Save As keep the id; keyed by id alone they overwrote and deleted each other's snapshots). An
+    /// untitled project has no path: its key is the id alone.
     std::string recoveryKey() const;
     QString recoveryDir() const;
-    QString recoveryFileFor(const std::string& projectId) const;
+    QString recoveryFileFor(const std::string& key) const;
+    /// Snapshots of versions before 1.0.0-rc.2 are named by the id alone: renamed once to the new key of
+    /// the document they name (kept as they are when that name is taken).
+    void migrateRecoverySnapshots();
+    /// The snapshot this session last wrote or recovered: removed with the current one when the work is
+    /// saved or discarded (the key changes on Save As).
+    QString recoveryWritten_;
+    /// Audit M11: what the library cards read from disk, per folder, until the next librariesChanged.
+    struct LibraryCardDisk {
+        bool exists = false;
+        std::optional<fk::LibraryManifest> manifest;
+        QString cover;
+        bool inUse = false;
+    };
+    mutable std::map<QString, LibraryCardDisk> cardDisk_;
+    mutable int cardDiskReads_ = 0;
+    const LibraryCardDisk& libraryCardDisk(const QString& folder) const;
     /// Takes over a loaded project (open, restore, recover): runtime state, settings, previews.
     /// `lazy` (a library): previews are decoded when needed, thumbnails come from the library's cache.
     void adoptProject(fk::Project p, const QString& path, bool readOnly, bool dirty, bool lazy = false);
@@ -521,7 +559,6 @@ class AppController : public QObject {
     ItemListModel* items_;
     QSettings* qs_;
     QVariantMap settings_;
-    mutable int cardDiskReads_ = 0;
 };
 
 } // namespace fkapp

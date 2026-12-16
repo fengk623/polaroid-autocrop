@@ -62,8 +62,10 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
     if (visible) model_->add(job->id, title); // starts as "queued"
     const int id = job->id;
     QPointer<JobRunner> self(this);
-    job->ctx.progress = [self, job, visible](double f, const QString& stage) {
-        if (!visible) return;
+    // a weak reference: the job owns this function, so a strong one kept every job alive (audit L3)
+    job->ctx.progress = [self, weak = std::weak_ptr<Job>(job), visible](double f, const QString& stage) {
+        const auto job = weak.lock();
+        if (!visible || !job) return;
         {
             std::lock_guard<std::mutex> lk(job->m);
             const auto now = std::chrono::steady_clock::now();

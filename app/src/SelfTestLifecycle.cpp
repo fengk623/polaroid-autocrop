@@ -254,6 +254,8 @@ void SelfTest::runLifecycle() {
     }
 
     // ---- M1 / H5: an 8-bit final of 16-bit material needs its own consent, then is written ----
+    app_->openProject(A);
+    app_->waitIdle(300000);
     if (app_->project().scans.empty() || app_->project().scans.front().info.bitsPerSample != 16) {
         skip(QStringLiteral(
                  "audit M1 a JPEG final of 16-bit material asks for its own consent, then is written"),
@@ -262,8 +264,6 @@ void SelfTest::runLifecycle() {
                             "consent"),
              QStringLiteral("needs a 16-bit scan"));
     } else {
-        app_->openProject(A);
-        app_->waitIdle(300000);
         const QString id = app_->project().scans.front().items.empty()
                                ? QString()
                                : QString::fromStdString(app_->project().scans.front().items.front().itemId);

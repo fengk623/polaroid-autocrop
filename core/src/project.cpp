@@ -82,7 +82,7 @@ Status writeFileAtomic(const std::filesystem::path& path, const std::string& con
     std::filesystem::rename(tmp, path, ec);
     if (ec) {
         std::filesystem::remove(tmp, ec);
-        return makeError(Errc::io_write, "Cannot replace the file", ec.message());
+        return makeError(Errc::io_write, "Cannot replace the file", systemErrorText(ec));
     }
     return {};
 }
@@ -782,7 +782,7 @@ Result<std::filesystem::path> setAsideDamaged(const std::filesystem::path& proje
         aside += ".damaged-" + stamp + "-" + std::to_string(i);
     }
     std::filesystem::rename(projectPath, aside, ec);
-    if (ec) return makeError(Errc::io_write, "Cannot move the damaged project aside", ec.message());
+    if (ec) return makeError(Errc::io_write, "Cannot move the damaged project aside", systemErrorText(ec));
     return aside;
 }
 
@@ -880,11 +880,14 @@ int verifyScans(Project& p, const CancelToken* cancel) {
     return n;
 }
 
-int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder) {
+int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder,
+                  const CancelToken* cancel) {
     resolveScanPaths(p, projectDir);
     int found = 0;
     std::error_code ec;
+    auto stopped = [cancel] { return cancel && cancel->cancelled(); };
     for (auto& s : p.scans) {
+        if (stopped()) break;
         if (!s.missing && !s.changed) continue; // FK-007: a replaced file is looked for like a missing one
         const auto name = pathFromUtf8(s.path).filename();
         std::filesystem::path hit;
@@ -896,7 +899,7 @@ int relocateScans(Project& p, const std::filesystem::path& projectDir, const std
         if (hit.empty()) {
             for (auto it = std::filesystem::recursive_directory_iterator(folder, ec);
                  it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-                if (ec) break;
+                if (ec || stopped()) break;
                 if (!it->is_regular_file(ec) || it->file_size(ec) != s.fingerprint.size) continue;
                 auto fp = fingerprintFile(it->path());
                 if (fp && *fp == s.fingerprint) {

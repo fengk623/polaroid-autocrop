@@ -347,6 +347,10 @@ TEST(Composite, OutputDepthReductionNeedsItsOwnConsent) {
         auto r = compositeItem(*f->src, c, {}, {});
         ASSERT_FALSE(r.ok()) << "16-bit material written as 8-bit without the output consent";
         EXPECT_EQ(r.error().code, Errc::needs_confirmation);
+        c.allowOutputDepthReduction = true; // the final dialog's consent
+        auto ok = compositeItem(*f->src, c, {}, {});
+        ASSERT_TRUE(ok.ok()) << ok.error().message;
+        EXPECT_EQ(ok->bits, 8);
     }
 }
 

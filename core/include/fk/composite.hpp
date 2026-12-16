@@ -56,6 +56,8 @@ double edgeChange(const ImageBuffer& composite, const ImageBuffer& scanOnly, con
 struct EditAdjust {
     int rotate = 0;          ///< extra 90° clockwise turns the user applied in the editor (0..3)
     bool allowScale = false; ///< same aspect, different size: resample after confirmation
+    /// The graded file has a lower bit depth than the scan: accepted at relink. Not consent to write a
+    /// lower-depth output (CompositeRequest::allowOutputDepthReduction, audit M1).
     bool allowDepthReduction = false;
 };
 
@@ -77,6 +79,9 @@ struct CompositeRequest {
     GeometryMode outputMode = GeometryMode::pixel_crop;
     int upright = 0;
     WriteOptions write{};
+    /// The user's consent to write fewer bits than the scan has (JPEG, `write.bits` 8 from a 16-bit scan);
+    /// without it such an output is Errc::needs_confirmation (FK-010, audit M1).
+    bool allowOutputDepthReduction = false;
     ColorPolicy color{};
     PrivacyPreset privacy = PrivacyPreset::keep_all_safe;
     std::filesystem::path output;

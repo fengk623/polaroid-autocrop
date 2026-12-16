@@ -15,12 +15,14 @@
 #include "fk/version.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
@@ -104,7 +106,9 @@ QString errText(const fk::Error& e) {
     // a confirmation's detail tells programmers which flag to set ("set allowDepthReduction …"): not for the
     // user (FK-009); other details (file, libtiff's reason) stay
     if (!e.detail.empty() && e.code != fk::Errc::needs_confirmation)
-        s += QStringLiteral(" (") + QString::fromStdString(e.detail) + QStringLiteral(")");
+        // a fixed detail of the core ("writing the lock failed") is translated like the message (audit L6)
+        s += QStringLiteral(" (") + QCoreApplication::translate("Errors", e.detail.c_str()) +
+             QStringLiteral(")");
     else if (!e.detail.empty())
         qInfo().noquote() << "confirmation needed:" << QString::fromStdString(e.message) << "—"
                           << QString::fromStdString(e.detail);
@@ -276,6 +280,10 @@ AppController::AppController(QObject* parent)
     lockTimer_ = new QTimer(this);
     lockTimer_->setInterval(fk::kLibraryLockHeartbeatSeconds * 1000);
     connect(lockTimer_, &QTimer::timeout, this, &AppController::refreshLibraryLock);
+    // audit M11: the home page's library cards read each library's files once per refresh; connected before
+    // QML's bindings, so they see the fresh state
+    connect(this, &AppController::librariesChanged, this, [this] { cardDisk_.clear(); });
+    migrateRecoverySnapshots();
     newProject();
 }
 
@@ -285,63 +293,75 @@ AppController::~AppController() {
     closeLibrary();
 }
 
-void AppController::loadSettings() {
-    const QVariantMap defaults{{"theme", "dark"},
-                               {"language", "system"},
-                               {"exportFolder", ""},
-                               {"exportFormat", "tif"},
-                               {"exportBits", 0},
-                               {"exportCompression", "lzw"},
-                               // UX-02/D4: "image only" is straightened by default — labelled as resampled
-                               {"geometryMode", "straighten"},
-                               {"applyUpright", true},
-                               {"colorPolicy", "keep"},
-                               {"privacy", "keep_all_safe"},
-                               {"jpegQuality", 95},
-                               {"writeSidecar", false}, // portable .fk.json beside exports (UX-07: optional)
-                               {"expectedCount", 4},
-                               {"autoCount", true},             // UX-01: new scans are counted automatically
-                               {"shiftSwitchesBoundary", true}, // UX-03: a Shift tap switches Outer/Inner
-                               // UX-08: the mask new prints get (natural blend preset; hard_edge = archival)
-                               {"newPrintMask", "feather"},
-                               {"safetyMargin", 1.0},
-                               {"finalMode", "real"},
-                               {"finalFormat", "tif"},
-                               {"finalBits", 0},
-                               {"frameMode", "sides"},
-                               {"frameUnit", "percent"},
-                               {"frameTop", 5.0},
-                               {"frameRight", 5.0},
-                               {"frameBottom", 18.0},
-                               {"frameLeft", 5.0},
-                               {"frameRatioW", 4},
-                               {"frameRatioH", 5},
-                               {"frameMinMargin", 4.0},
-                               {"frameColorSource", "scanned"},
-                               {"frameColor", "#ffffff"},
-                               {"maskMode", "hard_edge"},
-                               {"featherPx", 0.0},
-                               {"preserveEdgePx", 0.0},
-                               {"leftRailWidth", 254},
-                               {"rightRailWidth", 300},
-                               {"showLeftRail", true},
-                               {"showRightRail", true},
-                               {"showFilmstrip", true},
-                               {"rightTab", 0},
-                               {"recentProjects", QStringList{}},
-                               {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first
-                               {"workspace", "library"}}; // UX-05/06: "library" (home, U019) or "edit"
-    settings_.clear();
-    for (auto it = defaults.begin(); it != defaults.end(); ++it) {
-        // INI and registry storage return text ("true", "4"): keep the default's type, so QML compares and
-        // binds real booleans and numbers
-        QVariant v = qs_->value(QStringLiteral("app/") + it.key(), it.value());
-        if (v.metaType() != it.value().metaType()) {
-            QVariant c = v;
-            v = c.convert(it.value().metaType()) ? c : it.value();
-        }
-        settings_[it.key()] = v;
+namespace {
+/// Every setting and its default (its type is the type QML gets).
+const QVariantMap& settingDefaults() {
+    static const QVariantMap defaults{
+        {"theme", "dark"},
+        {"language", "system"},
+        {"exportFolder", ""},
+        {"exportFormat", "tif"},
+        {"exportBits", 0},
+        {"exportCompression", "lzw"},
+        // UX-02/D4: "image only" is straightened by default — labelled as resampled
+        {"geometryMode", "straighten"},
+        {"applyUpright", true},
+        {"colorPolicy", "keep"},
+        {"privacy", "keep_all_safe"},
+        {"jpegQuality", 95},
+        {"writeSidecar", false}, // portable .fk.json beside exports (UX-07: optional)
+        {"expectedCount", 4},
+        {"autoCount", true},             // UX-01: new scans are counted automatically
+        {"shiftSwitchesBoundary", true}, // UX-03: a Shift tap switches Outer/Inner
+        // UX-08: the mask new prints get (natural blend preset; hard_edge = archival)
+        {"newPrintMask", "feather"},
+        {"safetyMargin", 1.0},
+        {"finalMode", "real"},
+        {"finalFormat", "tif"},
+        {"finalBits", 0},
+        {"frameMode", "sides"},
+        {"frameUnit", "percent"},
+        {"frameTop", 5.0},
+        {"frameRight", 5.0},
+        {"frameBottom", 18.0},
+        {"frameLeft", 5.0},
+        {"frameRatioW", 4},
+        {"frameRatioH", 5},
+        {"frameMinMargin", 4.0},
+        {"frameColorSource", "scanned"},
+        {"frameColor", "#ffffff"},
+        {"maskMode", "hard_edge"},
+        {"featherPx", 0.0},
+        {"preserveEdgePx", 0.0},
+        {"leftRailWidth", 254},
+        {"rightRailWidth", 300},
+        {"showLeftRail", true},
+        {"showRightRail", true},
+        {"showFilmstrip", true},
+        {"rightTab", 0},
+        {"recentProjects", QStringList{}},
+        {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first
+        {"workspace", "library"}};          // UX-05/06: "library" (home, U019) or "edit"
+    return defaults;
+}
+} // namespace
+
+QVariant AppController::storedOrDefault(const QString& key, const QVariant& fallback) const {
+    // INI and registry storage return text ("true", "4"): keep the default's type, so QML compares and binds
+    // real booleans and numbers
+    QVariant v = qs_->value(QStringLiteral("app/") + key, fallback);
+    if (v.metaType() != fallback.metaType()) {
+        QVariant c = v;
+        v = c.convert(fallback.metaType()) ? c : fallback;
     }
+    return v;
+}
+
+void AppController::loadSettings() {
+    settings_.clear();
+    const QVariantMap& defaults = settingDefaults();
+    for (auto it = defaults.begin(); it != defaults.end(); ++it)
+        settings_[it.key()] = storedOrDefault(it.key(), it.value());
 }
 
 QVariantMap AppController::settings() const {
@@ -393,6 +413,16 @@ fk::MaskParams maskParamsOf(const fk::ItemRecord& it, const fk::ScanRecord& s, c
     return fk::resolveMask(maskChoiceOf(it, st), scanDpi(s));
 }
 } // namespace
+
+void AppController::restoreProjectSettingDefaults() {
+    static const QStringList kProjectKeys = {"expectedCount", "autoCount",    "safetyMargin",
+                                             "exportFolder",  "exportFormat", "exportBits",
+                                             "colorPolicy",   "privacy",      "exportCompression"};
+    const QVariantMap& defaults = settingDefaults();
+    for (const QStringList& keys : {kProjectKeys, kOutputKeys})
+        for (const QString& k : keys)
+            settings_[k] = storedOrDefault(k, defaults.value(k));
+}
 
 void AppController::syncOutputSettings() {
     QJsonObject o;
@@ -584,9 +614,7 @@ void AppController::newProject() {
     closeLibrary();
     jobs_->cancelAll();
     ++projectGen_; // results of jobs started for the previous project are outdated from here on
-    previewGen_.clear();
-    previewJob_.clear();
-    previewPending_.clear();
+    restoreProjectSettingDefaults();
     project_ = fk::newProject(toStd(tr("Untitled")));
     project_.settings.expectedCount = settings_.value("expectedCount").toInt();
     project_.settings.autoCount = settings_.value("autoCount").toBool();
@@ -595,21 +623,36 @@ void AppController::newProject() {
     if (recoveryTimer_) recoveryTimer_->stop();
     projectPath_.clear();
     dirty_ = readOnly_ = false;
+    resetProjectRuntime();
+    for (const auto& e : cache_.entries())
+        if (e.key != "canvas") cache_.erase(e.key);
+    rebuildModels();
+    Q_EMIT projectChanged();
+    Q_EMIT settingsChanged();
+    Q_EMIT selectionChanged();
+    Q_EMIT currentChanged();
+    Q_EMIT scanImageChanged(QString()); // the canvas drops the previous project's scan
+}
+
+void AppController::resetProjectRuntime() {
     curScan_.clear();
     curItem_.clear();
     selection_.clear();
     rt_.clear();
     undo_.clear();
+    scanUndo_.clear(); // M7: a reopened project's Undo turned its scan back to a rotation of the old session
+    edgeChange_.clear();
+    masksUsed_.clear();
+    maskEditStart_.clear();
     detected_.clear();
     compositePreviews_.clear();
-    for (const auto& e : cache_.entries())
-        if (e.key != "canvas") cache_.erase(e.key);
+    previewGen_.clear();
+    previewJob_.clear();
+    previewPending_.clear();
     relinkChecks_.clear();
-    rebuildModels();
-    Q_EMIT projectChanged();
-    Q_EMIT selectionChanged();
-    Q_EMIT currentChanged();
-    Q_EMIT scanImageChanged(QString()); // the canvas drops the previous project's scan
+    pendingAlignments_.clear();
+    knownIcc_.clear();
+    recoveryWritten_.clear(); // the previous document's snapshot stays for the next session (a crash)
 }
 
 bool AppController::openProject(const QVariant& url) {
@@ -634,8 +677,17 @@ bool AppController::openProject(const QVariant& url) {
             }
         return false;
     }
-    adoptProject(std::move(*p), path, mode == fk::OpenMode::read_only, false);
-    if (readOnly_)
+    // audit L5: a library's history entry (backups/…) is never edited in place — saving it there would let
+    // the backup rotation delete the work later
+    const QFileInfo parent(fi.absolutePath());
+    const bool historyEntry =
+        parent.fileName() == QLatin1String("backups") && fk::isLibraryFolder(toPath(parent.absolutePath()));
+    adoptProject(std::move(*p), path, mode == fk::OpenMode::read_only || historyEntry, false);
+    if (historyEntry)
+        notify(tr("This is an earlier state from a library's history; it is opened read-only. Use Save As to "
+                  "keep it as a project file."),
+               QStringLiteral("warning"));
+    else if (readOnly_)
         notify(tr("This project was saved by a newer version and is opened read-only."),
                QStringLiteral("warning"));
     else if (fk::compareVersions(project_.savedBy, fk::productVersion()) > 0)
@@ -742,7 +794,8 @@ bool AppController::restoreBackup(const QVariant& url) {
         notify(tr("No usable backup of this project was found."), QStringLiteral("error"));
         return false;
     }
-    auto p = fk::loadProject(*bak);
+    fk::OpenMode mode = fk::OpenMode::read_write;
+    auto p = fk::loadProject(*bak, &mode);
     if (!p) {
         notify(tr("Cannot open the backup: %1").arg(errText(p.error())), QStringLiteral("error"));
         return false;
@@ -752,7 +805,12 @@ bool AppController::restoreBackup(const QVariant& url) {
         notify(errText(aside.error()), QStringLiteral("error"));
         return false;
     }
-    adoptProject(std::move(*p), path, false, true);
+    // audit L7: a backup written by a newer major schema opens read-only, like the project itself would
+    const bool newer = mode == fk::OpenMode::read_only;
+    adoptProject(std::move(*p), path, newer, !newer);
+    if (newer)
+        notify(tr("This project was saved by a newer version and is opened read-only."),
+               QStringLiteral("warning"));
     notify(tr("Backup restored. The damaged file was kept as %1. Save to write the project again.")
                .arg(QFileInfo(toQ(fk::pathToUtf8(*aside))).fileName()),
            QStringLiteral("warning"));
@@ -768,12 +826,52 @@ QString AppController::recoveryDir() const {
     return QDir(base).filePath(QStringLiteral("recovery"));
 }
 
-QString AppController::recoveryFileFor(const std::string& projectId) const {
-    return QDir(recoveryDir()).filePath(toQ(projectId) + QStringLiteral(".fkrecovery"));
+QString AppController::recoveryFileFor(const std::string& key) const {
+    return QDir(recoveryDir()).filePath(toQ(key) + QStringLiteral(".fkrecovery"));
 }
 
 QString AppController::currentRecoveryFile() const {
-    return recoveryFileFor(recoveryKey());
+    return recoveryWritten_.isEmpty() ? recoveryFileFor(recoveryKey()) : recoveryWritten_;
+}
+
+namespace {
+/// The document's path as one string per file: canonical (links resolved), and folded where the file system
+/// usually ignores case. Empty for an untitled project.
+QString canonicalDocumentPath(const QString& path) {
+    if (path.isEmpty()) return {};
+    const QFileInfo fi(path);
+    QString c = fi.canonicalFilePath();
+    if (c.isEmpty()) c = QDir::cleanPath(fi.absoluteFilePath());
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    c = c.toLower();
+#endif
+    return c;
+}
+std::string recoveryKeyFor(const std::string& id, const QString& documentPath) {
+    const QString c = canonicalDocumentPath(documentPath);
+    if (c.isEmpty()) return id;
+    const QByteArray h = QCryptographicHash::hash(c.toUtf8(), QCryptographicHash::Sha256).toHex().left(16);
+    return id + "." + h.toStdString();
+}
+} // namespace
+
+void AppController::migrateRecoverySnapshots() {
+    for (const QFileInfo& fi :
+         QDir(recoveryDir()).entryInfoList({QStringLiteral("*.fkrecovery")}, QDir::Files)) {
+        const QString stem = fi.completeBaseName();
+        if (stem.contains(QLatin1Char('.'))) continue; // already keyed by id and path
+        QFile f(fi.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        if (o.value("schema").toString() != QLatin1String("fk.recovery/1")) continue;
+        const QString lib = o.value("libraryFolder").toString();
+        const std::string key =
+            recoveryKeyFor(toStd(stem), lib.isEmpty() ? o.value("projectPath").toString() : lib);
+        if (key == toStd(stem)) continue; // untitled: the id is its key
+        const QString target = recoveryFileFor(key);
+        if (!QFileInfo::exists(target)) QFile::rename(fi.absoluteFilePath(), target);
+    }
 }
 
 void AppController::writeRecovery() {
@@ -786,18 +884,28 @@ void AppController::writeRecovery() {
     o["name"] = toQ(project_.name);
     o["savedAt"] = toQ(fk::isoDateTimeNowUtc());
     o["project"] = QJsonDocument::fromJson(QByteArray::fromStdString(fk::projectToJson(project_))).object();
-    const auto st = fk::writeFileAtomic(toPath(recoveryFileFor(recoveryKey())),
+    const QString file = recoveryFileFor(recoveryKey());
+    const auto st = fk::writeFileAtomic(toPath(file),
                                         QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString(), false);
-    if (!st.ok()) qWarning("recovery snapshot not written: %s", st.error().message.c_str());
+    if (!st.ok()) {
+        qWarning("recovery snapshot not written: %s", st.error().message.c_str());
+        return;
+    }
+    // the document's key changed (Save As, first save): the earlier snapshot of this work is replaced
+    if (!recoveryWritten_.isEmpty() && recoveryWritten_ != file) QFile::remove(recoveryWritten_);
+    recoveryWritten_ = file;
 }
 
 void AppController::discardCurrentRecovery() {
     if (recoveryTimer_) recoveryTimer_->stop();
     QFile::remove(recoveryFileFor(recoveryKey()));
+    if (!recoveryWritten_.isEmpty()) QFile::remove(recoveryWritten_);
+    recoveryWritten_.clear();
 }
 
 QVariantList AppController::recoverySnapshots() const {
     QVariantList out;
+    const QString own = QFileInfo(recoveryFileFor(recoveryKey())).fileName();
     for (const QFileInfo& fi :
          QDir(recoveryDir()).entryInfoList({QStringLiteral("*.fkrecovery")}, QDir::Files, QDir::Time)) {
         QFile f(fi.absoluteFilePath());
@@ -805,7 +913,7 @@ QVariantList AppController::recoverySnapshots() const {
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
         if (o.value("schema").toString() != QLatin1String("fk.recovery/1")) continue;
         // the open project's own snapshot is not "earlier" work
-        if (fi.completeBaseName() == toQ(recoveryKey()) && dirty_) continue;
+        if (dirty_ && (fi.fileName() == own || fi.absoluteFilePath() == recoveryWritten_)) continue;
         out << QVariantMap{{"file", fi.absoluteFilePath()},
                            {"name", o.value("name").toString()},
                            {"projectPath", o.value("projectPath").toString()},
@@ -830,12 +938,14 @@ bool AppController::recoverSnapshot(const QString& file) {
         // UX-05: unsaved work of a library goes back into that library (its lock, its catalog), unsaved
         fk::resolveScanPaths(*p, toPath(lib));
         if (!openLibraryAt(lib, std::move(*p))) return false;
+        recoveryWritten_ = file; // replaced by the next snapshot, removed when saved or discarded
         notify(tr("Unsaved work recovered. Save the library to keep it."), QStringLiteral("warning"));
         return true;
     }
     fk::resolveScanPaths(
         *p, toPath(path.isEmpty() ? QFileInfo(file).absolutePath() : QFileInfo(path).absolutePath()));
     adoptProject(std::move(*p), path, false, true);
+    recoveryWritten_ = file; // replaced by the next snapshot, removed when saved or discarded
     notify(tr("Unsaved work recovered. Save the project to keep it."), QStringLiteral("warning"));
     return true;
 }
@@ -936,7 +1046,8 @@ void AppController::closeLibrary() {
 }
 
 std::string AppController::recoveryKey() const {
-    return isLibrary() && !library_.libraryId.empty() ? library_.libraryId : project_.projectId;
+    if (isLibrary() && !library_.libraryId.empty()) return recoveryKeyFor(library_.libraryId, libraryFolder_);
+    return recoveryKeyFor(project_.projectId, projectPath_);
 }
 
 QString AppController::defaultLibraryParent() const {
@@ -1238,6 +1349,30 @@ void AppController::refreshHome() {
     Q_EMIT librariesChanged();
 }
 
+const AppController::LibraryCardDisk& AppController::libraryCardDisk(const QString& folder) const {
+    if (auto f = cardDisk_.find(folder); f != cardDisk_.end()) return f->second;
+    // audit M11: read once per refresh (librariesChanged), not once for each of the QML bindings that
+    // evaluate it then; forgotten when control returns to the event loop, so a later look reads afresh
+    if (cardDisk_.empty())
+        QTimer::singleShot(0, const_cast<AppController*>(this), [this] { cardDisk_.clear(); });
+    ++cardDiskReads_;
+    LibraryCardDisk d;
+    const auto path = toPath(folder);
+    d.exists = QFileInfo(folder).isDir();
+    if (d.exists)
+        if (auto m = fk::readLibraryManifest(path)) d.manifest = std::move(*m);
+    const QString coverFile = QDir(folder).filePath(QStringLiteral("cache/cover.jpg"));
+    const QFileInfo cover(coverFile);
+    if (d.exists && cover.exists())
+        d.cover = QUrl::fromLocalFile(coverFile).toString() + QStringLiteral("?") +
+                  QString::number(cover.lastModified().toMSecsSinceEpoch());
+    if (d.exists) {
+        const fk::LibraryLock l = fk::readLibraryLock(path, lockOwner_);
+        d.inUse = l.present && !l.ours && !l.stale;
+    }
+    return cardDisk_.emplace(folder, std::move(d)).first->second;
+}
+
 QVariantList AppController::libraryCards() const {
     QVariantList out;
     auto when = [](const std::string& iso) {
@@ -1247,30 +1382,23 @@ QVariantList AppController::libraryCards() const {
                    : QLocale().toString(QDateTime::fromSecsSinceEpoch(t).toLocalTime(), QLocale::ShortFormat);
     };
     for (const QString& folder : settings_.value("recentLibraries").toStringList()) {
-        ++cardDiskReads_;
-        const auto path = toPath(folder);
-        const bool exists = QFileInfo(folder).isDir();
-        auto m = exists ? fk::readLibraryManifest(path) : fk::Result<fk::LibraryManifest>(fk::Error{});
+        const LibraryCardDisk& d = libraryCardDisk(folder);
+        const auto& m = d.manifest;
         QString name = m ? toQ(m->name) : QFileInfo(folder).completeBaseName();
-        const QString coverFile = QDir(folder).filePath(QStringLiteral("cache/cover.jpg"));
-        const QFileInfo cover(coverFile);
         const bool current = folder == libraryFolder_;
         if (current) name = toQ(library_.name); // renamed or not saved yet
-        fk::LibraryLock l = exists ? fk::readLibraryLock(path, lockOwner_) : fk::LibraryLock{};
         out << QVariantMap{
             {"folder", folder},
             {"name", name},
-            {"exists", exists},
-            {"readable", m.ok()},
-            {"cover", cover.exists() ? QUrl::fromLocalFile(coverFile).toString() + QStringLiteral("?") +
-                                           QString::number(cover.lastModified().toMSecsSinceEpoch())
-                                     : QString()},
+            {"exists", d.exists},
+            {"readable", m.has_value()},
+            {"cover", d.cover},
             {"scans", current ? static_cast<int>(project_.scans.size()) : (m ? m->scanCount : -1)},
             {"prints", current ? counts().value("prints").toInt() : (m ? m->printCount : -1)},
             {"opened", m ? when(current ? library_.openedAt : m->openedAt) : QString()},
             {"modified", m ? when(current ? library_.modifiedAt : m->modifiedAt) : QString()},
             {"current", current},
-            {"inUse", l.present && !l.ours && !l.stale},
+            {"inUse", d.inUse},
             {"readOnly", current && readOnly_}};
     }
     return out;
@@ -1844,18 +1972,35 @@ void AppController::removeScan(const QString& scanId) {
 void AppController::relocateMissing(const QVariant& folderUrl) {
     const QString folder = localPath(folderUrl);
     const QString projDir = projectPath_.isEmpty() ? folder : QFileInfo(projectPath_).absolutePath();
-    const int n = fk::relocateScans(project_, toPath(projDir), toPath(folder));
-    notify(tr("Relocated %n scan(s).", nullptr, n));
-    if (n > 0) {
-        for (const auto& s : project_.scans)
-            if (!s.missing && !s.changed &&
-                (rt_[s.scanId].state == QLatin1String("missing") ||
-                 rt_[s.scanId].state == QLatin1String("changed"))) {
-                rt_[s.scanId].state = QStringLiteral("pending");
-                loadPreview(s.scanId);
+    // audit M11: the folder walk (a whole drive, an offline share) runs in a cancellable job on a copy of the
+    // scans; the paths found are applied to scans that are still missing in the same project
+    auto found = std::make_shared<fk::Project>();
+    found->scans = project_.scans;
+    const JobSnapshot snap = snapshotFor({}, {});
+    jobs_->start(
+        Lane::exportJob, tr("Looking for missing scans"),
+        [found, projDir, folder](JobContext& ctx) {
+            fk::relocateScans(*found, toPath(projDir), toPath(folder), &ctx.cancel);
+        },
+        [this, found, snap](const JobOutcome& o) -> JobDone {
+            if (o.cancelled) return JobApply::outdated;
+            if (!sameProject(snap)) return JobApply::outdated;
+            int n = 0;
+            for (const auto& f : found->scans) {
+                fk::ScanRecord* s = findScan(f.scanId);
+                if (!s || f.missing || f.changed || (!s->missing && !s->changed)) continue;
+                s->path = f.path;
+                s->missing = s->changed = false;
+                s->changeReason.clear();
+                rt_[s->scanId].state = QStringLiteral("pending");
+                rt_[s->scanId].error.clear();
+                loadPreview(s->scanId);
+                ++n;
             }
-        touch(true);
-    }
+            notify(tr("Relocated %n scan(s).", nullptr, n));
+            if (n > 0) touch(true);
+            return JobApply::applied;
+        });
 }
 
 // ---- detection / preview jobs
@@ -2148,8 +2293,7 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
     if (readOnly_) return;
     std::shared_ptr<fk::Template> tmpl;
     if (!templateName.isEmpty()) {
-        auto t = fk::loadTemplate(toPath(
-            QDir(templatesDir()).filePath(templateName + QString::fromLatin1(fk::product::kTemplateSuffix))));
+        auto t = fk::loadTemplate(toPath(templateFile(templateName)));
         if (!t) {
             notify(tr("Cannot read the template: %1").arg(errText(t.error())), QStringLiteral("error"));
             return;
@@ -2510,11 +2654,14 @@ void AppController::snapOuter(const QString& itemId) {
 }
 
 void AppController::rotateUpright(const QString& itemId, int delta) {
-    fk::ItemRecord* it = findItemMut(toStd(itemId));
-    if (!it) return;
+    fk::ScanRecord* scan = nullptr;
+    fk::ItemRecord* it = findItemMut(toStd(itemId), &scan);
+    if (!it || delta % 4 == 0) return; // audit L2: a full turn is no change and no undo step
     pushUndo(*it);
     it->upright = ((it->upright + delta) % 4 + 4) % 4;
     invalidateItem(it->itemId);
+    if (scan)
+        refreshItemThumbs(scan->scanId); // audit L2: filmstrip, library cell and disk thumbnail turn too
     touch(false);
 }
 
@@ -4080,6 +4227,25 @@ void AppController::dropFiles(const QVariantList& urls) {
     if (!graded.isEmpty()) relinkFiles(graded);
 }
 
+void AppController::openSystemFiles(const QStringList& paths) {
+    QVariantList urls;
+    for (const QString& p : paths)
+        urls << QUrl::fromLocalFile(QFileInfo(p).absoluteFilePath());
+    if (!urls.isEmpty()) dropFiles(urls);
+}
+
+bool AppController::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::FileOpen) {
+        const auto* fo = static_cast<QFileOpenEvent*>(event);
+        const QString file = fo->file().isEmpty() ? fo->url().toLocalFile() : fo->file();
+        if (!file.isEmpty()) {
+            openSystemFiles({file});
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
 QVariantList AppController::privacyPreview() const {
     QVariantList out;
     auto r = rt_.find(curScan_);
@@ -4198,6 +4364,21 @@ void AppController::applyRelink(const QVariantList& rows) {
 
 // ---- final output -------------------------------------------------------------------------------------
 
+namespace {
+/// The depth a final output is written in from material of `srcBits` (format and "final bits" settings).
+int finalOutputBits(const QVariantMap& st, int srcBits) {
+    const QString fmt = st.value("finalFormat").toString();
+    if (fmt == QLatin1String("jpg")) return 8;
+    if (fmt == QLatin1String("dng")) return 16;
+    const int b = st.value("finalBits").toInt();
+    return b > 0 ? b : srcBits;
+}
+} // namespace
+
+bool AppController::finalReducesDepth(int srcBits) const {
+    return finalOutputBits(settings_, srcBits) < srcBits;
+}
+
 QVariantMap AppController::prepareFinal(const QStringList& itemIds) {
     const auto ids = resolveItems(itemIds);
     QVariantList ready, missing;
@@ -4218,6 +4399,17 @@ QVariantMap AppController::prepareFinal(const QStringList& itemIds) {
                     if (!needs.contains(a)) needs << a;
         } else {
             missing << m;
+        }
+    }
+    // audit M1/H5: writing 8 bits from 16-bit material is its own consent, asked here — the relink's "accept
+    // a graded file of lower depth" is not it
+    const bool synthetic = settings_.value("finalMode").toString() == QLatin1String("synthetic");
+    for (const QVariant& r : ready) {
+        const fk::ScanRecord* s = scanOf(toStd(r.toMap().value("id").toString()));
+        // a synthetic frame is written from the graded file, which may have 16 bits whatever the scan has
+        if (s && finalReducesDepth(synthetic ? 16 : s->info.bitsPerSample)) {
+            needs << QStringLiteral("reduce_output_depth");
+            break;
         }
     }
     return {{"ready", ready}, {"missing", missing}, {"actions", needs}, {"folder", defaultExportFolder()}};
@@ -4258,6 +4450,8 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
     const QVariantMap st = settings_;
     const bool allowScale = confirmations.value("scale").toBool();
     const bool allowDepth = confirmations.value("accept_lower_depth").toBool();
+    // audit M1: the output's own consent (8-bit or JPEG final from 16-bit material), never the relink's
+    const bool allowOutputDepth = confirmations.value("reduce_output_depth").toBool();
     const std::string dir = toStd(folder), projectId = project_.projectId;
     const fk::IccStore iccStore = project_.iccProfiles;
     auto outcomes = std::make_shared<std::vector<ExportOutcome>>();
@@ -4267,7 +4461,8 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
         workBytes = std::max(workBytes, itemWorkBytes(w.scan, w.item, true));
     jobs_->start(
         Lane::exportJob, tr("Final export of %n print(s)", nullptr, static_cast<int>(work.size())),
-        [work, st, allowScale, allowDepth, dir, projectId, outcomes, iccStore](JobContext& ctx) {
+        [work, st, allowScale, allowDepth, allowOutputDepth, dir, projectId, outcomes,
+         iccStore](JobContext& ctx) {
             const bool synthetic = st.value("finalMode").toString() == QLatin1String("synthetic");
             ScanGuard guard;
             for (size_t i = 0; i < work.size(); ++i) {
@@ -4347,6 +4542,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                                          : fk::GeometryMode::pixel_crop;
                     req.upright = fk::exportTurns(w.scan, w.item, st.value("applyUpright").toBool());
                     req.write = wo;
+                    req.allowOutputDepthReduction = allowOutputDepth;
                     req.privacy = privacyOf(st.value("privacy").toString());
                     req.output = fk::nextFreeVersionPath(fk::pathFromUtf8(dir),
                                                          stemOf(w.scan.path) + "_" + w.item.label + "_FINAL",
@@ -4393,19 +4589,32 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                                       static_cast<uint16_t>(c.green() * 257),
                                       static_cast<uint16_t>(c.blue() * 257)};
                     }
+                    // audit H5: the graded pixels are in the profile confirmed at relink (as the real-frame
+                    // path reads them), never in a missing embedded one; "none" = the scan's own space
+                    auto prof =
+                        fk::gradedProfile(ei, w.ev.relinkTransform, *sc, (*src)->info().icc, iccStore);
+                    if (!prof) {
+                        fail(errText(prof.error()));
+                        continue;
+                    }
                     auto framed = fk::renderSyntheticFrame(*edited, spec);
                     if (!framed) {
                         fail(errText(framed.error()));
                         continue;
                     }
+                    // audit H5: 16-bit never silently becomes 8-bit (JPEG, "final bits 8")
+                    wo.bits = finalOutputBits(st, framed->bits());
+                    if (wo.bits < framed->bits() && !allowOutputDepth) {
+                        fail(errText(fk::makeError(fk::Errc::needs_confirmation,
+                                                   "This export would reduce 16-bit data to 8-bit")));
+                        continue;
+                    }
                     const auto out = fk::nextFreeVersionPath(
                         fk::pathFromUtf8(dir), stemOf(w.scan.path) + "_" + w.item.label + "_FRAMED", ext,
                         &version);
-                    wo.icc = ei.icc;
+                    wo.icc = prof->empty() ? (*src)->info().icc : *prof;
                     wo.dpiX = ei.dpiX;
                     wo.dpiY = ei.dpiY;
-                    if (wo.bits == 0 || wo.format == fk::FileFormat::jpeg)
-                        wo.bits = wo.format == fk::FileFormat::jpeg ? 8 : framed->bits();
                     wo.xmp =
                         fk::buildXmp(fk::XmpIds{projectId, w.scan.scanId, w.item.itemId, w.ev.editVersionId,
                                                 fk::newUuid(), version, w.item.label, "synthetic"});
@@ -4488,6 +4697,17 @@ QString AppController::templatesDir() const {
     return QDir(base).filePath(QStringLiteral("templates"));
 }
 
+QString AppController::templateFile(const QString& name) const {
+    // audit L11: a name is a file name inside the templates folder, never a path ("a/b", "../x")
+    QString n = name.trimmed();
+    for (QChar& c : n)
+        if (c < QChar(0x20) || QStringLiteral("/\\:*?\"<>|").contains(c)) c = QLatin1Char('_');
+    while (n.startsWith(QLatin1Char('.')))
+        n.remove(0, 1);
+    if (n.isEmpty()) n = QStringLiteral("_");
+    return QDir(templatesDir()).filePath(n + QString::fromLatin1(fk::product::kTemplateSuffix));
+}
+
 QStringList AppController::templates() const {
     QStringList out;
     const QString suffix = QString::fromLatin1(fk::product::kTemplateSuffix);
@@ -4511,9 +4731,7 @@ bool AppController::saveTemplate(const QString& name) {
     const fk::Template t =
         fk::makeTemplate(items, {s->info.width, s->info.height}, s->dpiUsed, toStd(name.trimmed()));
     QDir().mkpath(templatesDir());
-    const auto st = fk::saveTemplate(
-        t, toPath(QDir(templatesDir())
-                      .filePath(name.trimmed() + QString::fromLatin1(fk::product::kTemplateSuffix))));
+    const auto st = fk::saveTemplate(t, toPath(templateFile(name)));
     if (!st.ok()) {
         notify(tr("Saving the template failed: %1").arg(errText(st.error())), QStringLiteral("error"));
         return false;
@@ -4524,7 +4742,7 @@ bool AppController::saveTemplate(const QString& name) {
 }
 
 void AppController::deleteTemplate(const QString& name) {
-    QFile::remove(QDir(templatesDir()).filePath(name + QString::fromLatin1(fk::product::kTemplateSuffix)));
+    QFile::remove(templateFile(name));
     Q_EMIT templatesChanged();
 }
 
