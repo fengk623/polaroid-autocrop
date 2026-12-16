@@ -4497,12 +4497,14 @@ void SelfTest::runWorkspaces() {
     int written = 0;
     auto exportDone = connect(app_, &AppController::exportFinished, this,
                               [&](const QString&, int w, int) { written += w; });
+    app_->jobRunner()->setTestDelayMs(1500); // U038a: held back however fast the export is
     app_->exportImageAreas({itemId}); // a job running while the workspace changes (detecting again would
                                       // replace the edited print, by design)
     const int jobsBefore = app_->replaceInfo().value("jobs").toInt();
     press(Qt::Key_G, QStringLiteral("g"));
     const int jobsInLibrary = app_->replaceInfo().value("jobs").toInt() + (written > 0 ? 1 : 0);
     press(Qt::Key_D, QStringLiteral("d"));
+    app_->jobRunner()->setTestDelayMs(0);
     settle();
     const bool same =
         canvas && qAbs(canvas->property("zoomPercent").toDouble() - zoom) < 0.01 &&
@@ -7343,8 +7345,8 @@ QString hex(QColor c) {
 
 void SelfTest::runCanvasChrome() {
     // the budget for one handle-drag frame of the canvas's own painting (ScanCanvas::paint), p90 over 30
-    // frames. Measured (PERFORMANCE-BUDGET.md §3, U038c): 868 × 677 device px canvas, 300 DPI scan, cloud VM
-    // 2 vCPU, software renderer: ≈ 1 ms after (≈ 11 ms before, at 1200 DPI). 16 ms = one 60 Hz frame, with
+    // frames. Measured (PERFORMANCE-BUDGET.md §3.3, U038c): 868 × 677 device px canvas, 300 DPI scan, cloud
+    // VM 2 vCPU, software renderer: ≈ 1 ms after (≈ 11 ms before, at 1200 DPI). 16 ms = one 60 Hz frame, with
     // room for slower CI runners; the structural part (no layer rebuild per drag frame) is checked exactly.
     constexpr double kDragFrameBudgetMs = 16.0;
     QQmlEngine* engine = qmlEngine(window_);
