@@ -5521,7 +5521,7 @@ void SelfTest::runThemeTokens() {
                                "textSecondary",
                                "textTertiary",
                                "accent",
-                               "onAccent",
+                               "textOnAccent",
                                "focusRing",
                                "error",
                                "warning",
@@ -5650,7 +5650,7 @@ void SelfTest::runThemeTokens() {
     for (const char* text : {"error", "warning"})
         for (const char* bg : {"surfacePanel", "surfacePanelHeader", "cellFill"})
             pairs.push_back({text, bg, 4.5});
-    pairs.push_back({"onAccent", "accent", 4.5});
+    pairs.push_back({"textOnAccent", "accent", 4.5});
     for (const char* bg : {"cellSelected", "surfaceGrid"})
         pairs.push_back({"cellSelectedBorder", bg, 3.0});
     for (const char* bg : {"cellCurrent", "cellCurrentGap", "surfaceGrid", "surfacePanel",

@@ -386,7 +386,7 @@ font size (F17 A2). Contrast ratios are WCAG 2.x, computed for this spec and che
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `accent` | `#35B5A8` | `#0B6F66` | Current / look here: active tool, focus ring, checked fill, current cell ring, grip hover, primary button |
-| `onAccent` | `#0B1A19` | `#FFFFFF` | Text and glyphs on `accent` fill |
+| `textOnAccent` | `#0B1A19` | `#FFFFFF` | Text and glyphs on `accent` fill |
 | `focusRing` | `accent`, 2 px, 1 px outside | same | Keyboard focus only (`focusRingWidth`, `focusRingOffset`) |
 | `error` | `#FF8E80` | `#B3261E` | Error text and icons (always paired with an icon) |
 | `warning` | `#F2C744` | `#7F5C00` | Warning text and icons |
@@ -421,7 +421,7 @@ font size (F17 A2). Contrast ratios are WCAG 2.x, computed for this spec and che
 | `textTertiary` on cell hover / well / grid | 4.9 / 6.5 / 6.4 | 5.0 / 4.8 / 4.5 |
 | `textSecondary` on selected cell / current cell / `selectionFill` | 5.3 / 4.7 / 4.9 | 5.7 / 4.9 / 6.6 |
 | `error` / `warning` on panel, header band and cell (lowest) | 5.9 / 8.2 | 4.9 / 4.6 |
-| `onAccent` on `accent` | 7.1 | 6.0 |
+| `textOnAccent` on `accent` | 7.1 | 6.0 |
 | `cellSelectedBorder` on selected cell / grid | 3.2 / 4.7 | 3.1 / 3.3 |
 | `accent` ring on current cell / gap / grid / panel | 3.9 / 7.5 / 6.5 / 5.7 | 3.2 / 6.0 / 3.9 / 4.9 |
 | empty star on cell / panel | 3.3 / 3.3 | 3.1 / 3.2 |
@@ -472,7 +472,7 @@ a numeric `font.pixelSize` outside `Theme.qml` fails `tools/check-repo.py`.
 | Row | Inset 14 from both rail edges; control height 24; pitch 30; sub-row 18 |
 | Numeric field | 64×24, radius 4, unit suffix (px, mm, °, %), arrow-key steps (⇧ ×10) |
 | Combo box | Minimum 120×24, radius 4 |
-| Button | Height 28, radius 4, padding 12. Primary: `accent` fill + `onAccent` text (one per dialog or section). Secondary: `controlFill`. |
+| Button | Height 28, radius 4, padding 12. Primary: `accent` fill + `textOnAccent` text (one per dialog or section). Secondary: `controlFill`. |
 | Checkbox | 14 (checked fill `accent`); label 12 |
 | Slider | Track 2, knob 12 (`textPrimary`), value field to the right |
 | Segmented switch | Height 26, radius 4, selected segment `controlFill` + `textPrimary`, others `textSecondary`; accent dot 6 for overrides |

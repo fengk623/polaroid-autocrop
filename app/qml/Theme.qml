@@ -49,7 +49,7 @@ QtObject {
 
     // §4.2 state colours
     readonly property color accent: dark ? "#35B5A8" : "#0B6F66"
-    readonly property color onAccent: dark ? "#0B1A19" : "#FFFFFF"
+    readonly property color textOnAccent: dark ? "#0B1A19" : "#FFFFFF"
     readonly property color focusRing: accent
     readonly property int focusRingWidth: 2
     readonly property int focusRingOffset: 1
