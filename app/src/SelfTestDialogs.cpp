@@ -483,6 +483,16 @@ void SelfTest::runDialogsHome() {
         press(Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
         const bool railsHidden = !itemShown(QStringLiteral("libraryRail"));
         snapshot(QStringLiteral("U036-library-tab-hidden"));
+        // F17 A4/A5 (ST-INT-7): the rails hold the workspace switch and the activity indicator; with them
+        // hidden the library bar carries both, so they stay on screen
+        check(QStringLiteral("U036 library rails hidden with Tab: the workspace switch and the activity "
+                             "indicator stay on screen (library bar)"),
+              railsHidden && itemShown(QStringLiteral("libraryBarWorkspaceSwitch")) &&
+                  findItem(QStringLiteral("activityLibraryBar")) &&
+                  findItem(QStringLiteral("activityLibraryBar"))->isVisible(),
+              QStringLiteral("rails hidden %1, bar switch %2")
+                  .arg(railsHidden)
+                  .arg(itemShown(QStringLiteral("libraryBarWorkspaceSwitch"))));
         press(Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
         const bool railsBack = itemShown(QStringLiteral("libraryRail"));
 
