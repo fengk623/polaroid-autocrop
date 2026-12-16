@@ -17,6 +17,7 @@
 #include "fk/project.hpp"
 #include "fk/redetect.hpp"
 #include "fk/relink.hpp"
+#include "fk/util.hpp"
 #include "fk/version.hpp"
 
 #include <gtest/gtest.h>
@@ -25,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -111,6 +113,13 @@ static_assert(
                                                     const fk::CancelToken&, const fk::ProgressFn&)>);
 static_assert(std::is_same_v<decltype(&fk::nextFreeVersionPath),
                              path (*)(const path&, const std::string&, const std::string&, int*)>);
+static_assert(std::is_same_v<decltype(fk::ExportReport::version), int>); // A-L-M3 (U039a)
+static_assert(v(fk::PathStyle::native) == 0 && v(fk::PathStyle::posix) == 1 &&
+              v(fk::PathStyle::windows) == 2);
+static_assert(
+    std::is_same_v<decltype(&fk::normalizePathText), std::string (*)(std::string_view, fk::PathStyle)>);
+static_assert(
+    std::is_same_v<decltype(&fk::samePathText), bool (*)(std::string_view, std::string_view, fk::PathStyle)>);
 static_assert(std::is_same_v<decltype(&fk::computeSignature), fk::Signature (*)(const fk::ImageBuffer&)>);
 static_assert(
     std::is_same_v<decltype(&fk::compareSignatures), double (*)(const fk::Signature&, const fk::Signature&)>);
@@ -217,7 +226,7 @@ static_assert(std::is_same_v<decltype(fk::LibraryMeta::capturedAt), std::string>
 static_assert(v(fk::LockState::acquired) == 0 && v(fk::LockState::held) == 1 && v(fk::LockState::stale) == 2);
 static_assert(fk::kLibrarySchemaVersion == 1 && fk::kLibraryBackupsKept == 10 &&
               fk::kLibraryBackupIntervalSeconds == 3600 && fk::kLibraryLockHeartbeatSeconds == 60 &&
-              fk::kLibraryLockStaleSeconds == 180);
+              fk::kLibraryLockStaleSeconds == 180 && fk::kUnreadableLockSettleSeconds == 10);
 
 // ---- §8 metadata, memory
 static_assert(v(fk::PrivacyPreset::keep_all_safe) == 0 && v(fk::PrivacyPreset::remove_location) == 1 &&

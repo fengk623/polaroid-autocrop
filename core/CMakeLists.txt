@@ -8,6 +8,7 @@ set(FK_CORE_SOURCES
   src/version.cpp
   src/common.cpp
   src/util.cpp
+  src/file_safety.cpp
   src/memory.cpp
   src/cache.cpp
   src/image.cpp

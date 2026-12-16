@@ -94,9 +94,14 @@ recorded by every undoable edit of a print in a library): `rating` (0–5), `pic
 `editedAt`, `editCount`. Written only when something is set, as the whole object; absent = nothing set. Values
 out of range are read safely (rating clamped, counts ≥ 0); unknown pick or colour values are kept as read.
 Earlier versions keep the object verbatim (unknown keys). `relPath` is written with `/` since 0.8.0-alpha.1;
-a `\` path written by earlier Windows versions still resolves everywhere.
-Save: write `name.fkproj.tmp-<rand>` → flush+fsync → rename over `name.fkproj`; previous file copied to
-`name.fkproj.bak` first. Load failure → offer `.bak`.
+a `\` path written by earlier Windows versions still resolves everywhere. On Windows the absolute `path` of a
+scan, an edit and a library source is stored in one form (U039a, A-L-M9: `/` separators, upper-case drive
+letter, no trailing separator; `normalizePathText`); `C:\…` written by earlier versions is read into that form,
+and paths are compared without regard to the separator or ASCII case. macOS and Linux paths are unchanged.
+Save: write `name.fkproj.fk-tmp-<rand>` → flush, close and fsync, each checked (any failure keeps the previous
+file, U039a A-L-M2) → rename over `name.fkproj`; previous file copied to `name.fkproj.bak` first. Load failure →
+offer `.bak`. Temp files of ours (`*.fk-tmp-` + 8 of `[a-z0-9]`) untouched for 24 h are removed from a folder
+the first time this process writes into it (A-P-R3).
 
 ## 2. Migrations and compatibility
 `v1` is the first and only schema so far: every version has added keys, none has changed or removed one in a way

@@ -1,12 +1,12 @@
 // Projects, sidecars, templates (RFC-0009, docs/project-format.md).
 #include "fk/project.hpp"
 
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/hash.hpp"
 #include "fk/product_info.hpp"
 #include "fk/util.hpp"
 #include "fk/version.hpp"
-#include "sink_base.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -61,28 +61,41 @@ const char* matchSourceName(MatchSource m) {
 // ---------------------------------------------------------------------------------------------------
 // file helpers
 Status writeFileAtomic(const std::filesystem::path& path, const std::string& content, bool keepBackup) {
+    detail::removeStaleTempFilesOnce(path.parent_path());
     auto tmp = path;
     tmp += ".fk-tmp-" + randomToken(8);
     std::FILE* f = openFile(tmp, "wb");
     if (!f) return makeError(Errc::io_write, "Cannot write file", pathToUtf8(path));
     const size_t n = std::fwrite(content.data(), 1, content.size(), f);
-    const bool ok = n == content.size() && std::fflush(f) == 0;
-    std::fclose(f);
-    std::error_code ec;
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
+    const bool written = n == content.size() && std::fflush(f) == 0;
+    // network shares often report a deferred write error only here
+    const bool closed = std::fclose(f) == 0 && !detail::fileTestHooks().failClose;
+    std::error_code cleanup; // never reported: the error of the failed step is
+    if (!written || !closed) {
+        std::filesystem::remove(tmp, cleanup);
         return makeError(Errc::disk_full, "Writing the file failed (disk full?)", pathToUtf8(path));
     }
-    detail::syncFile(tmp);
+    if (auto st = detail::syncFile(tmp); !st) {
+        std::filesystem::remove(tmp, cleanup);
+        return st.error();
+    }
+    std::error_code ec;
+    const uint64_t size = std::filesystem::file_size(tmp, ec);
+    if (ec || size != content.size()) {
+        std::filesystem::remove(tmp, cleanup);
+        return makeError(Errc::io_write, "The written file is incomplete", pathToUtf8(path));
+    }
     if (keepBackup && std::filesystem::exists(path, ec)) {
         auto bak = path;
         bak += ".bak";
         std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
     }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return makeError(Errc::io_write, "Cannot replace the file", systemErrorText(ec));
+    std::error_code moved;
+    std::filesystem::rename(tmp, path, moved);
+    if (moved) {
+        std::filesystem::remove(tmp, cleanup);
+        return makeError(Errc::io_write, "Cannot replace the file",
+                         systemErrorText(moved) + ": " + pathToUtf8(path));
     }
     return {};
 }
@@ -131,16 +144,25 @@ Result<Fingerprint> fingerprintFile(const std::filesystem::path& p, bool full, c
     const std::string sz = std::to_string(fp.size);
     h.update(sz.data(), sz.size());
     std::vector<uint8_t> buf(1 << 20);
+    // A-P-R6: a short read (an I/O error, a file shorter than its size) is an error, never the hash of a part
+    auto readError = [&] {
+        std::fclose(f);
+        return makeError(Errc::io_read, "Read error while hashing file", pathToUtf8(p));
+    };
+    const size_t head = static_cast<size_t>(std::min<uint64_t>(buf.size(), fp.size));
     size_t n = std::fread(buf.data(), 1, buf.size(), f);
+    if (n != head) return readError();
     h.update(buf.data(), n);
     if (fp.size > buf.size()) {
         const uint64_t tail = std::min<uint64_t>(buf.size(), fp.size - buf.size());
 #if defined(_WIN32)
-        _fseeki64(f, -static_cast<int64_t>(tail), SEEK_END);
+        const int sought = _fseeki64(f, -static_cast<int64_t>(tail), SEEK_END);
 #else
-        fseeko(f, -static_cast<off_t>(tail), SEEK_END);
+        const int sought = fseeko(f, -static_cast<off_t>(tail), SEEK_END);
 #endif
+        if (sought != 0) return readError();
         n = std::fread(buf.data(), 1, static_cast<size_t>(tail), f);
+        if (n != tail) return readError();
         h.update(buf.data(), n);
     }
     std::fclose(f);
@@ -377,7 +399,7 @@ json itemJson(const ItemRecord& it) {
         }
         edits.push_back({{"editVersionId", e.editVersionId},
                          {"version", e.version},
-                         {"path", e.path},
+                         {"path", normalizePathText(e.path)},
                          {"sidecar", e.sidecar},
                          {"exportedAt", e.exportedAt},
                          {"fileSha256", e.fileSha256},
@@ -441,7 +463,7 @@ ItemRecord itemFrom(const json& j) {
         EditVersion ev;
         ev.editVersionId = e.value("editVersionId", "");
         ev.version = e.value("version", 0);
-        ev.path = e.value("path", "");
+        ev.path = normalizePathText(e.value("path", ""));
         ev.sidecar = e.value("sidecar", "");
         ev.exportedAt = e.value("exportedAt", "");
         ev.fileSha256 = e.value("fileSha256", "");
@@ -506,7 +528,7 @@ json scanJson(const ScanRecord& s) {
     for (const auto& it : s.items)
         items.push_back(itemJson(it));
     json out{{"scanId", s.scanId},
-             {"path", s.path},
+             {"path", normalizePathText(s.path)}, // A-L-M9: the stored form, also for paths set in memory
              {"relPath", s.relPath},
              {"fingerprint", fpJson(s.fingerprint)},
              {"info",
@@ -536,7 +558,7 @@ json scanJson(const ScanRecord& s) {
 ScanRecord scanFrom(const json& j) {
     ScanRecord s;
     s.scanId = j.at("scanId").get<std::string>();
-    s.path = j.value("path", "");
+    s.path = normalizePathText(j.value("path", "")); // A-L-M9: one stored form
     s.relPath = j.value("relPath", "");
     s.fingerprint = fpFrom(j.value("fingerprint", json::object()));
     const auto& in = j.value("info", json::object());
@@ -832,7 +854,7 @@ void resolveScanPaths(Project& p, const std::filesystem::path& projectDir) {
             for (const std::string& rel : {s.relPath, slashed}) {
                 const auto cand = projectDir / pathFromUtf8(rel);
                 if (std::filesystem::exists(cand, ec)) {
-                    s.path = pathToUtf8(std::filesystem::weakly_canonical(cand, ec));
+                    s.path = normalizePathText(pathToUtf8(std::filesystem::weakly_canonical(cand, ec)));
                     s.missing = false;
                     found = true;
                     break;
@@ -909,7 +931,7 @@ int relocateScans(Project& p, const std::filesystem::path& projectDir, const std
             }
         }
         if (!hit.empty()) {
-            s.path = pathToUtf8(hit);
+            s.path = normalizePathText(pathToUtf8(hit));
             s.missing = false;
             s.changed = false;
             s.changeReason.clear();

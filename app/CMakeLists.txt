@@ -45,6 +45,9 @@ if(APPLE)
 elseif(WIN32)
   configure_file(packaging/windows/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
   target_sources(FrameKeeper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+  if(MSVC) # long paths (A-L-M4); the linker merges it into its manifest
+    target_sources(FrameKeeper PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/FrameKeeper.manifest")
+  endif()
 endif()
 
 install(TARGETS FrameKeeper BUNDLE DESTINATION . RUNTIME DESTINATION .)

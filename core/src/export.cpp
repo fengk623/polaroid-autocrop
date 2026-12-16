@@ -6,6 +6,7 @@
 #include "output_stage.hpp"
 #include "pixel_ops.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
@@ -137,8 +138,9 @@ Result<ExportPlan> planExport(const ImageInfo& in, const ExportRequest& req) {
     return plan;
 }
 
-Result<ExportReport> exportRegion(ImageSource& src, const ExportRequest& req, const CancelToken& cancel,
-                                  const ProgressFn& progress) {
+namespace {
+Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, const CancelToken& cancel,
+                                const ProgressFn& progress) {
     const auto t0 = std::chrono::steady_clock::now();
     BufferAccounting::instance().resetPeak();
     const ImageInfo& in = src.info();
@@ -243,5 +245,33 @@ Result<ExportReport> exportRegion(ImageSource& src, const ExportRequest& req, co
     report(progress, 1.0, "export");
     return rep;
 }
+} // namespace
+
+Result<ExportReport> exportRegion(ImageSource& src, const ExportRequest& req, const CancelToken& cancel,
+                                  const ProgressFn& progress) {
+    return detail::withNextVersionOnCollision(req, [&](const ExportRequest& r) {
+        return detail::errorsInsteadOfExceptions([&] { return exportOnce(src, r, cancel, progress); });
+    });
+}
+
+namespace detail {
+std::optional<std::pair<std::filesystem::path, int>>
+nextVersionAfterCollision(const std::filesystem::path& out, int version) {
+    const std::string stem = pathToUtf8(out.stem());
+    const size_t at = stem.rfind("_v");
+    if (version <= 0 || at == std::string::npos || at == 0) return std::nullopt;
+    const std::string digits = stem.substr(at + 2);
+    if (digits.size() < 3 || digits.size() > 6 ||
+        !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return std::nullopt;
+    if (std::stoi(digits) != version) return std::nullopt;
+    std::string ext = pathToUtf8(out.extension());
+    if (!ext.empty() && ext.front() == '.') ext.erase(ext.begin());
+    int next = 0;
+    auto p = nextFreeVersionPath(out.parent_path(), stem.substr(0, at), ext, &next);
+    if (next <= 0) return std::nullopt;
+    return std::make_pair(std::move(p), next);
+}
+} // namespace detail
 
 } // namespace fk

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -14,6 +15,14 @@ namespace fk {
 std::string pathToUtf8(const std::filesystem::path& p);
 /// Path from a UTF-8 string.
 std::filesystem::path pathFromUtf8(const std::string& s);
+
+/// How path text is read: `native` is `windows` on Windows and `posix` elsewhere.
+enum class PathStyle : int { native = 0, posix = 1, windows = 2 };
+/// The one stored form of a path (A-L-M9). Windows: `/` separators, upper-case drive letter, no repeated or
+/// trailing separators (a root keeps its own), no `\\?\` prefix. POSIX: unchanged (`\` is part of a name).
+std::string normalizePathText(std::string_view utf8, PathStyle style = PathStyle::native);
+/// Same path text after normalizePathText; on Windows also ASCII case-insensitive.
+bool samePathText(std::string_view a, std::string_view b, PathStyle style = PathStyle::native);
 /// Random UUID v4, lowercase, 36 chars.
 std::string newUuid();
 /// Random alphanumeric token for temp names.

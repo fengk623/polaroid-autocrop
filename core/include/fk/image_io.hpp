@@ -93,7 +93,8 @@ class ImageSink {
     virtual const std::filesystem::path& finalPath() const = 0;
 };
 
-/// Creates a sink for `finalPath`. Fails with Errc::exists if the target exists.
+/// Creates a sink for `finalPath`. Fails with Errc::exists if the target exists; finish() also fails with
+/// Errc::exists (and leaves no file of its own) when the target appeared meanwhile — it is never replaced.
 Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& finalPath,
                                               const WriteOptions& opt);
 

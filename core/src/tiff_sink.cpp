@@ -1,4 +1,5 @@
 // TIFF and Linear DNG streaming writers (RFC-0003, ADR-0004).
+#include "file_safety.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
 #include "fk/product_info.hpp"
@@ -23,35 +24,16 @@
 namespace fk {
 namespace detail {
 
-void syncFile(const std::filesystem::path& p) {
-#if defined(_WIN32)
-    std::FILE* f = openFile(p, "rb+");
-    if (f) {
-        std::fflush(f);
-        _commit(_fileno(f));
-        std::fclose(f);
-    }
-#else
-    const int fd = ::open(p.c_str(), O_RDONLY);
-    if (fd >= 0) {
-        ::fsync(fd);
-        ::close(fd);
-    }
-#endif
-}
-
 Status SinkBase::commit() {
-    syncFile(temp_);
-    std::error_code ec;
-    if (std::filesystem::exists(final_, ec)) {
+    if (auto st = syncFile(temp_); !st) {
         removeTemp();
-        return makeError(Errc::exists, "Output file already exists; it was not overwritten",
-                         pathToUtf8(final_));
+        return st;
     }
-    std::filesystem::rename(temp_, final_, ec);
-    if (ec) {
+    if (const auto& hook = fileTestHooks().beforeMove) hook(final_);
+    // A-L-M3: the file system decides — a file that appeared since createSink() is never replaced
+    if (auto st = renameNoReplace(temp_, final_); !st) {
         removeTemp();
-        return makeError(Errc::io_write, "Cannot move the finished file into place", systemErrorText(ec));
+        return st;
     }
     done_ = true;
     return {};

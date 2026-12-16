@@ -45,6 +45,9 @@ struct ExportRequest {
 
 struct ExportReport {
     std::filesystem::path output;
+    /// The version in the written file's XMP: `ids.version` of the request, or the next free version when
+    /// a `<base>_vNNN` name was taken by another writer before the final move (A-L-M3).
+    int version = 0;
     SizeI size{};
     int bits = 0, channels = 0;
     FileFormat format = FileFormat::tiff;

@@ -10,7 +10,12 @@ the RFC, compatibility tests and a migration note (§9).
 
 ## 1. Conventions
 - Namespace `fk`. C++20. No exceptions cross the API; functions return `fk::Result<T>`.
-- Paths: `std::filesystem::path`. Strings: UTF-8.
+- Paths: `std::filesystem::path`. Strings: UTF-8. Stored path text has one form per OS (`fk/util.hpp`,
+  A-L-M9): `enum class PathStyle { native = 0, posix = 1, windows = 2 }`;
+  `std::string normalizePathText(std::string_view, PathStyle = PathStyle::native)` (Windows: `/`, upper-case
+  drive, no `\\?\`; POSIX unchanged); `bool samePathText(std::string_view, std::string_view, PathStyle = native)`
+  (Windows: also ASCII case-insensitive). On Windows the core opens files longer than 240 UTF-16 units through
+  `\\?\` paths (A-L-M4); the app manifest declares long-path awareness (app/packaging/windows).
 - Coordinates: RFC-0002 (pixel (x,y) covers [x,x+1)×[y,y+1)).
 - Long operations: synchronous, take `const CancelToken&` and `const ProgressFn&` (may be empty), poll
   cancellation at least every 64 rows; on cancel return `Errc::cancelled` and leave no output file.
@@ -117,11 +122,17 @@ struct ColorPolicy { enum Kind { keep = 0, convert = 1, assign = 2, untagged = 3
 struct ExportRequest { ExportTarget target; Shape region; Quad frame; GeometryMode mode; int upright;
   std::optional<SizeI> standardSize; WriteOptions write; ColorPolicy color; PrivacyPreset privacy;
   path output; bool reviewed = true; bool allowDepthReduction = false; XmpIds ids; };
-struct ExportReport { path output; SizeI size; int bits; bool resampled; bool frameBitExact;
+struct ExportReport { path output; int version; SizeI size; int bits; bool resampled; bool frameBitExact;
   std::vector<std::string> notExactReasons; std::string sha256; ExportGeometry geometry;
   Signature signature; double seconds; uint64_t peakAccountedBytes; };
 Result<ExportReport> exportRegion(ImageSource&, const ExportRequest&, const CancelToken&, const ProgressFn&);
 path nextFreeVersionPath(const path& dir, const std::string& base, const std::string& ext, int* versionOut = nullptr);
+```
+Exports never overwrite: a sink's final move never replaces a file (`Errc::exists` when the name appeared after
+`createSink`). When an `exportRegion` / `compositeItem` output is named `<base>_vNNN.<ext>` and written as version
+NNN (`ids.version`), a name taken meanwhile moves the export to the next free version; `ExportReport::version` is
+the version in the written file (A-L-M3).
+```cpp
 
 struct Signature { std::array<float, 4096> v; };
 Signature computeSignature(const ImageBuffer&);  double compareSignatures(const Signature&, const Signature&);
@@ -193,7 +204,7 @@ enum class LockState : int { acquired = 0, held = 1, stale = 2 }; const char* lo
 struct LockAttempt { LockState state; LibraryLock lock; };
 LibraryLock readLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});
 Result<LockAttempt> acquireLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});
-Status refreshLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});      // conflict: taken over
+Status refreshLibraryLock(const path&, const LockOwner&, const std::string& nowUtc = {});      // conflict: another token; gone → recreated; unreadable → io_read, then rewritten
 Result<LockAttempt> takeOverLibraryLock(const path&, const LockOwner&, const LibraryLock& seen,
                                         const std::string& nowUtc = {});
 void releaseLibraryLock(const path&, const LockOwner&);
@@ -221,7 +232,7 @@ const std::string& folder = {})`; `struct LibraryFilter { int minRating; std::st
 stable, entries without a value last in both directions; `reorderManually(ids, id, position)`.
 `LibraryMeta::capturedAt` (a scan's EXIF capture time; never the scan date).
 Constants: `kLibrarySchemaVersion = 1`, `kLibraryBackupsKept = 10`, `kLibraryBackupIntervalSeconds = 3600`,
-`kLibraryLockHeartbeatSeconds = 60`, `kLibraryLockStaleSeconds = 180`. JSON schemas `fk.library/1`, `fk.lock/1`.
+`kLibraryLockHeartbeatSeconds = 60`, `kLibraryLockStaleSeconds = 180`, `kUnreadableLockSettleSeconds = 10` (A-L-M8). JSON schemas `fk.library/1`, `fk.lock/1`.
 
 ## 8. Colour, metadata, cache, jobs, diagnostics, capabilities
 See RFC-0012/13/14/10/15 and ADR-0007. Key types: `Profile`, `Transform`, `MetadataSet`, `PrivacyPreset {keep_all_safe=0, remove_location=1, remove_identity=2}`,
@@ -261,6 +272,9 @@ void fk_free(void*);
 | Version | Change |
 | --- | --- |
 | 1.0 | Initial API. |
+| next (U039a) | `ExportReport::version`; the final move of every sink never replaces (A-L-M3). Additive. |
+| next (U039a) | `PathStyle`, `normalizePathText`, `samePathText`; Windows long paths (A-L-M9, A-L-M4). Additive. |
+| next (U039a) | `kUnreadableLockSettleSeconds`; `refreshLibraryLock` reports `conflict` only for another token (A-L-M8). Additive. |
 | 0.7.0-alpha.3 | `editShape`, `EditInput`, `EditHandle`, `ellipseHandle`, `isCircle` (UX-03). |
 | 0.7.0-alpha.4 | `quarterTurnMatrix`, `quarterTurnSize`, `ScanRecord::rotation`, `rotateScanView`, `exportTurns` (UX-04). |
 | 0.7.0-alpha.5 | `MaskChoice`, `naturalBlend`, `resolveMask`, `edgeChange`, `CompositeSettings::mask`/`maskSet`, `deltaE2000` (UX-08). |

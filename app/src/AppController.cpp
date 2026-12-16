@@ -1905,7 +1905,7 @@ void AppController::importScans(const QVariantList& urls) {
         }
         const std::string sp = toStd(QFileInfo(path).absoluteFilePath());
         if (std::any_of(project_.scans.begin(), project_.scans.end(),
-                        [&](const fk::ScanRecord& s) { return s.path == sp; }))
+                        [&](const fk::ScanRecord& s) { return fk::samePathText(s.path, sp); }))
             continue;
         fk::ScanRecord s;
         s.scanId = fk::newUuid();
@@ -3964,6 +3964,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     continue;
                 }
                 ev.path = fk::pathToUtf8(rep->output);
+                ev.version = rep->version; // the next one when another writer took the name meanwhile
                 ev.exportedAt = fk::isoDateTimeNowUtc();
                 ev.fileSha256 = rep->sha256;
                 ev.format = fk::fileExtension(req.write.format);
