@@ -2,6 +2,7 @@
 #include "fk/library.hpp"
 
 #include "file_safety.hpp"
+#include "fk/color.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
 #include "fk/product_info.hpp"
@@ -185,6 +186,17 @@ std::string folderStem(const fs::path& folder) {
     return n;
 }
 
+// A UUID (version 4 layout) derived from the catalog's project id, so a rebuilt manifest keeps one id
+std::string rebuiltLibraryId(const Project& catalog) {
+    if (catalog.projectId.empty()) return newUuid();
+    const std::string key = "fk.library-id/" + catalog.projectId;
+    std::string h = sha256Hex(key.data(), key.size()).substr(0, 32);
+    h[12] = '4';
+    h[16] = "89ab"[std::stoi(h.substr(16, 1), nullptr, 16) & 3];
+    return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) + "-" +
+           h.substr(20, 12);
+}
+
 bool containsId(const Project& p, const std::string& id) {
     for (const auto& s : p.scans) {
         if (s.scanId == id) return true;
@@ -196,7 +208,24 @@ bool containsId(const Project& p, const std::string& id) {
 
 // ---- backups
 // ------------------------------------------------------------------------------------------------
-// `catalog-YYYYMMDD-HHMMSS[-n].fkproj`, newest first by name (the stamp sorts as text)
+// `catalog-YYYYMMDD-HHMMSS[-n].fkproj`: the stamp, then n (the plain name is n = 1; written first)
+std::pair<std::string, long> backupOrder(const fs::path& file) {
+    const std::string n = pathToUtf8(file.filename());
+    const size_t at = std::strlen(kBackupPrefix);
+    const std::string stamp = n.substr(at, 15);
+    long seq = 1;
+    if (n.size() > at + 16 && n[at + 15] == '-') {
+        const size_t dot = n.find('.', at + 16);
+        const std::string digits =
+            n.substr(at + 16, dot == std::string::npos ? std::string::npos : dot - at - 16);
+        if (!digits.empty() && digits.size() < 9 &&
+            std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            seq = std::stol(digits);
+    }
+    return {stamp, seq};
+}
+
+// newest first: by stamp, then by suffix (A-L-L8: "…-2" was written after the plain name)
 std::vector<fs::path> backupFiles(const fs::path& folder) {
     std::vector<fs::path> out;
     std::error_code ec;
@@ -209,9 +238,8 @@ std::vector<fs::path> backupFiles(const fs::path& folder) {
             n.compare(n.size() - ext.size(), ext.size(), ext) == 0 && it->is_regular_file(ec))
             out.push_back(it->path());
     }
-    std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) {
-        return pathToUtf8(a.filename()) > pathToUtf8(b.filename());
-    });
+    std::sort(out.begin(), out.end(),
+              [](const fs::path& a, const fs::path& b) { return backupOrder(a) > backupOrder(b); });
     return out;
 }
 
@@ -232,9 +260,17 @@ Status rotateBackups(const fs::path& folder, const std::string& nowIso) {
         return makeError(Errc::io_write, "Cannot create the library's backup folder", systemErrorText(ec));
     const auto existing = backupFiles(folder);
     const int64_t t = isoUtcToEpoch(nowIso);
-    if (!existing.empty()) {
-        const int64_t last = backupEpoch(existing.front());
+    // A-L-L8: entries stamped after now were written before the clock was set back; the hour is measured
+    // from the newest entry that is not "in the future" (none: the history goes on now)
+    auto inFuture = [t](const fs::path& f) {
+        const int64_t e = backupEpoch(f);
+        return t >= 0 && e > t;
+    };
+    for (const auto& f : existing) {
+        if (inFuture(f)) continue;
+        const int64_t last = backupEpoch(f);
         if (last >= 0 && t >= 0 && t - last < kLibraryBackupIntervalSeconds) return {};
+        break;
     }
     auto text = readTextFile(libraryCatalogPath(folder));
     if (!text) return text.error();
@@ -244,8 +280,10 @@ Status rotateBackups(const fs::path& folder, const std::string& nowIso) {
         target = libraryBackupDir(folder) /
                  (std::string(kBackupPrefix) + stampOf(nowIso) + "-" + std::to_string(i) + ext);
     FK_TRY(writeFileAtomic(target, *text, false));
-    // the oldest go only after the new entry is written
-    const auto all = backupFiles(folder);
+    // the oldest go only after the new entry is written; after a clock change the entries written since
+    // count as the newest, so the work saved now is not the first to go
+    auto all = backupFiles(folder);
+    std::stable_partition(all.begin(), all.end(), [&](const fs::path& f) { return !inFuture(f); });
     for (size_t i = kLibraryBackupsKept; i < all.size(); ++i)
         fs::remove(all[i], ec);
     return {};
@@ -517,7 +555,8 @@ Result<Library> openLibrary(const fs::path& folder, LibraryOpenInfo* info) {
         // nothing unique lives only in the manifest except cover, sources and sort, which are lost
         in.manifestSource = "catalog";
         manifestMode = OpenMode::read_write;
-        lib.manifest.libraryId = newUuid();
+        // A-L-L10: the same id at every open until it is saved (recovery snapshots are keyed by it)
+        lib.manifest.libraryId = rebuiltLibraryId(lib.catalog);
         lib.manifest.name = folderStem(folder);
         lib.manifest.createdAt = lib.catalog.createdAt;
         lib.manifest.modifiedAt = lib.catalog.modifiedAt;
@@ -706,8 +745,12 @@ LibraryLock readLibraryLock(const fs::path& folder, const LockOwner& me, const s
     l.ours = !me.token.empty() && l.owner.token == me.token;
     if (l.ours) return l;
     const int64_t beat = isoUtcToEpoch(l.heartbeatAt);
-    const bool silent = beat < 0 || (t >= 0 && t - beat > kLibraryLockStaleSeconds);
-    const bool ended = !l.owner.host.empty() && l.owner.host == me.host && !processAlive(l.owner.pid);
+    const bool thisComputer = !l.owner.host.empty() && l.owner.host == me.host;
+    const bool alive = thisComputer && processAlive(l.owner.pid);
+    // A-L-L13: a live process on this computer may only be napping (App Nap, a debugger): a longer limit
+    const int64_t limit = alive ? kLibraryLockSuspendedGraceSeconds : kLibraryLockStaleSeconds;
+    const bool silent = beat < 0 || (t >= 0 && t - beat > limit);
+    const bool ended = thisComputer && !alive;
     l.stale = silent || ended;
     return l;
 }

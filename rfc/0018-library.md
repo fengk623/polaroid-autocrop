@@ -49,7 +49,10 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
 - **Atomic write** as today (temp → fsync → rename), for both files; `library.json` is written after
   `catalog.fkproj` and never names something the catalog does not contain.
 - **Backups**: `.bak` (previous good file, RFC-0017) plus `backups/` rotation: 10 entries, at most one per hour,
-  each a readable catalog; the oldest removed after a new one is written successfully.
+  each a readable catalog; the oldest removed after a new one is written successfully. Entries of one second are
+  named `-2`, `-3`, … and sort after the plain name (newest first by stamp, then number). After the clock was set
+  back, entries stamped later than now count as older than those written since, and the hour is measured from
+  the newest entry that is not in the future, so the history goes on (A-L-L8).
 - **Recovery snapshots** (unsaved work after a crash): unchanged mechanism (app data `recovery/<key>`), keyed by
   the **library id** and the library folder (RFC-0017 §2) — an imported library keeps the project's id (§6), so
   the project file and the library would otherwise share one snapshot. The snapshot names the library folder; recovering opens that library (its lock) with
@@ -63,7 +66,9 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
   changed (a JSON document that does not parse has nothing that can be read; the proposal's "read-only open of
   what can be read" does not apply) — `Library.WithNoReadableCopyTheLibraryDoesNotOpenAndNothingChanges`.
 - **Damaged `library.json`**: its `.bak` (kept by every save), else rebuilt from the catalog (name from the
-  folder; cover, sources and sort start again — nothing else lives only there); the app says which.
+  folder; cover, sources and sort start again — nothing else lives only there); the app says which. Its id is
+  derived from the catalog's project id, so it is the same at every open until it is saved (recovery snapshots
+  are keyed by it; A-L-L10).
 
 ## 5. Two instances
 - Opening for writing creates `library.lock` exclusively (`O_EXCL` / `_O_EXCL`; schema `fk.lock/1`:
@@ -74,7 +79,9 @@ never copies, moves or deletes them (UX-05: "folder browsing is not copying or d
   A-L-M8): a lock that is gone is created again exclusively (one another instance created meanwhile wins); one
   that is unreadable is read again, kept while it may be being written, and rewritten once it is 10 s old.
 - A second instance finding a fresh lock opens the library **read-only** and says who holds it. A lock is stale
-  when its heartbeat is older than 3 minutes, or when it names this host and a process that no longer exists;
+  when its heartbeat is older than 3 minutes (30 minutes when it names this host and a process that still runs:
+  macOS App Nap or a debugger can delay a live instance's heartbeat, A-L-L13; the app also keeps App Nap off
+  while it holds a library), or when it names this host and a process that no longer exists;
   then the user is asked before taking it over (never silently). Taking over replaces the lock only if it is still
   the one the user was asked about and still stale; a lock renewed meanwhile is asked about again. A lock file
   that cannot be read (being written) counts as held until it is 3 minutes old.

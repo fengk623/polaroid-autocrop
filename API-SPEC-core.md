@@ -241,7 +241,8 @@ const std::string& folder = {})`; `struct LibraryFilter { int minRating; std::st
 stable, entries without a value last in both directions; `reorderManually(ids, id, position)`.
 `LibraryMeta::capturedAt` (a scan's EXIF capture time; never the scan date).
 Constants: `kLibrarySchemaVersion = 1`, `kLibraryBackupsKept = 10`, `kLibraryBackupIntervalSeconds = 3600`,
-`kLibraryLockHeartbeatSeconds = 60`, `kLibraryLockStaleSeconds = 180`, `kUnreadableLockSettleSeconds = 10` (A-L-M8). JSON schemas `fk.library/1`, `fk.lock/1`.
+`kLibraryLockHeartbeatSeconds = 60`, `kLibraryLockStaleSeconds = 180`, `kLibraryLockSuspendedGraceSeconds = 1800`
+(A-L-L13: the limit for a lock whose process still runs on this host), `kUnreadableLockSettleSeconds = 10` (A-L-M8). JSON schemas `fk.library/1`, `fk.lock/1`.
 
 ## 8. Colour, metadata, cache, jobs, diagnostics, capabilities
 See RFC-0012/13/14/10/15 and ADR-0007. Key types: `Profile`, `Transform`, `MetadataSet`, `PrivacyPreset {keep_all_safe=0, remove_location=1, remove_identity=2}`,

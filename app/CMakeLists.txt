@@ -42,6 +42,14 @@ set_target_properties(FrameKeeper PROPERTIES
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${FK_VERSION_NUMERIC}"
   MACOSX_BUNDLE_ICON_FILE "FrameKeeper.icns"
 )
+# A-L-L13: the App Nap activity while a library is held (Objective-C++ on Apple, a no-op elsewhere)
+if(APPLE)
+  target_sources(FrameKeeper PRIVATE src/AppNap.hpp src/AppNap.mm)
+  set_source_files_properties(src/AppNap.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(FrameKeeper PRIVATE "-framework Foundation")
+else()
+  target_sources(FrameKeeper PRIVATE src/AppNap.hpp src/AppNap.cpp)
+endif()
 if(APPLE)
   set(_icns "${CMAKE_CURRENT_SOURCE_DIR}/resources/FrameKeeper.icns")
   target_sources(FrameKeeper PRIVATE "${_icns}")

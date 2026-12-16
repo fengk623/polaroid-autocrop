@@ -1,5 +1,6 @@
 #include "AppController.hpp"
 
+#include "AppNap.hpp"
 #include "MemoryPressure.hpp"
 #include "util.hpp"
 
@@ -296,6 +297,7 @@ AppController::AppController(QObject* parent)
     libraryGrid_ = new LibraryGridModel(this); // U020
     lockTimer_ = new QTimer(this);
     lockTimer_->setInterval(fk::kLibraryLockHeartbeatSeconds * 1000);
+    lockTimer_->setTimerType(Qt::PreciseTimer); // A-L-L13: not coalesced with other timers
     connect(lockTimer_, &QTimer::timeout, this, &AppController::refreshLibraryLock);
     migrateRecoverySnapshots();
     // P3: the maps QML binds to are rebuilt once when they may have changed, not on every read
@@ -1152,10 +1154,9 @@ bool AppController::saveProjectAs(const QVariant& url) {
 // ---- libraries (UX-05, U018, RFC-0018) -----------------------------------------------------------------
 
 void AppController::closeLibrary() {
-    if (lockTimer_) lockTimer_->stop();
     if (lockHeld_ && !libraryFolder_.isEmpty()) fk::releaseLibraryLock(toPath(libraryFolder_), lockOwner_);
     const bool was = !libraryFolder_.isEmpty();
-    lockHeld_ = false;
+    setLockHeld(false);
     libraryFolder_.clear();
     library_ = {};
     staleLock_ = {};
@@ -1248,8 +1249,7 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                        .arg(errText(a.error())),
                    QStringLiteral("warning"));
         } else if (a->state == fk::LockState::acquired) {
-            lockHeld_ = true;
-            lockTimer_->start();
+            setLockHeld(true);
             // U019: the home page shows when each library was last opened
             if (fk::touchLibraryOpened(toPath(folder)).ok()) library_.openedAt = fk::isoDateTimeNowUtc();
         } else if (a->state == fk::LockState::held) {
@@ -1292,14 +1292,24 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
     return true;
 }
 
+void AppController::setLockHeld(bool held) {
+    lockHeld_ = held;
+    if (lockTimer_) {
+        if (held)
+            lockTimer_->start();
+        else
+            lockTimer_->stop();
+    }
+    holdLibraryActivity(held); // A-L-L13: no App Nap while the heartbeat must keep the lock fresh
+}
+
 void AppController::refreshLibraryLock() {
     if (!lockHeld_ || libraryFolder_.isEmpty()) return;
     const auto st = fk::refreshLibraryLock(toPath(libraryFolder_), lockOwner_);
     if (st.ok()) return;
     if (st.error().code == fk::Errc::conflict) {
         // another instance took the library over (it asked its user): stop writing it
-        lockHeld_ = false;
-        lockTimer_->stop();
+        setLockHeld(false);
         readOnly_ = true;
         notify(tr("Another FrameKeeper took over this library; it is read-only here now. Use Save As to keep "
                   "unsaved changes as a project file."),
@@ -1325,8 +1335,7 @@ bool AppController::takeOverLibrary() {
         return false;
     }
     staleLock_ = {};
-    lockHeld_ = true;
-    lockTimer_->start();
+    setLockHeld(true);
     readOnly_ = false;
     notify(tr("This FrameKeeper now writes the library."), QStringLiteral("info"));
     Q_EMIT projectChanged();
@@ -3005,6 +3014,10 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 openJobs_.erase(f);
             }
             ScanRuntime& r = rt_[scanId];
+            // A-L-L1: a detection started meanwhile owns the state; it says "ready" (or why not) when it ends
+            const bool detecting = detectJobs_.count(scanId) != 0;
+            if (detecting && (o.cancelled || !res->ok || res->displayProfile != currentDisplayProfile().id))
+                return o.cancelled ? JobDone(JobApply::applied) : JobDone(JobApply::outdated);
             if (o.cancelled) {
                 r.state = QStringLiteral("pending");
                 rebuildModels();
@@ -3040,7 +3053,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 sr->library.capturedAt = exifToIso(res->meta.dateTimeOriginal);
             r.proxyScale = res->proxyScale;
             r.thumb = boxDownscale(res->display, kThumbLong);
-            r.state = QStringLiteral("ready");
+            if (!detecting) r.state = QStringLiteral("ready");
             r.rev = nextThumbRev();
             // FK-005: counted in the cache budget (refreshItemThumbs); scans that are not on screen give
             // their proxy back first, least recently used first
