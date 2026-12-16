@@ -6572,17 +6572,24 @@ void SelfTest::runDetectSafety() {
         const QStringList removed = idsOf(QStringLiteral("roll.tif"));
         check(QStringLiteral("U039b H2 Remove removes only the print not found again"),
               askedRemove && removed.size() == before.size() && !removed.contains(r) && removed.contains(p) &&
-                  removed.contains(q) && app_->redetectReview().isEmpty(),
+                  (r == q || removed.contains(q)) && app_->redetectReview().isEmpty(),
               QStringLiteral("prints %1, removed %2").arg(removed.size()).arg(!removed.contains(r)));
-        // a boundary edited by hand is replaced only when that was chosen
+        // a boundary edited by hand is replaced only when that was chosen (on a two-print scan the print
+        // edited above may be the one just removed: edit another one)
+        QString hand;
+        for (const QString& id : idsOf(QStringLiteral("roll.tif")))
+            if (id != p && hand.isEmpty()) hand = id;
+        if (const fk::ItemRecord* hi = itemOf(hand))
+            app_->setOuterNumeric(hand, 0, hi->outer.quad.p[0].x + 3, hi->outer.quad.p[0].y);
+        const bool madeManual = itemOf(hand) && itemOf(hand)->outerSource == fk::BoundarySource::manual;
         app_->detectScan(rollId, QString(), true);
         app_->waitIdle(300000);
         settle();
-        const fk::ItemRecord* qi = itemOf(q);
+        const fk::ItemRecord* qi = itemOf(hand);
         check(
             QStringLiteral("U039b H2 detecting again with \"replace hand-edited boundaries\" replaces them, "
                            "keeping the print"),
-            qi && qi->outerSource != fk::BoundarySource::manual,
+            madeManual && qi && qi->outerSource != fk::BoundarySource::manual,
             qi ? QString::fromLatin1(fk::boundarySourceName(qi->outerSource)) : QStringLiteral("print gone"));
     }
 
