@@ -24,7 +24,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Libraries")
-                font.pixelSize: Theme.fontDialogTitle + 4
+                font.pixelSize: Theme.fontPageTitle
                 font.weight: Font.DemiBold
                 color: Theme.textPrimary
                 elide: Text.ElideRight
@@ -89,7 +89,7 @@ Rectangle {
                                 anchors.centerIn: parent
                                 visible: cell.modelData.cover.length === 0
                                 text: cell.modelData.name.length ? cell.modelData.name.charAt(0).toUpperCase() : "?"
-                                font.pixelSize: 44
+                                font.pixelSize: Theme.fontDisplay
                                 font.weight: Font.DemiBold
                                 color: Theme.textTertiary
                             }
@@ -107,7 +107,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: cell.modelData.name
                             elide: Text.ElideRight
-                            font.pixelSize: Theme.fontBody + 1
+                            font.pixelSize: Theme.fontCardTitle
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                         }
