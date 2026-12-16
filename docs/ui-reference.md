@@ -406,7 +406,7 @@ font size (F17 A2). Contrast ratios are WCAG 2.x, computed for this spec and che
 |---|---|---|
 | `badgeFill` | `surfacePanel` @ 85 % | Canvas badges and chips |
 | `scrim` | `#000000` @ 55 % | End of the gradient under a thumbnail's status icons |
-| `onScrim` | `#FFFFFF` | Status icons on the scrim (§4.9) |
+| `glyphOnScrim` | `#FFFFFF` | Status icons on the scrim (§4.9) |
 | `modalDim` | `#000000` @ 45 % | Behind modal dialogs |
 | `outsideDim` | `#000000` @ 50 % | Area outside the edited boundary in Image Area editing (drawn by the canvas) |
 | `overlayOuter` … `overlayRelinked` | CONTRACT-ui-core §4 | Canvas overlays (normative, §4.8) |

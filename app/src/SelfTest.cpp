@@ -5534,7 +5534,7 @@ void SelfTest::runThemeTokens() {
                                "labelPurple",
                                "labelTint",
                                "scrim",
-                               "onScrim",
+                               "glyphOnScrim",
                                "badgeFill",
                                "fontCaption",
                                "fontBody",

@@ -72,7 +72,7 @@ QtObject {
     // §4.2 over images
     readonly property color badgeFill: Qt.rgba(surfacePanel.r, surfacePanel.g, surfacePanel.b, 0.85)
     readonly property color scrim: Qt.rgba(0, 0, 0, 0.55) // gradient end under the status icons of a thumbnail
-    readonly property color onScrim: "#FFFFFF"            // status icons on the scrim (§4.9: white)
+    readonly property color glyphOnScrim: "#FFFFFF" // status icons on the scrim (§4.9: white)
     readonly property color modalDim: Qt.rgba(0, 0, 0, 0.45) // behind modal dialogs
 
     // CONTRACT-ui-core §4 overlay colours (normative; the canvas draws them in C++)

@@ -113,14 +113,14 @@ Rectangle {
                             anchors.bottomMargin: 3
                             spacing: 3
                             Icon { visible: cell.confidence === "low" && !cell.reviewed; name: "warning"; size: 14; color: Theme.overlayLow }
-                            Icon { visible: cell.confidence === "medium" && !cell.reviewed; name: "warning"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.reviewed; name: "check"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.detection === "manual"; name: "pencil"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.detection === "template"; name: "grid"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.exported && !cell.relinked; name: "export"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.relinked && !cell.finalExported; name: "link"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.finalExported; name: "checks"; size: Theme.iconStatus; color: Theme.onScrim }
-                            Icon { visible: cell.excluded; name: "excluded"; size: Theme.iconStatus; color: Theme.onScrim }
+                            Icon { visible: cell.confidence === "medium" && !cell.reviewed; name: "warning"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.reviewed; name: "check"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.detection === "manual"; name: "pencil"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.detection === "template"; name: "grid"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.exported && !cell.relinked; name: "export"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.relinked && !cell.finalExported; name: "link"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.finalExported; name: "checks"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
+                            Icon { visible: cell.excluded; name: "excluded"; size: Theme.iconStatus; color: Theme.glyphOnScrim }
                         }
                     }
                     Rectangle {
