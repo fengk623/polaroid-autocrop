@@ -6567,12 +6567,15 @@ void SelfTest::runDetectSafety() {
     app_->waitIdle(300000);
     settle();
     const QString formatBefore = app_->settings().value("exportFormat").toString();
-    if (app_->readOnly() && itemOf(p) && itemOf(q)) {
+    // the scan's prints as they are now (independent of what re-detection did above)
+    const QStringList current = idsOf(QStringLiteral("roll.tif"));
+    const QString mp = current.value(0), mq = current.value(1);
+    if (app_->readOnly() && itemOf(mp) && itemOf(mq)) {
         app_->selectScan(rollId);
-        app_->selectItem(p);
+        app_->selectItem(mp);
         app_->waitIdle(300000); // the preview opened by selecting finishes before the catalog is compared
         settle();
-        const fk::ItemRecord* pi = itemOf(p);
+        const fk::ItemRecord* pi = itemOf(mp);
         const QString ev = pi && !pi->edits.empty() ? toQ(pi->edits.front().editVersionId) : QString();
         auto unchanged = [&](const QString& what, const std::function<void()>& edit) {
             const std::string before = fk::projectToJson(app_->project());
@@ -6586,11 +6589,11 @@ void SelfTest::runDetectSafety() {
                   QStringLiteral("catalog unchanged %1, unsaved %2").arg(same).arg(app_->dirty()));
         };
         unchanged(QStringLiteral("removing a scan"), [&] { app_->removeScan(rollId); });
-        unchanged(QStringLiteral("excluding a print"), [&] { app_->setExcluded(p, !itemOf(p)->excluded); });
+        unchanged(QStringLiteral("excluding a print"), [&] { app_->setExcluded(mp, !itemOf(mp)->excluded); });
         unchanged(QStringLiteral("excluding the selection"), [&] { app_->toggleExcludedSelection(); });
-        unchanged(QStringLiteral("marking reviewed"), [&] { app_->setReviewed(p, !itemOf(p)->reviewed); });
-        unchanged(QStringLiteral("turning a print upright"), [&] { app_->rotateUpright(p, 1); });
-        unchanged(QStringLiteral("resetting to the detected boundaries"), [&] { app_->resetToDetected(q); });
+        unchanged(QStringLiteral("marking reviewed"), [&] { app_->setReviewed(mp, !itemOf(mp)->reviewed); });
+        unchanged(QStringLiteral("turning a print upright"), [&] { app_->rotateUpright(mp, 1); });
+        unchanged(QStringLiteral("resetting to the detected boundaries"), [&] { app_->resetToDetected(mq); });
         unchanged(QStringLiteral("changing the print count"),
                   [&] { app_->setScanCount(rollId, !scanNamed(QStringLiteral("roll.tif"))->autoCount, 5); });
         unchanged(QStringLiteral("relocating missing scans"),
@@ -6606,16 +6609,16 @@ void SelfTest::runDetectSafety() {
         unchanged(QStringLiteral("applying a relink"), [&] {
             app_->applyRelink({QVariantMap{{"accept", true},
                                            {"ok", true},
-                                           {"itemId", p},
+                                           {"itemId", mp},
                                            {"editVersionId", ev},
                                            {"file", roll},
                                            {"sha256", QStringLiteral("00")},
                                            {"source", QStringLiteral("user_target")}}});
         });
-        unchanged(QStringLiteral("an export (not recorded)"), [&] { app_->exportImageAreas({p}); });
+        unchanged(QStringLiteral("an export (not recorded)"), [&] { app_->exportImageAreas({mp}); });
         unchanged(QStringLiteral("a per-print mask"),
-                  [&] { app_->setItemMaskMode(p, QStringLiteral("hard_edge")); });
-        unchanged(QStringLiteral("a rating"), [&] { app_->setLibraryMeta(p, {{"rating", 1}}); });
+                  [&] { app_->setItemMaskMode(mp, QStringLiteral("hard_edge")); });
+        unchanged(QStringLiteral("a rating"), [&] { app_->setLibraryMeta(mp, {{"rating", 1}}); });
         unchanged(QStringLiteral("detecting again"), [&] { app_->detectScan(rollId); });
     } else {
         check(QStringLiteral("U039b M6 setup: the library opens read-only while another FrameKeeper has it"),
