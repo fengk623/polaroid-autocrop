@@ -29,6 +29,22 @@ for tag in $RELEASES; do
   mkdir -p "$OUT/$tag"
   cp "$EXAMPLE/$tag/project.fkproj" "$EXAMPLE/$tag/export_01.fk.json" "$EXAMPLE/$tag/jig.fktemplate" "$OUT/$tag/"
 done
+# U048: 1.0.0-rc.1 (branch archive/1.0.0-rc.1): a project with every field of that release, its export record
+# and template, and a library (library-fixtures.cpp) with its lock file
+RC1=archive/1.0.0-rc.1
+[ -d "$WORK/src-rc1" ] || git -C "$ROOT" worktree add -q --detach "$WORK/src-rc1" "$RC1"
+build "$WORK/src-rc1" "$WORK/build-rc1" "$WORK/gen-rc1" -DFK_FIXTURE_CURRENT
+c++ -std=c++20 -O1 -I"$WORK/src-rc1/core/include" -I"$WORK/build-rc1/core/generated" -I"$DEPS/include" \
+  "$ROOT/tools/compat/library-fixtures.cpp" "$WORK/build-rc1/core/libfkcore.a" $LIBS -o "$WORK/libgen-rc1"
+rm -rf "$EXAMPLE/v1.0.0-rc.1" /Users/example/Libraries/Compat.fklibrary
+"$WORK/gen-rc1" write "$EXAMPLE/v1.0.0-rc.1"
+"$WORK/libgen-rc1" write /Users/example/Libraries
+mkdir -p "$OUT/v1.0.0-rc.1/Compat.fklibrary"
+cp "$EXAMPLE/v1.0.0-rc.1/project.fkproj" "$EXAMPLE/v1.0.0-rc.1/export_01.fk.json" \
+  "$EXAMPLE/v1.0.0-rc.1/jig.fktemplate" "$OUT/v1.0.0-rc.1/"
+for f in library.json catalog.fkproj library.lock; do
+  cp "/Users/example/Libraries/Compat.fklibrary/$f" "$OUT/v1.0.0-rc.1/Compat.fklibrary/"
+done
 # what this version writes, and the same project after the newest earlier release opened and saved it
 build "$ROOT" "$WORK/build-current" "$WORK/gen-current" -DFK_FIXTURE_CURRENT
 rm -rf "$EXAMPLE/current"
