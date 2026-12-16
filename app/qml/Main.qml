@@ -196,8 +196,8 @@ ApplicationWindow {
     Shortcut { sequence: "Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepItem(-1) }
     Shortcut { sequence: "Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepItem(1) }
     // W-4 (#74): Home / End go to the first / last print (the filmstrip follows)
-    Shortcut { sequence: "Home"; enabled: win.editKeys; onActivated: App.stepItem(-1000000) }
-    Shortcut { sequence: "End"; enabled: win.editKeys; onActivated: App.stepItem(1000000) }
+    Shortcut { sequence: "Home"; enabled: win.editKeys; onActivated: { App.stepItem(-1000000); filmstrip.revealCurrent() } }
+    Shortcut { sequence: "End"; enabled: win.editKeys; onActivated: { App.stepItem(1000000); filmstrip.revealCurrent() } }
     // a selected handle owns the arrows (Shift = 10 px nudge), also with Shift (UX-03)
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }

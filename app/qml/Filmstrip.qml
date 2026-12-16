@@ -19,6 +19,16 @@ Rectangle {
     signal openRequested(string id, string kind) // library: double-click opens it
     color: Theme.surfacePanel
 
+    // W-4 (#74): after a jump far along the strip (Home / End) the cells there take their widths as their
+    // thumbnails arrive; for a moment the current one is kept wholly in view (End showed the last print cut off).
+    // Only then: repositioning on every width change scrolled the strip during ordinary scan switches.
+    property bool following: false
+    function revealCurrent() {
+        following = true
+        followEnd.restart()
+        list.keepCurrentInView()
+    }
+    Timer { id: followEnd; interval: 1500; onTriggered: strip.following = false }
     readonly property int minHeight: 96
     readonly property int maxHeight: 200
     function clampHeight(h) { return Math.round(Math.max(minHeight, Math.min(maxHeight, h))) }
@@ -81,8 +91,6 @@ Rectangle {
         currentIndex: strip.library ? (App.libraryView, App.libraryGrid.indexOf(strip.currentId))
                                     : App.items.indexOf(App.currentItemId)
         onCurrentIndexChanged: keepCurrentInView()
-        // W-4 (#74): a cell takes its width when its thumbnail arrives; the current one stays wholly in view
-        // (End showed the last print cut off at the edge)
         function keepCurrentInView() { if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain) }
         readonly property real thumbHeight: Math.max(48, height - 24)
 
@@ -115,7 +123,7 @@ Rectangle {
             Component.onCompleted: if (visible) App.libraryRequestThumb(scanId)
             onVisibleChanged: if (visible) App.libraryRequestThumb(scanId)
             readonly property real th: list.thumbHeight
-            onWidthChanged: if (ListView.isCurrentItem) Qt.callLater(list.keepCurrentInView)
+            onWidthChanged: if (strip.following && ListView.isCurrentItem) Qt.callLater(list.keepCurrentInView)
             width: Math.min(th * 1.5, Math.max(th * 0.67, img.implicitWidth > 0 ? img.implicitWidth * th / Math.max(1, img.implicitHeight) : th * 0.8))
             height: list.height
             hoverEnabled: true
