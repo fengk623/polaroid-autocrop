@@ -140,8 +140,9 @@ std::string exifToIso(const std::string& exif) {
     return s;
 }
 
+/// The scan's part of its exports' names (cut when very long, ST-U040-2).
 std::string stemOf(const std::string& path) {
-    return fk::pathToUtf8(fk::pathFromUtf8(path).stem());
+    return fk::exportStem(path);
 }
 
 /// Compositing adjustment of a relinked graded file (FK-002, RFC-0006 §Confirmed transform): the transform
@@ -793,8 +794,15 @@ void AppController::adoptProject(fk::Project p, const QString& path, bool readOn
                   : s.changed ? QStringLiteral("changed")
                               : QStringLiteral("pending");
         if (s.changed) r.error = scanChangeText(s.changeReason);
-        for (const auto& it : s.items)
-            detected_[it.itemId] = {it.outer, it.inner};
+        for (const auto& it : s.items) {
+            // U040 (ST-U040-1): what detection found, as saved; a project of an older version kept only the
+            // current boundaries, which are the detected ones only while neither was edited by hand
+            if (it.detectedOuter && it.detectedInner)
+                detected_[it.itemId] = {*it.detectedOuter, *it.detectedInner};
+            else if (it.outerSource != fk::BoundarySource::manual &&
+                     it.innerSource != fk::BoundarySource::manual)
+                detected_[it.itemId] = {it.outer, it.inner};
+        }
     }
     dirty_ = dirty;
     rebuildModels();
@@ -3165,8 +3173,8 @@ void AppController::stepScan(int delta) {
 // ---- edits / undo --------------------------------------------------------------------------------------
 
 AppController::Snapshot AppController::snap(const fk::ItemRecord& it) const {
-    return {it.outer,    it.inner, it.outerSource,    it.innerSource,      it.upright,
-            it.reviewed, 0,        it.composite.mask, it.composite.maskSet};
+    return {it.outer,    it.inner, it.outerSource,    it.innerSource,       it.upright,
+            it.reviewed, 0,        it.composite.mask, it.composite.maskSet, it.excluded};
 }
 
 void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
@@ -3176,6 +3184,7 @@ void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
     it.innerSource = s.innerSource;
     it.upright = s.upright;
     it.reviewed = s.reviewed;
+    it.excluded = s.excluded;
     it.composite.mask = s.mask;
     it.composite.maskSet = s.maskSet;
 }
@@ -3365,7 +3374,17 @@ void AppController::resetToDetected(const QString& itemId) {
     fk::ScanRecord* scan = nullptr;
     fk::ItemRecord* it = findItemMut(toStd(itemId), &scan);
     auto d = detected_.find(toStd(itemId));
-    if (!it || d == detected_.end()) return;
+    if (!it) return;
+    if (d == detected_.end()) {
+        notify(tr("The detected boundaries of %1 were not saved with this project. Detect the scan again to "
+                  "get them.")
+                   .arg(toQ(it->label)),
+               QStringLiteral("warning"));
+        return;
+    }
+    if (it->outer == d->second.first && it->inner == d->second.second &&
+        it->outerSource == fk::BoundarySource::automatic && it->innerSource == fk::BoundarySource::automatic)
+        return; // already the detected boundaries: no undo step
     pushUndo(*it);
     it->outer = d->second.first;
     it->inner = d->second.second;
@@ -3536,6 +3555,7 @@ void AppController::setExcluded(const QString& itemId, bool excluded) {
     if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     if (!it || it->excluded == excluded) return;
+    pushUndo(*it); // U040 (ST-U040-3): one undo step, so Undo never skips it and undoes an earlier edit
     it->excluded = excluded;
     touch(false);
 }
@@ -3543,7 +3563,10 @@ void AppController::setExcluded(const QString& itemId, bool excluded) {
 void AppController::toggleExcludedSelection() {
     if (!canEdit()) return;
     for (const auto& id : selection_)
-        if (fk::ItemRecord* it = findItemMut(id)) it->excluded = !it->excluded;
+        if (fk::ItemRecord* it = findItemMut(id)) {
+            pushUndo(*it);
+            it->excluded = !it->excluded;
+        }
     touch(false);
 }
 

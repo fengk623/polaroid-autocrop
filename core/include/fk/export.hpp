@@ -94,6 +94,11 @@ std::filesystem::path nextFreeVersionPath(const std::filesystem::path& dir, cons
 std::filesystem::path nextFreePath(const std::filesystem::path& dir, const std::string& base,
                                    const std::string& ext);
 std::string fileExtension(FileFormat f);
+/// U040 (ST-U040-2): the scan's part of the names of its exports — the scan file's stem, cut to at most
+/// kMaxExportStemBytes bytes at a character boundary, so that the label, kind, version and extension still
+/// fit in a file name (255 bytes on every supported file system). Shorter stems are returned unchanged.
+inline constexpr size_t kMaxExportStemBytes = 180;
+std::string exportStem(const std::string& scanPathUtf8);
 /// Item label used in file names: P01 … P12.
 std::string itemLabel(int index);
 

@@ -437,6 +437,8 @@ json itemJson(const ItemRecord& it) {
         {"finalExport", it.finalExport},
         {"history", {{"undo", it.undo}, {"redo", it.redo}}}};
     if (!it.library.empty()) out["library"] = libraryMetaJson(it.library);
+    if (it.detectedOuter && it.detectedInner)
+        out["detected"] = {{"outer", shapeJson(*it.detectedOuter)}, {"inner", shapeJson(*it.detectedInner)}};
     mergeUnknown(out, it.unknownJson);
     return out;
 }
@@ -514,6 +516,11 @@ ItemRecord itemFrom(const json& j) {
         it.redo = j["history"].value("redo", std::vector<std::string>{});
     }
     if (j.contains("library")) it.library = libraryMetaFrom(j["library"]);
+    if (j.contains("detected") && j["detected"].is_object() && j["detected"].contains("outer") &&
+        j["detected"].contains("inner")) {
+        it.detectedOuter = shapeFrom(j["detected"]["outer"]);
+        it.detectedInner = shapeFrom(j["detected"]["inner"]);
+    }
     // retired keys are not carried along: the per-print placeholders of versions before 0.7.0-alpha.5
     json raw = j;
     if (raw.contains("composite") && raw["composite"].is_object())
@@ -950,6 +957,8 @@ ItemRecord itemFromDetection(const DetectedItem& d, int index) {
     it.outer = d.outer;
     it.cornerRadiusPx = d.cornerRadiusPx;
     it.inner = d.inner;
+    it.detectedOuter = d.outer;
+    it.detectedInner = d.inner;
     it.upright = d.upright;
     it.confidence = d.confidence;
     it.outerConfidence = d.outerConfidence;
@@ -1185,7 +1194,7 @@ RelinkCandidate findMatch(const std::filesystem::path& edited, const Project& p)
     // 3. file name pattern
     if (auto e = parseEditFileName(stem)) {
         for (const auto& s : p.scans) {
-            if (pathToUtf8(pathFromUtf8(s.path).stem()) != e->scanStem) continue;
+            if (exportStem(s.path) != e->scanStem) continue;
             for (const auto& it : s.items) {
                 if (it.index != e->itemIndex) continue;
                 std::string evId;

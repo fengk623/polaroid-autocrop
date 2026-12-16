@@ -569,3 +569,18 @@ TEST(Export, ACollisionAtTheFinalMoveTakesTheNextVersion) {
     EXPECT_EQ(parseXmpIds(*xmp).version, 2) << "the file says which version it is";
     EXPECT_EQ(tempFiles(s->dir.path()), 0);
 }
+
+// U040 ST-U040-2: a very long scan name still leaves room for the label, kind, version and extension
+TEST(ExportNames, LongScanStemIsCutAtACharacterBoundary) {
+    EXPECT_EQ(fk::exportStem("/a/b/scan 01.tif"), "scan 01");
+    const std::string longAscii(245, 'x');
+    EXPECT_EQ(fk::exportStem("/a/" + longAscii + ".tif"), std::string(fk::kMaxExportStemBytes, 'x'));
+    std::string cjk;
+    for (int i = 0; i < 80; ++i)
+        cjk += "\xE6\x89\xAB"; // 扫, three bytes each: 240 bytes
+    const std::string cut = fk::exportStem("/a/" + cjk + ".tif");
+    EXPECT_LE(cut.size(), fk::kMaxExportStemBytes);
+    EXPECT_EQ(cut.size() % 3, 0u);
+    EXPECT_EQ(cut, cjk.substr(0, cut.size()));
+    EXPECT_LE(cut.size() + std::string("_P100_FRAMED_v99999.tif").size(), 255u);
+}

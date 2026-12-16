@@ -129,8 +129,7 @@ RelinkAssessment assessRelink(const RelinkInput& in, const Project& p, const std
         name = parseEditFileName(stem);
     }
     auto nameItem = [&](const ScanRecord& s, const ItemRecord& it) {
-        return name && pathToUtf8(pathFromUtf8(s.path).stem()) == name->scanStem &&
-               it.index == name->itemIndex;
+        return name && exportStem(s.path) == name->scanStem && it.index == name->itemIndex;
     };
     bool nameNamesSomePrint = false;
     if (name)

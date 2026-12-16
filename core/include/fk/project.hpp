@@ -142,6 +142,9 @@ struct ItemRecord {
     BoundarySource outerSource = BoundarySource::automatic;
     Shape inner{};
     BoundarySource innerSource = BoundarySource::automatic;
+    /// U040: the boundaries detection (or a template) last found, kept with the project so that Reset to
+    /// Detected still works after the project is saved and opened again; empty in projects of older versions.
+    std::optional<Shape> detectedOuter, detectedInner;
     int upright = 0;
     double confidence = 0, outerConfidence = 0, innerConfidence = 0;
     std::vector<std::string> reasons;

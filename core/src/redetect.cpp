@@ -172,6 +172,8 @@ RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::v
             it.inner = fresh.inner;
             it.innerSource = fresh.innerSource;
         }
+        it.detectedOuter = fresh.detectedOuter; // U040: Reset to Detected goes to what was found now
+        it.detectedInner = fresh.detectedInner;
         it.filmType = fresh.filmType;
         it.confidence = fresh.confidence;
         it.outerConfidence = fresh.outerConfidence;

@@ -73,6 +73,27 @@ TEST(Project, SaveLoadRoundTripIsLossless) {
     EXPECT_EQ(q->scans[0].items[0].composite.strokes.size(), 1u);
 }
 
+// U040 ST-U040-1: the detected boundaries are kept with the project (Reset to Detected after reopening)
+TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    ItemRecord& it = p.scans[0].items[0];
+    ASSERT_TRUE(it.detectedOuter && it.detectedInner);
+    const Shape found = it.outer;
+    it.outer = Shape::fromQuad(rectQuad(14, 16, 150, 220));
+    it.outerSource = BoundarySource::manual;
+    const auto file = dir / "d.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    const ItemRecord& r = q->scans[0].items[0];
+    ASSERT_TRUE(r.detectedOuter && r.detectedInner);
+    EXPECT_EQ(*r.detectedOuter, found);
+    EXPECT_FALSE(r.outer == found);
+    EXPECT_EQ(q->scans[0].items[1].detectedInner->kind, ShapeKind::ellipse);
+    EXPECT_TRUE(r.unknownJson.empty() || r.unknownJson.find("detected") == std::string::npos);
+}
+
 TEST(Project, SecondSaveKeepsBackupAndIsAtomic) {
     TempDir dir;
     Project p = sampleProject(dir / "scan.tif");
