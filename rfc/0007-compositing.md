@@ -70,5 +70,5 @@ Status: Accepted, implemented in U038e (an extension of this module; no new modu
   a rotated print, scaled previews, six masks with strokes; self-test U038e against the full read).
 - The caller keys the object by every other input (graded file stamp, boundaries, frame, upright, mapping,
   profile, adjustment, scale; `matches()` checks the in-memory ones, test `AnyInputChangeNeedsANewPreview`). The
-  app keeps it for the current print only, counted in the byte budget (≈ 27 bytes per preview pixel for a 16-bit
+  app keeps it for the current print only, counted in the byte budget (≤ 27 bytes per preview pixel for a 16-bit
   RGB scan), dropped on memory pressure. The final output (`compositeItem`) does not use it and is unchanged.

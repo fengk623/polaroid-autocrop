@@ -411,7 +411,6 @@ void SelfTest::runPerformance() {
 #else
         const int reuses = 0;
 #endif
-        compositeBlendCheck(itemId, QStringLiteral("this run's scan"), 0.3);
         app_->onMemoryPressure(); // drops the kept inputs and the preview: read in full again
         t.restart();
         app_->requestCompositePreview(itemId);
@@ -428,6 +427,7 @@ void SelfTest::runPerformance() {
                 .arg(cachedMs, 0, 'f', 0)
                 .arg(fullMs, 0, 'f', 0)
                 .arg(!cached.isNull() && cached == again));
+        compositeBlendCheck(itemId, QStringLiteral("this run's scan"), 0.3); // U038e
     }
 
     // #5: a library opens without reading its thumbnails on the UI thread; a click updates one cell

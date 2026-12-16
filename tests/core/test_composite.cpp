@@ -752,9 +752,9 @@ TEST(CompositePreview, AnyInputChangeNeedsANewPreview) {
     masked.strokes = {{{{100, 100}}, 5, true}};
     EXPECT_TRUE(preview->matches(masked, 1.0));
     std::vector<std::pair<const char*, CompositeRequest>> changed;
-    auto change = [&](const char* what, auto&& edit) {
+    auto change = [&](const char* what, auto&& mutate) {
         CompositeRequest r = req;
-        edit(r);
+        mutate(r);
         changed.emplace_back(what, r);
     };
     change("graded file", [&](CompositeRequest& r) { r.edited = &*other; });
