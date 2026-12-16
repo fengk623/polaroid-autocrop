@@ -6909,10 +6909,10 @@ int SelfTest::runScenario(const QString& name) {
     else if (name ==
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
     {
-        runThemeTokens();    // U030: the theme tokens and their contrast go with the text checks
-        runLibraryBarText(); // U034: the library bar fits in this language and scale
+        runThemeTokens(); // U030: the theme tokens and their contrast go with the text checks
         const int textProblems = runTextLayout();
-        runLabelColumn(); // U032 A9: the label column in this language
+        runLabelColumn(); // U032 A9: the label column in this language (needs a print in the edit workspace)
+        runLibraryBarText(); // U034: the library bar fits in this language and scale (opens a library)
         rc = textProblems == 0 && allOk_ ? 0 : 1;
     } else if (name == QLatin1String("theme")) { // U030: the theme token and contrast checks alone
         runThemeTokens();

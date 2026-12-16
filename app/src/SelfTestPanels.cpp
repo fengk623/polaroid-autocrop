@@ -606,6 +606,17 @@ void SelfTest::runLabelColumn() {
     // A9: the label column comes from the widest label of this language (+ 8, 84–132); every label of the
     // rail is in the measured list and fits the column on one line (unless the column is at its maximum, then
     // it wraps)
+    if (app_->currentItemId().isEmpty() ||
+        app_->settings().value("workspace").toString() != QLatin1String("edit")) {
+        // the text scenario's earlier checks may leave the library or an empty project on screen
+        app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+        if (app_->currentItemId().isEmpty()) {
+            app_->newProject();
+            app_->importScans({scan_});
+            app_->waitIdle(300000);
+        }
+        settle();
+    }
     QQuickItem* r = findItem(QStringLiteral("rightRail"));
     if (!r || app_->currentItemId().isEmpty()) {
         check(QStringLiteral("U032 A9 label column setup: the right rail with a print"), false);
