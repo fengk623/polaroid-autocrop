@@ -243,6 +243,8 @@ class SelfTest : public QObject {
     CompositeBlend compositeBlendCheck(const QString& itemId, const QString& what, double budgetS);
     /// A library of `n` scans in `dir` (n names of one small scan, cached thumbnails copied); its folder.
     QString makeLibrary(int n, const QString& dir);
+    /// U047: checks for the defects the review of the F17 change found (SelfTestReview.cpp, ST-U047-n).
+    void runReview();
     QJsonArray observations_;
 
     AppController* app_;

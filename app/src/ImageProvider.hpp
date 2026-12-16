@@ -25,7 +25,7 @@ class DiskThumbIndex {
   public:
     struct Entry {
         QString file;
-        int rotation = 0; ///< UX-04: quarter turns of a scan thumbnail
+        int rotation = 0; ///< UX-04: quarter turns of a scan thumbnail (a print's file: ST-U047-1)
         /// the display profile current when the library was opened (the cached files are display pixels)
         std::shared_ptr<const fk::Profile> profile;
     };
