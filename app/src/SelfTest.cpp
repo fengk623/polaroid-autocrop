@@ -4577,6 +4577,8 @@ void SelfTest::runWorkspaces() {
         app_->setSetting(QStringLiteral("rightTab"), 0);
         settle();
         QQuickItem* rev = findItem(QStringLiteral("reviewedCheck"));
+        if (QQuickItem* geo = sectionByKey(QStringLiteral("right.boundaries.geometry")))
+            geo->setProperty("expanded", true); // U032: folded by default
         if (rev)
             for (QQuickItem* p = rev->parentItem(); p; p = p->parentItem())
                 if (p->inherits("QQuickFlickable")) { // into view
@@ -6185,6 +6187,7 @@ int SelfTest::runTextLayout() {
     for (const auto& [k, v] : std::vector<std::pair<QString, QVariant>>{
              {"showFilmstrip", true}, {"leftRailWidth", 254}, {"rightRailWidth", 300}})
         app_->setSetting(k, v);
+    expandSections(true); // U032: folded sections hide labels the matrix must see
     QQuickItem* root = window_->contentItem();
     const QRectF win(0, 0, window_->width(), window_->height());
     auto rect = [](const QQuickItem* it) {
@@ -6886,7 +6889,9 @@ int SelfTest::runScenario(const QString& name) {
              QLatin1String("text")) // FK-009: the text and layout matrix alone (CI: English, Chinese, 2×)
     {
         runThemeTokens(); // U030: the theme tokens and their contrast go with the text checks
-        rc = runTextLayout() == 0 && allOk_ ? 0 : 1;
+        const int textProblems = runTextLayout();
+        runLabelColumn(); // U032 A9: the label column in this language
+        rc = textProblems == 0 && allOk_ ? 0 : 1;
     } else if (name == QLatin1String("theme")) { // U030: the theme token and contrast checks alone
         runThemeTokens();
         rc = allOk_ ? 0 : 1;
@@ -6895,6 +6900,9 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("detectsafety")) { // U039b: re-detection, removal, read-only, skipped
         runDetectSafety();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("panels")) { // U032: rail sections and number fields alone
+        runPanels();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("lifecycle")) { // U039c: the lifecycle and output section alone
         runLifecycle();
@@ -7361,6 +7369,7 @@ int SelfTest::run() {
     runToolbar();
     runThemeTokens();
     runDetectSafety();
+    runPanels();
     runTextLayout();
     runLifecycle();
 

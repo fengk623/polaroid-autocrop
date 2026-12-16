@@ -1,4 +1,5 @@
 // Segmented switch: height 26, radius 4; selected = controlFill + textPrimary; optional 6 px accent dots.
+// `fill` (F17 A9): equal segments across the whole width (the right rail's tabs).
 import QtQuick
 import QtQuick.Controls.Basic
 
@@ -6,9 +7,11 @@ Rectangle {
     id: root
     property var model: []        // [{text, value, tip, dot}]
     property var value
+    property bool fill: false
     signal activated(var value)
     implicitHeight: 26
-    implicitWidth: row.implicitWidth + 4
+    // filled: the natural minimum (the width comes from the layout; no loop through the segment widths)
+    implicitWidth: fill ? model.length * 44 + 2 * Math.max(0, model.length - 1) + 4 : row.implicitWidth + 4
     radius: Theme.radius
     color: Theme.surfaceWell
     Row {
@@ -22,7 +25,8 @@ Rectangle {
                 id: seg
                 required property var modelData
                 height: row.height
-                width: Math.max(44, label.implicitWidth + 20)
+                width: root.fill ? (row.width - row.spacing * (root.model.length - 1)) / Math.max(1, root.model.length)
+                                 : Math.max(44, label.implicitWidth + 20)
                 hoverEnabled: true
                 focusPolicy: Qt.TabFocus // M2
                 Accessible.name: modelData.text

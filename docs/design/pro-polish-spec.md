@@ -281,6 +281,9 @@ spend time on those — they are listed so they are consciously skipped.
   "…" action menu (C10); hover-only affordances (L2).
 - **Benefit**: rails stop scrolling; users keep the layout they set; less chrome per section.
 - **Rank**: **H × S**.
+- **Status (U032)**: implemented in `Section.qml` — keys `ui/v1/section/<sectionKey>` and `ui/v1/solo/<rail>`
+  (the rail is the key up to its last dot); Alt-click again ends solo mode; "Expand all" also ends it (it would
+  close the sections again); the menu key / Shift+F10 opens the header menu. Body inset 12, row pitch 28.
 
 ### 4.4 Edit left rail contents
 - **Current**: `LeftRail.qml` — Project & Files (`:39-73`), Scans (`:75-188`), Detection (`:190-262`),
@@ -303,6 +306,9 @@ spend time on those — they are listed so they are consciously skipped.
 - **Why**: tool tabs with fewer, larger targets (C13); right side = adjustments of the active item (L1).
 - **Benefit**: ~40 px more vertical space; tab targets easier to hit.
 - **Rank**: **M × S**.
+- **Status (U032)**: tabs `Segmented { fill: true }` under the header; the step dots sit at the right of the
+  header row (no row of their own: the 40 px header had the room); Outer + Inner open by default, Geometry and
+  Safety margin folded (a default, not solo mode); label column = widest of `RightRail.labelTexts` + 8, 84–132.
 
 ### 4.6 Library grid cell
 - **Current**: `LibraryCell.qml` — rounded card (radius 6, margins 5, `:31-37`), fill `surfacePanel`,
@@ -431,6 +437,11 @@ spend time on those — they are listed so they are consciously skipped.
 - **Why**: double-click the control name resets; arrow/±, Shift for larger steps (L3); per-tool reset (C9, C10).
 - **Benefit**: consistent, fast numeric editing; obvious which values were changed.
 - **Rank**: **M × M**.
+- **Status (U032)**: (a) corners, safety margin, frame sizes, minimum margin and mask width are scrubbable; a
+  field without live preview (corners, settings) commits once on release; (b) `FieldRow.settingKeys` takes the
+  default from `App.settingDefault`, other rows set `modified` and handle `reset()` (mask width:
+  `resetItemMask`, one undo step); the dot sits in the row inset left of the label; (c) a `WheelHandler`
+  enabled only with the focus; on a live field a wheel gesture is one scrub (one undo step).
 
 ### 4.14 Dialogs
 - **Current**: `FkDialog.qml:6-31` — radius 6, 44 px header, padding 16, modal scrim 45 %; buttons laid

@@ -72,6 +72,7 @@ Rectangle {
                 visible: rail.id.length > 0
                 Section {
                     title: qsTr("Information")
+                    sectionKey: "libraryInfo.information"
                     Row2 { label: qsTr("File name"); value: rail.info.fileName || "" }
                     Row2 { label: qsTr("Library"); value: rail.info.library || "" }
                     Row2 { label: qsTr("Copyright"); value: rail.info.copyright || "" }
@@ -100,6 +101,7 @@ Rectangle {
                 }
                 Section {
                     title: qsTr("Rating and labels")
+                    sectionKey: "libraryInfo.rating"
                     RowLayout {
                         spacing: 2
                         Repeater {

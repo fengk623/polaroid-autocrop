@@ -1,9 +1,12 @@
 // Numeric field 64×24 with unit suffix; arrows step (Shift ×10); commits on Enter / focus loss.
-// `scrubbable` (UX-09, opt-in per field — wider use needs the consistency review UX-09 asks for): press and drag
-// left/right to change the value (2 logical px per step; Shift ×10, Alt ×0.1), past a 4 px threshold so a click is
-// never a drag; the value shows live and `scrubbed` reports it at most every 100 ms; release = `scrubFinished`
-// (one undo step), Esc = `scrubCancelled`. A double-click (or Enter with the focus) opens keyboard input: Enter or
-// focus loss commits, Esc cancels, invalid characters are refused by the validator.
+// `scrubbable` (UX-09; F17 A23: every geometry and margin field): press and drag left/right to change the value
+// (2 logical px per step; Shift ×10, Alt ×0.1), past a 4 px threshold so a click is never a drag. With
+// `liveScrub` the value shows live and `scrubbed` reports it at most every 100 ms; release = `scrubFinished`
+// (one undo step), Esc = `scrubCancelled`. Without it (settings, corner coordinates) the drag shows the value in
+// the field and release commits it once (`committed`). A double-click (or Enter with the focus) opens keyboard
+// input: Enter or focus loss commits, Esc cancels, invalid characters are refused by the validator.
+// The mouse wheel steps the value only while the field has the keyboard focus (A23: scrolling the rail over a
+// field never changes it); a wheel gesture on a live field is one scrub (one undo step).
 import QtQuick
 import QtQuick.Controls.Basic
 
@@ -16,6 +19,7 @@ TextField {
     property real to: 1e9
     property string unit: ""
     property bool scrubbable: false
+    property bool liveScrub: false
     property real pixelsPerStep: 2
     readonly property int dragThreshold: 4
     property bool editing: !scrubbable
@@ -61,12 +65,22 @@ TextField {
         showValue()
         if (scrubbable) editing = false
     }
-    onActiveFocusChanged: if (!activeFocus && scrubbing) cancelScrub()
+    // focus leaves during a drag: cancelled; after a wheel gesture: its value is kept
+    onActiveFocusChanged: if (!activeFocus && scrubbing) { if (wheelSettle.running) finishScrub(); else cancelScrub() }
+    function finishScrub() {
+        throttle.stop()
+        wheelSettle.stop()
+        const v = f.liveValue
+        if (f.liveScrub) f.scrubFinished(v)
+        else if (v !== f.value) f.committed(v)
+        f.scrubbing = false
+    }
     function cancelScrub() {
         scrubbing = false
         throttle.stop()
+        wheelSettle.stop()
         liveValue = value
-        scrubCancelled()
+        if (liveScrub) scrubCancelled()
     }
     Keys.onUpPressed: (e) => { f.committed(clamp(f.value + f.step * (e.modifiers & Qt.ShiftModifier ? 10 : 1))) }
     Keys.onDownPressed: (e) => { f.committed(clamp(f.value - f.step * (e.modifiers & Qt.ShiftModifier ? 10 : 1))) }
@@ -89,6 +103,43 @@ TextField {
     Keys.onReturnPressed: (e) => { if (f.scrubbable && !f.editing) { f.startEditing(); e.accepted = true } else e.accepted = false }
     Keys.onEnterPressed: (e) => { if (f.scrubbable && !f.editing) { f.startEditing(); e.accepted = true } else e.accepted = false }
 
+    // A23: the wheel only with the focus; one notch = one step (Shift ×10). A live field gathers a gesture into
+    // one scrub that ends 400 ms after the last notch.
+    property real wheelRest: 0
+    function wheelStep(delta, modifiers) {
+        wheelRest += delta
+        const notches = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
+        if (notches === 0) return
+        wheelRest -= notches * 120
+        const mult = (modifiers & Qt.ShiftModifier) ? 10 : 1
+        if (f.scrubbable && f.liveScrub) {
+            if (!f.scrubbing) {
+                f.liveValue = f.value
+                f.scrubbing = true
+                f.scrubStarted()
+            }
+            const v = Number(f.clamp(f.liveValue + notches * f.step * mult).toFixed(f.decimals))
+            if (v !== f.liveValue) {
+                f.liveValue = v
+                if (!throttle.running) throttle.start()
+            }
+            wheelSettle.restart()
+        } else {
+            const v = Number(f.clamp(f.value + notches * f.step * mult).toFixed(f.decimals))
+            if (v !== f.value) f.committed(v)
+        }
+    }
+    Timer {
+        id: wheelSettle
+        interval: 400
+        onTriggered: if (f.scrubbing) f.finishScrub()
+    }
+    WheelHandler {
+        objectName: "numFieldWheel"
+        enabled: f.activeFocus && f.enabled
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: (ev) => f.wheelStep(ev.angleDelta.y !== 0 ? ev.angleDelta.y : ev.angleDelta.x, ev.modifiers)
+    }
     Timer {
         id: throttle
         interval: 100 // live updates at most every 100 ms: no backlog of previews while dragging
@@ -114,22 +165,19 @@ TextField {
                 if (Math.abs(dx) < f.dragThreshold) return
                 f.liveValue = v0
                 f.scrubbing = true
-                f.scrubStarted()
+                if (f.liveScrub) f.scrubStarted()
             }
             const mult = (m.modifiers & Qt.ShiftModifier) ? 10 : (m.modifiers & Qt.AltModifier) ? 0.1 : 1
             const steps = Math.round(dx / f.pixelsPerStep)
             const v = Number(f.clamp(v0 + steps * f.step * mult).toFixed(f.decimals))
             if (v !== f.liveValue) {
                 f.liveValue = v
-                if (!throttle.running) throttle.start()
+                if (f.liveScrub && !throttle.running) throttle.start()
             }
         }
         onReleased: {
             if (!f.scrubbing) return // a click: nothing changes
-            throttle.stop()
-            const v = f.liveValue
-            f.scrubFinished(v)
-            f.scrubbing = false
+            f.finishScrub()
         }
         onCanceled: if (f.scrubbing) f.cancelScrub()
         onDoubleClicked: f.startEditing()

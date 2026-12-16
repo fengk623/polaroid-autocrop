@@ -37,6 +37,7 @@ Rectangle {
                 spacing: 0
                 Section {
                     title: qsTr("Libraries")
+                    sectionKey: "libraryLeft.libraries"
                     Rectangle {
                         objectName: "allLibraries"
                         Layout.fillWidth: true
@@ -97,6 +98,7 @@ Rectangle {
                 Section {
                     visible: App.isLibrary
                     title: qsTr("Folders")
+                    sectionKey: "libraryLeft.folders"
                     note: App.isLibrary ? qsTr("%1 scans · %2 prints").arg(App.counts.scans).arg(App.counts.prints) : ""
                     Repeater {
                         model: App.isLibrary ? [{ path: "", name: qsTr("All folders"), scans: App.counts.scans, exists: true }].concat(App.libraryFolders()) : []
@@ -130,6 +132,7 @@ Rectangle {
                 }
                 Section {
                     title: qsTr("Manage")
+                    sectionKey: "libraryLeft.manage"
                     FkButton { Layout.fillWidth: true; text: qsTr("New Library…"); onClicked: rail.cmd.newLibrary() }
                     FkButton { Layout.fillWidth: true; text: qsTr("Open Library…"); onClicked: rail.cmd.openLibrary() }
                     FkButton { Layout.fillWidth: true; text: qsTr("Import Project…"); onClicked: rail.cmd.importProjectAsLibrary() }
