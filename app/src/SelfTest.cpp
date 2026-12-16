@@ -3077,7 +3077,9 @@ void SelfTest::runMemoryBudget() {
     int heldAll = 0, heldShrunk = 0;
     bool firstGivenBack = false, sameAgain = false;
     if (previewsShown) {
-        // within the budget, every preview computed stays
+        // with room for all four, every preview computed stays (U038e: the current print's re-blend inputs
+        // are larger than before, and the earlier steps' strips can fill a 1 GB default budget, ST-INT-8)
+        app_->setCacheBudget(L.fixedBytes() + (1536ull << 20));
         canvas->setProperty("mode", QStringLiteral("composite"));
         for (const QString& id : items) {
             app_->selectItem(id); // the canvas asks for the preview (composite mode)
