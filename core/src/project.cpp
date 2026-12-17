@@ -1213,8 +1213,12 @@ RelinkCandidate findMatch(const std::filesystem::path& edited, const Project& p)
             for (const auto& it : s.items) {
                 if (it.index != e->itemIndex) continue;
                 std::string evId;
+                int latest = 0; // N-1b (#89): no version in the name: the latest export
                 for (const auto& ev : it.edits)
-                    if (ev.version == e->version) evId = ev.editVersionId;
+                    if (e->version > 0 ? ev.version == e->version : ev.version > latest) {
+                        evId = ev.editVersionId;
+                        latest = ev.version;
+                    }
                 fill(it.itemId, evId, MatchSource::file_name);
                 return c;
             }

@@ -117,6 +117,14 @@ bool hasSupport(const RelinkOption& o) {
     return o.hashMatch || o.contentPass || supportsByIdsOrName(o);
 }
 
+/// the highest version among a print's export records (0: none)
+int latestExportVersion(const Project& p, const std::string& itemId) {
+    int v = 0;
+    for (const auto& r : p.exportRecords)
+        if (r.itemId == itemId) v = std::max(v, r.version);
+    return v;
+}
+
 } // namespace
 
 RelinkAssessment assessRelink(const RelinkInput& in, const Project& p, const std::string& targetItemId,
@@ -171,7 +179,9 @@ RelinkAssessment assessRelink(const RelinkInput& in, const Project& p, const std
             if (nameItem(*ref.scan, *ref.item)) {
                 o.evidence.push_back({EvidenceKind::file_name, true, "file name names this print"});
                 o.score += kName;
-                if (name->version == rec.version) {
+                // N-1b (#89): a name without a version names the print's latest export
+                const int wanted = name->version > 0 ? name->version : latestExportVersion(p, rec.itemId);
+                if (wanted == rec.version) {
                     o.score += kNameVersion;
                     o.versionEvidence = true;
                 }

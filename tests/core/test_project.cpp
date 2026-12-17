@@ -605,6 +605,50 @@ TEST(RelinkV2, AnAdditionAfterTheExportedNameStillNamesThePrint) {
     EXPECT_TRUE(hasEvidence(a.options[0], EvidenceKind::file_name, true));
 }
 
+TEST(RelinkV2, ANameWithoutTheVersionNamesThePrintsLatestExport) {
+    // N-1b (#89): "<scan>_Pnn_EDIT" + a separator + anything, without "_vNNN", names print Pnn of that
+    // scan; with no version it is taken as the print's latest export (version 0 = the latest)
+    for (const char* stem : {"roll1_P01_EDIT-graded", "roll1_P01_EDIT_graded", "roll1_P01_EDIT graded",
+                             "roll1_P01_EDIT.final", "roll1_P01_EDIT(1)", "roll1_P01_EDIT-graded-Edit"}) {
+        const auto e = parseEditFileName(stem);
+        ASSERT_TRUE(e.has_value()) << stem;
+        EXPECT_EQ(e->scanStem, "roll1") << stem;
+        EXPECT_EQ(e->itemIndex, 1) << stem;
+        EXPECT_EQ(e->version, 0) << stem;
+    }
+    // a version, when there, is still read; a run-on or bare name is not a match
+    const auto versioned = parseEditFileName("roll1_P01_EDIT_v002-graded");
+    ASSERT_TRUE(versioned.has_value());
+    EXPECT_EQ(versioned->version, 2);
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDITgraded").has_value());
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDIT_v001graded").has_value());
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDIT-").has_value());
+
+    auto f = smoothExport();
+    // a second, later export of the same print: the unversioned name points at it
+    Sidecar later = f->p.exportRecords.back();
+    later.editVersionId = later.editVersionId + "-v2";
+    later.version = f->p.exportRecords.back().version + 1;
+    f->p.exportRecords.push_back(later);
+    const auto a = assessRelink(describe(plainCopy(*f, "roll1_P01_EDIT-graded.png")), f->p);
+    ASSERT_EQ(a.options.size(), 2u);
+    for (const auto& o : a.options)
+        EXPECT_TRUE(hasEvidence(o, EvidenceKind::file_name, true)) << o.editVersionId;
+    const auto& top = a.options[0];
+    EXPECT_EQ(top.editVersionId, later.editVersionId);
+    EXPECT_TRUE(top.versionEvidence);
+    EXPECT_FALSE(a.options[1].versionEvidence);
+    EXPECT_EQ(a.decision, RelinkDecision::unique); // the latest export, among two that look alike
+
+    // one export, the picture agrees: decided without asking
+    auto g = smoothExport();
+    const auto b = assessRelink(describe(plainCopy(*g, "roll1_P01_EDIT-graded.png")), g->p);
+    EXPECT_EQ(b.decision, RelinkDecision::unique);
+    ASSERT_FALSE(b.options.empty());
+    EXPECT_TRUE(hasEvidence(b.options[0], EvidenceKind::file_name, true));
+    EXPECT_TRUE(b.options[0].contentPass);
+}
+
 TEST(RelinkV2, EmbeddedIdsAndContentThatDisagreeAreShownAsAConflict) {
     auto f = smoothExport();
     RelinkInput in = describe(plainCopy(*f, "x.png"));

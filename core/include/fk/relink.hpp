@@ -43,11 +43,12 @@ inline constexpr double kSignatureMatchThreshold = 0.80;
 std::string encodeSignature(const Signature& s); ///< base64 of float32 LE
 Result<Signature> decodeSignature(const std::string& b64);
 
-/// Parsed `<scan>_P<nn>_EDIT_v<nnn>` file-name pattern.
+/// Parsed `<scan>_P<nn>_EDIT_v<nnn>` file-name pattern, or (N-1b, #89) `<scan>_P<nn>_EDIT` + a separator +
+/// anything, which names the print without a version.
 struct EditFileName {
     std::string scanStem;
     int itemIndex = 0;
-    int version = 0;
+    int version = 0; ///< 0: the name gives no version — the print's latest export
 };
 std::optional<EditFileName> parseEditFileName(const std::string& stem);
 /// Stems tried when looking for a sidecar next to a graded file (editor suffixes removed).
