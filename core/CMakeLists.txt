@@ -8,6 +8,7 @@ set(FK_CORE_SOURCES
   src/version.cpp
   src/common.cpp
   src/util.cpp
+  src/file_safety.cpp
   src/memory.cpp
   src/cache.cpp
   src/image.cpp
@@ -25,6 +26,7 @@ set(FK_CORE_SOURCES
   src/detection/detect.cpp
   src/detection/refine.cpp
   src/pixel_ops.cpp
+  src/parallel_read.cpp
   src/relink.cpp
   src/relink_assess.cpp
   src/graded_profile.cpp
@@ -32,6 +34,7 @@ set(FK_CORE_SOURCES
   src/export.cpp
   src/composite.cpp
   src/project.cpp
+  src/redetect.cpp
   src/library.cpp
   src/library_view.cpp
 )

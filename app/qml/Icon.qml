@@ -8,6 +8,7 @@ Item {
     property color color: Theme.textPrimary
     property real size: Theme.toolGlyph
     property real stroke: 1.6
+    property color fill: "transparent" // the inside of a closed shape (a picked flag); solid shapes fill anyway
     implicitWidth: size
     implicitHeight: size
 
@@ -51,17 +52,36 @@ Item {
         "frame": "M4 3 H20 V21 H4 Z M7 6 H17 V15 H7 Z",
         "undo": "M9 14 L4 9 L9 4 M4 9 H14 A6 6 0 0 1 14 21 H9",
         "redo": "M15 14 L20 9 L15 4 M20 9 H10 A6 6 0 0 0 10 21 H15",
-        "snap": "M4 4 H20 V20 H4 Z M8 12 H16 M12 8 V16"
+        "snap": "M4 4 H20 V20 H4 Z M8 12 H16 M12 8 V16",
+        // U033 (pro-polish-spec §4.12): rating, pick and colour-label icons in the same line style
+        "star": "M12 3.2 L14.41 9.48 L21.13 9.83 L15.9 14.07 L17.64 20.57 L12 16.9 L6.36 20.57 L8.1 14.07 L2.87 9.83 L9.59 9.48 Z",
+        "starOutline": "M12 3.2 L14.41 9.48 L21.13 9.83 L15.9 14.07 L17.64 20.57 L12 16.9 L6.36 20.57 L8.1 14.07 L2.87 9.83 L9.59 9.48 Z",
+        "flag": "M5.5 21 V3 M5.5 3.5 H19.5 L16.5 8.75 L19.5 14 H5.5",
+        "unflag": "M5.5 21 V3 M5.5 3.5 H19.5 L16.5 8.75 L19.5 14 H5.5 M3 19 L21 5",
+        "reject": "M5.5 21 V3 M9.5 3.5 L19.5 13.5 M19.5 3.5 L9.5 13.5",
+        "labelNone": "M12 3.5 A8.5 8.5 0 1 0 12.01 3.5 M6 18 L18 6",
+        // U034 library bar and empty states
+        "single": "M4 5 H20 V19 H4 Z",
+        "filter": "M4 5 H20 L14 12.5 V19 L10 17 V12.5 Z",
+        "sort": "M7 4 V20 M4 17 L7 20 L10 17 M17 20 V4 M14 7 L17 4 L20 7",
+        "thumbSize": "M3 14 H9 V20 H3 Z M12 4 H21 V13 H12 Z",
+        "search": "M10.5 4 A6.5 6.5 0 1 0 10.51 4 M15.2 15.2 L20 20"
     })
+    // shapes drawn solid in their colour
+    readonly property var solid: ({ "star": true })
 
     Shape {
+        objectName: "iconShape"
         width: 24
         height: 24
+        // L12: anti-aliased (the default renderer drew jagged lines at 1×)
+        preferredRendererType: Shape.CurveRenderer
+        antialiasing: true
         transform: Scale { xScale: root.size / 24; yScale: root.size / 24 }
         ShapePath {
             strokeColor: root.color
             strokeWidth: root.stroke * 24 / root.size
-            fillColor: "transparent"
+            fillColor: root.solid[root.name] ? root.color : root.fill
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
             PathSvg { path: root.paths[root.name] || "" }

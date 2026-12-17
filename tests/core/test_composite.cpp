@@ -324,7 +324,34 @@ TEST(Composite, LowerDepthNeedsConsent) {
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().code, Errc::needs_confirmation);
     c.adjust.allowDepthReduction = true;
-    EXPECT_TRUE(compositeItem(*f->src, c, {}, {}).ok());
+    auto ok = compositeItem(*f->src, c, {}, {});
+    ASSERT_TRUE(ok.ok());
+    EXPECT_EQ(ok->bits, 16); // the output keeps the scan's depth: no output consent was needed
+}
+
+// M1 (audit-logic 2026-12-15): accepting a graded file of lower depth is not consent to write 8-bit output
+TEST(Composite, OutputDepthReductionNeedsItsOwnConsent) {
+    auto f = makeFixture(fk::test::makePatternImage(320, 240, 3, 16, 4));
+    const Shape outer = Shape::fromQuad(rectQuad(10, 10, 300, 230));
+    const Shape inner = Shape::fromQuad(rectQuad(40, 30, 260, 200));
+    auto edit = exportRegion(*f->src, exportReq(inner, outer.quad, f->dir / "edit.tif"), {}, {});
+    ASSERT_TRUE(edit.ok());
+    auto edited = readImageFile(edit->output);
+    ASSERT_TRUE(edited.ok());
+    for (const FileFormat fmt : {FileFormat::tiff, FileFormat::jpeg}) {
+        auto c = compositeReq(outer, inner, *edit, *edited,
+                              f->dir / (fmt == FileFormat::jpeg ? "final.jpg" : "final.tif"));
+        c.write.format = fmt;
+        c.write.bits = 8;
+        c.adjust.allowDepthReduction = true; // the relink's consent (lower-depth graded file)
+        auto r = compositeItem(*f->src, c, {}, {});
+        ASSERT_FALSE(r.ok()) << "16-bit material written as 8-bit without the output consent";
+        EXPECT_EQ(r.error().code, Errc::needs_confirmation);
+        c.allowOutputDepthReduction = true; // the final dialog's consent
+        auto ok = compositeItem(*f->src, c, {}, {});
+        ASSERT_TRUE(ok.ok()) << ok.error().message;
+        EXPECT_EQ(ok->bits, 8);
+    }
 }
 
 TEST(Composite, RemoveStrokeKeepsScanPixels) {
@@ -613,4 +640,163 @@ TEST(GradedProfile, ChosenProfilesAreSavedWithTheProject) {
     ASSERT_EQ(back->iccProfiles.size(), 1u);
     EXPECT_EQ(back->iccProfiles.begin()->second, bytes);
     EXPECT_TRUE(back->unknownJson.empty()) << "iccProfiles is a known key";
+}
+
+// ---- U038e / audit-perf #6: composite preview that only blends again for another mask ----------------
+namespace {
+bool sameBytes(const ImageBuffer& a, const ImageBuffer& b) {
+    if (a.size() != b.size() || a.channels() != b.channels() || a.bits() != b.bits()) return false;
+    for (int64_t y = 0; y < a.height(); ++y)
+        if (std::memcmp(a.row(y), b.row(y), static_cast<size_t>(a.width()) * a.channels() * (a.bits() / 8)) !=
+            0)
+            return false;
+    return true;
+}
+
+/// A grade: every graded sample changed, so the blend weight shows in every pixel it reaches.
+void grade(ImageBuffer& img) {
+    for (int64_t y = 0; y < img.height(); ++y)
+        for (int64_t x = 0; x < img.width() * img.channels(); ++x) {
+            uint16_t v;
+            std::memcpy(&v, img.row(y) + x * 2, 2);
+            v = static_cast<uint16_t>(65535 - v / 2);
+            std::memcpy(img.row(y) + x * 2, &v, 2);
+        }
+}
+
+std::vector<std::pair<MaskParams, std::vector<MaskStroke>>> previewMasks(const Shape& inner) {
+    const RectI b = boundingRect(inner);
+    const Vec2 c{b.x + b.w * 0.5, b.y + b.h * 0.5};
+    MaskStroke add{{{static_cast<double>(b.x) - 6, c.y}, {c.x, c.y + 10}}, 9, true};
+    MaskStroke remove{{{c.x + 20, c.y - 20}, {c.x + 40, c.y}}, 12, false};
+    return {
+        {{MaskMode::hard_edge, 0, 0}, {}},
+        {{MaskMode::feather, 2.4, 0}, {}},
+        {{MaskMode::feather, 7.5, 0}, {add}},
+        {{MaskMode::preserve_edge, 0, 0.9}, {}},
+        {{MaskMode::preserve_edge, 0, 3.0}, {add, remove}},
+        {{MaskMode::preserve_edge, 0, 1e12}, {}}, // the scan alone
+    };
+}
+} // namespace
+
+TEST(CompositePreview, RenderIsByteIdenticalToCompositeToBuffer) {
+    struct Case {
+        const char* name;
+        bool straightened;
+        int upright;
+        double scale;
+    };
+    const Case cases[] = {{"pixel crop", false, 0, 1.0},
+                          {"pixel crop, upright 1", false, 1, 1.0},
+                          {"pixel crop, upright 2, scaled", false, 2, 0.5},
+                          {"pixel crop, upright 3", false, 3, 1.0},
+                          {"rotated print", true, 0, 1.0},
+                          {"rotated print, upright 1, scaled", true, 1, 0.6}};
+    for (const Case& k : cases) {
+        auto f = makeFixture(smoothImage(400, 320));
+        const Shape outer = Shape::fromQuad(k.straightened ? rotatedRect({200, 160}, 300, 240, 3.0)
+                                                           : rectQuad(20, 20, 340, 280));
+        const Shape inner = Shape::fromQuad(k.straightened ? rotatedRect({200, 150}, 240, 170, 3.0)
+                                                           : rectQuad(50, 40, 300, 220));
+        auto edit = exportRegion(
+            *f->src,
+            exportReq(inner, outer.quad, f->dir / "edit.tif",
+                      k.straightened ? GeometryMode::straightened : GeometryMode::pixel_crop, k.upright),
+            {}, {});
+        ASSERT_TRUE(edit.ok()) << edit.error().message;
+        auto edited = readImageFile(edit->output);
+        ASSERT_TRUE(edited.ok());
+        grade(*edited);
+        CompositeRequest req = compositeReq(outer, inner, *edit, *edited, f->dir / "final.tif");
+        req.upright = k.upright;
+        auto preview = CompositePreview::prepare(*f->src, req, k.scale, {});
+        ASSERT_TRUE(preview.ok()) << preview.error().message;
+        EXPECT_TRUE(preview->matches(req, k.scale));
+        EXPECT_GT(preview->bytes(), 0u);
+        int differentFromScan = 0;
+        for (const auto& [mask, strokes] : previewMasks(inner)) {
+            req.mask = mask;
+            req.strokes = strokes;
+            auto direct = compositeToBuffer(*f->src, req, k.scale, {});
+            ASSERT_TRUE(direct.ok()) << direct.error().message;
+            auto cached = preview->render(mask, strokes, {});
+            ASSERT_TRUE(cached.ok()) << cached.error().message;
+            EXPECT_TRUE(sameBytes(*direct, *cached))
+                << k.name << ", mask mode " << static_cast<int>(mask.mode) << " feather " << mask.featherPx
+                << " inset " << mask.preserveEdgePx << ", " << strokes.size() << " strokes";
+            differentFromScan += !sameBytes(*direct, preview->scanOnly());
+        }
+        EXPECT_TRUE(sameBytes(*compositeToBuffer(*f->src, req, k.scale, {}), preview->scanOnly())) << k.name;
+        EXPECT_EQ(differentFromScan, 5) << k.name << ": every mask but the scan-alone one takes the grade";
+    }
+}
+
+TEST(CompositePreview, AnyInputChangeNeedsANewPreview) {
+    auto f = makeFixture(smoothImage(400, 320));
+    const Shape outer = Shape::fromQuad(rectQuad(20, 20, 340, 280));
+    const Shape inner = Shape::fromQuad(rectQuad(50, 40, 300, 220));
+    auto edit = exportRegion(*f->src, exportReq(inner, outer.quad, f->dir / "edit.tif"), {}, {});
+    ASSERT_TRUE(edit.ok()) << edit.error().message;
+    auto edited = readImageFile(edit->output);
+    ASSERT_TRUE(edited.ok());
+    auto other = edited->clone();
+    ASSERT_TRUE(other.ok());
+    grade(*other);
+    CompositeRequest req = compositeReq(outer, inner, *edit, *edited, f->dir / "final.tif");
+    auto preview = CompositePreview::prepare(*f->src, req, 1.0, {});
+    ASSERT_TRUE(preview.ok()) << preview.error().message;
+    // the mask and the strokes are the render's: a hit
+    CompositeRequest masked = req;
+    masked.mask = {MaskMode::feather, 3, 0};
+    masked.strokes = {{{{100, 100}}, 5, true}};
+    EXPECT_TRUE(preview->matches(masked, 1.0));
+    std::vector<std::pair<const char*, CompositeRequest>> changed;
+    auto change = [&](const char* what, auto&& mutate) {
+        CompositeRequest r = req;
+        mutate(r);
+        changed.emplace_back(what, r);
+    };
+    change("graded file", [&](CompositeRequest& r) { r.edited = &*other; });
+    change("outer boundary",
+           [](CompositeRequest& r) { r.outerRegion = Shape::fromQuad(rectQuad(21, 20, 339, 280)); });
+    change("frame", [](CompositeRequest& r) { r.frame = rectQuad(21, 20, 339, 280); });
+    change("inner boundary",
+           [](CompositeRequest& r) { r.inner = Shape::fromQuad(rectQuad(51, 40, 299, 220)); });
+    change("upright", [](CompositeRequest& r) { r.upright = 1; });
+    change("graded profile", [](CompositeRequest& r) { r.editedIcc = {1, 2, 3}; });
+    change("rotate adjustment", [](CompositeRequest& r) { r.adjust.rotate = 2; });
+    change("output mode", [](CompositeRequest& r) { r.outputMode = GeometryMode::straightened; });
+    change("export mapping",
+           [](CompositeRequest& r) { r.scanToEdit = Mat3::scale(1.01, 1.0) * r.scanToEdit; });
+    for (const auto& [what, r] : changed)
+        EXPECT_FALSE(preview->matches(r, 1.0)) << what;
+    EXPECT_FALSE(preview->matches(req, 0.5)) << "scale";
+    // and a changed input really gives other pixels: a kept preview would be stale
+    CompositeRequest graded = req;
+    graded.edited = &*other;
+    auto fresh = compositeToBuffer(*f->src, graded, 1.0, {});
+    auto stale = preview->render(graded.mask, graded.strokes, {});
+    ASSERT_TRUE(fresh.ok() && stale.ok());
+    EXPECT_FALSE(sameBytes(*fresh, *stale));
+}
+
+TEST(CompositePreview, RenderStopsWhenCancelled) {
+    auto f = makeFixture(smoothImage(400, 320));
+    const Shape outer = Shape::fromQuad(rectQuad(20, 20, 340, 280));
+    const Shape inner = Shape::fromQuad(rectQuad(50, 40, 300, 220));
+    auto edit = exportRegion(*f->src, exportReq(inner, outer.quad, f->dir / "edit.tif"), {}, {});
+    ASSERT_TRUE(edit.ok());
+    auto edited = readImageFile(edit->output);
+    ASSERT_TRUE(edited.ok());
+    CompositeRequest req = compositeReq(outer, inner, *edit, *edited, f->dir / "final.tif");
+    CancelToken cancel;
+    cancel.cancel();
+    auto p = CompositePreview::prepare(*f->src, req, 1.0, cancel);
+    EXPECT_FALSE(p.ok());
+    auto ok = CompositePreview::prepare(*f->src, req, 1.0, {});
+    ASSERT_TRUE(ok.ok());
+    auto r = ok->render(req.mask, req.strokes, cancel);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().code, Errc::cancelled);
 }

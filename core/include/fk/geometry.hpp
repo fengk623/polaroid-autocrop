@@ -181,5 +181,8 @@ struct MaskParams {
 /// Weight in [0,1] with which the graded image replaces the scan at scan position (x,y).
 /// Never > 0 outside the shape: frame pixels are never touched.
 double maskWeight(const Shape& s, const MaskParams& p, double x, double y);
+/// maskWeight from what it reads of the shape: `signedDist` = signedDistance(s, q), `inside` = contains(s, q)
+/// (U038e: the composite preview keeps both per pixel, so another mask only blends again).
+double maskWeightAt(double signedDist, bool inside, const MaskParams& p);
 
 } // namespace fk

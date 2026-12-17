@@ -1,4 +1,5 @@
-// Export image areas: scope, folder, unreviewed low-confidence prints listed before writing (F04/F05).
+// Export image areas: scope, folder, prints nobody reviewed that are not of high confidence listed before
+// writing (F04/F05, W-12).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -17,6 +18,12 @@ FkDialog {
         plan = App.prepareExport(list)
         depthBox.checked = false
         open()
+    }
+    // M9: "Choose…" changes the folder while the dialog is open: show where the files will really go
+    Connections {
+        target: App
+        enabled: d.visible
+        function onSettingsChanged() { d.plan = App.prepareExport(d.ids) }
     }
     contentItem: ColumnLayout {
         spacing: 10
@@ -44,7 +51,7 @@ FkDialog {
         RowLayout {
             Layout.fillWidth: true
             Text { text: qsTr("Folder"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
-            Text { Layout.fillWidth: true; text: d.plan.folder || ""; elide: Text.ElideMiddle; font.pixelSize: Theme.fontCaption; color: Theme.textPrimary }
+            Text { objectName: "exportFolderText"; Layout.fillWidth: true; text: d.plan.folder || ""; elide: Text.ElideMiddle; font.pixelSize: Theme.fontCaption; color: Theme.textPrimary }
             FkButton { text: qsTr("Choose…"); onClicked: d.chooseFolder() }
         }
         FkCheck {
@@ -56,39 +63,45 @@ FkDialog {
         ColumnLayout {
             visible: (d.plan.unreviewed || []).length > 0
             Layout.fillWidth: true
+            Layout.fillHeight: true
             spacing: 4
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontBody
                 color: Theme.error
-                text: qsTr("These prints have low confidence and were not reviewed:")
+                // W-12 (#70): "check recommended" prints nobody reviewed are named too, each with its status
+                text: qsTr("Nobody has reviewed these prints, and detection was not sure of their boundaries:")
             }
-            Repeater {
+            // M12: a long list scrolls (40 such prints pushed the buttons out of the window)
+            ListView {
+                objectName: "exportUnreviewed"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(contentHeight, 160)
+                Layout.minimumHeight: Math.min(contentHeight, 48)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 model: d.plan.unreviewed || []
-                Text { required property var modelData; text: "⚠ " + modelData.label + " · " + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
+                delegate: Text { required property var modelData; width: ListView.view.width; elide: Text.ElideRight; text: "⚠ " + modelData.label + " · " + (modelData.status ? modelData.status + " · " : "") + modelData.scan; font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
             }
         }
-        Text {
+        // U036: the explanation folds away so it never pushes the buttons down (spec §4.14)
+        FkDetails {
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            font.pixelSize: Theme.fontCaption
-            color: Theme.textTertiary
             text: qsTr("Existing files are never overwritten: a new version number is used instead. Only the image files are written; the project keeps a record of each export so graded files can be relinked later. Save the project before closing.")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-            FkButton { text: qsTr("Cancel"); onClicked: d.close() }
-            FkButton {
-                primary: true
-                text: (d.plan.unreviewed || []).length > 0 ? qsTr("Export anyway") : qsTr("Export")
-                enabled: d.plan.reducesDepth !== true || depthBox.checked
-                onClicked: {
-                    d.close()
-                    if (d.fullPrint) App.exportFullPrints(d.ids, depthBox.checked)
-                    else App.exportImageAreas(d.ids, depthBox.checked)
-                }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            primaryName: "exportConfirm"
+            primaryText: (d.plan.unreviewed || []).length > 0 ? qsTr("Export Anyway") : qsTr("Export")
+            primaryEnabled: d.plan.reducesDepth !== true || depthBox.checked
+            onAccepted: {
+                d.close()
+                if (d.fullPrint) App.exportFullPrints(d.ids, depthBox.checked)
+                else App.exportImageAreas(d.ids, depthBox.checked)
             }
         }
     }

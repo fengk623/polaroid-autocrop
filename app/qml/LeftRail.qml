@@ -1,5 +1,7 @@
 // Left rail of Edit Photos (the workspace switch on top, U019): what and which (ui-reference §2.2): Project & Files · Scans · Detection ·
-// Templates · Batch · Jobs.
+// Templates · Batch. F17 (U031, pro-polish-spec §4.4): Project & Files is one name/path line (Save, Open and Import
+// live in the File menu with their shortcuts; the empty canvas keeps its Import Scans… button); the job list moved
+// to the activity indicator's popover (top bar, ActivityIndicator.qml).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -19,8 +21,9 @@ Rectangle {
             implicitHeight: Theme.railHeader
             // UX-05/06 (U019): the workspace switch where the "Project" title was (the requirement's place)
             WorkspaceSwitch {
+                objectName: "editWorkspaceSwitch"
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: Theme.padding
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -40,34 +43,35 @@ Rectangle {
                     // UX-06 part 2 (U021): what is being edited and its files; opening and managing libraries and
                     // projects lives in the Library workspace (and the File menu)
                     title: App.isLibrary ? qsTr("Library") : qsTr("Project & Files")
+                    sectionKey: "editLeft.project"
                     note: App.dirty ? qsTr("unsaved") : ""
-                    Text {
-                        Layout.fillWidth: true
-                        text: App.projectName + (App.readOnly ? "  " + qsTr("(read-only)") : "")
-                        font.pixelSize: Theme.fontBody
-                        color: Theme.textPrimary
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        visible: App.projectPath.length > 0
-                        Layout.fillWidth: true
-                        text: App.projectPath
-                        font.pixelSize: Theme.fontCaption
-                        color: Theme.textTertiary
-                        elide: Text.ElideMiddle
-                    }
+                    // one line: the name, then where it is saved (full path in the tooltip); "unsaved" is the note
                     RowLayout {
-                        spacing: 6
-                        FkButton { text: qsTr("Import…"); iconName: "import"; onClicked: cmd.importScans() }
-                        FkButton { text: qsTr("Folder…"); iconName: "folder"; onClicked: cmd.importFolder() }
-                    }
-                    RowLayout {
-                        spacing: 6
-                        FkButton { objectName: "editSave"; text: qsTr("Save"); iconName: "save"; enabled: !App.readOnly; onClicked: cmd.save() }
-                        FkButton {
-                            objectName: "editToLibrary"
-                            text: qsTr("Libraries…")
-                            onClicked: App.setSetting("workspace", "library")
+                        objectName: "projectLine"
+                        Layout.fillWidth: true
+                        spacing: Theme.spacingSm
+                        Text {
+                            objectName: "projectName"
+                            Layout.maximumWidth: implicitWidth
+                            Layout.fillWidth: true
+                            text: App.projectName + (App.readOnly ? "  " + qsTr("(read-only)") : "")
+                            font.pixelSize: Theme.fontBody
+                            color: Theme.textPrimary
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            objectName: "projectPath"
+                            visible: App.projectPath.length > 0
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: App.projectPath
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textTertiary
+                            elide: Text.ElideMiddle
+                            HoverHandler { id: pathHover }
+                            ToolTip.visible: pathHover.hovered
+                            ToolTip.text: App.projectPath
+                            ToolTip.delay: 600
                         }
                     }
                 }
@@ -75,12 +79,13 @@ Rectangle {
                 Section {
                     id: scansSec
                     title: qsTr("Scans")
+                    sectionKey: "editLeft.scans"
                     note: App.counts.scans > 0 ? qsTr("%1 scans · %2 prints").arg(App.counts.scans).arg(App.counts.prints) : ""
                     Text {
                         visible: App.scans.count === 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("Drop TIFF scans here or use Import. Scans are never modified.")
+                        text: qsTr("Drop TIFF scans here or use File ▸ Import Scans… (%1). Scans are never modified.").arg(cmd.mod + "I")
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textTertiary
                     }
@@ -108,6 +113,10 @@ Rectangle {
                             required property int itemCount
                             required property int needReview
                             required property bool current
+                            // audit-perf #3: a project opens its scans when shown; the row asks for its thumbnail
+                            // only while it is on screen: the edit workspace's views stay alive behind the library (U020)
+                            Component.onCompleted: if (visible) App.libraryRequestThumb(scanId)
+                            onVisibleChanged: if (visible) App.libraryRequestThumb(scanId)
                             width: ListView.view.width
                             height: 52
                             hoverEnabled: true
@@ -125,11 +134,15 @@ Rectangle {
                                     Layout.preferredHeight: 40
                                     color: Theme.surfaceWell
                                     Image {
+                                        objectName: "scanListThumb"
                                         anchors.fill: parent
                                         source: row.thumb
                                         fillMode: Image.PreserveAspectFit
-                                        cache: false
-                                        asynchronous: false
+                                        // U038d (audit-perf #5): read and scaled on the image loader thread; the picture stays until the
+                                        // next revision is ready, and a cell scrolled back into view takes it from the pixmap cache at once
+                                        asynchronous: true
+                                        retainWhileLoading: true
+                                        cache: true
                                     }
                                 }
                                 ColumnLayout {
@@ -161,8 +174,8 @@ Rectangle {
                                     iconName: "close"
                                     tip: qsTr("Remove from project (the file is not touched)")
                                     implicitWidth: 24; implicitHeight: 24
-                                    visible: row.hovered
-                                    onClicked: App.removeScan(row.scanId)
+                                    visible: row.hovered && !App.readOnly
+                                    onClicked: cmd.removeScan(row.scanId)
                                 }
                                 Item { width: 4 }
                             }
@@ -170,13 +183,13 @@ Rectangle {
                                 acceptedButtons: Qt.RightButton
                                 onTapped: scanMenu.popup()
                             }
-                            Menu {
+                            FkMenu {
                                 id: scanMenu
-                                MenuItem { text: qsTr("Detect again"); onTriggered: cmd.detectAgain(row.scanId) }
-                                MenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); onTriggered: App.rotateScan(row.scanId, -1) }
-                                MenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); onTriggered: App.rotateScan(row.scanId, 1) }
-                                MenuItem { text: App.platform === "macos" ? qsTr("Reveal in Finder") : qsTr("Show in Explorer"); onTriggered: App.revealInFileManager(row.path) }
-                                MenuItem { text: qsTr("Remove from project"); onTriggered: App.removeScan(row.scanId) }
+                                FkMenuItem { enabled: !App.readOnly; text: qsTr("Detect again"); onTriggered: cmd.detectAgain(row.scanId) }
+                                FkMenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); onTriggered: App.rotateScan(row.scanId, -1) }
+                                FkMenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); onTriggered: App.rotateScan(row.scanId, 1) }
+                                FkMenuItem { objectName: "revealScan"; text: App.platform === "macos" ? qsTr("Show in Finder") : qsTr("Show in Explorer"); onTriggered: App.revealInFileManager(row.path) }
+                                FkMenuItem { enabled: !App.readOnly; text: qsTr("Remove from project"); onTriggered: cmd.removeScan(row.scanId) }
                             }
                         }
                     }
@@ -189,7 +202,12 @@ Rectangle {
 
                 Section {
                     title: qsTr("Detection")
-                    note: App.currentScan.dpiUsed > 0 ? qsTr("%1 dpi").arg(Math.round(App.currentScan.dpiUsed)) : ""
+                    sectionKey: "editLeft.detection"
+                    // M-8: the DPI detection used; when it differs from the file's (estimated from the print size) it says so
+                    note: !(App.currentScan.dpiUsed > 0) ? ""
+                          : (App.currentScan.dpi > 0 && Math.abs(App.currentScan.dpiUsed - App.currentScan.dpi) > 0.02 * App.currentScan.dpi)
+                            ? qsTr("≈ %1 dpi (from the print size)").arg(Math.round(App.currentScan.dpiUsed))
+                            : qsTr("%1 dpi").arg(Math.round(App.currentScan.dpiUsed))
                     // UX-01: the current scan's count (or, without a scan, the default for new scans).
                     // Automatic: the number is greyed out and shows the prints found; the manual value is kept.
                     FkCheck {
@@ -211,7 +229,7 @@ Rectangle {
                             enabled: !autoCountCheck.checked
                             from: autoCountCheck.checked ? 0 : 1; to: 12
                             value: autoCountCheck.checked && autoCountCheck.hasScan ? (App.currentScan.itemCount || 0)
-                                 : autoCountCheck.hasScan ? App.currentScan.expectedCount : App.settings.expectedCount
+                                 : autoCountCheck.hasScan ? (App.currentScan.expectedCount || 1) : (App.settings.expectedCount || 1)
                             onValueModified: {
                                 if (autoCountCheck.hasScan) App.setScanCount(App.currentScanId, false, value)
                                 else App.setSetting("expectedCount", value)
@@ -229,9 +247,12 @@ Rectangle {
                         label: qsTr("Method")
                         FkCombo {
                             id: methodCombo
+                            objectName: "methodCombo"
                             Layout.fillWidth: true
                             model: [{ text: qsTr("Automatic"), value: "" }].concat(App.templates.map(t => ({ text: qsTr("Template: %1").arg(t), value: t })))
                             value: ""
+                            // A-Q-L8: the choice is kept by value (a template saved or deleted rebuilds the list)
+                            onPicked: (v) => value = v
                         }
                     }
                     Repeater {
@@ -263,7 +284,8 @@ Rectangle {
 
                 Section {
                     title: qsTr("Templates")
-                    expanded: false
+                    sectionKey: "editLeft.templates"
+                    defaultExpanded: false
                     note: App.templates.length ? App.templates.length.toString() : ""
                     Text {
                         Layout.fillWidth: true
@@ -290,6 +312,7 @@ Rectangle {
 
                 Section {
                     title: qsTr("Batch")
+                    sectionKey: "editLeft.batch"
                     note: qsTr("%1 prints · %2 excluded · %3 to review").arg(App.counts.prints).arg(App.counts.excluded).arg(App.counts.needReview)
                     FkButton { text: qsTr("Export all image areas…"); iconName: "export"; enabled: App.counts.prints > 0; onClicked: cmd.exportImageAreas([]) }
                     FkButton { text: qsTr("Relink graded files…"); iconName: "relink"; enabled: App.counts.prints > 0; onClicked: cmd.relink() }
@@ -303,74 +326,6 @@ Rectangle {
                     }
                 }
 
-                Section {
-                    title: qsTr("Jobs")
-                    note: App.jobs.count > 0 ? App.jobs.count.toString() : ""
-                    Text {
-                        visible: App.jobs.count === 0
-                        text: qsTr("No jobs")
-                        font.pixelSize: Theme.fontCaption
-                        color: Theme.textTertiary
-                    }
-                    Repeater {
-                        model: App.jobs
-                        ColumnLayout {
-                            required property int jobId
-                            required property string title
-                            required property real progress
-                            required property string state
-                            required property real elapsed
-                            required property string message
-                            readonly property bool active: state === "queued" || state === "running"
-                            Layout.fillWidth: true
-                            spacing: 2
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: title
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Theme.fontCaption
-                                    color: active ? Theme.textPrimary : Theme.textTertiary
-                                }
-                                Text {
-                                    // every job ends in exactly one state (RFC-0010 §Task safety)
-                                    text: state === "queued" ? qsTr("queued")
-                                          : state === "running" ? Math.round(progress * 100) + " %"
-                                          : state === "cancelled" ? qsTr("cancelled")
-                                          : state === "failed" ? qsTr("failed")
-                                          : state === "outdated" ? qsTr("outdated, not applied")
-                                          : qsTr("done %1 s").arg(elapsed.toFixed(1))
-                                    font.pixelSize: Theme.fontCaption
-                                    font.features: { "tnum": 1 }
-                                    color: state === "failed" ? Theme.error : Theme.textTertiary
-                                }
-                                ToolBtn {
-                                    visible: active
-                                    iconName: "close"; tip: qsTr("Cancel")
-                                    implicitWidth: 22; implicitHeight: 22
-                                    onClicked: cmd.cancelJob(jobId)
-                                }
-                            }
-                            Text {
-                                visible: state === "failed" && message.length > 0
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                text: message
-                                font.pixelSize: Theme.fontCaption
-                                color: Theme.error
-                            }
-                            Rectangle {
-                                visible: state === "running"
-                                Layout.fillWidth: true
-                                height: 3
-                                color: Theme.surfaceWell
-                                Rectangle { width: parent.width * progress; height: 3; color: Theme.accent }
-                            }
-                        }
-                    }
-                    FkButton { visible: App.jobs.count > 0; text: qsTr("Clear finished"); onClicked: App.jobs.clearFinished() }
-                }
                 Item { Layout.fillHeight: true }
             }
         }

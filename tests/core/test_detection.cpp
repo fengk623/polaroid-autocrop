@@ -7,10 +7,13 @@
 #include "support/test_support.hpp"
 
 #include "detection/cv.hpp"
+#include "parallel_read.hpp"
 
 #include <tiffio.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <optional>
 
@@ -30,6 +33,11 @@ struct Card {
     std::array<double, 3> frame{0.95, 0.95, 0.93};
     bool darkImage = false;
     std::optional<std::array<double, 3>> flatImage; ///< a picture of one colour
+    /// dark text strokes (0.4 mm every 0.8 mm) in these card-local rectangles {x, y, w, h} (mm, upright): a
+    /// printed label such as "ISO 800" on the thick border
+    std::vector<std::array<double, 4>> labels;
+    /// flat-coloured card-local rectangles {x, y, w, h} (mm, upright) painted over the frame or the picture
+    std::vector<std::pair<std::array<double, 4>, std::array<double, 3>>> patches;
 };
 
 struct Scene {
@@ -41,6 +49,9 @@ struct Scene {
     /// line and a soft shade rising to the lid beyond the left and right edges (0 = none).
     double bandMm = 0, bandLevel = 0, lineMm = 0, lineLevel = 0, rampMm = 0;
     int blurPx = 0; ///< box blur radius applied after rendering (an out-of-focus edge)
+    /// A shade beyond the card's right side only (lit from one side): from this level at the paper edge back
+    /// to the background over `rightShadeMm` (0 = none).
+    double rightShadeMm = 0, rightShadeLevel = 0;
 };
 
 double pxPerMm(const Scene& s) {
@@ -88,6 +99,8 @@ ImageBuffer render(const Scene& s) {
                                 v = s.lineLevel;
                             else if (dy == 0 && dx < s.lineMm + s.rampMm)
                                 v = c.frame[0] + (s.bg - c.frame[0]) * (dx - s.lineMm) / s.rampMm;
+                            else if (dy == 0 && q.x > c.w && dx < s.rightShadeMm)
+                                v = s.rightShadeLevel + (s.bg - s.rightShadeLevel) * dx / s.rightShadeMm;
                             if (v >= 0)
                                 for (int i = 0; i < 3; ++i)
                                     col[i] = v;
@@ -106,7 +119,15 @@ ImageBuffer render(const Scene& s) {
                         } else {
                             for (int i = 0; i < 3; ++i)
                                 col[i] = c.frame[i];
+                            for (const auto& l : c.labels)
+                                if (q.x >= l[0] && q.y >= l[1] && q.x < l[0] + l[2] && q.y < l[1] + l[3] &&
+                                    std::fmod(q.x - l[0], 0.8) < 0.4)
+                                    col[0] = col[1] = col[2] = 0.2;
                         }
+                        for (const auto& [r, pc] : c.patches)
+                            if (q.x >= r[0] && q.y >= r[1] && q.x < r[0] + r[2] && q.y < r[1] + r[3])
+                                for (int i = 0; i < 3; ++i)
+                                    col[i] = pc[i];
                     }
                     for (int i = 0; i < 3; ++i)
                         acc[i] += col[i] / 16;
@@ -309,6 +330,37 @@ TEST(Detection, FindsAndContainsTwoTiltedPrints) {
     EXPECT_LT(centroid(d.res.items[0].outer).x, centroid(d.res.items[1].outer).x);
 }
 
+// Perf audit #4 (U038a): the proxy and stage B decode row ranges in parallel with one reader each; the
+// detection must be the same, value for value, as the serial pass.
+TEST(Detection, ParallelDecodingGivesIdenticalDetection) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    const auto p = writeScene(dir, s, "two.tif");
+    fk::detail::setDecodeThreads(1);
+    const auto serial = detect(p, 2);
+    fk::detail::setDecodeThreads(3);
+    const auto parallel = detect(p, 2);
+    fk::detail::setDecodeThreads(0);
+    ASSERT_EQ(serial.proxy.rgb.size(), parallel.proxy.rgb.size());
+    EXPECT_EQ(std::memcmp(serial.proxy.rgb.data(), parallel.proxy.rgb.data(),
+                          serial.proxy.rgb.size() * sizeof(float)),
+              0);
+    ASSERT_EQ(serial.res.items.size(), 2u);
+    ASSERT_EQ(parallel.res.items.size(), serial.res.items.size());
+    for (size_t i = 0; i < serial.res.items.size(); ++i) {
+        const DetectedItem &a = serial.res.items[i], &b = parallel.res.items[i];
+        for (int k = 0; k < 4; ++k) {
+            EXPECT_EQ(a.outer.quad.p[k].x, b.outer.quad.p[k].x);
+            EXPECT_EQ(a.outer.quad.p[k].y, b.outer.quad.p[k].y);
+            EXPECT_EQ(a.inner.quad.p[k].x, b.inner.quad.p[k].x);
+            EXPECT_EQ(a.inner.quad.p[k].y, b.inner.quad.p[k].y);
+        }
+        EXPECT_EQ(a.confidence, b.confidence);
+        EXPECT_EQ(a.upright, b.upright);
+        EXPECT_EQ(a.filmTypeId, b.filmTypeId);
+    }
+}
+
 TEST(Detection, TemplateReproducesItems) {
     TempDir dir;
     const Scene s = twoMinis();
@@ -439,6 +491,50 @@ TEST(Detection, SinglePrintCroppedTightlyInTheScanner) {
         ASSERT_EQ(it.inner.kind, ShapeKind::quad);
         EXPECT_LE(maxInnerCornerError(s, a, it.inner), 3.0) << "margin " << marginMm;
         EXPECT_GE(it.confidence, kLowConfidence) << "margin " << marginMm;
+    }
+}
+
+TEST(Detection, InstaxMiniScanIsThePrintThickBorderAtTheBottom) {
+    // BUG-MAC-1 (owner's 1200 dpi Instax Mini scan): the scan is the print, cropped inside the card (≈ 1 mm
+    // off the right side, 3 mm off the thick bottom border), a dark picture in a white frame and a printed
+    // label on the thick border. The margin search took the thin white side borders for background and
+    // trimmed them off the outer; the film-type choice then put the thick border on top (upright 180°) with
+    // the image area estimated from the film type. Both orientations of the print are checked.
+    for (const int turns : {0, 2}) {
+        TempDir dir;
+        Scene s;
+        s.dpi = 300;
+        s.wMm = 52.8;
+        s.hMm = 83.0;
+        s.bg = 0.95;
+        Card a;
+        a.iy = 6.9;
+        a.darkImage = true;
+        a.labels = {{10.0, 76.2, 3.0, 4.6}, {20.0, 76.2, 13.0, 4.6}};
+        a.angleDeg = 90.0 * turns;
+        // card from the scan's top-left corner (upright); a half turn puts the cut-off sides at top-left
+        const double ox = turns == 0 ? 0.0 : s.wMm - a.w, oy = turns == 0 ? 0.0 : s.hMm - a.h;
+        a.cx = (ox + a.w / 2) * pxPerMm(s);
+        a.cy = (oy + a.h / 2) * pxPerMm(s);
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "mini-fills-scan.tif");
+        const auto d = detect(p, 1);
+        ASSERT_EQ(d.res.items.size(), 1u) << "turns " << turns;
+        const DetectedItem& it = d.res.items[0];
+        const double W = static_cast<double>(d.src->info().width),
+                     H = static_cast<double>(d.src->info().height);
+        // outer = the whole scan: the thin side borders are paper, not background
+        const RectD ob = boundsOf(it.outer);
+        EXPECT_LE(ob.x0, 0.5) << "turns " << turns;
+        EXPECT_LE(ob.y0, 0.5) << "turns " << turns;
+        EXPECT_GE(ob.x1, W - 0.5) << "turns " << turns;
+        EXPECT_GE(ob.y1, H - 0.5) << "turns " << turns;
+        EXPECT_EQ(it.filmTypeId, "instax_mini") << "turns " << turns;
+        EXPECT_EQ(it.upright, (4 - turns) % 4) << "turns " << turns;
+        const auto& r = it.reasons;
+        EXPECT_EQ(std::find(r.begin(), r.end(), "inner_prior_fallback"), r.end()) << "turns " << turns;
+        ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+        EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s)) << "turns " << turns;
     }
 }
 
@@ -655,4 +751,87 @@ TEST(Detection, SinglePrintLeavingTheScanIsContained) {
             if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue; // outside the scan: nothing to contain
             EXPECT_GE(signedDistance(it.outer, q), -0.5) << "card (" << uv.x << ", " << uv.y << ") mm";
         }
+}
+
+// ---------------------------------------------------------------- Windows acceptance W-11 (#69, U055)
+
+TEST(Detection, LightPictureStripAtTheFrameIsPartOfThePicture) {
+    // W-11 (a 300 dpi Instax Square scan cropped to the print, turned 180°): the picture begins with a light
+    // strip (≈ 2.8 mm, a pale ceiling) next to the thick border, then turns dark. The strip→dark edge is
+    // stronger than the frame→strip edge and lies nearer the nominal border, so it was taken for the inner
+    // edge and the top 2.8 mm of the picture were cut off the image area.
+    TempDir dir;
+    Scene s;
+    s.dpi = 300;
+    s.wMm = 69.4;
+    s.hMm = 84.0;
+    s.bg = 0.96;
+    Card a;
+    a.w = 72.0;
+    a.h = 85.6;
+    a.ix = 5.0;
+    a.iy = 7.0;
+    a.iw = 62.0;
+    a.ih = 62.0;
+    a.frame = {0.96, 0.96, 0.96};
+    a.flatImage = std::array<double, 3>{0.10, 0.12, 0.10};
+    const double stripMm = 2.8;
+    a.patches = {{{a.ix, a.iy + a.ih - stripMm, a.iw, stripMm}, {0.78, 0.79, 0.77}},
+                 // the far part of the thick border lies under the scanner lid's edge: a dimmer frame
+                 {{0.0, a.h - 1.6 - 10.2, a.w, 10.2 + 1.6}, {0.915, 0.915, 0.915}}};
+    a.angleDeg = 180.0;
+    // card cut by 1.3 mm on both sides and 1.6 mm off the thick border (at the top of the scan)
+    a.cx = s.wMm / 2 * pxPerMm(s);
+    a.cy = (a.h / 2 - 1.6) * pxPerMm(s);
+    s.cards = {a};
+    const auto d = detect(writeScene(dir, s, "square-light-strip.tif"), 0);
+    ASSERT_EQ(d.res.items.size(), 1u);
+    const DetectedItem& it = d.res.items[0];
+    EXPECT_EQ(it.filmTypeId, "instax_square");
+    EXPECT_EQ(it.upright, 2);
+    ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+    EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s))
+        << "the light strip belongs to the picture";
+}
+
+TEST(Detection, ShadeBetweenPrintAndScanBorderIsNotPaper) {
+    // W-11 (P04 of a 1200 dpi scan of four Polaroid 600 prints on a white lid): a soft shade beyond the right
+    // side of the print reaches the scan border 1–3 mm away. It joined the print in the detection mask, so
+    // the outline ran along the scan border; refinement looks only ≈ 2 mm inside the outline and never
+    // reached the paper, and the inner search then took the paper edge for the picture edge: the image area
+    // included a strip of white frame (≈ 6 mm).
+    TempDir dir;
+    Scene s;
+    s.dpi = 300;
+    s.wMm = 100.0;
+    s.hMm = 125.0;
+    s.bg = 0.957;
+    s.rightShadeMm = 8.0;
+    s.rightShadeLevel = 0.87;
+    Card a;
+    a.w = 88.0;
+    a.h = 107.0;
+    a.ix = 5.6;
+    a.iy = 7.9;
+    a.iw = 88.0 - 5.6 - 6.8;
+    a.ih = 107.0 - 7.9 - 21.0;
+    a.frame = {0.83, 0.845, 0.83};
+    a.darkImage = true;
+    a.angleDeg = -1.4;
+    // right side 3.2 mm from the scan border at the top corner, ≈ 0.6 mm at the bottom corner
+    const double t = a.angleDeg * kPi / 180;
+    a.cx = (s.wMm - 3.2 - (std::cos(t) * a.w / 2 + std::sin(t) * a.h / 2)) * pxPerMm(s);
+    a.cy = s.hMm / 2 * pxPerMm(s);
+    s.cards = {a};
+    const auto d = detect(writeScene(dir, s, "shade-to-scan-border.tif"), 0);
+    ASSERT_EQ(d.res.items.size(), 1u);
+    const DetectedItem& it = d.res.items[0];
+    EXPECT_GE(worstContainment(s, a, it.outer), -0.5) << "never cut the paper";
+    // The outer's right side may still lie in the shade: where the print comes within ≈ 0.6 mm of the
+    // border, the profiles reach the border with paper-like colour and stage B contains the border
+    // (conservative by design, RFC-0004 stage B). The image area must not depend on that.
+    EXPECT_LE(sideSlack(s, a, it.outer, 1) / pxPerMm(s), 3.0) << "outline along the scan border";
+    EXPECT_EQ(it.filmTypeId, "polaroid_600");
+    ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+    EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s)) << "frame inside the image area";
 }

@@ -14,10 +14,14 @@ qt_add_qml_module(FrameKeeper
     qml/TopBar.qml qml/LeftRail.qml qml/RightRail.qml qml/Filmstrip.qml qml/CanvasArea.qml qml/RailGrip.qml qml/EdgeStrip.qml qml/WorkflowSteps.qml
     qml/FkDialog.qml qml/ExportDialog.qml qml/RelinkDialog.qml qml/FinalDialog.qml qml/SettingsDialog.qml
     qml/AboutDialog.qml qml/NameDialog.qml qml/LibraryDialog.qml qml/WorkspaceSwitch.qml qml/LibraryRail.qml qml/HomePage.qml qml/LibraryView.qml qml/LibraryCell.qml qml/LibraryInfo.qml qml/Toasts.qml qml/AppMenuBar.qml qml/MacMenuBar.qml qml/FkSpin.qml
+    qml/FkMenu.qml qml/FkMenuItem.qml qml/ActivityIndicator.qml
+    qml/RatingStars.qml qml/ColorLabelPicker.qml qml/FlagButtons.qml qml/Hud.qml
+    qml/FkButtonRow.qml qml/FkDetails.qml
+    qml/EmptyState.qml qml/LibrarySingleView.qml
   SOURCES
     src/AppController.hpp src/AppController.cpp src/Models.hpp src/Models.cpp src/Jobs.hpp src/Jobs.cpp
     src/Display.hpp src/Display.cpp src/ScanCanvas.hpp src/ScanCanvas.cpp src/ImageProvider.hpp
-    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp
+    src/ImageProvider.cpp src/Translator.hpp src/Translator.cpp src/SelfTest.hpp src/SelfTest.cpp src/SelfTestLifecycle.cpp src/SelfTestRatings.cpp src/SelfTestWorkspace.cpp src/SelfTestPanels.cpp src/SelfTestPerf.cpp src/SelfTestDialogs.cpp src/SelfTestLibrary.cpp src/SelfTestLibraryCell.cpp src/SelfTestEditFlows.cpp src/SelfTestFilmstrip.cpp src/SelfTestLibraryFlows.cpp src/SelfTestLarge.cpp src/SelfTestReview.cpp src/SelfTestFileUrls.cpp src/SelfTestLows.cpp src/SelfTestWinAcceptance.cpp src/SelfTestWinAcceptanceUi.cpp src/SelfTestWinRound2.cpp src/SelfTestWinRound3.cpp src/SelfTestWinRound4.cpp
     src/util.hpp src/util.cpp src/ShiftTap.hpp src/ShiftTap.cpp src/MemoryPressure.hpp src/MemoryPressure.cpp
   RESOURCES
     resources/icon.png
@@ -38,6 +42,14 @@ set_target_properties(FrameKeeper PROPERTIES
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${FK_VERSION_NUMERIC}"
   MACOSX_BUNDLE_ICON_FILE "FrameKeeper.icns"
 )
+# A-L-L13: the App Nap activity while a library is held (Objective-C++ on Apple, a no-op elsewhere)
+if(APPLE)
+  target_sources(FrameKeeper PRIVATE src/AppNap.hpp src/AppNap.mm)
+  set_source_files_properties(src/AppNap.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(FrameKeeper PRIVATE "-framework Foundation")
+else()
+  target_sources(FrameKeeper PRIVATE src/AppNap.hpp src/AppNap.cpp)
+endif()
 if(APPLE)
   set(_icns "${CMAKE_CURRENT_SOURCE_DIR}/resources/FrameKeeper.icns")
   target_sources(FrameKeeper PRIVATE "${_icns}")
@@ -45,6 +57,9 @@ if(APPLE)
 elseif(WIN32)
   configure_file(packaging/windows/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
   target_sources(FrameKeeper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+  if(MSVC) # long paths (A-L-M4); the linker merges it into its manifest
+    target_sources(FrameKeeper PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/FrameKeeper.manifest")
+  endif()
 endif()
 
 install(TARGETS FrameKeeper BUNDLE DESTINATION . RUNTIME DESTINATION .)

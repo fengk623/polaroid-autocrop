@@ -1,0 +1,225 @@
+{
+  "schema": "fk.project/1",
+  "projectId": "9c1d8d47-6e3f-4a62-8b4f-3a8b2e1d5f22",
+  "name": "Compat",
+  "createdAt": "2026-10-02T08:00:00Z",
+  "modifiedAt": "2026-12-16T08:33:15Z",
+  "app": {
+    "name": "FrameKeeper",
+    "version": "1.0.0-rc.1"
+  },
+  "settings": {
+    "expectedCount": 4,
+    "autoCount": true,
+    "safetyMarginPx": 2.0,
+    "exportFolder": "",
+    "exportFormat": "tif",
+    "exportBits": 0,
+    "exportCompression": "lzw",
+    "colorPolicy": "keep",
+    "privacy": "keep_all_safe"
+  },
+  "scans": [
+    {
+      "scanId": "scan-0001",
+      "path": "/Users/example/Scans/roll-01.tif",
+      "relPath": "../../Scans/roll-01.tif",
+      "fingerprint": {
+        "size": 123456789,
+        "mtime": "2026-09-30T08:00:00Z",
+        "quickSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fullSha256": null
+      },
+      "info": {
+        "width": 6000,
+        "height": 4000,
+        "channels": 3,
+        "bits": 16,
+        "compression": "none",
+        "dpiX": 600.0,
+        "dpiY": 600.0,
+        "iccDescription": "",
+        "iccSha256": ""
+      },
+      "detection": {
+        "at": "2026-10-02T08:05:00Z",
+        "expectedCount": 4,
+        "autoCount": false,
+        "dpiUsed": 0.0,
+        "proxyScale": 1,
+        "warnings": []
+      },
+      "view": {
+        "rotation": 1
+      },
+      "items": [
+        {
+          "itemId": "item-0001",
+          "index": 1,
+          "label": "Beach",
+          "filmType": "",
+          "outer": {
+            "kind": "quad",
+            "points": [
+              [
+                100.0,
+                120.0
+              ],
+              [
+                1300.0,
+                120.0
+              ],
+              [
+                1310.0,
+                2031.0
+              ],
+              [
+                100.0,
+                2020.0
+              ]
+            ],
+            "source": "manual",
+            "cornerRadiusPx": 0.0
+          },
+          "inner": {
+            "kind": "quad",
+            "points": [
+              [
+                180.0,
+                260.0
+              ],
+              [
+                1220.0,
+                260.0
+              ],
+              [
+                1220.0,
+                1660.0
+              ],
+              [
+                180.0,
+                1660.0
+              ]
+            ],
+            "source": "auto"
+          },
+          "upright": 3,
+          "confidence": 0.0,
+          "outerConfidence": 0.0,
+          "innerConfidence": 0.0,
+          "reasons": [],
+          "reviewed": false,
+          "excluded": false,
+          "edits": [],
+          "composite": {
+            "mask": null,
+            "strokes": [],
+            "lastOutput": null,
+            "lastOutputAt": ""
+          },
+          "finalExport": "",
+          "history": {
+            "undo": [],
+            "redo": []
+          },
+          "library": {
+            "rating": 5,
+            "pick": "picked",
+            "colorLabel": "red",
+            "textLabels": [
+              "beach",
+              "2026",
+              "家族"
+            ],
+            "manualOrder": 2,
+            "addedAt": "2026-10-02T08:00:00Z",
+            "editedAt": "2026-10-02T08:40:00Z",
+            "editCount": 7,
+            "capturedAt": ""
+          }
+        },
+        {
+          "itemId": "item-0002",
+          "index": 2,
+          "label": "Round",
+          "filmType": "",
+          "outer": {
+            "kind": "quad",
+            "points": [
+              [
+                1500.0,
+                120.0
+              ],
+              [
+                3100.0,
+                120.0
+              ],
+              [
+                3100.0,
+                2020.0
+              ],
+              [
+                1500.0,
+                2020.0
+              ]
+            ],
+            "source": "auto",
+            "cornerRadiusPx": 0.0
+          },
+          "inner": {
+            "kind": "ellipse",
+            "center": [
+              2300.0,
+              1000.0
+            ],
+            "rx": 600.0,
+            "ry": 590.0,
+            "angle": 0.1,
+            "source": "manual"
+          },
+          "upright": 1,
+          "confidence": 0.0,
+          "outerConfidence": 0.0,
+          "innerConfidence": 0.0,
+          "reasons": [],
+          "reviewed": false,
+          "excluded": false,
+          "edits": [],
+          "composite": {
+            "mask": null,
+            "strokes": [],
+            "lastOutput": null,
+            "lastOutputAt": ""
+          },
+          "finalExport": "",
+          "history": {
+            "undo": [],
+            "redo": []
+          },
+          "library": {
+            "rating": 1,
+            "pick": "rejected",
+            "colorLabel": "purple",
+            "textLabels": [],
+            "manualOrder": 1,
+            "addedAt": "2026-10-02T08:00:00Z",
+            "editedAt": "",
+            "editCount": 0,
+            "capturedAt": ""
+          }
+        }
+      ],
+      "library": {
+        "rating": 2,
+        "pick": "none",
+        "colorLabel": "blue",
+        "textLabels": [],
+        "manualOrder": 0,
+        "addedAt": "2026-10-02T08:00:00Z",
+        "editedAt": "",
+        "editCount": 0,
+        "capturedAt": "2026-09-29T15:30:00"
+      }
+    }
+  ]
+}

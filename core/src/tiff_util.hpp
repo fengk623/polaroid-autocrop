@@ -16,6 +16,10 @@ TIFF* tiffOpenPath(const std::filesystem::path& p, const char* mode);
 void clearTiffError();
 std::string lastTiffError();
 
+/// Reader limits (U046): real TIFF tiles are at most a few thousand pixels across.
+inline constexpr uint32_t kMaxTiffTileSide = 1u << 15;
+inline constexpr uint64_t kMaxTiffTileBytes = 256ull << 20;
+
 struct RawTiffLayout {
     int spp = 0;
     bool minIsWhite = false;

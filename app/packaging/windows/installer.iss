@@ -59,7 +59,9 @@ Name: "{autoprograms}\FrameKeeper"; Filename: "{app}\FrameKeeper.exe"
 Name: "{autodesktop}\FrameKeeper"; Filename: "{app}\FrameKeeper.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Classes\.fkproj"; ValueType: string; ValueName: ""; ValueData: "FrameKeeper.Project"; Flags: uninsdeletevalue; Tasks: assocproj
+; W-14 (#83): the uninstaller removes our value, then the .fkproj key itself when nothing else is left in it
+; (another program's values or subkeys keep it)
+Root: HKA; Subkey: "Software\Classes\.fkproj"; ValueType: string; ValueName: ""; ValueData: "FrameKeeper.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: assocproj
 Root: HKA; Subkey: "Software\Classes\FrameKeeper.Project"; ValueType: string; ValueName: ""; ValueData: "FrameKeeper Project"; Flags: uninsdeletekey; Tasks: assocproj
 Root: HKA; Subkey: "Software\Classes\FrameKeeper.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\FrameKeeper.exe,0"; Tasks: assocproj
 Root: HKA; Subkey: "Software\Classes\FrameKeeper.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FrameKeeper.exe"" ""%1"""; Tasks: assocproj

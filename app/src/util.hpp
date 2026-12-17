@@ -4,6 +4,7 @@
 #include "fk/geometry.hpp"
 #include "fk/util.hpp"
 
+#include <QJSValue>
 #include <QPointF>
 #include <QString>
 #include <QUrl>
@@ -26,13 +27,16 @@ inline std::filesystem::path toPath(const QString& s) {
 inline QString fromPath(const std::filesystem::path& p) {
     return QString::fromStdString(fk::pathToUtf8(p));
 }
-/// Accepts file URLs and plain paths.
-inline QString localPath(const QVariant& v) {
-    const QString s = v.toString();
-    const QUrl u(s);
-    if (u.isLocalFile()) return u.toLocalFile();
-    return s;
-}
+/// A Windows extended-length path (`\\?\C:\…`, `\\?\UNC\server\share\…`, also with forward slashes) as the
+/// ordinary path Qt's file APIs take (W-M2); other paths unchanged.
+QString withoutExtendedPrefix(const QString& path);
+/// Accepts file URLs and plain paths, as QUrl, QString or a QML/JS value (M-2: a JS value's toString() is
+/// empty). Windows-shaped URLs (`file:///C:/…`, `file://server/share/…`, percent-encoded names such as
+/// `%E6%8B%B7%E8%B2%9D`) give the local path on every OS; a plain path is never parsed as a URL (`C:` is not
+/// a scheme).
+QString localPath(const QVariant& v);
+/// W-M2: what File ▸ Import Scans accepts: a `.tif` / `.tiff` name in any letter case.
+bool isTiffScanName(const QString& path);
 inline QPointF toQ(fk::Vec2 v) {
     return {v.x, v.y};
 }

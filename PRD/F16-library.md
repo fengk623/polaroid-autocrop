@@ -35,6 +35,8 @@ and labels) · Tests: `test_library` (`Library.*`), self-test "U018 …"; U019/U
   (`Library.OldProjectsAreImportedAsACopyAndTheProjectIsNeverTouched`, `Library.AFailedImportLeavesNothingBehind`,
   `Library.TheImportPreCheckRefusesWhatCannotBeCopiedSafely`; self-test "U018 an old project is imported …")
 - A5 Second app instance on the same library opens it read-only; a stale lock is taken over only after asking.
+  F17 M6 (U039b): read-only, no edit entry point changes the catalog or marks it unsaved (one notice says so);
+  exports still run but are not recorded; project settings apply to the session only (self-test "U039b M6 …").
   (`Library.ASecondInstanceFindsTheLockAndAStaleLockIsTakenOverOnlyWhenAsked`,
   `Library.ALockThatChangedSinceTheUserWasAskedIsNotTakenOver`; self-test "U018 a library open in another
   FrameKeeper …", "U018 an abandoned lock is taken over only after asking")

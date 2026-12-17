@@ -62,6 +62,10 @@ IdentityCheck verifyFileIdentity(const std::filesystem::path& p, const Fingerpri
 
 enum class BoundarySource : int { automatic = 0, templated = 1, manual = 2 };
 const char* boundarySourceName(BoundarySource s);
+/// M-10: where a print's upright came from. An automatic upright follows a new detection (re-detection);
+/// a turn by hand (Turn This Print Upright) stays unless the user chooses to replace hand edits.
+enum class UprightSource : int { automatic = 0, manual = 1 };
+const char* uprightSourceName(UprightSource s);
 
 /// Transform confirmed when a graded file was relinked (FK-002, U005, RFC-0006 §Confirmed transform): stored
 /// with the relink and applied as stored by preview and output — never guessed again.
@@ -142,7 +146,12 @@ struct ItemRecord {
     BoundarySource outerSource = BoundarySource::automatic;
     Shape inner{};
     BoundarySource innerSource = BoundarySource::automatic;
+    /// U040: the boundaries detection (or a template) last found, kept with the project so that Reset to
+    /// Detected still works after the project is saved and opened again; empty in projects of older versions.
+    std::optional<Shape> detectedOuter, detectedInner;
     int upright = 0;
+    /// M-10: projects written before the field read as automatic (docs/project-format.md §Items)
+    UprightSource uprightSource = UprightSource::automatic;
     double confidence = 0, outerConfidence = 0, innerConfidence = 0;
     std::vector<std::string> reasons;
     bool reviewed = false;
@@ -272,7 +281,10 @@ int exportTurns(const ScanRecord& scan, const ItemRecord& item, bool applyUprigh
 /// UX-04: turns the whole-scan view by `delta` quarter turns (normalised to 0–3).
 void rotateScanView(ScanRecord& s, int delta);
 /// Finds missing scans in `folder` by file name, then by quick fingerprint. Returns how many were relocated.
-int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder);
+/// `cancel` stops the search (what was found until then is kept): the app runs it as a background job, a
+/// large or offline folder must not freeze the window (audit M11).
+int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder,
+                  const CancelToken* cancel = nullptr);
 /// Resolves `relPath` against the project folder when `path` is missing.
 void resolveScanPaths(Project& p, const std::filesystem::path& projectDir);
 

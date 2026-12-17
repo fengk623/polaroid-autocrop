@@ -16,24 +16,13 @@ MenuBar {
         background: Rectangle { color: mbi.highlighted ? Theme.hoverOverlay : "transparent" }
     }
 
-    component Item2: MenuItem {
-        id: mi
-        property string keys: ""
-        implicitHeight: 26
-        contentItem: Item {
-            implicitWidth: lbl.implicitWidth + keysText.implicitWidth + 40
-            Text { id: lbl; text: mi.text.replace("&", ""); anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.fontBody; color: Theme.textPrimary; opacity: mi.enabled ? 1 : Theme.disabledOpacity }
-            Text { id: keysText; text: mi.keys || (mi.action && mi.action.shortcut ? mi.action.shortcut.toString() : ""); anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.fontCaption; color: Theme.textTertiary }
-        }
-        background: Rectangle { color: mi.highlighted ? Theme.selectionFill : "transparent" }
-    }
-    component Menu2: Menu {
-        background: Rectangle { implicitWidth: 280; color: Theme.surfacePanel; border.color: Theme.lineSection; radius: Theme.radius }
-    }
+    // M6: the shared themed menu (also every context menu); M5: shortcuts shown in the platform's words
+    component Item2: FkMenuItem {}
+    component Menu2: FkMenu { minWidth: 280 }
 
     Menu2 {
         title: qsTr("&File")
-        Item2 { action: Action { text: qsTr("New Project"); shortcut: StandardKey.New; onTriggered: cmd.newProject() } }
+        Item2 { objectName: "menuNewProject"; action: Action { text: qsTr("New Project"); shortcut: StandardKey.New; onTriggered: cmd.newProject() } }
         Item2 { action: Action { text: qsTr("Open Project…"); shortcut: StandardKey.Open; onTriggered: cmd.openProject() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("New Library…"); onTriggered: cmd.newLibrary() } }
@@ -42,18 +31,20 @@ MenuBar {
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Recover Unsaved Work…"); onTriggered: cmd.recoverWork() } }
         MenuSeparator {}
-        Item2 { action: Action { text: qsTr("Import Scans…"); shortcut: "Ctrl+I"; onTriggered: cmd.importScans() } }
+        Item2 { objectName: "menuImportScans"; action: Action { text: qsTr("Import Scans…"); shortcut: "Ctrl+I"; onTriggered: cmd.importScans() } }
         Item2 { action: Action { text: qsTr("Import Folder…"); shortcut: "Ctrl+Shift+I"; onTriggered: cmd.importFolder() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Save"); shortcut: StandardKey.Save; enabled: !App.readOnly; onTriggered: cmd.save() } }
-        Item2 { action: Action { text: qsTr("Save As…"); shortcut: "Ctrl+Shift+S"; onTriggered: cmd.saveAs() } }
+        Item2 { objectName: "menuSaveAs"; action: Action { text: App.isLibrary ? qsTr("Save Library as Project…") : qsTr("Save As…"); shortcut: "Ctrl+Shift+S"; onTriggered: cmd.saveAs() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Export Image Areas…"); shortcut: "Ctrl+E"; enabled: App.counts.prints > 0; onTriggered: cmd.exportImageAreas([]) } }
+        // F17 A8 (U031): the top bar's export button (the selection) lives here now
+        Item2 { objectName: "menuExportSelected"; action: Action { text: qsTr("Export Selected Image Areas…"); enabled: App.selectedItemIds.length > 0; onTriggered: cmd.exportImageAreas() } }
         Item2 { action: Action { text: qsTr("Export Full Prints…"); enabled: App.counts.prints > 0; onTriggered: cmd.exportFullPrints([]) } }
-        Item2 { action: Action { text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: App.counts.prints > 0; onTriggered: cmd.relink() } }
+        Item2 { objectName: "menuRelink"; action: Action { text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: App.counts.prints > 0; onTriggered: cmd.relink() } }
         Item2 { action: Action { text: qsTr("Export Final…"); shortcut: "Ctrl+Shift+E"; enabled: App.counts.relinked > 0; onTriggered: cmd.exportFinal([]) } }
         MenuSeparator {}
-        Item2 { action: Action { text: qsTr("Close Project"); shortcut: StandardKey.Close; onTriggered: cmd.newProject() } }
+        Item2 { objectName: "menuClose"; action: Action { text: App.isLibrary ? qsTr("Close Library") : qsTr("Close Project"); shortcut: StandardKey.Close; onTriggered: cmd.newProject() } }
         Item2 { action: Action { text: qsTr("Quit"); shortcut: "Ctrl+Q"; onTriggered: win.close() } }
     }
     Menu2 {
@@ -68,7 +59,7 @@ MenuBar {
     Menu2 {
         title: qsTr("&View")
         Item2 { action: Action { text: qsTr("Zoom In"); onTriggered: canvas.zoomStep(1) } keys: "Ctrl+=" }
-        Item2 { action: Action { text: qsTr("Zoom Out"); onTriggered: canvas.zoomStep(-1) } keys: "Ctrl+−" }
+        Item2 { action: Action { text: qsTr("Zoom Out"); onTriggered: canvas.zoomStep(-1) } keys: "Ctrl+-" }
         Item2 { action: Action { text: qsTr("Fit"); shortcut: "Ctrl+0"; onTriggered: canvas.fit() } }
         Item2 { action: Action { text: qsTr("100 %"); shortcut: "Ctrl+1"; onTriggered: canvas.zoomTo(100) } }
         Item2 { text: qsTr("Toggle Fit ↔ 100 %"); keys: "Z"; onTriggered: canvas.toggleFit() }
@@ -77,15 +68,28 @@ MenuBar {
         Item2 { text: qsTr("Full Print"); keys: "2"; onTriggered: canvas.mode = "print" }
         Item2 { text: qsTr("Image Area"); keys: "3"; onTriggered: canvas.mode = "image" }
         Item2 { text: qsTr("Composite"); keys: "4"; onTriggered: canvas.mode = "composite" }
-        Item2 { text: qsTr("Compare Split"); keys: "Y"; enabled: canvas.mode === "composite"; onTriggered: canvas.compare = !canvas.compare }
+        Item2 { text: qsTr("Compare Split"); keys: "Y"; enabled: canvas.mode === "composite" && App.currentItem.relinked === true; onTriggered: canvas.compare = !canvas.compare }
         Item2 { text: qsTr("Original ↔ Composite"); keys: "\\"; enabled: canvas.mode === "composite"; onTriggered: canvas.showOriginal = !canvas.showOriginal }
         Item2 { action: Action { text: qsTr("Show/Hide Overlays"); shortcut: "Ctrl+Shift+H"; onTriggered: canvas.showOverlays = !canvas.showOverlays } }
+        // F17 A19 (U038c): the image surround (also right-click on the canvas, Settings)
+        Menu2 {
+            objectName: "menuCanvasSurround"
+            title: qsTr("Canvas Surround")
+            Repeater {
+                model: Theme.surroundChoices
+                Item2 { required property var modelData; text: modelData.text; keys: (App.settings.canvasSurround || "medium") === modelData.value ? "✓" : ""; onTriggered: App.setSetting("canvasSurround", modelData.value) }
+            }
+        }
+        // pro-polish §4.6 (U034b): library grid cells
+        Item2 { objectName: "menuShowBadges"; text: qsTr("Show Badges"); keys: App.settings.libraryBadges !== false ? "✓" : ""; onTriggered: App.setSetting("libraryBadges", App.settings.libraryBadges === false) }
+        Item2 { objectName: "menuLabelTint"; text: qsTr("Tint Cells with Colour Labels"); keys: App.settings.libraryLabelTint === true ? "✓" : ""; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() } }
         Item2 { action: Action { text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() } }
         Item2 { action: Action { text: qsTr("Filmstrip"); shortcut: "Ctrl+Alt+3"; onTriggered: cmd.toggleFilmstrip() } }
+        Item2 { objectName: "menuFilmstripRatings"; text: qsTr("Ratings and Labels in Filmstrip"); keys: App.settings.filmstripRatings !== false ? "✓" : ""; onTriggered: App.setSetting("filmstripRatings", App.settings.filmstripRatings === false) }
         Item2 { action: Action { text: qsTr("All Panels"); shortcut: "Ctrl+Alt+0"; onTriggered: cmd.toggleAll() } }
-        Item2 { action: Action { text: qsTr("Full Screen"); shortcut: "F11"; onTriggered: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen } }
+        Item2 { action: Action { text: qsTr("Full Screen"); shortcut: "F11"; onTriggered: cmd.toggleFullScreen() } }
         Item2 { text: qsTr("Reset Layout"); onTriggered: cmd.resetLayout() }
     }
     Menu2 {

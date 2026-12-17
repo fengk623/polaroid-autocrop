@@ -1,4 +1,5 @@
 // PNG/JPEG readers and writers, whole-file decoding, sink factory (RFC-0003).
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
@@ -32,7 +33,7 @@ std::unique_ptr<ImageSink> makeTiffSink(const std::filesystem::path& p, const Wr
 std::FILE* openFile(const std::filesystem::path& p, const char* mode) {
 #if defined(_WIN32)
     std::wstring wm(mode, mode + std::strlen(mode));
-    return _wfopen(p.wstring().c_str(), wm.c_str());
+    return _wfopen(detail::win32Path(p).c_str(), wm.c_str()); // `\\?\` when long (A-L-M4)
 #else
     return std::fopen(p.c_str(), mode);
 #endif
@@ -555,6 +556,16 @@ Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* 
     auto src = openTiff(path, {});
     if (!src) return src.error();
     const ImageInfo& ii = (*src)->info();
+    // ST-U046-2: a damaged header (e.g. 65535 x 65535 px over a few kB) must not size the buffer. No
+    // compression TIFF uses shrinks pixels by more than ~1000:1 (Deflate's limit is ~1032:1), so pixels
+    // beyond 4096 x the file's size (+ 64 MB) cannot be in the file.
+    const uint64_t fileBytes = std::filesystem::file_size(path, ec);
+    const long double need = static_cast<long double>(ii.width) * static_cast<long double>(ii.height) *
+                             ii.channels * ((ii.bitsPerSample + 7) / 8);
+    if (!ec && need > static_cast<long double>(fileBytes) * 4096.0L + 64.0L * 1024 * 1024)
+        return makeError(Errc::damaged_file,
+                         "The image size in the TIFF header does not fit the file (the file is damaged)",
+                         pathToUtf8(path));
     auto b = ImageBuffer::create(ii.width, ii.height, ii.channels, ii.bitsPerSample);
     if (!b) return b.error();
     constexpr int64_t kBand = 256;
@@ -576,6 +587,7 @@ Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& final
     const auto dir = finalPath.parent_path().empty() ? std::filesystem::path(".") : finalPath.parent_path();
     if (!std::filesystem::is_directory(dir, ec))
         return makeError(Errc::not_found, "Output folder does not exist", pathToUtf8(dir));
+    detail::removeStaleTempFilesOnce(dir); // A-P-R3: ours, left by a crash, untouched for a day
     switch (opt.format) {
     case FileFormat::tiff:
         return makeTiffSink(finalPath, opt, false);

@@ -232,6 +232,7 @@ struct SideProfile {
     std::vector<double> frac; ///< fraction of non-frame pixels on the line at depth band0 + i
     std::vector<double> grad; ///< line-averaged |ΔE| between depth+1 and depth−1 (straight edges peak)
     double gbase = 1;         ///< typical gradient inside the frame band (texture level)
+    double mmpp = 1;          ///< mm per proxy px
     double fracEdgeMm =
         std::numeric_limits<double>::quiet_NaN(); ///< first sustained frac ≥ 0.5 (round frames)
 };
@@ -285,6 +286,7 @@ std::array<SideProfile, 4> sideProfiles(const LabImage& lab, const cv::RotRect& 
         tau[side] = t;
         SideProfile& sp = out[side];
         sp.band0 = band0;
+        sp.mmpp = mmpp;
         // sample a grid once: rows of the line at each depth
         const int nAlong = std::max(1, static_cast<int>(a1 - a0));
         const int nDepth = std::max(3, static_cast<int>(depthMax - band0));
@@ -318,12 +320,30 @@ std::array<SideProfile, 4> sideProfiles(const LabImage& lab, const cv::RotRect& 
     return out;
 }
 
+/// True when the lines just outside a profile edge (0.3–1 mm, at least 2 px) are mostly picture (non-frame
+/// fraction ≥ 0.5): the frame already ended further out, so the edge lies inside the picture.
+bool pictureOutside(const SideProfile& sp, size_t i) {
+    const int n0 = std::max(2, static_cast<int>(std::lround(0.3 / sp.mmpp)));
+    const int n1 = std::max(n0 + 1, static_cast<int>(std::lround(1.0 / sp.mmpp)));
+    double sum = 0;
+    int n = 0;
+    for (int k = n0; k <= n1; ++k) {
+        if (static_cast<int>(i) - k < 0) break;
+        sum += sp.frac[i - static_cast<size_t>(k)];
+        ++n;
+    }
+    return n > 0 && sum / n >= 0.5;
+}
+
 /// Strongest straight edge near the predicted depth (gradient peak weighted by distance to the prior).
 EdgePick edgeNear(const SideProfile& sp, double predPx, double tolPx) {
     // Strongest straight edge (peak/texture ≥ 2.5) near the prediction; weak texture peaks never win over a
-    // real edge because they are only considered when no real edge exists in the window.
-    EdgePick best, weak;
-    double bestScore = 0, weakScore = 0;
+    // real edge because they are only considered when no real edge exists in the window. A real edge with
+    // picture already outside it is an edge inside the picture (W-11: a light strip along the frame, then a
+    // dark picture: the strip→dark edge is stronger than the frame→strip edge); it is used only when no real
+    // edge has frame outside it.
+    EdgePick best, inside, weak;
+    double bestScore = 0, insideScore = 0, weakScore = 0;
     for (size_t i = 1; i + 1 < sp.grad.size(); ++i) {
         const double d = sp.band0 + static_cast<double>(i);
         if (std::abs(d - predPx) > tolPx) continue;
@@ -336,15 +356,22 @@ EdgePick edgeNear(const SideProfile& sp, double predPx, double tolPx) {
         const double den = ym - 2 * y0 + yp;
         const double off = std::abs(den) > 1e-12 ? 0.5 * (ym - yp) / den : 0.0;
         const EdgePick e{strength >= 2.5, d + std::clamp(off, -0.5, 0.5), strength};
-        if (e.found && score > bestScore) {
-            bestScore = score;
-            best = e;
-        } else if (!e.found && score > weakScore) {
+        if (e.found && !pictureOutside(sp, i)) {
+            if (score > bestScore) {
+                bestScore = score;
+                best = e;
+            }
+        } else if (e.found) {
+            if (score > insideScore) {
+                insideScore = score;
+                inside = e;
+            }
+        } else if (score > weakScore) {
             weakScore = score;
             weak = e;
         }
     }
-    return best.found ? best : weak;
+    return best.found ? best : inside.found ? inside : weak;
 }
 
 /// Upright border depths of a film type: top, right, bottom, left (mm).
@@ -378,6 +405,19 @@ double frameLikeFraction(const LabImage& lab, const cv::RotRect& r, const std::v
 /// (measured on Polaroid 600/i-Type scans); the peak choice is weighted towards the prediction.
 double borderTolMm(double border) {
     return std::max(3.0, 0.5 * border);
+}
+
+/// Depth (mm) of lines that are mostly picture (non-frame fraction ≥ 0.5) between the outer edge and 1 mm
+/// before a candidate inner edge at `innerMm`: a border wrongly predicted on the thin side runs into the
+/// picture (BUG-MAC-1: an Instax Mini turned 180° by the film-type choice).
+double imageInBorderMm(const SideProfile& sp, double mmpp, double innerMm) {
+    int n = 0;
+    for (size_t i = 0; i < sp.frac.size(); ++i) {
+        const double d = (sp.band0 + static_cast<double>(i)) * mmpp;
+        if (d > innerMm - 1.0) break;
+        if (sp.frac[i] >= 0.5) ++n;
+    }
+    return n * mmpp;
 }
 
 TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
@@ -416,6 +456,8 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                 } else {
                     const EdgePick e = edgeNear(prof[i], b / mmpp, borderTolMm(b) / mmpp);
                     tc.edges[i] = e;
+                    const double img = imageInBorderMm(prof[i], mmpp, e.found ? e.depthPx * mmpp : b);
+                    score += std::min(6.0, 0.5 * img);
                     if (!e.found)
                         score += 3.0;
                     else
@@ -839,6 +881,128 @@ cv::RotRect growRect(const cv::RotRect& r, const std::array<double, 4>& g) {
     return o;
 }
 
+/// A candidate cut by the scan border may have absorbed a non-paper band between the print and the border
+/// (a soft shade beyond the print that the border cuts off: weak foreground joined to the paper). Stage B
+/// looks only ≈ 2 mm inside the outline and cannot reach the paper there (W-11, #69). For each side lying on
+/// the scan border, the line-averaged colour from the side inward is compared with the frame colour of the
+/// sides not on the border (mean of their 1–3 mm bands, which must agree within ΔE 6); when the side starts
+/// with a band of another colour (ΔE > 4 for 0.5 mm) and the frame colour begins within 6 mm (ΔE below
+/// max(2.5, half the band's) for 1 mm), the side moves inward to 0.5 mm short of that point — only if the
+/// rectangle still is a card. Sides whose band is already frame coloured (paper continuing past the border)
+/// are left alone.
+void trimBorderBand(const LabImage& lab, Candidate& c, double mmpp, const SizeTol& tol) {
+    using Col = std::array<double, 3>;
+    auto dE = [](const Col& a, const Col& b) {
+        const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    const cv::RotRect r = c.rect;
+    const double W = static_cast<double>(lab.w), H = static_cast<double>(lab.h);
+    auto pointAt = [&](int side, double along, double depth) {
+        switch (side) {
+        case 0:
+            return localToProxy(r, along, depth);
+        case 1:
+            return localToProxy(r, r.w - depth, along);
+        case 2:
+            return localToProxy(r, along, r.h - depth);
+        default:
+            return localToProxy(r, depth, along);
+        }
+    };
+    auto inScan = [&](Vec2 p) { return p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H; };
+    const int maxD = static_cast<int>(6.0 / mmpp);
+    std::array<std::vector<Col>, 4> prof;
+    std::array<bool, 4> onBorder{};
+    for (int side = 0; side < 4; ++side) {
+        const double len = (side == 0 || side == 2) ? r.w : r.h;
+        const double a0 = 0.2 * len, a1 = 0.8 * len;
+        int near = 0, total = 0;
+        for (double a = a0; a <= a1; a += 1.0) {
+            const Vec2 p = pointAt(side, a, 0);
+            ++total;
+            if (p.x < 2 || p.y < 2 || p.x > W - 2 || p.y > H - 2) ++near;
+        }
+        onBorder[side] = total > 0 && near >= 0.25 * total;
+        for (int d = 0; d <= maxD; ++d) {
+            Col acc{0, 0, 0};
+            int n = 0;
+            for (double a = a0; a <= a1; a += 1.0) {
+                const Vec2 p = pointAt(side, a, d + 0.5);
+                if (!inScan(p)) continue;
+                float v[3];
+                detail::sampleLab(lab, p, v);
+                for (int q = 0; q < 3; ++q)
+                    acc[q] += v[q];
+                ++n;
+            }
+            if (n < 0.2 * total || n == 0) {
+                prof[side].push_back({std::nan(""), 0, 0});
+                continue;
+            }
+            prof[side].push_back({acc[0] / n, acc[1] / n, acc[2] / n});
+        }
+    }
+    const int b0 = static_cast<int>(1.0 / mmpp), b1 = static_cast<int>(3.0 / mmpp);
+    std::vector<Col> refs;
+    for (int side = 0; side < 4; ++side) {
+        if (onBorder[side]) continue;
+        Col m{0, 0, 0};
+        int n = 0;
+        for (int d = b0; d <= b1 && d < static_cast<int>(prof[side].size()); ++d) {
+            if (std::isnan(prof[side][d][0])) continue;
+            for (int q = 0; q < 3; ++q)
+                m[q] += prof[side][d][q];
+            ++n;
+        }
+        if (n == 0) continue;
+        for (int q = 0; q < 3; ++q)
+            m[q] /= n;
+        refs.push_back(m);
+    }
+    if (refs.empty()) return;
+    for (size_t i = 0; i < refs.size(); ++i)
+        for (size_t j = i + 1; j < refs.size(); ++j)
+            if (dE(refs[i], refs[j]) > 6.0) return; // frame colour not uniform: no reference
+    Col F{0, 0, 0};
+    for (const Col& m : refs)
+        for (int q = 0; q < 3; ++q)
+            F[q] += m[q] / static_cast<double>(refs.size());
+    const int run = std::max(2, static_cast<int>(1.0 / mmpp));
+    const int start = std::max(1, static_cast<int>(0.5 / mmpp));
+    std::array<double, 4> trim{0, 0, 0, 0};
+    for (int side = 0; side < 4; ++side) {
+        if (!onBorder[side]) continue;
+        const auto& P = prof[side];
+        // first depth inside the scan (the side may run beyond the border)
+        int first = 0;
+        while (first < static_cast<int>(P.size()) && std::isnan(P[first][0]))
+            ++first;
+        if (first > static_cast<int>(1.0 / mmpp)) continue;
+        bool band = true; // the side starts with a band that is not frame coloured
+        for (int d = first; d < first + start && band; ++d)
+            band = d < static_cast<int>(P.size()) && !std::isnan(P[d][0]) && dE(P[d], F) > 4.0;
+        if (!band) continue;
+        const double match = std::max(2.5, 0.5 * dE(P[first], F));
+        for (int d = first + start; d + run < static_cast<int>(P.size()); ++d) {
+            bool frame = true;
+            for (int k = d; k < d + run && frame; ++k)
+                frame = !std::isnan(P[k][0]) && dE(P[k], F) < match;
+            if (!frame) continue;
+            // 0.5 mm short of the frame colour: the paper edge (often a darker line) stays outside; stage B
+            // finds it from there
+            trim[side] = std::max(0.0, d - 0.5 / mmpp);
+            break;
+        }
+    }
+    if (trim == std::array<double, 4>{0, 0, 0, 0}) return;
+    std::array<double, 4> grow;
+    for (int i = 0; i < 4; ++i)
+        grow[i] = -trim[i];
+    const cv::RotRect t = growRect(r, grow);
+    if (matchesAnyCard(t, mmpp, tol)) c.rect = t;
+}
+
 double maxBorderMm() {
     double m = 0;
     for (const FilmType& t : builtinFilmTypes()) {
@@ -861,15 +1025,24 @@ bool scanIsOneCard(double wmm, double hmm) {
 
 /// Thin background margins along the scan border of a single-print scan (proxy px per side: top, right,
 /// bottom, left). A margin is a band at the border whose colour differs from the frame band 3–4 mm inside
-/// and that ends within 3 mm.
+/// and that ends within 3 mm. A band coloured like another side's frame band is frame, not background: on a
+/// print with thin side borders (an Instax Mini cropped in the scanner, ≈ 3 mm) the band 3–4 mm inside is
+/// already the picture, and the whole border would otherwise be trimmed off the outer (BUG-MAC-1).
 std::array<double, 4> scanMargins(const LabImage& lab, double mmpp) {
     std::array<double, 4> out{0, 0, 0, 0};
     const double mm = 1.0 / mmpp;
     const int maxD = static_cast<int>(4.0 * mm);
+    using Col = std::array<double, 3>;
+    auto dE = [](const Col& a, const Col& b) {
+        const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    std::array<Col, 4> frame{}, margin{};
+    std::array<bool, 4> measured{false, false, false, false};
     for (int side = 0; side < 4; ++side) {
         const bool horiz = side == 0 || side == 2;
         const int64_t len = horiz ? lab.w : lab.h;
-        std::vector<std::array<double, 3>> P;
+        std::vector<Col> P;
         for (int d = 0; d < maxD; ++d) {
             double acc[3] = {0, 0, 0};
             int n = 0;
@@ -903,24 +1076,32 @@ std::array<double, 4> scanMargins(const LabImage& lab, double mmpp) {
             P.push_back({acc[0] / n, acc[1] / n, acc[2] / n});
         }
         if (P.size() < static_cast<size_t>(3.5 * mm)) continue;
-        std::array<double, 3> F{0, 0, 0};
+        Col F{0, 0, 0};
         int nf = 0;
         for (size_t d = static_cast<size_t>(3.0 * mm); d < P.size(); ++d, ++nf)
             for (int q = 0; q < 3; ++q)
                 F[q] += P[d][q];
         for (int q = 0; q < 3; ++q)
             F[q] /= std::max(1, nf);
-        auto dE = [&](size_t d) {
-            const double a = P[d][0] - F[0], b = P[d][1] - F[1], c = P[d][2] - F[2];
-            return std::sqrt(a * a + b * b + c * c);
-        };
-        const double edge = dE(0);
+        frame[side] = F;
+        measured[side] = true;
+        const double edge = dE(P[0], F);
         if (edge < 6.0) continue; // the border is frame coloured: no margin
         for (size_t d = 1; d < static_cast<size_t>(3.0 * mm); ++d)
-            if (dE(d) < 0.5 * edge && (d + 1 >= P.size() || dE(d + 1) < 0.5 * edge)) {
+            if (dE(P[d], F) < 0.5 * edge && (d + 1 >= P.size() || dE(P[d + 1], F) < 0.5 * edge)) {
                 out[side] = static_cast<double>(d);
+                Col m{0, 0, 0};
+                for (size_t k = 0; k < d; ++k)
+                    for (int q = 0; q < 3; ++q)
+                        m[q] += P[k][q] / static_cast<double>(d);
+                margin[side] = m;
                 break;
             }
+    }
+    for (int side = 0; side < 4; ++side) {
+        if (out[side] <= 0) continue;
+        for (int other = 0; other < 4; ++other)
+            if (other != side && measured[other] && dE(margin[side], frame[other]) < 6.0) out[side] = 0;
     }
     return out;
 }
@@ -1194,6 +1375,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (missed > 0) res.warnings.push_back("possible_missed: " + std::to_string(missed));
         // Inner detection, film type and orientation per candidate.
         for (auto& c : cands) {
+            if (c.touchesEdge && !c.fillsScan && !c.imageOnly && !c.split) trimBorderBand(lab, c, mmpp, tol);
             // expand by one proxy pixel: partially covered edge pixels may have been below the threshold
             if (!c.fillsScan) {
                 c.rect.w += 2.0;

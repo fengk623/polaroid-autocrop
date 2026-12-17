@@ -1,6 +1,8 @@
 // Libraries (RFC-0018, PRD F16, docs/project-format.md §Libraries).
 #include "fk/library.hpp"
 
+#include "file_safety.hpp"
+#include "fk/color.hpp"
 #include "fk/image_io.hpp"
 #include "fk/metadata.hpp"
 #include "fk/product_info.hpp"
@@ -17,6 +19,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <sstream>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -31,6 +35,9 @@
 #include <io.h>
 #include <sys/stat.h>
 #else
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
 #include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
@@ -39,6 +46,11 @@
 #endif
 
 namespace fk {
+
+namespace {
+/// a lock is written by its process once it runs; clocks of file systems and of processes differ a little
+constexpr int64_t kLockProcessStartSlackSeconds = 5;
+} // namespace
 
 using json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
@@ -102,7 +114,7 @@ std::string manifestToJson(const LibraryManifest& m) {
     j["cover"] = m.cover;
     j["sources"] = json::array();
     for (const auto& s : m.sources)
-        j["sources"].push_back({{"path", s.path}, {"relPath", s.relPath}});
+        j["sources"].push_back({{"path", normalizePathText(s.path)}, {"relPath", s.relPath}});
     j["sort"] = json::object();
     if (!m.sortJson.empty()) {
         try {
@@ -144,7 +156,8 @@ Result<LibraryManifest> manifestFromJson(const std::string& text, OpenMode* mode
         m.name = j.value("name", "");
         m.cover = j.value("cover", "");
         for (const auto& s : j.value("sources", json::array()))
-            if (s.is_object()) m.sources.push_back({s.value("path", ""), s.value("relPath", "")});
+            if (s.is_object())
+                m.sources.push_back({normalizePathText(s.value("path", "")), s.value("relPath", "")});
         if (j.contains("sort") && j["sort"].is_object() && !j["sort"].empty()) m.sortJson = j["sort"].dump();
         m.createdAt = j.value("createdAt", "");
         m.openedAt = j.value("openedAt", "");
@@ -182,6 +195,17 @@ std::string folderStem(const fs::path& folder) {
     return n;
 }
 
+// A UUID (version 4 layout) derived from the catalog's project id, so a rebuilt manifest keeps one id
+std::string rebuiltLibraryId(const Project& catalog) {
+    if (catalog.projectId.empty()) return newUuid();
+    const std::string key = "fk.library-id/" + catalog.projectId;
+    std::string h = sha256Hex(key.data(), key.size()).substr(0, 32);
+    h[12] = '4';
+    h[16] = "89ab"[std::stoi(h.substr(16, 1), nullptr, 16) & 3];
+    return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) + "-" +
+           h.substr(20, 12);
+}
+
 bool containsId(const Project& p, const std::string& id) {
     for (const auto& s : p.scans) {
         if (s.scanId == id) return true;
@@ -193,7 +217,24 @@ bool containsId(const Project& p, const std::string& id) {
 
 // ---- backups
 // ------------------------------------------------------------------------------------------------
-// `catalog-YYYYMMDD-HHMMSS[-n].fkproj`, newest first by name (the stamp sorts as text)
+// `catalog-YYYYMMDD-HHMMSS[-n].fkproj`: the stamp, then n (the plain name is n = 1; written first)
+std::pair<std::string, long> backupOrder(const fs::path& file) {
+    const std::string n = pathToUtf8(file.filename());
+    const size_t at = std::strlen(kBackupPrefix);
+    const std::string stamp = n.substr(at, 15);
+    long seq = 1;
+    if (n.size() > at + 16 && n[at + 15] == '-') {
+        const size_t dot = n.find('.', at + 16);
+        const std::string digits =
+            n.substr(at + 16, dot == std::string::npos ? std::string::npos : dot - at - 16);
+        if (!digits.empty() && digits.size() < 9 &&
+            std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            seq = std::stol(digits);
+    }
+    return {stamp, seq};
+}
+
+// newest first: by stamp, then by suffix (A-L-L8: "…-2" was written after the plain name)
 std::vector<fs::path> backupFiles(const fs::path& folder) {
     std::vector<fs::path> out;
     std::error_code ec;
@@ -206,9 +247,8 @@ std::vector<fs::path> backupFiles(const fs::path& folder) {
             n.compare(n.size() - ext.size(), ext.size(), ext) == 0 && it->is_regular_file(ec))
             out.push_back(it->path());
     }
-    std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) {
-        return pathToUtf8(a.filename()) > pathToUtf8(b.filename());
-    });
+    std::sort(out.begin(), out.end(),
+              [](const fs::path& a, const fs::path& b) { return backupOrder(a) > backupOrder(b); });
     return out;
 }
 
@@ -225,12 +265,21 @@ bool readsAsProject(const fs::path& file) {
 Status rotateBackups(const fs::path& folder, const std::string& nowIso) {
     std::error_code ec;
     fs::create_directories(libraryBackupDir(folder), ec);
-    if (ec) return makeError(Errc::io_write, "Cannot create the library's backup folder", ec.message());
+    if (ec)
+        return makeError(Errc::io_write, "Cannot create the library's backup folder", systemErrorText(ec));
     const auto existing = backupFiles(folder);
     const int64_t t = isoUtcToEpoch(nowIso);
-    if (!existing.empty()) {
-        const int64_t last = backupEpoch(existing.front());
+    // A-L-L8: entries stamped after now were written before the clock was set back; the hour is measured
+    // from the newest entry that is not "in the future" (none: the history goes on now)
+    auto inFuture = [t](const fs::path& f) {
+        const int64_t e = backupEpoch(f);
+        return t >= 0 && e > t;
+    };
+    for (const auto& f : existing) {
+        if (inFuture(f)) continue;
+        const int64_t last = backupEpoch(f);
         if (last >= 0 && t >= 0 && t - last < kLibraryBackupIntervalSeconds) return {};
+        break;
     }
     auto text = readTextFile(libraryCatalogPath(folder));
     if (!text) return text.error();
@@ -240,8 +289,10 @@ Status rotateBackups(const fs::path& folder, const std::string& nowIso) {
         target = libraryBackupDir(folder) /
                  (std::string(kBackupPrefix) + stampOf(nowIso) + "-" + std::to_string(i) + ext);
     FK_TRY(writeFileAtomic(target, *text, false));
-    // the oldest go only after the new entry is written
-    const auto all = backupFiles(folder);
+    // the oldest go only after the new entry is written; after a clock change the entries written since
+    // count as the newest, so the work saved now is not the first to go
+    auto all = backupFiles(folder);
+    std::stable_partition(all.begin(), all.end(), [&](const fs::path& f) { return !inFuture(f); });
     for (size_t i = kLibraryBackupsKept; i < all.size(); ++i)
         fs::remove(all[i], ec);
     return {};
@@ -269,6 +320,47 @@ bool processAlive(int64_t pid) {
 #endif
 }
 
+/// When process `pid` started, in seconds since the epoch; −1 when it cannot be told (gone, not ours to
+/// query, or a system that does not say).
+int64_t processStartEpoch(int64_t pid) {
+    if (pid <= 0) return -1;
+#if defined(_WIN32)
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!h) return -1;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const BOOL ok = GetProcessTimes(h, &created, &exited, &kernel, &user);
+    CloseHandle(h);
+    if (!ok) return -1;
+    const uint64_t t = (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    return static_cast<int64_t>(t / 10000000ULL) - 11644473600LL; // 100 ns since 1601 → seconds since 1970
+#elif defined(__APPLE__)
+    proc_bsdinfo info{};
+    if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info))
+        return -1;
+    return static_cast<int64_t>(info.pbi_start_tvsec);
+#elif defined(__linux__)
+    auto stat = readTextFile(fs::path("/proc") / std::to_string(pid) / "stat");
+    auto sys = readTextFile(fs::path("/proc/stat"));
+    if (!stat || !sys) return -1;
+    const size_t close = stat->rfind(')'); // the command name may hold spaces and brackets
+    if (close == std::string::npos) return -1;
+    std::istringstream fields(stat->substr(close + 1));
+    std::string f;
+    for (int i = 3; i <= 22 && (fields >> f); ++i)
+        if (i == 22) break; // field 22: start time in clock ticks after boot
+    const size_t b = sys->find("\nbtime ");
+    const long ticks = ::sysconf(_SC_CLK_TCK);
+    if (f.empty() || b == std::string::npos || ticks <= 0) return -1;
+    try {
+        return std::stoll(sys->substr(b + 7)) + std::stoll(f) / ticks;
+    } catch (...) {
+        return -1;
+    }
+#else
+    return -1;
+#endif
+}
+
 int64_t fileAgeEpoch(const fs::path& p) {
     std::error_code ec;
     const auto ft = fs::last_write_time(p, ec);
@@ -283,8 +375,8 @@ int64_t fileAgeEpoch(const fs::path& p) {
 /// 1 = written, 0 = it already exists, −1 = another error (errno text in `why`).
 int createExclusive(const fs::path& p, const std::string& content, std::string& why) {
 #if defined(_WIN32)
-    const int fd =
-        _wopen(p.wstring().c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    const int fd = _wopen(detail::win32Path(p).c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                          _S_IREAD | _S_IWRITE);
     if (fd < 0) {
         if (errno == EEXIST) return 0;
         why = std::strerror(errno);
@@ -452,7 +544,7 @@ Result<Library> createLibrary(const fs::path& parent, const std::string& name) {
         return makeError(Errc::exists, "A folder with this name already exists", pathToUtf8(dest));
     const fs::path tmp = parent / pathFromUtf8("." + libraryFolderName(name) + ".fk-tmp-" + randomToken(8));
     if (!fs::create_directory(tmp, ec) || ec)
-        return makeError(Errc::io_write, "Cannot create the library folder", ec.message());
+        return makeError(Errc::io_write, "Cannot create the library folder", systemErrorText(ec));
     auto fail = [&](Error e) -> Result<Library> {
         std::error_code ignored;
         fs::remove_all(tmp, ignored); // only the folder made here
@@ -469,7 +561,8 @@ Result<Library> createLibrary(const fs::path& parent, const std::string& name) {
     if (auto st = writeFileAtomic(libraryManifestPath(tmp), manifestToJson(lib.manifest), false); !st)
         return fail(st.error());
     fs::rename(tmp, dest, ec);
-    if (ec) return fail(makeError(Errc::io_write, "Cannot move the new library into place", ec.message()));
+    if (ec)
+        return fail(makeError(Errc::io_write, "Cannot move the new library into place", systemErrorText(ec)));
     lib.folder = dest;
     lib.manifest.savedBy = product::kVersion;
     return lib;
@@ -512,7 +605,8 @@ Result<Library> openLibrary(const fs::path& folder, LibraryOpenInfo* info) {
         // nothing unique lives only in the manifest except cover, sources and sort, which are lost
         in.manifestSource = "catalog";
         manifestMode = OpenMode::read_write;
-        lib.manifest.libraryId = newUuid();
+        // A-L-L10: the same id at every open until it is saved (recovery snapshots are keyed by it)
+        lib.manifest.libraryId = rebuiltLibraryId(lib.catalog);
         lib.manifest.name = folderStem(folder);
         lib.manifest.createdAt = lib.catalog.createdAt;
         lib.manifest.modifiedAt = lib.catalog.modifiedAt;
@@ -701,9 +795,20 @@ LibraryLock readLibraryLock(const fs::path& folder, const LockOwner& me, const s
     l.ours = !me.token.empty() && l.owner.token == me.token;
     if (l.ours) return l;
     const int64_t beat = isoUtcToEpoch(l.heartbeatAt);
-    const bool silent = beat < 0 || (t >= 0 && t - beat > kLibraryLockStaleSeconds);
-    const bool ended = !l.owner.host.empty() && l.owner.host == me.host && !processAlive(l.owner.pid);
-    l.stale = silent || ended;
+    const bool thisComputer = !l.owner.host.empty() && l.owner.host == me.host;
+    bool alive = thisComputer && processAlive(l.owner.pid);
+    // M-6: after a restart (or long after the owner quit) its process id can belong to another program. A
+    // process that started after the lock was written is not the one that wrote it. Only with the real
+    // clock (no `nowUtc` given): the lock's times and the process's start must be on the same clock.
+    if (alive && nowUtc.empty()) {
+        const int64_t started = processStartEpoch(l.owner.pid), written = isoUtcToEpoch(l.startedAt);
+        if (started >= 0 && written >= 0 && started > written + kLockProcessStartSlackSeconds) alive = false;
+    }
+    // A-L-L13: a live process on this computer may only be napping (App Nap, a debugger): a longer limit
+    const int64_t limit = alive ? kLibraryLockSuspendedGraceSeconds : kLibraryLockStaleSeconds;
+    const bool silent = beat < 0 || (t >= 0 && t - beat > limit);
+    l.ended = thisComputer && !alive;
+    l.stale = silent || l.ended;
     return l;
 }
 
@@ -714,7 +819,7 @@ Result<LockAttempt> acquireLibraryLock(const fs::path& folder, const LockOwner& 
     const int r = createExclusive(libraryLockPath(folder), lockToJson(me, t, t), why);
     if (r < 0) return makeError(Errc::io_write, "The library folder cannot be written", why);
     LockAttempt a;
-    a.lock = readLibraryLock(folder, me, t);
+    a.lock = readLibraryLock(folder, me, nowUtc);
     if (r == 1 || a.lock.ours)
         a.state = LockState::acquired;
     else
@@ -724,21 +829,46 @@ Result<LockAttempt> acquireLibraryLock(const fs::path& folder, const LockOwner& 
 
 Status refreshLibraryLock(const fs::path& folder, const LockOwner& me, const std::string& nowUtc) {
     const std::string t = now(nowUtc);
-    const LibraryLock l = readLibraryLock(folder, me, t);
-    if (!l.ours) return makeError(Errc::conflict, "Another app instance took over this library");
-    return writeFileAtomic(libraryLockPath(folder), lockToJson(me, l.startedAt, t), false);
+    const fs::path path = libraryLockPath(folder);
+    LibraryLock l = readLibraryLock(folder, me, nowUtc);
+    // A-L-M8: a lock that is briefly unreadable (antivirus, a share coming back, a writer half-way) is read
+    // again before anything is decided
+    for (int retry = 0; retry < 3 && l.present && !l.readable; ++retry) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        l = readLibraryLock(folder, me, nowUtc);
+    }
+    if (l.ours) return writeFileAtomic(path, lockToJson(me, l.startedAt, t), false);
+    if (l.readable) return makeError(Errc::conflict, "Another app instance took over this library");
+    if (!l.present) {
+        // removed (a sync tool, a share that dropped it): recreated only if nobody else created one meanwhile
+        std::string why;
+        const int r = createExclusive(path, lockToJson(me, t, t), why);
+        if (r < 0) return makeError(Errc::io_write, "The library lock could not be renewed", why);
+        if (r == 1) return {};
+        const LibraryLock now2 = readLibraryLock(folder, me, nowUtc);
+        if (now2.ours) return {};
+        if (now2.readable) return makeError(Errc::conflict, "Another app instance took over this library");
+        return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
+    }
+    // still unreadable: nobody else's token is in it. Being written right now → try again at the next
+    // heartbeat; untouched for a while (damaged) → our lock is written again
+    std::error_code ec;
+    const auto mtime = fs::last_write_time(path, ec);
+    if (!ec && fs::file_time_type::clock::now() - mtime > std::chrono::seconds(kUnreadableLockSettleSeconds))
+        return writeFileAtomic(path, lockToJson(me, t, t), false);
+    return makeError(Errc::io_read, "The library lock could not be read", pathToUtf8(path));
 }
 
 Result<LockAttempt> takeOverLibraryLock(const fs::path& folder, const LockOwner& me, const LibraryLock& seen,
                                         const std::string& nowUtc) {
     const std::string t = now(nowUtc);
     LockAttempt a;
-    a.lock = readLibraryLock(folder, me, t);
+    a.lock = readLibraryLock(folder, me, nowUtc);
     if (a.lock.ours) {
         a.state = LockState::acquired;
         return a;
     }
-    if (!a.lock.present) return acquireLibraryLock(folder, me, t); // released meanwhile
+    if (!a.lock.present) return acquireLibraryLock(folder, me, nowUtc); // released meanwhile
     // the user was asked about a particular lock: a lock renewed or replaced since is asked about again
     const bool same = a.lock.owner.token == seen.owner.token && a.lock.heartbeatAt == seen.heartbeatAt;
     if (!a.lock.stale || !same) {
@@ -746,8 +876,8 @@ Result<LockAttempt> takeOverLibraryLock(const fs::path& folder, const LockOwner&
         return a;
     }
     FK_TRY(writeFileAtomic(libraryLockPath(folder), lockToJson(me, t, t), false));
-    a.lock =
-        readLibraryLock(folder, me, t); // another instance taking over at the same moment wins or loses here
+    a.lock = readLibraryLock(folder, me,
+                             nowUtc); // another instance taking over at the same moment wins or loses here
     a.state = a.lock.ours ? LockState::acquired : (a.lock.stale ? LockState::stale : LockState::held);
     return a;
 }
@@ -809,7 +939,7 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
         parent / pathFromUtf8("." + pathToUtf8(dest.filename()) + ".fk-tmp-" + randomToken(8));
     std::error_code ec;
     if (!fs::create_directory(tmp, ec) || ec)
-        return makeError(Errc::io_write, "Cannot create the library folder", ec.message());
+        return makeError(Errc::io_write, "Cannot create the library folder", systemErrorText(ec));
     auto fail = [&](Error e) -> Result<Library> {
         std::error_code ignored;
         fs::remove_all(tmp, ignored); // only the folder made here; the project is never touched
@@ -826,7 +956,7 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
     // folders the scans came from, for the folder list (references only)
     for (const auto& s : lib.catalog.scans) {
         const fs::path dir = pathFromUtf8(s.path).parent_path();
-        LibrarySource src{pathToUtf8(dir), genericRelative(dir, dest)};
+        LibrarySource src{normalizePathText(pathToUtf8(dir)), genericRelative(dir, dest)};
         if (!dir.empty() && std::find(lib.manifest.sources.begin(), lib.manifest.sources.end(), src) ==
                                 lib.manifest.sources.end())
             lib.manifest.sources.push_back(src);
@@ -846,7 +976,8 @@ Result<Library> migrateProjectToLibrary(const fs::path& project, const fs::path&
                               pathToUtf8(libraryCatalogPath(tmp))));
     if (options.failAt == "rename") return fail(makeError(Errc::io_write, "Renaming failed (test)"));
     fs::rename(tmp, dest, ec);
-    if (ec) return fail(makeError(Errc::io_write, "Cannot move the new library into place", ec.message()));
+    if (ec)
+        return fail(makeError(Errc::io_write, "Cannot move the new library into place", systemErrorText(ec)));
     return openLibrary(dest);
 }
 

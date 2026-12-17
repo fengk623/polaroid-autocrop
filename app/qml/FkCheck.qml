@@ -4,7 +4,9 @@ import QtQuick.Controls.Basic
 
 CheckBox {
     id: c
-    implicitHeight: Theme.hit
+    // L5: a wrapped two-line label gets its height
+    implicitHeight: Math.max(Theme.hit, implicitContentHeight + topPadding + bottomPadding)
+    focusPolicy: Qt.TabFocus // M2: Space after a click must not toggle the box again
     font.pixelSize: Theme.fontBody
     spacing: 8
     indicator: Rectangle {
@@ -13,9 +15,9 @@ CheckBox {
         y: (c.height - height) / 2
         radius: 3
         color: c.checked ? Theme.accent : Theme.controlFill
-        border.color: c.visualFocus ? Theme.accent : (Theme.dark ? Theme.lineSection : Theme.controlStroke)
+        border.color: c.visualFocus ? Theme.accent : c.checked ? Theme.accent : Theme.checkStroke
         border.width: c.visualFocus ? 2 : 1
-        Icon { anchors.centerIn: parent; visible: c.checked; name: "check"; size: 12; stroke: 2.2; color: Theme.onAccent }
+        Icon { anchors.centerIn: parent; visible: c.checked; name: "check"; size: 12; stroke: 2.2; color: Theme.textOnAccent }
     }
     contentItem: Text {
         leftPadding: c.indicator.width + c.spacing

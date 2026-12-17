@@ -57,3 +57,18 @@ Status: Accepted, implemented in U015 (D5: "natural blend is the right direction
 - **Limits of the evidence.** 7 prints, 826 and 1200 dpi; no 1600 dpi or round image area among the real samples;
   the ground truth is an agent draft awaiting the owner's review; ΔE00 is computed treating values as sRGB. Visual
   review sheets (`maskeval --crops`, 4× edge crops: scan · hard · feather 0.05 · preserve 0.02) stay local.
+
+## Composite preview re-blend (U038e, audit-perf 2026-12-15 #6)
+
+Status: Accepted, implemented in U038e (an extension of this module; no new module).
+- `CompositePreview::prepare(scan, req, scale)` samples once, on the preview grid, what no mask or stroke changes:
+  the scan as `compositeToBuffer` stores it and — only where a mask or an add stroke can reach (inside the image
+  area, or within the 4 px stroke limit) — the graded value the blend reads, the signed distance to the image area
+  and the pixel-centre containment. `render(mask, strokes)` only blends (`maskWeightAt` from the kept distance,
+  strokes on the pixel centre, the same blend arithmetic) and is byte-identical to `compositeToBuffer` for that
+  mask (tests `CompositePreview.RenderIsByteIdenticalToCompositeToBuffer`: pixel crop in all four uprights,
+  a rotated print, scaled previews, six masks with strokes; self-test U038e against the full read).
+- The caller keys the object by every other input (graded file stamp, boundaries, frame, upright, mapping,
+  profile, adjustment, scale; `matches()` checks the in-memory ones, test `AnyInputChangeNeedsANewPreview`). The
+  app keeps it for the current print only, counted in the byte budget (≤ 27 bytes per preview pixel for a 16-bit
+  RGB scan), dropped on memory pressure. The final output (`compositeItem`) does not use it and is unchanged.

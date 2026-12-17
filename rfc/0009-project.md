@@ -54,6 +54,11 @@ file overwritten after relinking was composited without any check.
   turn (≥ 0.80), the same embedded profile (recorded since this version). Same picture → a normal re-grade: used, the
   new hash recorded, the user told. Otherwise refused with the reason (size, picture, profile) — relink again.
   Relinks of versions before 0.6.0-alpha.5 (no confirmed transform) are refused when their file changed.
+- **Composite preview reuse (U038b, audit-perf #6):** the composite preview keeps, for the current print only, the
+  verified and decoded graded file, its profile and adjustment and the scan alone on the preview grid. A later
+  preview of the same print (a mask change) reuses them while the scan's and the graded file's `FileStamp` are the
+  ones taken before they were verified and nothing they were made from changed — the stamp rule of a job, extended to
+  the session for this preview only. Outputs (exports, final) always verify in full.
 - Renamed or moved scans are found only by content (`relocateScans`, fingerprint), never by name alone.
 
 Limits: Relocate still fingerprints candidate files on the UI thread (first/last MiB each, as before).
@@ -61,3 +66,10 @@ Tests: core `SourceIdentity.*` ×5 (replaced at same path — the former known i
 the full hash; renamed/moved found by content with a same-name decoy; stamp; graded re-check), self-test FK-007 ×6
 on a copy of the scan (whole-file hash at import; re-graded file used and hash updated; replaced picture refused with
 the reason; middle-byte change refused with the reason; changed scan shown as changed after reopening).
+
+## Path form on Windows (U039a, A-L-M9)
+Scan, edit and library-source paths are stored as `normalizePathText` gives them (Windows: `/` separators,
+upper-case drive letter, no trailing separator, no `\\?\` prefix; macOS/Linux unchanged) when they are read,
+resolved by `relPath` or relocated, and compared with `samePathText` (separator- and ASCII-case-insensitive on
+Windows). Before, `C:\x\scans` and `C:/x/scans` were two folders: duplicate imports, an empty folder filter and
+duplicate folder entries.

@@ -177,6 +177,18 @@ std::optional<EditFileName> parseEditFileName(const std::string& stem) {
             return e;
         }
     }
+    // N-1b (#89): "<scan>_Pnn_EDIT" + a separator + anything, without "_vNNN" ("…_P01_EDIT-graded"): print
+    // Pnn of that scan, version 0 = its latest export. Still weak evidence (RFC-0006 §Relink v2). A
+    // malformed version ("_EDIT_v001graded") is not read as "no version".
+    static const std::regex unversioned(R"re(^(.*)_P(\d{2,3})_EDIT(?!_v\d)[-_ .(].+$)re");
+    std::smatch m;
+    if (std::regex_match(stem, m, unversioned)) {
+        EditFileName e;
+        e.scanStem = m[1].str();
+        e.itemIndex = std::stoi(m[2].str());
+        e.version = 0;
+        return e;
+    }
     return std::nullopt;
 }
 
@@ -192,6 +204,13 @@ std::vector<std::string> sidecarStemCandidates(const std::string& stem) {
         if (cur.empty()) break;
         out.push_back(cur);
     }
+    // N-1 (#89): an addition after the exported name ("<scan>_P01_EDIT_v001-graded", "… final v2"): the
+    // exported name up to a separator. File-name evidence is weak (RFC-0006 §Relink v2), so a prefix is
+    // enough.
+    static const std::regex exported(R"re(^(.*_P\d{2,3}_EDIT_v\d{3,})[-_ .(].+$)re");
+    std::smatch m;
+    if (std::regex_match(stem, m, exported) && std::find(out.begin(), out.end(), m[1].str()) == out.end())
+        out.push_back(m[1].str());
     return out;
 }
 

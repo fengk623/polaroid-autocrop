@@ -1097,3 +1097,64 @@ Status words: done · failed · blocked · not started · hypothesis (not yet ve
 - Done: VERSION 1.0.0-rc.1 (no code change from 0.8.0-alpha.5), CHANGELOG, release notes v1.0.0-rc.1 (changes since
   the last public release v0.6.0-alpha.1), USER-GUIDE version lines, COMPLETION, PROGRESS. Plan: push to #35, CI,
   merge #34 → #35, publish v1.0.0-rc.1 from `main` (release workflow, publish), then the acceptance guide.
+
+## 2026-12-15
+
+### 18:38– — F17 pro polish, wave 1 (owner away; delegated)
+- Owner brief: polish in the design language of the reference catalog/raw editors (principles only, IP rule in
+  PRD/F17), optimise what is worth it, test and fix every bug, archive first; many agents allowed; local compute and
+  GitHub allowed; never touch the owner's other files.
+- Archive: branch `archive/1.0.0-rc.1` (7630477); tag pushes are refused by the session's proxy.
+- Toolchain in the cloud VM (2 vCPU, 7 GB): deps superbuild; Qt 6.8.3 qtbase/qtshadertools/qtdeclarative from the
+  GitHub mirrors (no OpenGL → software Qt Quick), 1 h 35 min. Baseline on main: core 252/252, self-test 282/282
+  (software renderer). The owner allowed CI artifact downloads (blob host) so macOS CI screenshots can be read.
+- Research and audits (read-only agents): design spec (docs/design/pro-polish-spec.md), logic audit (31 bugs, 5
+  high), QML audit (50 findings, 3 bug-high), performance audit (top 8 + correctness risks). PRD/F17-pro-polish.md
+  written from them (A1–A25, units U030–U039).
+- Wave 1 merged into `unit/U030-polish` (each unit PR green on Linux, macOS, Windows first): #36 U030a tokens v2 +
+  literal check; #37 U039b re-detection keeps prints / confirmations / read-only guard; #38 U039c lifecycle and
+  output; #40 U039a core file safety, paths, long paths; #39 U039d UI behaviour bugs. Conflicts resolved by hand
+  (bug log rows, self-test run order, rotateUpright guard + no-op turn, toasts: U039d's id-keyed version).
+- Merged tree, local: core 280/280; self-test 363 passed, 0 failed; all repository checks pass. Draft integration
+  PR #42 (unit/U030-polish → main) for CI on the whole.
+- Traps added: T28 (QML `on…` properties are handlers), T29 (git stash is shared across worktrees).
+- Wave 2 started: U031 workspace switch + activity, U032 panels/fields, U033 ratings/labels/HUD, U034 library bar +
+  loupe, U036 dialogs/home/Tab, U038b app performance; running from wave 1: U038a core performance, U038c canvas.
+- Mac mini: the owner linked the desktop app on it, but the session's device link still points at the owner's
+  Windows PC (busy with research — not touched); it switches at a turn boundary.
+
+## 2026-12-16
+
+### 00:00– — F17 wave 2 integrated; budget cut to at most 3 agents
+- 2026-12-15 22:34 the owner asked to reduce the swarm to normal use, at most 3 agents at once. Running agents were
+  told to wrap up; each opened its PR and stopped.
+- Merged into `unit/U030-polish` (local build and full self-test after each merge; conflicts by hand): #41 U038a core
+  performance; #44 U033 ratings/labels/flags/HUD; #45 U031 workspace switch + activity indicator; #46 U032 panels,
+  right rail, number fields; #43 U038c canvas speed + surround; #47 U038b app-side performance; #48 U036 dialog
+  buttons, home page, Tab keys; #49 U034 library bar, empty states, single view (loupe).
+- Bugs found while integrating (BUGLOG ST-INT-1…6), each with a check: the Lanczos fast path still cut columns at
+  64 taps (core red on all OSes after U038a + U039a); undefined bound to the prints-per-scan spin box; after U038b
+  the edit workspace's filmstrip and scan list, alive behind the library, made a library without its cache decode
+  every scan; U034's overlay drew ★ text; order effects in the self-test (a saved open section, scrubbable fields
+  read-only until clicked, the text scenario's label-column check without a print); two selected rows in the
+  libraries list on the home page.
+- Merged tree, local: core 295/295; self-test 470 passed, 0 failed, 0 skipped; text scenario 35/35 in zh_CN 1×,
+  zh_CN 2× and en 1.5×; freeze list 75 passed + 3 by CI steps + 3 manual; all repository checks. CI on #42 at
+  61c433c: all jobs green on Linux, macOS and Windows, both packages built.
+- Visual review of the merged snapshots (edit, library grid, single view, home in both themes, dialogs, 1100 px):
+  one bug (ST-INT-6); the stray chevrons in the 1100 px snapshots are software-renderer residue, not items (T30).
+- Wave 3 (2 agents): U034b library grid cell (spec §4.6), U038d thumbnails off the UI thread (U038b's open item).
+
+### 01:35–03:30 — F17 waves 3–4 (owner allowed 7, then 10 agents for a limited time)
+- Merged: #51 U034b library cell; #50 U038d thumbnails off the UI thread; #52 U043 guide + rc.2 notes; #53 U040
+  edit-workflow bugs (3 medium); #54 U041 library-workflow bugs (2 medium); #55 U042 Chinese / 2× / light / keyboard
+  (4 bugs + 回导 wording); #56 U038e composite re-blend (≈ 0.21 s from 1.2–1.4 s); #57 U035b filmstrip under the
+  single view; #58 U044 large-scan scenario (not yet run); #59 U048 rc.1 compatibility (no incompatibility); #60
+  U047 review (1 low); #61 U046 malformed TIFF (1 medium fixed, 1 medium open).
+- Integration fixes: ST-INT-7 (library Tab hid the workspace switch and activity indicator); the loupe zoom checks'
+  pointer moved off the clamp zone once the filmstrip made the view shorter; FK-005's preview step given room for
+  four previews (ST-INT-8); the light-theme cell gap back to white (a dark gap failed the ring's 3:1 contrast);
+  braces for -Wdangling-else in the new TIFF test.
+- Disk: 98 % full at 02:19; deleted only merged units' build/scratch dirs and my own old self-test outputs (36 GB).
+- Complete stack, local: core 310/310; self-test 520 passed, 0 failed, 0 skipped. VERSION 1.0.0-rc.2, CHANGELOG,
+  release notes filled in.

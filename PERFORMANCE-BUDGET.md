@@ -59,5 +59,152 @@ run's `scenario-memory.json` (`mallocInUseMB`, `mallocFreeMB`).
 
 Not yet measured: real 8 GB / 16 GB laptops (HV), app idle/preview working set on macOS/Windows outside CI.
 
+### 3.2 Core hot paths, U038a (perf audit #1, #4, #7, #8), cloud Linux VM
+Machine: cloud Linux VM, 2 vCPU (Intel Xeon 2.1 GHz, SHA-NI present), 7 GB RAM, Ubuntu 24.04; Release build, GCC 13.
+These numbers are from that machine only. Before = `unit/U030-polish` ce7c157 with only `fkcli bench` added
+(`/home/claude/wt/u038a-base`), after = `unit/U038a-core-perf`; both binaries run alternately in one script while
+holding the build lock (no other build running, load ≈ 1.1–1.5 = the benchmark itself), page cache warm (files read
+once before timing), best of 2–3 runs unless two runs are listed. Inputs (fkfixture, seed 3, 4 prints, 16-bit RGB,
+LZW, sRGB ICC): **(A)** 1200 DPI A4, 10205 × 14031, 16-row strips, 954 MB file; **(B)** 1600 DPI A4,
+13606 × 18709, 256² tiles, 1.66 GB file. Commands: `fkcli bench sha|detect|region|display|straighten <scan>
+[--threads N] [--sha portable]`, `fkcli bench diff`, `fkcli perf <scan> --what print`.
+
+| Path | Input | Before | After | Output |
+| --- | --- | --- | --- | --- |
+| SHA-256 of the whole file (`sha256File`: import, scan open, composite preview, export records) | (A) / (B) | 3.88 s (235 MB/s) / 6.70 s (236 MB/s) | 0.74 s (1232 MB/s) / 1.29 s (1231 MB/s) with x86 SHA-NI; portable fallback 294 / 291 MB/s | same digests |
+| Export of the 4 prints, pixel crop, 16-bit LZW TIFF (3 SHA passes per output) | (A) | 21.6 s (5.86, 5.49, 6.00, 4.22) | 16.4 s (4.54, 4.13, 4.69, 3.06) | peak RSS 343 MB both |
+| Proxy (`buildProxy`), 1 → 2 decode workers | (A) | 4.06 / 5.09 s | 1 worker 4.28 / 4.45 s; 2 workers 2.85 / 2.29 s | proxy bit-identical (SHA-256 of the floats) |
+| | (B) | 8.39 / 8.62 s | 1 worker 7.75 / 7.95 s; 2 workers 3.95 / 5.33 s | bit-identical |
+| Stage B (full-resolution refinement pass) | (A) | 2.97 / 2.97 s | 2 workers 1.58 / 1.68 s | detection result identical (SHA-256 of the result JSON without timings) |
+| | (B) | 5.49 / 5.69 s | 2 workers 3.06 / 4.65 s | identical |
+| Detection total (proxy + stage A + stage B) | (A) | 7.96 / 9.18 s | 2 workers 5.36 / 4.88 s | identical |
+| | (B) | 14.67 / 15.12 s | 2 workers 7.79 / 10.78 s | identical |
+| Detection accounted peak / peak RSS | (A) / (B) | 197 / 239 MB, 192 / 234 MB | 2 workers 217 / 262 MB, 238 / 282 MB | — |
+| `loadRegion` of the 4 prints (read step of upright/straightened export, composite) | (A) | 6.90 / 6.95 s | 1 worker 5.47 / 5.42 s; 2 workers 3.03 / 2.95 s | bytes identical |
+| | (B) | 7.90 / 7.43 s | 1 worker 5.12 / 5.13 s; 2 workers 3.07 / 3.25 s | bytes identical |
+| Straightened export of the 4 prints (Lanczos-3; `parallelFor` uses 1 worker on 2 vCPU) | (A) | 46.9 s (12.6, 12.1, 13.6, 8.6) | 25.9 s (7.1, 6.9, 7.2, 4.8) | pixel-identical: max \|Δ\| 0 over 230 M samples |
+| Display transform 16-bit → 8-bit RGB (4096 × 2048 region, scan sRGB → Adobe RGB) | (A) / (B) | 7.1 / 7.1 Mpx/s | 30.6 / 29.9 Mpx/s | ≤ 1 code from the full pipeline (test) |
+| Display transform float → 8-bit RGB (5 Mpx, proxy display) | — | 6.2 / 6.0 Mpx/s | 42.2 / 39.5 Mpx/s | ≤ 1 code (test) |
+| Display transform creation | — | 1 ms | 20 ms (tables + check on ≈ 45 000 colours) | — |
+
+Reading: decode workers default to min(4, hardware threads − 1) — **1 on this 2-vCPU VM**, so the app here keeps the
+serial timings; the 2-worker rows show the scaling the default gives on machines with ≥ 3 hardware threads (not
+measured on such a machine yet). The serial "after" rows of `loadRegion` came out faster than "before" in every
+run; the code path is the same loop, and the reason was not investigated (no claim is made for it). Not measured:
+macOS (ARMv8 SHA2 path), Windows, real scans, uncompressed scans (decoded serially by design).
+
+### 3.3 Edit canvas: paint and frame time per interaction frame (U038c)
+Machine: cloud Linux VM (Linux 6.18, 2 vCPU Intel Xeon 2.1 GHz, 7.8 GB RAM, shared with other builds), Qt 6.8.3,
+offscreen QPA, **software Qt Quick renderer** (no GPU). Input: fkfixture 1200 DPI A4 16-bit RGB LZW, 4 prints,
+10205 × 14031 (954 MB; `fkfixture --dpi 1200 --count 4 --bits 16 --seed 3`). Command:
+`FK_BENCH_WINDOW=WxH [QT_SCALE_FACTOR=2] FrameKeeper --self-test DIR --scan scan.tif --scenario canvasperf`
+(`scenario-canvasperf.json`). 40 mouse moves per case, each waiting for the frame it causes. **Paint** =
+`ScanCanvas::paint` alone (QPainter, the same code on every OS); **frame** = mouse event → frame swapped (adds the
+software renderer's compositing, which a GPU backend replaces with a texture upload). Median / p90 in ms.
+Before = `cad44d9` (QQuickPaintedItem repainting everything every frame); after = U038c (cached layer).
+
+| Window (canvas device px) | Case | Paint before | Paint after | Frame before | Frame after |
+| --- | --- | --- | --- | --- | --- |
+| 1440 × 900 @1× (868 × 677) | drag a handle, fit (4.6 %) | 10.6 / 12.5 | 1.7 / 2.0 | 16.5 / 18.4 | 7.1 / 7.4 |
+| | pan, fit (clamped: repaint only) | 11.5 / 12.1 | 0.2 / 0.3 | 17.6 / 18.3 | 6.2 / 6.2 |
+| | drag a handle, 100 % (full resolution) | 2.4 / 2.7 | 1.2 / 1.3 | 8.3 / 8.7 | 7.0 / 7.2 |
+| | pan, 100 % | 1.9 / 2.2 | 0.5 / 0.6 | 7.9 / 8.3 | 6.5 / 6.7 |
+| | drag a handle, Full Print (fit to the print) | not measured | 5.4 / 5.9 | not measured | 11.1 / 11.7 |
+| 2560 × 1440 @2× (3976 × 2434 = 9.7 Mpx) | drag a handle, fit | 58.6 / 62.6 | 8.1 / 8.9 | 75.4 / 78.8 | 19.7 / 21.0 |
+| | pan, fit | 50.5 / 60.1 | 3.4 / 4.0 | 66.4 / 76.9 | 15.7 / 17.7 |
+| | drag a handle, 100 % | 25.0 / 27.7 | 5.7 / 7.0 | 38.7 / 42.2 | 15.8 / 17.5 |
+| | pan, 100 % | 23.4 / 25.6 | 5.4 / 5.7 | 37.7 / 39.3 | 17.8 / 19.3 |
+| | drag a handle, Full Print | not measured | 16.7 / 21.7 | not measured | 28.9 / 34.1 |
+
+What changed: the frame (surround, scan image, full-resolution patch, composite, dim mask, compare divider, the
+overlays of every print not being dragged) is drawn once into a device-resolution image and reused while nothing it
+shows changes; a drag frame blits it and draws the dragged print's overlays only, inside the screen area they cover
+(`update(rect)`); a pan by whole device pixels shifts it and draws the strips that came into view. Quad outlines are
+stroked as four lines (QPainter's scanline path) instead of a polygon (its general path filler was ≈ 20 ms per
+outline of a print filling a 2× view). Not changed: geometry (core geometry only), display colour management, the
+overlay colours. Remaining: on a GPU backend QQuickPaintedItem still uploads its image (the dirty rectangle only
+during a drag); a scene-graph canvas (audit-perf #9) would remove that and was not needed on this measurement. Real
+machines (GPU renderer, 4K/5K displays) are not measured (HV).
+
+Gate: self-test "U038c the canvas paints a drag frame within 16 ms" (p90 of 30 drag frames at fit, CI's 300 DPI scan
+in a 1440 × 900 window, and no layer rebuild during the drag). 16 ms is one 60 Hz frame; measured here ≈ 2 ms.
+### 3.4 App-side waits, U038b (perf audit #2, #3, #5, #6, #10), cloud Linux VM
+Machine: cloud Linux VM, 2 vCPU, 7 GB RAM, Ubuntu 24.04, RelWithDebInfo build, Qt 6.8.3 offscreen with the
+**software** Qt Quick renderer (no GPU). These numbers are from that machine only. Before = `unit/U030-polish`
+73096ce plus the scenario only, after = U038b's app changes on the same core (before U038a was merged); each run
+alone while holding the build lock. Command: `FK_BENCH_LIBRARY=300,1000 FrameKeeper --self-test DIR --scan
+scan400.tif --scenario timings` (`scenarioTimings`; fkfixture `--dpi 400 --count 4 --seed 3 --bits 16`, 108 MB,
+LZW strips; the library is N names of a quarter-size 8-bit copy, 4 prints each, thumbnails cached). One run each.
+
+| Wait | Before | After | Note |
+| --- | --- | --- | --- |
+| Import → first picture / detection done | 2326 / 2348 ms | 1961 / 2704 ms | the picture now comes before the result; the detection total was not faster in this single run |
+| Project of 6 scans: open → scan on screen | 1737 ms | 1754 ms | — |
+| Same, 5 clicks while it opens → last clicked scan shown | 10148 ms | 5072 ms | the clicked scan goes first; other scans still read for their thumbnails (low priority) |
+| 5 clicks through scans not in memory → last shown | not measured (the first run's scenario ended on a scan still in memory) | 2093 ms, superseded openings cancelled | self-test: 3 of 4 openings `cancelled` (before: all `succeeded`) |
+| Full-resolution view, 5 pans 200 ms apart → Full after the last pan | 2800 ms | 807 ms | superseded requests cancelled |
+| Composite preview after a mask change (400 dpi print) | 1979–2106 ms | 1221–1424 ms | first preview ≈ 2.1 s both; pixels identical (self-test) |
+| Library 300 / 1000 scans: open (UI thread blocked) | 660 / 2525 ms | 181 / 418 ms | thumbnails read when shown, on the image loader thread |
+| Thumbnails held in memory after open | 283 / 945 MB | 0.9 / 0.9 MB | malloc in use after open: 486 → 119 MB / 1189 → 165 MB |
+| Rating click (mean / max of 20) | 4.4 / 8.3 ms; 29.4 / 44.2 ms | 3.4 / 5.8 ms; 11.5 / 24.7 ms | only the changed cell is announced |
+| Selection click (mean of 20) | 7.7 / 47.8 ms | 6.6 / 18.7 ms | — |
+| Recovery snapshot, UI thread | 88 / 296 ms | 0.6 / 1.7 ms (copy; written on the io lane in 64 / 163 ms) | — |
+
+Not done in U038b: the audit's < 0.2 s mask re-blend needs cached samples inside the core renderer (a new core
+API; U038b may not change `core/`), so the mask change still composited once at preview size — done in U038e below.
+Not measured: macOS, Windows, real scans, a GPU renderer.
+
+U038e (2026-12-16, same VM and command with `FK_BENCH_LIBRARY=1`, i.e. without the library part; one run, holding
+the build lock; build d1942f7): the composite preview keeps a core `fk::CompositePreview` per print, so a mask
+change only blends again (RFC-0007 §Composite preview re-blend). 400 dpi print, preview 1414 × 1709 (scale 1),
+three feather widths 0.3 / 0.6 / 0.15 mm:
+
+| Wait | Before (U038b, row above) | After (U038e) | Note |
+| --- | --- | --- | --- |
+| Composite preview after a mask change, request → preview shown | 1221–1424 ms | 208–223 ms | the rest is the edge-change measure, display conversion and job hand-off (not profiled separately) |
+| Compositing inside that request | ≈ 693 ms (full composite, measured in the same run with the test hook) | 35–51 ms (blend only) | self-test check: < 0.3 s and pixel-identical to the full composite |
+| First composite preview of the print (reads, verifies, samples) | ≈ 2.1 s | 1139 ms | not a goal of U038e; this run's machine load differs from U038b's |
+
+Same build, `--scenario perf` on a 300 dpi fixture (`--dpi 300 --count 3 --seed 3 --bits 16`), preview 1103 × 1317:
+blend 24 ms (request 134 ms) vs full composite 498 ms (request 746 ms), same pixels. The audit's < 0.2 s goal is met
+by the blend; the whole request is ≈ 0.21 s on this 2-vCPU VM. Memory (computed from the buffer sizes, not
+measured): the kept preview holds at most 27 bytes per preview pixel for a 16-bit RGB scan (scan 6, distance 8,
+flag 1, resampled graded values 12; 21 on the exact path), ≤ 65 MB for the 400 dpi print, counted in the cache
+budget and dropped on memory pressure, instead of the decoded graded file plus the scan-only buffer (two 16-bit
+RGB images, ≈ 25–30 MB). Not measured: macOS, Windows, real scans.
+
+U038d (2026-12-16, same VM, same command, one run each, before = `unit/U030-polish` 61c433c with only the
+counters and checks added): the scan list and filmstrip of the edit workspace (alive behind the library) loaded
+their thumbnails synchronously: 36 / 72 of 78 / 141 cached-thumbnail decodes of the 300 / 1000 runs ran on the UI
+thread (counts are cumulative over the run; U038b's run had 36 / 72 of 98 / 211). After (asynchronous Images,
+picture kept until the next revision is ready, pixmap cache): 0 of 73 / 130 decodes and 0 of 190 / 300 provider
+thumbnail requests on the UI thread; library open 199 / 518 → 180 / 507 ms (within run-to-run noise). The
+self-test "U038d … stepping through them in the edit workspace" (6 scans, two passes): 65 provider requests (24
+decodes) on the UI thread before, 0 after.
+
+
+### 3.5 Very large scans, U044 scenario (run at integration)
+Machine: cloud Linux VM, 2 vCPU, 7 GB RAM (other jobs idle), Qt 6.8.3 offscreen, software Qt Quick renderer,
+RelWithDebInfo; cache budget 502 MB. Input: `fkfixture --dpi 1200 --count 4 --bits 16 --seed 3` (10205 × 14031,
+16-bit RGB LZW, 954 MB). Command: `FrameKeeper --self-test DIR --scan scan.tif --scenario largescan`
+(`scenario-largescan.json`). One run, at 5767bae's tree (1.0.0-rc.2). Peak RSS is reset before each step.
+
+| Step | Time | Peak RSS | Cache | Accounted peak |
+| --- | --- | --- | --- | --- |
+| Import → first picture / detection done | 6.1 s / 10.1 s | 465 MB | 32 MB | 197 MB |
+| Canvas at fit / 100 % (Full shown) | 0.20 s / 0.69 s | 295 / 346 MB | 32 / 75 MB | 197 MB |
+| Switch prints (4) | 52–70 ms each | 353 MB | 72 MB | 197 MB |
+| Export all 4 image areas (318 MB written) | 12.9 s | 569 MB | 72 MB | 223 MB |
+| Cancel an export / a detection midway | idle after 40 ms / 4 ms; no temp file, prints kept | 569 MB | 72 MB | 171 MB |
+| Composite preview of a relinked print | 8.3 s (first preview) | 893 MB | 91 MB | 485 MB |
+| Final export of that print | 7.4 s | 970 MB | 91 MB | 584 MB |
+| Project of 3 such scans: import / each switch | 28.7 s / 0.22–0.23 s | 863 / 733 MB | 78 MB (≤ 3 proxies) | 584 MB |
+| Project closed | — | RSS 682 MB (glibc keeps freed pages; malloc in use 54 MB) | 2 MB | — |
+
+Reading: the cache stays far under its budget at every step; the accounted peak (transient buffers of the final
+export at full resolution) is 584 MB, the RSS peak 970 MB — fine on 8 GB machines, the smallest the owner uses.
+Cancelling is prompt and clean. After closing, the memory is free inside the allocator (54 MB in use), not
+leaked. Not measured: macOS / Windows, GPU renderer, the owner's own 679 MB scans.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

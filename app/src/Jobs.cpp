@@ -19,13 +19,24 @@ bool isActive(const QString& state) {
 }
 } // namespace
 
+namespace {
+std::atomic<int> liveJobs{0};
+} // namespace
+
 struct JobRunner::Job {
+    Job() { ++liveJobs; }
+    ~Job() { --liveJobs; }
+    Job(const Job&) = delete;
+    Job& operator=(const Job&) = delete;
     int id = 0;
     Lane lane = Lane::io;
     uint64_t estimate = 0;
     JobContext ctx;
     std::atomic<bool> finished{false};
     std::mutex m;
+    QRunnable* runnable = nullptr; ///< while queued (guarded by m): raise() takes it back from the pool
+    bool started = false;          ///< guarded by m
+    QThreadPool* pool = nullptr;
     std::chrono::steady_clock::time_point lastReport{};
 };
 
@@ -43,7 +54,7 @@ JobRunner::~JobRunner() {
 }
 
 int JobRunner::start(Lane lane, const QString& title, std::function<void(JobContext&)> work,
-                     std::function<JobDone(const JobOutcome&)> done, uint64_t estimateBytes) {
+                     std::function<JobDone(const JobOutcome&)> done, uint64_t estimateBytes, int priority) {
     auto job = std::make_shared<Job>();
     job->id = nextId_++;
     job->lane = lane;
@@ -53,9 +64,16 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
     const bool visible = lane != Lane::io;
     if (visible) model_->add(job->id, title); // starts as "queued"
     const int id = job->id;
+    // Worker threads post through `runner` and never read the QPointer (audit R12: QPointer is not
+    // thread-safe): the runner outlives every worker (its destructor cancels and waits for them), and a
+    // call queued to a destroyed runner is dropped by Qt. `self` is read on the UI thread only.
+    JobRunner* runner = this;
     QPointer<JobRunner> self(this);
-    job->ctx.progress = [self, job, visible](double f, const QString& stage) {
-        if (!visible) return;
+    // a weak reference: the job owns this function, so a strong one kept every job alive (audit L3)
+    job->ctx.progress = [runner, self, weak = std::weak_ptr<Job>(job), visible](double f,
+                                                                                const QString& stage) {
+        const auto job = weak.lock();
+        if (!visible || !job) return;
         {
             std::lock_guard<std::mutex> lk(job->m);
             const auto now = std::chrono::steady_clock::now();
@@ -64,7 +82,7 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
             job->lastReport = now;
         }
         QMetaObject::invokeMethod(
-            self.data(),
+            runner,
             [self, id = job->id, f, stage]() {
                 if (self) self->model_->update(id, f, stage, QStringLiteral("running"));
             },
@@ -72,11 +90,16 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
     };
     QThreadPool& pool = lane == Lane::detect ? detect_ : lane == Lane::exportJob ? export_ : io_;
     const int delay = testDelayMs_;
-    pool.start(QRunnable::create(
-        [self, job, work = std::move(work), done = std::move(done), visible, id, delay]() mutable {
+    QRunnable* runnable = QRunnable::create(
+        [runner, self, job, work = std::move(work), done = std::move(done), visible, id, delay]() mutable {
+            {
+                std::lock_guard<std::mutex> lk(job->m);
+                job->started = true;
+                job->runnable = nullptr; // deleted by the pool after this run
+            }
             if (visible)
                 QMetaObject::invokeMethod(
-                    self.data(),
+                    runner,
                     [self, id]() {
                         if (self) self->model_->update(id, 0.0, QString(), QStringLiteral("running"));
                     },
@@ -89,7 +112,7 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
             outcome.message = job->ctx.failMessage();
             job->finished = true;
             QMetaObject::invokeMethod(
-                self.data(),
+                runner,
                 [self, id, outcome, visible, done = std::move(done)]() {
                     if (!self) return;
                     JobDone result;
@@ -110,9 +133,36 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
                     Q_EMIT self->busyChanged();
                 },
                 Qt::QueuedConnection);
-        }));
+        });
+    {
+        std::lock_guard<std::mutex> lk(job->m);
+        job->runnable = runnable;
+        job->pool = &pool;
+    }
+    pool.start(runnable, priority);
     Q_EMIT busyChanged();
     return id;
+}
+
+bool JobRunner::raise(int id, int priority) {
+    for (const auto& j : jobs_) {
+        if (j->id != id) continue;
+        std::lock_guard<std::mutex> lk(j->m);
+        // not started: the runnable is still in the pool's queue (or about to run, then tryTake fails)
+        if (j->started || !j->runnable || !j->pool) return false;
+        if (!j->pool->tryTake(j->runnable)) return false;
+        j->pool->start(j->runnable, priority);
+        return true;
+    }
+    return false;
+}
+
+bool JobRunner::active(int id) const {
+    return std::any_of(jobs_.begin(), jobs_.end(), [id](const auto& j) { return j->id == id; });
+}
+
+int JobRunner::liveJobCount() {
+    return liveJobs.load();
 }
 
 uint64_t JobRunner::reservedBytes() const {

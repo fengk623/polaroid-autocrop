@@ -17,6 +17,16 @@ FkDialog {
                 onActivated: (v) => App.setSetting("theme", v)
             }
         }
+        // F17 A19 (U038c): the area around the image on the canvas (also View ▸ Canvas Surround, right-click)
+        FieldRow {
+            label: qsTr("Canvas surround"); labelWidth: 110
+            FkCombo {
+                objectName: "canvasSurroundSetting"
+                model: Theme.surroundChoices
+                value: App.settings.canvasSurround || "medium"
+                onPicked: (v) => App.setSetting("canvasSurround", v)
+            }
+        }
         FieldRow {
             label: qsTr("Language"); labelWidth: 110
             FkCombo {
@@ -88,9 +98,13 @@ FkDialog {
             color: Theme.textTertiary
             text: qsTr("FrameKeeper works offline: it never uploads images and sends no usage data.")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            FkButton { primary: true; text: qsTr("Done"); onClicked: d.close() }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            showCancel: false
+            primaryName: "settingsDone"
+            primaryText: qsTr("Done")
+            onAccepted: d.close()
         }
     }
 }

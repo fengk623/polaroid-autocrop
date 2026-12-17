@@ -1,7 +1,9 @@
 // TIFF reading (RFC-0003, ADR-0002): tiles / small strips / forward scanline cursor.
 #include "fk/color.hpp"
+#include "fk/hash.hpp"
 #include "fk/image_io.hpp"
 #include "fk/util.hpp"
+#include "parallel_read.hpp"
 #include "tiff_util.hpp"
 
 #include <tiffio.h>
@@ -97,7 +99,7 @@ class TiffSourceImpl final : public TiffSource {
         if (tif_) TIFFClose(tif_);
     }
 
-    Status init(const std::filesystem::path& path, const TiffOpenOptions& opt) {
+    Status init(const std::filesystem::path& path, const TiffOpenOptions& opt, bool withMetadata = true) {
         path_ = path;
         budget_ = opt.cacheBudgetBytes;
         detail::clearTiffError();
@@ -109,7 +111,8 @@ class TiffSourceImpl final : public TiffSource {
             return makeError(Errc::unsupported_format, "Not a readable TIFF file", detail::lastTiffError());
         }
         FK_TRY(detail::readTiffInfo(tif_, path, info_, raw_));
-        meta_ = readMetadata(tif_, path);
+        if (withMetadata) meta_ = readMetadata(tif_, path);
+        TIFFGetFieldDefaulted(tif_, TIFFTAG_COMPRESSION, &compression_);
         if (raw_.ycbcrJpeg) TIFFSetField(tif_, TIFFTAG_JPEGCOLORMODE, JPEGCOLORMODE_RGB);
 
         if (info_.tiled) {
@@ -175,7 +178,63 @@ class TiffSourceImpl final : public TiffSource {
         return {};
     }
 
+    /// Parallel decoding (parallel_read.hpp): independent readers of the same file, opened only when the file
+    /// still matches this reader's layout and first/last data blocks.
+    std::vector<std::unique_ptr<ImageSource>> openSiblings(int extra) {
+        std::vector<std::unique_ptr<ImageSource>> out;
+        if (extra <= 0 || path_kind_ == TiffAccessPath::scanlines || !tif_) return out;
+        if (compression_ == COMPRESSION_NONE) return out; // I/O bound: parallel reads only add seeks
+        const std::string sig = layoutSignature(tif_);
+        if (sig.empty()) return out;
+        const bool tiled = path_kind_ == TiffAccessPath::tiles;
+        const int planes = info_.planarSeparate ? raw_.spp : 1;
+        uint64_t rowOfChunks = 0; // bytes of one strip, or of one full-width row of tiles, over all planes
+        if (tiled) {
+            const uint64_t across =
+                (static_cast<uint64_t>(info_.width) + info_.tileWidth - 1) / info_.tileWidth;
+            rowOfChunks = static_cast<uint64_t>(TIFFTileSize(tif_)) * across * planes;
+        } else {
+            rowOfChunks = static_cast<uint64_t>(TIFFStripSize(tif_)) * planes;
+        }
+        TiffOpenOptions o;
+        o.cacheBudgetBytes = std::min<uint64_t>(budget_, std::max<uint64_t>(16ull << 20, 2 * rowOfChunks));
+        for (int i = 0; i < extra; ++i) {
+            auto s = std::make_unique<TiffSourceImpl>();
+            if (!s->init(path_, o, false)) break;
+            if (s->path_kind_ != path_kind_ || s->layoutSignature(s->tif_) != sig) break;
+            out.push_back(std::move(s));
+        }
+        return out;
+    }
+
   private:
+    /// Size, layout and the raw bytes of the first and last data blocks ("" if they cannot be read).
+    std::string layoutSignature(TIFF* t) const {
+        if (!t) return {};
+        Sha256 h;
+        const uint64_t dims[3] = {static_cast<uint64_t>(info_.width), static_cast<uint64_t>(info_.height),
+                                  compression_};
+        h.update(dims, sizeof(dims));
+        const bool tiled = TIFFIsTiled(t);
+        const uint32_t n = tiled ? TIFFNumberOfTiles(t) : TIFFNumberOfStrips(t);
+        for (uint32_t i = 0; i < n; ++i) {
+            int err = 0;
+            const uint64_t v[2] = {TIFFGetStrileOffsetWithErr(t, i, &err),
+                                   TIFFGetStrileByteCountWithErr(t, i, &err)};
+            if (err) return {};
+            h.update(v, sizeof(v));
+        }
+        std::vector<uint8_t> raw(64 << 10);
+        for (const uint32_t i : {0u, n ? n - 1 : 0u}) {
+            const tmsize_t got = tiled
+                                     ? TIFFReadRawTile(t, i, raw.data(), static_cast<tmsize_t>(raw.size()))
+                                     : TIFFReadRawStrip(t, i, raw.data(), static_cast<tmsize_t>(raw.size()));
+            if (got < 0) return {};
+            h.update(raw.data(), static_cast<size_t>(got));
+        }
+        return h.finishHex();
+    }
+
     struct Chunk {
         uint32_t index = 0;
         AccountedBuffer buf;
@@ -370,6 +429,7 @@ class TiffSourceImpl final : public TiffSource {
     std::vector<Chunk> cache_;
     uint64_t budget_ = 0, used_ = 0, tick_ = 0, requestId_ = 0;
     uint64_t decodes_ = 0, restarts_ = 0;
+    uint16_t compression_ = COMPRESSION_NONE;
 };
 
 } // namespace
@@ -380,6 +440,13 @@ Result<std::unique_ptr<TiffSource>> openTiff(const std::filesystem::path& path, 
     if (!st) return st.error();
     return std::unique_ptr<TiffSource>(std::move(s));
 }
+
+namespace detail {
+std::vector<std::unique_ptr<ImageSource>> openSiblingReaders(ImageSource& src, int extra) {
+    if (auto* t = dynamic_cast<TiffSourceImpl*>(&src)) return t->openSiblings(extra);
+    return {};
+}
+} // namespace detail
 
 Result<IntegrityReport> checkTiffIntegrity(const std::filesystem::path& path) {
     IntegrityReport rep;

@@ -46,16 +46,10 @@ QHash<int, QByteArray> ScanListModel::roleNames() const {
 }
 
 void ScanListModel::setRows(std::vector<ScanRow> rows) {
-    const bool sameShape = rows.size() == rows_.size() && [&] {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].scanId != rows_[i].scanId) return false;
-        return true;
-    }();
-    if (sameShape) {
-        rows_ = std::move(rows);
-        if (!rows_.empty()) Q_EMIT dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1));
+    if (updateRowsInPlace(
+            *this, rows_, rows, [](const ScanRow& a, const ScanRow& b) { return a.scanId == b.scanId; },
+            [this](int r) { return index(r); }))
         return;
-    }
     beginResetModel();
     rows_ = std::move(rows);
     endResetModel();
@@ -113,6 +107,12 @@ QVariant ItemListModel::data(const QModelIndex& index, int role) const {
         return r.scanCell;
     case EditsRole:
         return r.edits;
+    case RatingRole:
+        return r.rating;
+    case PickRole:
+        return r.pick;
+    case ColorLabelRole:
+        return r.colorLabel;
     default:
         return {};
     }
@@ -127,20 +127,19 @@ QHash<int, QByteArray> ItemListModel::roleNames() const {
             {ExportedRole, "exported"},     {RelinkedRole, "relinked"},
             {CompositedRole, "composited"}, {FinalExportedRole, "finalExported"},
             {CurrentRole, "current"},       {SelectedRole, "selected"},
-            {ScanCellRole, "scanCell"},     {EditsRole, "edits"}};
+            {ScanCellRole, "scanCell"},     {EditsRole, "edits"},
+            {RatingRole, "rating"},         {PickRole, "pick"},
+            {ColorLabelRole, "colorLabel"}};
 }
 
 void ItemListModel::setRows(std::vector<ItemRow> rows) {
-    const bool sameShape = rows.size() == rows_.size() && [&] {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].itemId != rows_[i].itemId || rows[i].scanCell != rows_[i].scanCell) return false;
-        return true;
-    }();
-    if (sameShape) {
-        rows_ = std::move(rows);
-        if (!rows_.empty()) Q_EMIT dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1));
+    if (updateRowsInPlace(
+            *this, rows_, rows,
+            [](const ItemRow& a, const ItemRow& b) {
+                return a.itemId == b.itemId && a.scanCell == b.scanCell;
+            },
+            [this](int r) { return index(r); }))
         return;
-    }
     beginResetModel();
     rows_ = std::move(rows);
     endResetModel();
@@ -189,6 +188,10 @@ QVariant LibraryGridModel::data(const QModelIndex& index, int role) const {
         return r.missing;
     case ExcludedRole:
         return r.excluded;
+    case BadgesRole:
+        return r.badges;
+    case StatusRole:
+        return r.status;
     default:
         return {};
     }
@@ -209,20 +212,16 @@ QHash<int, QByteArray> LibraryGridModel::roleNames() const {
             {CurrentRole, "current"},
             {SelectedRole, "selected"},
             {MissingRole, "missing"},
-            {ExcludedRole, "excluded"}};
+            {ExcludedRole, "excluded"},
+            {BadgesRole, "badges"},
+            {StatusRole, "status"}};
 }
 
 void LibraryGridModel::setRows(std::vector<LibraryRow> rows) {
-    const bool sameShape = rows.size() == rows_.size() && [&] {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].id != rows_[i].id) return false;
-        return true;
-    }();
-    if (sameShape) {
-        rows_ = std::move(rows);
-        if (!rows_.empty()) Q_EMIT dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1));
+    if (updateRowsInPlace(
+            *this, rows_, rows, [](const LibraryRow& a, const LibraryRow& b) { return a.id == b.id; },
+            [this](int r) { return index(r); }))
         return;
-    }
     beginResetModel();
     rows_ = std::move(rows);
     endResetModel();

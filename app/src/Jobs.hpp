@@ -71,10 +71,20 @@ class JobRunner : public QObject {
     explicit JobRunner(QObject* parent = nullptr);
     ~JobRunner() override;
     JobModel* model() const { return model_; }
+    /// Job objects alive in the process (diagnostic: a finished job is freed once its `done` has run).
+    static int liveJobCount();
     /// Returns the job id. `done` runs on the UI thread after `work`, also when the job was cancelled or
     /// failed. `estimateBytes` (FK-005): the job's expected working memory; see reservedBytes().
+    /// `priority` (audit-perf #3): within a lane, queued jobs start highest first (the scan on screen 1,
+    /// background thumbnails −1); equal priorities keep their order.
     int start(Lane lane, const QString& title, std::function<void(JobContext&)> work,
-              std::function<JobDone(const JobOutcome&)> done = {}, uint64_t estimateBytes = 0);
+              std::function<JobDone(const JobOutcome&)> done = {}, uint64_t estimateBytes = 0,
+              int priority = 0);
+    /// A queued job moves ahead to `priority` (the user looks at its scan now). False when it already
+    /// started or ended.
+    bool raise(int id, int priority);
+    /// The job is queued or running (its `done` has not run yet).
+    bool active(int id) const;
     /// FK-005: memory the queued and running jobs may need at once — per lane, the largest estimates of
     /// its active jobs, as many as the lane runs in parallel. Reserved before a job starts (it is counted
     /// from the moment it is queued), released when its `done` has run.
@@ -120,6 +130,8 @@ class JobModel : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(double overallProgress READ overallProgress NOTIFY progressChanged)
     Q_PROPERTY(QString summary READ summary NOTIFY progressChanged)
+    /// Jobs queued or running (the activity indicator, F17 A5)
+    Q_PROPERTY(int activeCount READ activeCount NOTIFY progressChanged)
   public:
     enum Roles {
         IdRole = Qt::UserRole + 1,

@@ -1,5 +1,6 @@
 #include "AppController.hpp"
 
+#include "AppNap.hpp"
 #include "MemoryPressure.hpp"
 #include "util.hpp"
 
@@ -15,23 +16,33 @@
 #include "fk/version.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QLocale>
 #include <QProcess>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTransform>
 #include <QUrl>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -45,14 +56,76 @@ constexpr int kThumbLong = 320;  // scan thumbnails (left rail)
 constexpr int kItemThumbH = 216; // filmstrip cells are 108 px tall at 2× density
 constexpr uint64_t kMB = 1ull << 20;
 constexpr uint64_t kJobDecodeCache = 128 * kMB; // TiffOpenOptions default: decoded strips a job may hold
+// U038d: a thumbnail revision is unique in the process, not per scan: the filmstrip and scan list keep their
+// pictures in QML's pixmap cache by URL (image://fk/scan/<id>?<rev>), and a project opened again starts its
+// scans over, so a per-scan count could name an older picture
+quint64 nextThumbRev() {
+    static quint64 rev = 0;
+    return ++rev;
+}
 uint64_t imageBytes(const QImage& i) {
     return i.isNull() ? 0 : static_cast<uint64_t>(i.sizeInBytes());
+}
+
+/// W-12 (#70): `reviewed` is a person's mark (detection never sets it). A print of high confidence nobody
+/// reviewed is accepted automatically; any other print nobody reviewed needs a look before export.
+bool needsReview(const fk::ItemRecord& it) {
+    return !it.reviewed && it.confidence < fk::kHighConfidence;
 }
 
 QString confidenceClass(double c) {
     if (c >= fk::kHighConfidence) return QStringLiteral("high");
     if (c >= fk::kLowConfidence) return QStringLiteral("medium");
     return QStringLiteral("low");
+}
+
+/// W-6c / W-12c (#70): a boundary edited by hand is no longer the automatic result
+bool editedByHand(const fk::ItemRecord& it) {
+    return it.outerSource == fk::BoundarySource::manual || it.innerSource == fk::BoundarySource::manual;
+}
+
+/// W-12 (#70): a person's review, an automatic acceptance and the two kinds of print that need a look read
+/// differently. W-12c (#70, round 3): an outline edited by hand and not reviewed is no longer the automatic
+/// result, so it reads "Edited · not reviewed", never "Accepted automatically".
+QString reviewStatus(const fk::ItemRecord& it) {
+    if (it.reviewed) return AppController::tr("Reviewed");
+    if (editedByHand(it)) return AppController::tr("Edited · not reviewed");
+    if (it.confidence >= fk::kHighConfidence) return AppController::tr("Accepted automatically");
+    if (it.confidence >= fk::kLowConfidence) return AppController::tr("Check recommended");
+    return AppController::tr("Review required");
+}
+
+/// W-6 remark (#76): where a print's detected boundaries came from — a template places them, detection
+/// otherwise (itemFromDetection marks template placements with the reason "template")
+fk::BoundarySource detectedSource(const fk::ItemRecord& it) {
+    return std::find(it.reasons.begin(), it.reasons.end(), "template") != it.reasons.end()
+               ? fk::BoundarySource::templated
+               : fk::BoundarySource::automatic;
+}
+
+/// the same boundary within a micro-pixel (the corner fields and the drag write doubles)
+bool sameShape(const fk::Shape& a, const fk::Shape& b) {
+    if (a == b) return true;
+    if (a.kind != b.kind || a.kind != fk::ShapeKind::quad) return false;
+    for (int i = 0; i < 4; ++i)
+        if (fk::norm(a.quad.p[i] - b.quad.p[i]) >= 1e-6) return false;
+    return true;
+}
+
+/// W-6c (#76, round 3): the corner fields show one decimal (px), so a typed-back shown value is up to half
+/// that digit away from the detected corner; a drag ends the same way at high zoom. A corner that close is
+/// the detected corner, set exactly, so the edited state and the stored geometry agree.
+constexpr double kDetectedCornerSnapPx = 0.05 + 1e-6;
+
+fk::Shape snapToDetected(fk::Shape s, const fk::Shape& detected) {
+    if (s.kind != fk::ShapeKind::quad || detected.kind != fk::ShapeKind::quad) return s;
+    for (int i = 0; i < 4; ++i) {
+        const fk::Vec2 d = detected.quad.p[i];
+        if (std::abs(s.quad.p[i].x - d.x) <= kDetectedCornerSnapPx &&
+            std::abs(s.quad.p[i].y - d.y) <= kDetectedCornerSnapPx)
+            s.quad.p[i] = d;
+    }
+    return s;
 }
 
 QString sourceName(fk::BoundarySource s) {
@@ -104,7 +177,9 @@ QString errText(const fk::Error& e) {
     // a confirmation's detail tells programmers which flag to set ("set allowDepthReduction …"): not for the
     // user (FK-009); other details (file, libtiff's reason) stay
     if (!e.detail.empty() && e.code != fk::Errc::needs_confirmation)
-        s += QStringLiteral(" (") + QString::fromStdString(e.detail) + QStringLiteral(")");
+        // a fixed detail of the core ("writing the lock failed") is translated like the message (audit L6)
+        s += QStringLiteral(" (") + QCoreApplication::translate("Errors", e.detail.c_str()) +
+             QStringLiteral(")");
     else if (!e.detail.empty())
         qInfo().noquote() << "confirmation needed:" << QString::fromStdString(e.message) << "—"
                           << QString::fromStdString(e.detail);
@@ -122,8 +197,9 @@ std::string exifToIso(const std::string& exif) {
     return s;
 }
 
+/// The scan's part of its exports' names (cut when very long, ST-U040-2).
 std::string stemOf(const std::string& path) {
-    return fk::pathToUtf8(fk::pathFromUtf8(path).stem());
+    return fk::exportStem(path);
 }
 
 /// Compositing adjustment of a relinked graded file (FK-002, RFC-0006 §Confirmed transform): the transform
@@ -269,13 +345,22 @@ AppController::AppController(QObject* parent)
     recoveryTimer_ = new QTimer(this);
     recoveryTimer_->setSingleShot(true);
     recoveryTimer_->setInterval(3000);
-    connect(recoveryTimer_, &QTimer::timeout, this, &AppController::writeRecovery);
+    recoveryWriter_ = std::make_shared<RecoveryWriter>();
+    connect(recoveryTimer_, &QTimer::timeout, this, &AppController::writeRecoveryInBackground);
     // UX-05 (RFC-0018 §5): the open library's lock is renewed while this instance writes it
     lockOwner_ = fk::thisLockOwner();
     libraryGrid_ = new LibraryGridModel(this); // U020
     lockTimer_ = new QTimer(this);
     lockTimer_->setInterval(fk::kLibraryLockHeartbeatSeconds * 1000);
+    lockTimer_->setTimerType(Qt::PreciseTimer); // A-L-L13: not coalesced with other timers
     connect(lockTimer_, &QTimer::timeout, this, &AppController::refreshLibraryLock);
+    migrateRecoverySnapshots();
+    // P3: the maps QML binds to are rebuilt once when they may have changed, not on every read
+    connect(this, &AppController::currentChanged, this, &AppController::refreshCurrentViews);
+    connect(this, &AppController::selectionChanged, this, &AppController::refreshCurrentViews);
+    connect(this, &AppController::settingsChanged, this, &AppController::refreshCurrentViews); // output plan
+    connect(this, &AppController::compositePreviewReady, this, &AppController::refreshCurrentViews);
+    connect(this, &AppController::projectChanged, this, &AppController::refreshCounts);
     newProject();
 }
 
@@ -285,67 +370,104 @@ AppController::~AppController() {
     closeLibrary();
 }
 
-void AppController::loadSettings() {
-    const QVariantMap defaults{{"theme", "dark"},
-                               {"language", "system"},
-                               {"exportFolder", ""},
-                               {"exportFormat", "tif"},
-                               {"exportBits", 0},
-                               {"exportCompression", "lzw"},
-                               // UX-02/D4: "image only" is straightened by default — labelled as resampled
-                               {"geometryMode", "straighten"},
-                               {"applyUpright", true},
-                               {"colorPolicy", "keep"},
-                               {"privacy", "keep_all_safe"},
-                               {"jpegQuality", 95},
-                               {"writeSidecar", false}, // portable .fk.json beside exports (UX-07: optional)
-                               {"expectedCount", 4},
-                               {"autoCount", true},             // UX-01: new scans are counted automatically
-                               {"shiftSwitchesBoundary", true}, // UX-03: a Shift tap switches Outer/Inner
-                               // UX-08: the mask new prints get (natural blend preset; hard_edge = archival)
-                               {"newPrintMask", "feather"},
-                               {"safetyMargin", 1.0},
-                               {"finalMode", "real"},
-                               {"finalFormat", "tif"},
-                               {"finalBits", 0},
-                               {"frameMode", "sides"},
-                               {"frameUnit", "percent"},
-                               {"frameTop", 5.0},
-                               {"frameRight", 5.0},
-                               {"frameBottom", 18.0},
-                               {"frameLeft", 5.0},
-                               {"frameRatioW", 4},
-                               {"frameRatioH", 5},
-                               {"frameMinMargin", 4.0},
-                               {"frameColorSource", "scanned"},
-                               {"frameColor", "#ffffff"},
-                               {"maskMode", "hard_edge"},
-                               {"featherPx", 0.0},
-                               {"preserveEdgePx", 0.0},
-                               {"leftRailWidth", 254},
-                               {"rightRailWidth", 300},
-                               {"showLeftRail", true},
-                               {"showRightRail", true},
-                               {"showFilmstrip", true},
-                               {"rightTab", 0},
-                               {"recentProjects", QStringList{}},
-                               {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first
-                               {"workspace", "library"}}; // UX-05/06: "library" (home, U019) or "edit"
-    settings_.clear();
-    for (auto it = defaults.begin(); it != defaults.end(); ++it) {
-        // INI and registry storage return text ("true", "4"): keep the default's type, so QML compares and
-        // binds real booleans and numbers
-        QVariant v = qs_->value(QStringLiteral("app/") + it.key(), it.value());
-        if (v.metaType() != it.value().metaType()) {
-            QVariant c = v;
-            v = c.convert(it.value().metaType()) ? c : it.value();
-        }
-        settings_[it.key()] = v;
+namespace {
+/// Every setting and its default (its type is the type QML gets).
+const QVariantMap& settingDefaults() {
+    static const QVariantMap defaults{
+        {"theme", "dark"},
+        {"language", "system"},
+        {"exportFolder", ""},
+        {"exportFormat", "tif"},
+        {"exportBits", 0},
+        {"exportCompression", "lzw"},
+        // UX-02/D4: "image only" is straightened by default — labelled as resampled
+        {"geometryMode", "straighten"},
+        {"applyUpright", true},
+        {"colorPolicy", "keep"},
+        {"privacy", "keep_all_safe"},
+        {"jpegQuality", 95},
+        {"writeSidecar", false}, // portable .fk.json beside exports (UX-07: optional)
+        {"expectedCount", 4},
+        {"autoCount", true},             // UX-01: new scans are counted automatically
+        {"shiftSwitchesBoundary", true}, // UX-03: a Shift tap switches Outer/Inner
+        {"canvasSurround", "medium"},    // F17 A19: image surround (Theme.surroundKeys)
+        // UX-08: the mask new prints get (natural blend preset; hard_edge = archival)
+        {"newPrintMask", "feather"},
+        {"safetyMargin", 1.0},
+        {"finalMode", "real"},
+        {"finalFormat", "tif"},
+        {"finalBits", 0},
+        {"frameMode", "sides"},
+        {"frameUnit", "percent"},
+        {"frameTop", 5.0},
+        {"frameRight", 5.0},
+        {"frameBottom", 18.0},
+        {"frameLeft", 5.0},
+        {"frameRatioW", 4},
+        {"frameRatioH", 5},
+        {"frameMinMargin", 4.0},
+        {"frameColorSource", "scanned"},
+        {"frameColor", "#ffffff"},
+        {"maskMode", "hard_edge"},
+        {"featherPx", 0.0},
+        {"preserveEdgePx", 0.0},
+        {"leftRailWidth", 254},
+        {"rightRailWidth", 300},
+        {"showLeftRail", true},
+        {"showRightRail", true},
+        {"showFilmstrip", true},
+        {"filmstripHeight", 148},   // F17 U035b (§4.8 e): filmstrip height, 96–200 px
+        {"filmstripRatings", true}, // F17 U035b (§4.8 c): stars and colour label bar on filmstrip cells
+        {"rightTab", 0},
+        {"recentProjects", QStringList{}},
+        {"recentLibraries", QStringList{}}, // UX-05: library folders, newest first
+        {"libraryThumbSize", 176},          // F17 A15 (U034): grid cell width, 100–320 px
+        {"loupeInfo", 0},            // F17 A18 (U034): single-view info overlay 0 off, 1 basic, 2 extended
+        {"libraryBadges", true},     // pro-polish §4.6 (U034b): View ▸ Show Badges on grid cells
+        {"libraryLabelTint", false}, // pro-polish §4.6 (U034b): View ▸ Tint Cells with Colour Labels
+        {"workspace", "library"}};   // UX-05/06: "library" (home, U019) or "edit"
+    return defaults;
+}
+} // namespace
+
+QVariant AppController::storedOrDefault(const QString& key, const QVariant& fallback) const {
+    // INI and registry storage return text ("true", "4"): keep the default's type, so QML compares and binds
+    // real booleans and numbers
+    QVariant v = qs_->value(QStringLiteral("app/") + key, fallback);
+    if (v.metaType() != fallback.metaType()) {
+        QVariant c = v;
+        v = c.convert(fallback.metaType()) ? c : fallback;
     }
+    return v;
+}
+
+void AppController::loadSettings() {
+    settings_.clear();
+    const QVariantMap& defaults = settingDefaults();
+    for (auto it = defaults.begin(); it != defaults.end(); ++it)
+        settings_[it.key()] = storedOrDefault(it.key(), it.value());
 }
 
 QVariantMap AppController::settings() const {
     return settings_;
+}
+
+QVariant AppController::settingDefault(const QString& key) const {
+    return settingDefaults().value(key);
+}
+
+QVariant AppController::uiState(const QString& key, const QVariant& fallback) const {
+    QVariant v = qs_->value(QStringLiteral("ui/v1/") + key, fallback);
+    // INI and registry storage return text ("false"): keep the fallback's type (as storedOrDefault)
+    if (fallback.isValid() && v.metaType() != fallback.metaType()) {
+        QVariant c = v;
+        v = c.convert(fallback.metaType()) ? c : fallback;
+    }
+    return v;
+}
+
+void AppController::setUiState(const QString& key, const QVariant& value) {
+    qs_->setValue(QStringLiteral("ui/v1/") + key, value);
 }
 
 QVariant AppController::storedSetting(const QString& key) const {
@@ -394,6 +516,16 @@ fk::MaskParams maskParamsOf(const fk::ItemRecord& it, const fk::ScanRecord& s, c
 }
 } // namespace
 
+void AppController::restoreProjectSettingDefaults() {
+    static const QStringList kProjectKeys = {"expectedCount", "autoCount",    "safetyMargin",
+                                             "exportFolder",  "exportFormat", "exportBits",
+                                             "colorPolicy",   "privacy",      "exportCompression"};
+    const QVariantMap& defaults = settingDefaults();
+    for (const QStringList& keys : {kProjectKeys, kOutputKeys})
+        for (const QString& k : keys)
+            settings_[k] = storedOrDefault(k, defaults.value(k));
+}
+
 void AppController::syncOutputSettings() {
     QJsonObject o;
     for (const auto& k : kOutputKeys)
@@ -414,8 +546,9 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         previewGen_.clear();
     }
     qs_->setValue(QStringLiteral("app/") + key, value);
-    // project-level settings travel with the project (docs/project-format.md)
-    auto& ps = project_.settings;
+    // project-level settings travel with the project (docs/project-format.md); a read-only project keeps
+    // its own (F17 M6): the value applies to this session only
+    fk::ProjectSettings ps = project_.settings;
     bool projectKey = true;
     if (key == QLatin1String("expectedCount"))
         ps.expectedCount = value.toInt();
@@ -435,16 +568,20 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         ps.colorPolicy = toStd(value.toString());
     else if (key == QLatin1String("privacy"))
         ps.privacy = toStd(value.toString());
-    else if (kOutputKeys.contains(key))
-        syncOutputSettings();
-    else
+    else if (kOutputKeys.contains(key)) {
+        if (!readOnly_) syncOutputSettings();
+        ps.outputJson = project_.settings.outputJson;
+    } else
         projectKey = false;
-    if (projectKey && !project_.scans.empty()) {
+    if (projectKey && !readOnly_) project_.settings = ps;
+    if (projectKey && !readOnly_ && !project_.scans.empty()) {
         dirty_ = true;
         Q_EMIT projectChanged();
     }
     Q_EMIT settingsChanged();
-    if (key.startsWith(QLatin1String("export")) || key == QLatin1String("geometryMode"))
+    // the workspace too: which library steps Undo / Redo may take follows it (ST-U049-3)
+    if (key.startsWith(QLatin1String("export")) || key == QLatin1String("geometryMode") ||
+        key == QLatin1String("workspace"))
         Q_EMIT currentChanged();
 }
 
@@ -499,7 +636,7 @@ void AppController::applyDisplayProfile(const DisplayProfileInfo& p) {
         convertDisplayImage(r.thumb, before.profile, p.profile);
         for (auto& [item, img] : r.itemThumbs)
             convertDisplayImage(img, before.profile, p.profile);
-        ++r.rev;
+        r.rev = nextThumbRev();
     }
     for (const auto& [id, img] : compositePreviews_)
         cache_.erase("composite:" + id);
@@ -507,7 +644,7 @@ void AppController::applyDisplayProfile(const DisplayProfileInfo& p) {
     previewGen_.clear();
     // the scan on screen is read again now (a detection or an opening in flight notices the change itself)
     if (auto f = rt_.find(curScan_); f != rt_.end() && f->second.state == QLatin1String("ready"))
-        loadPreview(curScan_);
+        loadPreview(curScan_, 1, true);
     rebuildModels();
     Q_EMIT displayProfileChanged();
     Q_EMIT scanImageChanged(toQ(curScan_));
@@ -584,9 +721,7 @@ void AppController::newProject() {
     closeLibrary();
     jobs_->cancelAll();
     ++projectGen_; // results of jobs started for the previous project are outdated from here on
-    previewGen_.clear();
-    previewJob_.clear();
-    previewPending_.clear();
+    restoreProjectSettingDefaults();
     project_ = fk::newProject(toStd(tr("Untitled")));
     project_.settings.expectedCount = settings_.value("expectedCount").toInt();
     project_.settings.autoCount = settings_.value("autoCount").toBool();
@@ -595,21 +730,46 @@ void AppController::newProject() {
     if (recoveryTimer_) recoveryTimer_->stop();
     projectPath_.clear();
     dirty_ = readOnly_ = false;
+    resetProjectRuntime();
+    for (const auto& e : cache_.entries())
+        if (e.key != "canvas") cache_.erase(e.key);
+    rebuildModels();
+    Q_EMIT projectChanged();
+    Q_EMIT settingsChanged();
+    Q_EMIT selectionChanged();
+    Q_EMIT currentChanged();
+    Q_EMIT scanImageChanged(QString()); // the canvas drops the previous project's scan
+}
+
+void AppController::resetProjectRuntime() {
     curScan_.clear();
     curItem_.clear();
     selection_.clear();
     rt_.clear();
     undo_.clear();
+    scanUndo_.clear(); // M7: a reopened project's Undo turned its scan back to a rotation of the old session
+    libraryUndo_.clear();
+    libraryRedo_.clear();
+    edgeChange_.clear();
+    masksUsed_.clear();
+    maskEditStart_.clear();
     detected_.clear();
     compositePreviews_.clear();
-    for (const auto& e : cache_.entries())
-        if (e.key != "canvas") cache_.erase(e.key);
+    previewGen_.clear();
+    previewJob_.clear();
+    previewPending_.clear();
     relinkChecks_.clear();
-    rebuildModels();
-    Q_EMIT projectChanged();
-    Q_EMIT selectionChanged();
-    Q_EMIT currentChanged();
-    Q_EMIT scanImageChanged(QString()); // the canvas drops the previous project's scan
+    pendingAlignments_.clear();
+    knownIcc_.clear();
+    recoveryWritten_.clear(); // the previous document's snapshot stays for the next session (a crash)
+    openJobs_.clear();
+    detectJobs_.clear();
+    detailJobs_.clear();
+    compositeInputs_.clear();
+    diskThumbs_.clear();
+    diskThumbsIndexed_ = false;
+    pendingThumbRequests_.clear();
+    diskThumbFiles_.clear();
 }
 
 bool AppController::openProject(const QVariant& url) {
@@ -634,8 +794,17 @@ bool AppController::openProject(const QVariant& url) {
             }
         return false;
     }
-    adoptProject(std::move(*p), path, mode == fk::OpenMode::read_only, false);
-    if (readOnly_)
+    // audit L5: a library's history entry (backups/…) is never edited in place — saving it there would let
+    // the backup rotation delete the work later
+    const QFileInfo parent(fi.absolutePath());
+    const bool historyEntry =
+        parent.fileName() == QLatin1String("backups") && fk::isLibraryFolder(toPath(parent.absolutePath()));
+    adoptProject(std::move(*p), path, mode == fk::OpenMode::read_only || historyEntry, false);
+    if (historyEntry)
+        notify(tr("This is an earlier state from a library's history; it is opened read-only. Use Save As to "
+                  "keep it as a project file."),
+               QStringLiteral("warning"));
+    else if (readOnly_)
         notify(tr("This project was saved by a newer version and is opened read-only."),
                QStringLiteral("warning"));
     else if (fk::compareVersions(project_.savedBy, fk::productVersion()) > 0)
@@ -689,18 +858,24 @@ void AppController::adoptProject(fk::Project p, const QString& path, bool readOn
                   : s.changed ? QStringLiteral("changed")
                               : QStringLiteral("pending");
         if (s.changed) r.error = scanChangeText(s.changeReason);
-        for (const auto& it : s.items)
-            detected_[it.itemId] = {it.outer, it.inner};
+        for (const auto& it : s.items) {
+            // U040 (ST-U040-1): what detection found, as saved; a project of an older version kept only the
+            // current boundaries, which are the detected ones only while neither was edited by hand
+            if (it.detectedOuter && it.detectedInner)
+                detected_[it.itemId] = {*it.detectedOuter, *it.detectedInner};
+            else if (it.outerSource != fk::BoundarySource::manual &&
+                     it.innerSource != fk::BoundarySource::manual)
+                detected_[it.itemId] = {it.outer, it.inner};
+        }
     }
     dirty_ = dirty;
     rebuildModels();
     Q_EMIT projectChanged();
     Q_EMIT settingsChanged();
     // U020 (FK-005): a library decodes a scan only when it is shown; its thumbnails come from the library's
-    // cache
-    if (!lazy)
-        for (const auto& s : project_.scans)
-            if (!s.missing && !s.changed) loadPreview(s.scanId);
+    // cache. Audit-perf #3: a project too — the scan on screen is opened first, the others when a list shows
+    // them (libraryRequestThumb, low priority), never all queued at once
+    (void)lazy;
     if (!project_.scans.empty()) selectScan(toQ(project_.scans.front().scanId));
     if (dirty_) recoveryTimer_->start();
 }
@@ -742,7 +917,8 @@ bool AppController::restoreBackup(const QVariant& url) {
         notify(tr("No usable backup of this project was found."), QStringLiteral("error"));
         return false;
     }
-    auto p = fk::loadProject(*bak);
+    fk::OpenMode mode = fk::OpenMode::read_write;
+    auto p = fk::loadProject(*bak, &mode);
     if (!p) {
         notify(tr("Cannot open the backup: %1").arg(errText(p.error())), QStringLiteral("error"));
         return false;
@@ -752,7 +928,12 @@ bool AppController::restoreBackup(const QVariant& url) {
         notify(errText(aside.error()), QStringLiteral("error"));
         return false;
     }
-    adoptProject(std::move(*p), path, false, true);
+    // audit L7: a backup written by a newer major schema opens read-only, like the project itself would
+    const bool newer = mode == fk::OpenMode::read_only;
+    adoptProject(std::move(*p), path, newer, !newer);
+    if (newer)
+        notify(tr("This project was saved by a newer version and is opened read-only."),
+               QStringLiteral("warning"));
     notify(tr("Backup restored. The damaged file was kept as %1. Save to write the project again.")
                .arg(QFileInfo(toQ(fk::pathToUtf8(*aside))).fileName()),
            QStringLiteral("warning"));
@@ -768,32 +949,141 @@ QString AppController::recoveryDir() const {
     return QDir(base).filePath(QStringLiteral("recovery"));
 }
 
-QString AppController::recoveryFileFor(const std::string& projectId) const {
-    return QDir(recoveryDir()).filePath(toQ(projectId) + QStringLiteral(".fkrecovery"));
+QString AppController::recoveryFileFor(const std::string& key) const {
+    return QDir(recoveryDir()).filePath(toQ(key) + QStringLiteral(".fkrecovery"));
+}
+
+QString AppController::currentRecoveryFile() const {
+    return recoveryWritten_.isEmpty() ? recoveryFileFor(recoveryKey()) : recoveryWritten_;
+}
+
+namespace {
+/// The document's path as one string per file: canonical (links resolved), and folded where the file system
+/// usually ignores case. Empty for an untitled project.
+QString canonicalDocumentPath(const QString& path) {
+    if (path.isEmpty()) return {};
+    const QFileInfo fi(path);
+    QString c = fi.canonicalFilePath();
+    if (c.isEmpty()) c = QDir::cleanPath(fi.absoluteFilePath());
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    c = c.toLower();
+#endif
+    return c;
+}
+std::string recoveryKeyFor(const std::string& id, const QString& documentPath) {
+    const QString c = canonicalDocumentPath(documentPath);
+    if (c.isEmpty()) return id;
+    const QByteArray h = QCryptographicHash::hash(c.toUtf8(), QCryptographicHash::Sha256).toHex().left(16);
+    return id + "." + h.toStdString();
+}
+} // namespace
+
+void AppController::migrateRecoverySnapshots() {
+    for (const QFileInfo& fi :
+         QDir(recoveryDir()).entryInfoList({QStringLiteral("*.fkrecovery")}, QDir::Files)) {
+        const QString stem = fi.completeBaseName();
+        if (stem.contains(QLatin1Char('.'))) continue; // already keyed by id and path
+        QFile f(fi.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        if (o.value("schema").toString() != QLatin1String("fk.recovery/1")) continue;
+        const QString lib = o.value("libraryFolder").toString();
+        const std::string key =
+            recoveryKeyFor(toStd(stem), lib.isEmpty() ? o.value("projectPath").toString() : lib);
+        if (key == toStd(stem)) continue; // untitled: the id is its key
+        const QString target = recoveryFileFor(key);
+        if (!QFileInfo::exists(target)) QFile::rename(fi.absoluteFilePath(), target);
+    }
+}
+
+bool AppController::writeRecoveryFile(RecoveryWriter& w, quint64 seq, const QString& dir, const QString& file,
+                                      const std::string& text) {
+    std::lock_guard<std::mutex> lk(w.m);
+    if (seq <= w.discarded || seq < w.written) return false;
+    QDir().mkpath(dir);
+    const auto st = fk::writeFileAtomic(toPath(file), text, false);
+    if (!st.ok()) {
+        qWarning("recovery snapshot not written: %s", st.error().message.c_str());
+        return false;
+    }
+    w.written = seq;
+    return true;
+}
+
+std::string AppController::recoveryText(const QString& projectPath, const QString& libraryFolder,
+                                        const std::string& name, const std::string& projectJson) {
+    QJsonObject o;
+    o["schema"] = QStringLiteral("fk.recovery/1");
+    o["projectPath"] = projectPath;
+    if (!libraryFolder.isEmpty()) o["libraryFolder"] = libraryFolder; // recovered into the same library
+    o["name"] = toQ(name);
+    o["savedAt"] = toQ(fk::isoDateTimeNowUtc());
+    // the project's own JSON goes in as it is: parsing and writing it again cost as much as making it
+    std::string text = QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString();
+    text.pop_back(); // '}'
+    text += ",\"project\":";
+    text += projectJson;
+    text += '}';
+    return text;
+}
+
+void AppController::recoveryWritten(const QString& file) {
+    // the document's key changed (Save As, first save): the earlier snapshot of this work is replaced
+    if (!recoveryWritten_.isEmpty() && recoveryWritten_ != file) QFile::remove(recoveryWritten_);
+    recoveryWritten_ = file;
 }
 
 void AppController::writeRecovery() {
     if (!dirty_ || project_.scans.empty() || readOnly_) return;
-    QDir().mkpath(recoveryDir());
-    QJsonObject o;
-    o["schema"] = QStringLiteral("fk.recovery/1");
-    o["projectPath"] = projectPath_;
-    if (isLibrary()) o["libraryFolder"] = libraryFolder_; // recovered into the same library (UX-05)
-    o["name"] = toQ(project_.name);
-    o["savedAt"] = toQ(fk::isoDateTimeNowUtc());
-    o["project"] = QJsonDocument::fromJson(QByteArray::fromStdString(fk::projectToJson(project_))).object();
-    const auto st = fk::writeFileAtomic(toPath(recoveryFileFor(recoveryKey())),
-                                        QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString(), false);
-    if (!st.ok()) qWarning("recovery snapshot not written: %s", st.error().message.c_str());
+    const quint64 seq = ++recoverySeq_;
+    const QString file = recoveryFileFor(recoveryKey());
+    if (writeRecoveryFile(*recoveryWriter_, seq, recoveryDir(), file,
+                          recoveryText(projectPath_, isLibrary() ? libraryFolder_ : QString(), project_.name,
+                                       fk::projectToJson(project_))))
+        recoveryWritten(file);
+}
+
+void AppController::writeRecoveryInBackground() {
+    if (!dirty_ || project_.scans.empty() || readOnly_) return;
+    const quint64 seq = ++recoverySeq_;
+    const QString file = recoveryFileFor(recoveryKey()), dir = recoveryDir();
+    const QString path = projectPath_, library = isLibrary() ? libraryFolder_ : QString();
+    // a copy of the project: the UI keeps editing while it is written
+    auto copy = std::make_shared<const fk::Project>(project_);
+    auto writer = recoveryWriter_;
+    auto ok = std::make_shared<bool>(false);
+    const JobSnapshot snap = snapshotFor({}, {});
+    jobs_->start(
+        Lane::io, QString(),
+        [copy, writer, ok, seq, file, dir, path, library](JobContext&) {
+            *ok = writeRecoveryFile(*writer, seq, dir, file,
+                                    recoveryText(path, library, copy->name, fk::projectToJson(*copy)));
+        },
+        [this, ok, seq, file, snap](const JobOutcome&) -> JobDone {
+            if (!*ok || !sameProject(snap)) return JobApply::outdated;
+            {
+                std::lock_guard<std::mutex> lk(recoveryWriter_->m);
+                if (seq <= recoveryWriter_->discarded) return JobApply::outdated;
+            }
+            recoveryWritten(file);
+            return JobApply::applied;
+        });
 }
 
 void AppController::discardCurrentRecovery() {
     if (recoveryTimer_) recoveryTimer_->stop();
+    // a snapshot being written now ends first; those not written yet never will be
+    std::lock_guard<std::mutex> lk(recoveryWriter_->m);
+    recoveryWriter_->discarded = recoverySeq_;
     QFile::remove(recoveryFileFor(recoveryKey()));
+    if (!recoveryWritten_.isEmpty()) QFile::remove(recoveryWritten_);
+    recoveryWritten_.clear();
 }
 
 QVariantList AppController::recoverySnapshots() const {
     QVariantList out;
+    const QString own = QFileInfo(recoveryFileFor(recoveryKey())).fileName();
     for (const QFileInfo& fi :
          QDir(recoveryDir()).entryInfoList({QStringLiteral("*.fkrecovery")}, QDir::Files, QDir::Time)) {
         QFile f(fi.absoluteFilePath());
@@ -801,7 +1091,7 @@ QVariantList AppController::recoverySnapshots() const {
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
         if (o.value("schema").toString() != QLatin1String("fk.recovery/1")) continue;
         // the open project's own snapshot is not "earlier" work
-        if (fi.completeBaseName() == toQ(recoveryKey()) && dirty_) continue;
+        if (dirty_ && (fi.fileName() == own || fi.absoluteFilePath() == recoveryWritten_)) continue;
         out << QVariantMap{{"file", fi.absoluteFilePath()},
                            {"name", o.value("name").toString()},
                            {"projectPath", o.value("projectPath").toString()},
@@ -826,12 +1116,14 @@ bool AppController::recoverSnapshot(const QString& file) {
         // UX-05: unsaved work of a library goes back into that library (its lock, its catalog), unsaved
         fk::resolveScanPaths(*p, toPath(lib));
         if (!openLibraryAt(lib, std::move(*p))) return false;
+        recoveryWritten_ = file; // replaced by the next snapshot, removed when saved or discarded
         notify(tr("Unsaved work recovered. Save the library to keep it."), QStringLiteral("warning"));
         return true;
     }
     fk::resolveScanPaths(
         *p, toPath(path.isEmpty() ? QFileInfo(file).absolutePath() : QFileInfo(path).absolutePath()));
     adoptProject(std::move(*p), path, false, true);
+    recoveryWritten_ = file; // replaced by the next snapshot, removed when saved or discarded
     notify(tr("Unsaved work recovered. Save the project to keep it."), QStringLiteral("warning"));
     return true;
 }
@@ -862,7 +1154,7 @@ bool AppController::saveProject() {
         discardCurrentRecovery();
         writeLibraryCover();
         Q_EMIT projectChanged();
-        Q_EMIT librariesChanged();
+        notifyLibrariesChanged();
         return true;
     }
     if (projectPath_.isEmpty()) return false; // QML asks for a path first
@@ -921,18 +1213,18 @@ bool AppController::saveProjectAs(const QVariant& url) {
 // ---- libraries (UX-05, U018, RFC-0018) -----------------------------------------------------------------
 
 void AppController::closeLibrary() {
-    if (lockTimer_) lockTimer_->stop();
     if (lockHeld_ && !libraryFolder_.isEmpty()) fk::releaseLibraryLock(toPath(libraryFolder_), lockOwner_);
     const bool was = !libraryFolder_.isEmpty();
-    lockHeld_ = false;
+    setLockHeld(false);
     libraryFolder_.clear();
     library_ = {};
     staleLock_ = {};
-    if (was) Q_EMIT librariesChanged();
+    if (was) notifyLibrariesChanged();
 }
 
 std::string AppController::recoveryKey() const {
-    return isLibrary() && !library_.libraryId.empty() ? library_.libraryId : project_.projectId;
+    if (isLibrary() && !library_.libraryId.empty()) return recoveryKeyFor(library_.libraryId, libraryFolder_);
+    return recoveryKeyFor(project_.projectId, projectPath_);
 }
 
 QString AppController::defaultLibraryParent() const {
@@ -986,15 +1278,17 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
     const bool recovered = content.has_value();
     fk::Project p = recovered ? std::move(*content) : std::move(lib->catalog);
     p.name = lib->manifest.name; // the window shows the library's name
-    // Qt's form of the path ('/' on every system), like every other path the app shows or compares
+    // Qt's form of the path ('/' on every system), like every other path the app shows or compares; lists
+    // that ask for thumbnails meanwhile wait for the listing of the library's cache (indexDiskThumbs)
+    openingLibrary_ = true;
     adoptProject(std::move(p), QDir(folder).filePath(QStringLiteral("catalog.fkproj")), false, recovered,
                  true);
+    openingLibrary_ = false;
     // adoptProject released the previous library (newProject); from here on this one is open
     libraryFolder_ = folder;
     library_ = lib->manifest;
     loadLibraryView();
-    for (const auto& s : project_.scans)
-        if (!s.missing) loadDiskThumbs(s.scanId);
+    indexDiskThumbs(); // audit-perf #5: listed on the io lane, read when shown (never all decoded here)
     bool readOnly = info.mode == fk::OpenMode::read_only;
     if (readOnly) {
         notify(tr("This library was saved by a later version of FrameKeeper and is opened read-only."),
@@ -1014,8 +1308,7 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                        .arg(errText(a.error())),
                    QStringLiteral("warning"));
         } else if (a->state == fk::LockState::acquired) {
-            lockHeld_ = true;
-            lockTimer_->start();
+            setLockHeld(true);
             // U019: the home page shows when each library was last opened
             if (fk::touchLibraryOpened(toPath(folder)).ok()) library_.openedAt = fk::isoDateTimeNowUtc();
         } else if (a->state == fk::LockState::held) {
@@ -1027,6 +1320,10 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                        : tr("This library is being opened by another FrameKeeper right now. It is opened "
                             "read-only here."),
                    QStringLiteral("warning"));
+        } else if (l.readable && l.ended && !l.owner.user.empty() && l.owner.user == lockOwner_.user &&
+                   takeOverEndedLock(folder, l)) {
+            // M-6: our own FrameKeeper on this computer ended without closing the library (a crash, a
+            // restart): nobody can be writing it, so there is nothing to ask
         } else {
             readOnly = true;
             staleLock_ = l;
@@ -1054,8 +1351,19 @@ bool AppController::openLibraryAt(const QString& folderIn, std::optional<fk::Pro
                   "Unsaved Work…"),
                QStringLiteral("warning"));
     Q_EMIT projectChanged();
-    Q_EMIT librariesChanged();
+    notifyLibrariesChanged();
     return true;
+}
+
+void AppController::setLockHeld(bool held) {
+    lockHeld_ = held;
+    if (lockTimer_) {
+        if (held)
+            lockTimer_->start();
+        else
+            lockTimer_->stop();
+    }
+    holdLibraryActivity(held); // A-L-L13: no App Nap while the heartbeat must keep the lock fresh
 }
 
 void AppController::refreshLibraryLock() {
@@ -1064,8 +1372,7 @@ void AppController::refreshLibraryLock() {
     if (st.ok()) return;
     if (st.error().code == fk::Errc::conflict) {
         // another instance took the library over (it asked its user): stop writing it
-        lockHeld_ = false;
-        lockTimer_->stop();
+        setLockHeld(false);
         readOnly_ = true;
         notify(tr("Another FrameKeeper took over this library; it is read-only here now. Use Save As to keep "
                   "unsaved changes as a project file."),
@@ -1074,6 +1381,16 @@ void AppController::refreshLibraryLock() {
         return;
     }
     qWarning("library lock not renewed: %s", st.error().message.c_str()); // tried again next time
+}
+
+bool AppController::takeOverEndedLock(const QString& folder, const fk::LibraryLock& seen) {
+    auto a = fk::takeOverLibraryLock(toPath(folder), lockOwner_, seen);
+    if (!a || a->state != fk::LockState::acquired) return false;
+    setLockHeld(true);
+    if (fk::touchLibraryOpened(toPath(folder)).ok()) library_.openedAt = fk::isoDateTimeNowUtc();
+    notify(tr("FrameKeeper did not close this library the last time; it is open for writing again."),
+           QStringLiteral("info"));
+    return true;
 }
 
 bool AppController::takeOverLibrary() {
@@ -1091,8 +1408,7 @@ bool AppController::takeOverLibrary() {
         return false;
     }
     staleLock_ = {};
-    lockHeld_ = true;
-    lockTimer_->start();
+    setLockHeld(true);
     readOnly_ = false;
     notify(tr("This FrameKeeper now writes the library."), QStringLiteral("info"));
     Q_EMIT projectChanged();
@@ -1139,11 +1455,10 @@ fk::LibraryMeta* metaOf(fk::Project& p, const std::string& id) {
 }
 } // namespace
 
-bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values) {
-    if (readOnly_) return false;
-    fk::LibraryMeta* m = metaOf(project_, toStd(id));
-    if (!m) return false;
-    fk::LibraryMeta next = *m;
+namespace {
+/// `values` (setLibraryMeta's keys) over `cur`; false when a value is not allowed.
+bool mergeLibraryMeta(const fk::LibraryMeta& cur, const QVariantMap& values, fk::LibraryMeta& next) {
+    next = cur;
     static const QStringList picks{QStringLiteral("none"), QStringLiteral("picked"),
                                    QStringLiteral("rejected")};
     static const QStringList colors{QStringLiteral("none"),   QStringLiteral("red"),
@@ -1174,7 +1489,18 @@ bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values)
         if (!ok || o < 0) return false;
         next.manualOrder = o;
     }
+    return true;
+}
+} // namespace
+
+bool AppController::setLibraryMeta(const QString& id, const QVariantMap& values) {
+    if (readOnly_) return false;
+    fk::LibraryMeta* m = metaOf(project_, toStd(id));
+    if (!m) return false;
+    fk::LibraryMeta next;
+    if (!mergeLibraryMeta(*m, values, next)) return false;
     if (next == *m) return true;
+    pushLibraryStep({{toStd(id), *m, next}});
     *m = next;
     touch(false);
     return true;
@@ -1218,12 +1544,14 @@ void AppController::writeLibraryCover() {
     auto r = rt_.find(scanId);
     if (r == rt_.end()) return;
     auto t = r->second.itemThumbs.find(itemId);
-    if (t == r->second.itemThumbs.end() || t->second.isNull())
-        return; // not shown yet: the next save writes it
+    QImage cover = t == r->second.itemThumbs.end() ? QImage() : t->second;
+    if (cover.isNull()) // audit-perf #5: cached thumbnails are no longer all held in memory
+        if (auto e = diskThumbs_.find(QStringLiteral("item/") + toQ(itemId))) cover = QImage(e->file);
+    if (cover.isNull()) return; // not shown yet: the next save writes it
     const QString dir = QDir(libraryFolder_).filePath(QStringLiteral("cache"));
     QDir().mkpath(dir);
     const QString tmp = QDir(dir).filePath(QStringLiteral("cover.jpg.tmp"));
-    if (t->second.save(tmp, "JPG", 88)) {
+    if (cover.save(tmp, "JPG", 88)) {
         QFile::remove(QDir(dir).filePath(QStringLiteral("cover.jpg")));
         QFile::rename(tmp, QDir(dir).filePath(QStringLiteral("cover.jpg")));
     }
@@ -1231,7 +1559,53 @@ void AppController::writeLibraryCover() {
 
 void AppController::refreshHome() {
     writeLibraryCover();
+    notifyLibrariesChanged();
+}
+
+void AppController::notifyLibrariesChanged() {
+    // audit M11: what the cards read is dropped first — QML's bindings run before any slot connected to the
+    // signal, so a slot could not clear it in time
+    cardDisk_.clear();
     Q_EMIT librariesChanged();
+}
+
+const AppController::LibraryCardDisk& AppController::libraryCardDisk(const QString& folder) const {
+    if (auto f = cardDisk_.find(folder); f != cardDisk_.end()) return f->second;
+    // audit M11: read once per refresh (librariesChanged), not once for each of the QML bindings that
+    // evaluate it then; forgotten when control returns to the event loop, so a later look reads afresh
+    if (cardDisk_.empty())
+        QTimer::singleShot(0, const_cast<AppController*>(this), [this] { cardDisk_.clear(); });
+    ++cardDiskReads_;
+    LibraryCardDisk d;
+    const auto path = toPath(folder);
+    d.exists = QFileInfo(folder).isDir();
+    if (d.exists)
+        if (auto m = fk::readLibraryManifest(path)) d.manifest = std::move(*m);
+    const QString coverFile = QDir(folder).filePath(QStringLiteral("cache/cover.jpg"));
+    const QFileInfo cover(coverFile);
+    if (d.exists && cover.exists())
+        d.cover = QUrl::fromLocalFile(coverFile).toString() + QStringLiteral("?") +
+                  QString::number(cover.lastModified().toMSecsSinceEpoch());
+    if (d.exists) {
+        const fk::LibraryLock l = fk::readLibraryLock(path, lockOwner_);
+        d.inUse = l.present && !l.ours && !l.stale;
+    }
+    return cardDisk_.emplace(folder, std::move(d)).first->second;
+}
+
+QString AppController::relativeTime(qint64 then, qint64 now) const {
+    if (now < 0) now = QDateTime::currentSecsSinceEpoch();
+    const qint64 s = std::max<qint64>(0, now - then);
+    const qint64 minute = 60, hour = 60 * minute, day = 24 * hour;
+    if (s < minute) return tr("just now");
+    if (s < hour) return s < 2 * minute ? tr("1 minute ago") : tr("%1 minutes ago").arg(s / minute);
+    if (s < day) return s < 2 * hour ? tr("1 hour ago") : tr("%1 hours ago").arg(s / hour);
+    const qint64 days = s / day;
+    if (days < 2) return tr("yesterday");
+    if (days < 7) return tr("%1 days ago").arg(days);
+    if (days < 30) return days < 14 ? tr("1 week ago") : tr("%1 weeks ago").arg(days / 7);
+    if (days < 365) return days < 60 ? tr("1 month ago") : tr("%1 months ago").arg(days / 30);
+    return days < 730 ? tr("1 year ago") : tr("%1 years ago").arg(days / 365);
 }
 
 QVariantList AppController::libraryCards() const {
@@ -1242,30 +1616,40 @@ QVariantList AppController::libraryCards() const {
                    ? QString()
                    : QLocale().toString(QDateTime::fromSecsSinceEpoch(t).toLocalTime(), QLocale::ShortFormat);
     };
+    // U036: the tooltip's full date, the meta line's relative time
+    auto full = [](const std::string& iso) {
+        const qint64 t = fk::isoUtcToEpoch(iso);
+        if (t < 0) return QString();
+        const QDateTime dt = QDateTime::fromSecsSinceEpoch(t).toLocalTime();
+        const QLocale loc;
+        return loc.toString(dt.date(), QLocale::LongFormat) + QStringLiteral(" ") +
+               loc.toString(dt.time(), QLocale::ShortFormat);
+    };
+    auto ago = [this](const std::string& iso) {
+        const qint64 t = fk::isoUtcToEpoch(iso);
+        return t < 0 ? QString() : relativeTime(t);
+    };
     for (const QString& folder : settings_.value("recentLibraries").toStringList()) {
-        const auto path = toPath(folder);
-        const bool exists = QFileInfo(folder).isDir();
-        auto m = exists ? fk::readLibraryManifest(path) : fk::Result<fk::LibraryManifest>(fk::Error{});
+        const LibraryCardDisk& d = libraryCardDisk(folder);
+        const auto& m = d.manifest;
         QString name = m ? toQ(m->name) : QFileInfo(folder).completeBaseName();
-        const QString coverFile = QDir(folder).filePath(QStringLiteral("cache/cover.jpg"));
-        const QFileInfo cover(coverFile);
         const bool current = folder == libraryFolder_;
         if (current) name = toQ(library_.name); // renamed or not saved yet
-        fk::LibraryLock l = exists ? fk::readLibraryLock(path, lockOwner_) : fk::LibraryLock{};
         out << QVariantMap{
             {"folder", folder},
             {"name", name},
-            {"exists", exists},
-            {"readable", m.ok()},
-            {"cover", cover.exists() ? QUrl::fromLocalFile(coverFile).toString() + QStringLiteral("?") +
-                                           QString::number(cover.lastModified().toMSecsSinceEpoch())
-                                     : QString()},
+            {"exists", d.exists},
+            {"readable", m.has_value()},
+            {"cover", d.cover},
             {"scans", current ? static_cast<int>(project_.scans.size()) : (m ? m->scanCount : -1)},
             {"prints", current ? counts().value("prints").toInt() : (m ? m->printCount : -1)},
             {"opened", m ? when(current ? library_.openedAt : m->openedAt) : QString()},
             {"modified", m ? when(current ? library_.modifiedAt : m->modifiedAt) : QString()},
+            {"openedAgo", m ? ago(current ? library_.openedAt : m->openedAt) : QString()},
+            {"openedFull", m ? full(current ? library_.openedAt : m->openedAt) : QString()},
+            {"modifiedFull", m ? full(current ? library_.modifiedAt : m->modifiedAt) : QString()},
             {"current", current},
-            {"inUse", l.present && !l.ours && !l.stale},
+            {"inUse", d.inUse},
             {"readOnly", current && readOnly_}};
     }
     return out;
@@ -1289,7 +1673,7 @@ bool AppController::renameLibrary(const QVariant& folderUrl, const QString& name
         project_.name = library_.name; // the window title; the catalog takes it at the next save
         Q_EMIT projectChanged();
     }
-    Q_EMIT librariesChanged();
+    notifyLibrariesChanged();
     return true;
 }
 
@@ -1298,7 +1682,7 @@ void AppController::forgetLibrary(const QVariant& folderUrl) {
     QStringList recent = settings_.value("recentLibraries").toStringList();
     recent.removeAll(folder);
     setSetting(QStringLiteral("recentLibraries"), recent);
-    Q_EMIT librariesChanged();
+    notifyLibrariesChanged();
 }
 
 // ---- the library workspace (U020) -------------------------------------------------------------------------
@@ -1431,11 +1815,22 @@ void AppController::rebuildLibraryGrid() {
         if (fk::matchesLibraryFilter(e, f)) shown.push_back(std::move(e));
     const auto order = fk::sortLibraryEntries(
         shown, fk::librarySortKeyFrom(toStd(v.value("sort").toString())), v.value("descending").toBool());
+    // audit-perf #5: one pass builds the lookups (a scan or print by id), so the rows cost O(N), not O(N²)
+    std::unordered_map<std::string, const fk::ScanRecord*> scanById;
+    std::unordered_map<std::string, const fk::ItemRecord*> itemById;
+    scanById.reserve(project_.scans.size());
+    for (const auto& sc : project_.scans) {
+        scanById.emplace(sc.scanId, &sc);
+        for (const auto& it : sc.items)
+            itemById.emplace(it.itemId, &it);
+    }
+    const std::unordered_set<std::string> selected(selection_.begin(), selection_.end());
     std::vector<LibraryRow> rows;
     rows.reserve(order.size());
     for (size_t i : order) {
         const fk::LibraryEntry& e = shown[i];
-        const fk::ScanRecord* s = findScan(e.scanId);
+        const auto sf = scanById.find(e.scanId);
+        const fk::ScanRecord* s = sf == scanById.end() ? nullptr : sf->second;
         const ScanRuntime* r = nullptr;
         if (auto f2 = rt_.find(e.scanId); f2 != rt_.end()) r = &f2->second;
         LibraryRow row;
@@ -1443,13 +1838,35 @@ void AppController::rebuildLibraryGrid() {
         row.scanId = toQ(e.scanId);
         row.kind = e.print ? QStringLiteral("print") : QStringLiteral("scan");
         if (e.print) {
-            const fk::ItemRecord* it = item(e.id);
-            row.title = it ? toQ(it->label) : QString();
+            const auto itf = itemById.find(e.id);
+            const fk::ItemRecord* it = itf == itemById.end() ? nullptr : itf->second;
+            // M-3: "P01" alone repeats on every single-print scan; the scan's name tells the cells apart (the
+            // footer elides the middle, so the label and the end of the name stay visible)
+            row.title =
+                it ? toQ(it->label) + QStringLiteral(" · ") + QFileInfo(toQ(e.fileName)).completeBaseName()
+                   : QString();
             row.subtitle = toQ(e.fileName);
             row.thumb = QStringLiteral("image://fk/item/%1?%2").arg(row.id).arg(r ? r->rev : 0);
             row.current = e.id == curItem_;
-            row.selected = std::find(selection_.begin(), selection_.end(), e.id) != selection_.end();
+            row.selected = selected.count(e.id) > 0;
             row.excluded = it && it->excluded;
+            // pro-polish §4.6 (U034b): the filmstrip's status set, most important workflow state last
+            if (it) {
+                if (confidenceClass(it->confidence) == QLatin1String("low") && !it->reviewed)
+                    row.badges << QStringLiteral("low");
+                if (it->outerSource == fk::BoundarySource::manual ||
+                    it->innerSource == fk::BoundarySource::manual)
+                    row.badges << QStringLiteral("edited");
+                const bool relinked =
+                    std::any_of(it->edits.begin(), it->edits.end(),
+                                [](const fk::EditVersion& v) { return !v.relinkedPath.empty(); });
+                const bool finalDone = !it->finalExport.empty();
+                if (!it->edits.empty() && !relinked) row.badges << QStringLiteral("exported");
+                if (relinked && !finalDone) row.badges << QStringLiteral("relinked");
+                if (finalDone) row.badges << QStringLiteral("final");
+                // W-12c (#70): the cell's tip names the workflow and review state, as the info panel does
+                row.status = s && s->missing ? tr("Missing") : libraryPrintStatus(*it);
+            }
         } else {
             row.title = toQ(e.fileName);
             row.prints = s ? static_cast<int>(s->items.size()) : 0;
@@ -1486,17 +1903,65 @@ void AppController::librarySelect(const QString& id, bool extend, bool toggle) {
 }
 
 bool AppController::libraryApply(const QVariantMap& values) {
-    if (readOnly_) return false;
+    return libraryApplyKey(values, QStringLiteral("selection"), false) > 0;
+}
+
+int AppController::libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance) {
+    if (readOnly_) return 0;
+    const bool edit = scope == QLatin1String("edit");
+    const bool scans = !edit && libraryView().value("show").toString() == QLatin1String("scans");
     QStringList ids;
-    if (libraryView().value("show").toString() == QLatin1String("scans"))
-        ids << toQ(curScan_);
-    else
+    if (scans) {
+        if (!curScan_.empty()) ids << toQ(curScan_);
+    } else if (scope == QLatin1String("selection")) {
         ids = selectedItemIds();
-    if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
-    bool ok = !ids.isEmpty();
-    for (const QString& id : ids)
-        ok = setLibraryMeta(id, values) && ok;
-    return ok;
+        if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
+        // ST-U049-2: only the selected prints the grid shows — a print the filter (or the scope) hides is
+        // out of sight, so a key never changes it unseen
+        if (libraryGrid_) {
+            const QStringList shown = libraryGrid_->ids();
+            ids.removeIf([&](const QString& id) { return !shown.contains(id); });
+        }
+    } else if (!curItem_.empty()) {
+        ids << toQ(curItem_);
+    }
+    if (ids.isEmpty()) return 0;
+    // the next entry, taken before the change: a filter may hide the changed one
+    QString next;
+    if (advance) {
+        QStringList order;
+        if (edit) {
+            for (const auto& s : project_.scans)
+                for (const auto& it : s.items)
+                    order << toQ(it.itemId);
+        } else if (libraryGrid_) {
+            order = libraryGrid_->ids();
+        }
+        const qsizetype at = order.indexOf(toQ(scans ? curScan_ : curItem_));
+        if (at >= 0 && at + 1 < order.size()) next = order.at(at + 1);
+    }
+    std::vector<std::pair<fk::LibraryMeta*, fk::LibraryMeta>> changes;
+    std::vector<LibraryMetaChange> step;
+    for (const QString& id : ids) {
+        fk::LibraryMeta* m = metaOf(project_, toStd(id));
+        fk::LibraryMeta merged;
+        if (!m || !mergeLibraryMeta(*m, values, merged)) return 0;
+        if (!(merged == *m)) {
+            changes.emplace_back(m, merged);
+            step.push_back({toStd(id), *m, merged});
+        }
+    }
+    if (!step.empty()) pushLibraryStep(std::move(step)); // ST-U049-3: one undo step for the whole key
+    for (auto& [m, merged] : changes)
+        *m = merged;
+    if (!changes.empty()) touch(false); // one rebuild for the whole selection
+    if (!next.isEmpty()) {
+        if (edit)
+            selectItem(next);
+        else
+            librarySelect(next);
+    }
+    return static_cast<int>(ids.size());
 }
 
 void AppController::libraryMove(const QString& id, const QString& where) {
@@ -1516,7 +1981,31 @@ void AppController::libraryMove(const QString& id, const QString& where) {
         pos = static_cast<size_t>(at + 1);
     else if (where == QLatin1String("last"))
         pos = ids.size();
-    for (const auto& [eid, n] : fk::reorderManually(ids, toStd(id), pos)) {
+    const std::string self = toStd(id);
+    std::vector<std::string> moved;
+    for (const auto& [eid, n] : fk::reorderManually(ids, self, pos))
+        moved.push_back(eid);
+    // ST-U041-2: the order covers the whole list, not only what the filter and the scope show (numbering the
+    // shown entries alone sent the hidden ones, still without a number, to the end): the moved entry goes
+    // next to its new neighbour among the shown ones, every other entry keeps its place
+    const QVariantMap v = libraryView_.isEmpty() ? kLibraryViewDefaults : libraryView_;
+    const auto all =
+        fk::libraryEntries(project_, v.value("show").toString() != QLatin1String("scans"), {}, {});
+    std::vector<std::string> order;
+    for (size_t i : fk::sortLibraryEntries(all, fk::librarySortKeyFrom(toStd(v.value("sort").toString())),
+                                           v.value("descending").toBool()))
+        if (all[i].id != self) order.push_back(all[i].id);
+    const auto me = std::find(moved.begin(), moved.end(), self);
+    auto place = order.end();
+    if (me + 1 != moved.end())
+        place = std::find(order.begin(), order.end(), *(me + 1));
+    else if (me != moved.begin())
+        if (auto prev = std::find(order.begin(), order.end(), *(me - 1)); prev != order.end())
+            place = prev + 1;
+    order.insert(place, self);
+    int64_t n = 0;
+    for (const std::string& eid : order) {
+        ++n;
         fk::LibraryMeta* m = nullptr;
         if (fk::ScanRecord* s = findScan(eid))
             m = &s->library;
@@ -1535,24 +2024,165 @@ void AppController::libraryRequestPreview(const QString& scanId) {
     const fk::ScanRecord* s = findScan(id);
     if (!s || s->missing) return;
     ScanRuntime& r = rt_[id];
-    if (r.display.isNull() && r.state != QLatin1String("loading") && r.state != QLatin1String("detecting") &&
-        r.state != QLatin1String("changed") && r.state != QLatin1String("error"))
-        loadPreview(id);
+    if (r.display.isNull() && r.state != QLatin1String("detecting") && r.state != QLatin1String("changed") &&
+        r.state != QLatin1String("error"))
+        loadPreview(id, 1, true); // merged with an opening in flight
+}
+
+namespace {
+/// U034: a point of a picture turned `turns` quarter turns clockwise (`w`×`h` before turning) — source →
+/// shown and back. QTransform().rotate(90 · turns) turns pictures the same way (thumbnail()).
+QPointF turnedPoint(QPointF p, double w, double h, int turns) {
+    switch (((turns % 4) + 4) % 4) {
+    case 1:
+        return {h - p.y(), p.x()};
+    case 2:
+        return {w - p.x(), h - p.y()};
+    case 3:
+        return {p.y(), w - p.x()};
+    default:
+        return p;
+    }
+}
+QPointF unturnedPoint(QPointF p, double w, double h, int turns) {
+    switch (((turns % 4) + 4) % 4) {
+    case 1:
+        return {p.y(), h - p.x()};
+    case 2:
+        return {w - p.x(), h - p.y()};
+    case 3:
+        return {w - p.y(), p.x()};
+    default:
+        return p;
+    }
+}
+} // namespace
+
+QVariantMap AppController::libraryLoupe(const QString& id) const {
+    const std::string sid = toStd(id);
+    const fk::ScanRecord* s = findScan(sid);
+    const fk::ItemRecord* it = s ? nullptr : item(sid);
+    if (!s && it) s = scanOf(sid);
+    if (!s) return {};
+    const ScanRuntime* r = nullptr;
+    if (auto f = rt_.find(s->scanId); f != rt_.end()) r = &f->second;
+    int64_t w = s->info.width, h = s->info.height;
+    int turns = s->rotation;
+    if (it) {
+        const fk::RectI b = fk::boundingRect(it->outer);
+        w = b.w;
+        h = b.h;
+        turns = it->upright;
+    }
+    if (turns % 2) std::swap(w, h);
+    const QString state = r ? r->state : QStringLiteral("pending");
+    const bool preview = r && !r->display.isNull();
+    const fk::LibraryMeta& m = it ? it->library : s->library;
+    const QString status = s->missing ? tr("Missing")
+                           : it       ? libraryPrintStatus(*it)
+                                      : tr("%n print(s)", "", static_cast<int>(s->items.size()));
+    return {{"kind", it ? QStringLiteral("print") : QStringLiteral("scan")},
+            {"width", static_cast<qlonglong>(w)},
+            {"height", static_cast<qlonglong>(h)},
+            {"proxyScale", r ? std::max(1, r->proxyScale) : std::max(1, s->proxyScale)},
+            {"preview", preview},
+            {"loading", !preview && !s->missing && state != QLatin1String("error") &&
+                            state != QLatin1String("changed") && state != QLatin1String("missing")},
+            {"title", it ? toQ(it->label) : QFileInfo(toQ(s->path)).fileName()},
+            {"scanName", QFileInfo(toQ(s->path)).fileName()},
+            {"rating", m.rating},
+            {"colorLabel", toQ(m.colorLabel)},
+            {"pick", toQ(m.pick)},
+            {"dpi", s->info.dpiX > 0 ? tr("%1 dpi").arg(std::lround(s->info.dpiX)) : QString()},
+            {"status", status}};
+}
+
+QString AppController::libraryPrintStatus(const fk::ItemRecord& it) {
+    QStringList status;
+    const bool relinked = std::any_of(it.edits.begin(), it.edits.end(),
+                                      [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
+    if (it.excluded)
+        status << tr("Excluded");
+    else if (!it.finalExport.empty())
+        status << tr("Final");
+    else if (relinked)
+        status << tr("Relinked");
+    else if (!it.edits.empty())
+        status << tr("Exported");
+    // W-12 wording (#70): the review state stays visible after export ("Exported · Accepted automatically"),
+    // as in the Edit panel and the filmstrip tooltip; W-12c: the same words in the info panel and the grid
+    // cell's tip
+    status << reviewStatus(it);
+    if (confidenceClass(it.confidence) == QLatin1String("low")) status << tr("Low confidence");
+    return status.join(QStringLiteral(" · "));
+}
+
+void AppController::libraryRequestDetail(const QString& id, double x, double y, double w, double h) {
+    const std::string sid = toStd(id);
+    const fk::ScanRecord* s = findScan(sid);
+    const fk::ItemRecord* it = s ? nullptr : item(sid);
+    if (!s && it) s = scanOf(sid);
+    if (!s || s->missing || s->scanId != curScan_ || w <= 0 || h <= 0) return;
+    QRectF src(0, 0, static_cast<double>(s->info.width), static_cast<double>(s->info.height));
+    int turns = s->rotation;
+    if (it) {
+        const fk::RectI b = fk::boundingRect(it->outer);
+        src = QRectF(b.x, b.y, b.w, b.h);
+        turns = it->upright;
+    }
+    // the shown rectangle in the scan (whole scan pixels), then requested at 1:1
+    const QRectF part = QRectF(unturnedPoint({x, y}, src.width(), src.height(), turns),
+                               unturnedPoint({x + w, y + h}, src.width(), src.height(), turns))
+                            .normalized()
+                            .translated(src.topLeft())
+                            .intersected(src);
+    const QRectF r(std::floor(part.left()), std::floor(part.top()),
+                   std::ceil(part.right()) - std::floor(part.left()),
+                   std::ceil(part.bottom()) - std::floor(part.top()));
+    if (r.width() < 1 || r.height() < 1) return;
+    const int gen = ++loupeGen_;
+    const int ow = static_cast<int>(r.width()), oh = static_cast<int>(r.height());
+    requestDetail(
+        r, ow, oh, static_cast<quint64>(gen), [this, id, src, turns](QImage img, QRectF got, quint64 g) {
+            if (static_cast<int>(g) != loupeGen_) return; // a newer request (or a release) superseded it
+            if (turns % 4) img = img.transformed(QTransform().rotate(90.0 * turns));
+            const QRectF shown =
+                QRectF(turnedPoint(got.topLeft() - src.topLeft(), src.width(), src.height(), turns),
+                       turnedPoint(got.bottomRight() - src.topLeft(), src.width(), src.height(), turns))
+                    .normalized();
+            loupeImage_ = std::move(img);
+            noteCache("loupe", imageBytes(loupeImage_), true);
+            Q_EMIT libraryDetailReady(id, shown.x(), shown.y(), shown.width(), shown.height(),
+                                      static_cast<int>(g));
+        });
+}
+
+void AppController::libraryReleaseDetail() {
+    ++loupeGen_; // a patch still being read is not shown
+    if (loupeImage_.isNull()) return;
+    loupeImage_ = QImage();
+    noteCache("loupe", 0);
 }
 
 void AppController::libraryRequestThumb(const QString& scanId) {
     const std::string id = toStd(scanId);
     const fk::ScanRecord* s = findScan(id);
     if (!s || s->missing) return;
-    ScanRuntime& r = rt_[id];
-    bool have = !r.thumb.isNull();
-    for (const auto& it : s->items)
-        have = have && r.itemThumbs.count(it.itemId);
-    if (have || !r.display.isNull()) return;
-    if (r.state == QLatin1String("loading") || r.state == QLatin1String("detecting") ||
-        r.state == QLatin1String("changed") || r.state == QLatin1String("error"))
+    // a library's cached thumbnails are known once its folder was listed (indexDiskThumbs)
+    if ((isLibrary() || openingLibrary_) && !diskThumbsIndexed_) {
+        pendingThumbRequests_.insert(id);
         return;
-    loadPreview(id);
+    }
+    ScanRuntime& r = rt_[id];
+    bool have = !r.thumb.isNull() || diskThumbs_.contains(QStringLiteral("scan/") + scanId);
+    for (const auto& it : s->items)
+        have = have && (r.itemThumbs.count(it.itemId) ||
+                        diskThumbs_.contains(QStringLiteral("item/") + toQ(it.itemId)));
+    if (have || !r.display.isNull()) return;
+    if (r.state == QLatin1String("detecting") || r.state == QLatin1String("changed") ||
+        r.state == QLatin1String("error"))
+        return;
+    loadPreview(id, -1, false); // audit-perf #3: thumbnails after the scan on screen
 }
 
 QString AppController::thumbFile(const fk::ScanRecord& s, const fk::ItemRecord* it) const {
@@ -1584,45 +2214,111 @@ void AppController::saveDiskThumbs(const std::string& scanId) {
     auto r = rt_.find(scanId);
     if (!s || r == rt_.end() || s->fingerprint.quickSha256.empty()) return;
     const QString dir = QDir(libraryFolder_).filePath(QStringLiteral("cache/thumbs"));
-    QDir().mkpath(dir);
+    // audit-perf #5: encoded and written on the io lane; the pictures are shared copies (QImage), the older
+    // files of the same print or scan are known (diskThumbFiles_), so the folder is not listed each time
+    struct Write {
+        QImage img;
+        QString file;
+        QStringList older; ///< file names to remove
+        QString id;
+        bool listOlder = false; ///< not known yet (the folder listing has not ended): listed in the job
+    };
+    auto writes = std::make_shared<std::vector<Write>>();
     auto keep = [&](const QImage& img, const QString& file, const QString& id) {
-        if (img.isNull() || QFileInfo::exists(file)) return;
-        // older pictures of the same print or scan are dropped (their boundaries changed)
-        for (const QString& old : QDir(dir).entryList({id + QStringLiteral("-*.jpg")}, QDir::Files))
-            QFile::remove(QDir(dir).filePath(old));
-        const QString tmp = file + QStringLiteral(".tmp");
-        if (img.save(tmp, "JPG", 85)) QFile::rename(tmp, file);
+        if (img.isNull()) return;
+        const QString name = QFileInfo(file).fileName();
+        QStringList& known = diskThumbFiles_[id];
+        if (known.contains(name)) return; // already cached
+        Write w{img, file, {}, id, !diskThumbsIndexed_};
+        for (const QString& old : known)
+            if (old != name) w.older << old;
+        known = QStringList{name};
+        writes->push_back(std::move(w));
     };
     keep(r->second.thumb, thumbFile(*s, nullptr), toQ(s->scanId));
     for (const auto& it : s->items)
         if (auto t = r->second.itemThumbs.find(it.itemId); t != r->second.itemThumbs.end())
             keep(t->second, thumbFile(*s, &it), toQ(it.itemId));
+    if (writes->empty()) return;
+    jobs_->start(Lane::io, QString(), [writes, dir](JobContext&) {
+        static std::mutex order; // one writer at a time: two saves of one print never interleave
+        std::lock_guard<std::mutex> lk(order);
+        QDir().mkpath(dir);
+        for (const Write& w : *writes) {
+            if (QFileInfo::exists(w.file)) continue;
+            // older pictures of the same print or scan are dropped (their boundaries changed)
+            QStringList older = w.older;
+            if (w.listOlder) older = QDir(dir).entryList({w.id + QStringLiteral("-*.jpg")}, QDir::Files);
+            for (const QString& old : older)
+                if (old != QFileInfo(w.file).fileName()) QFile::remove(QDir(dir).filePath(old));
+            const QString tmp = w.file + QStringLiteral(".tmp");
+            if (w.img.save(tmp, "JPG", 85)) QFile::rename(tmp, w.file);
+        }
+    });
 }
 
-void AppController::loadDiskThumbs(const std::string& scanId) {
-    const fk::ScanRecord* s = findScan(scanId);
-    if (!s || !isLibrary() || s->fingerprint.quickSha256.empty()) return;
-    ScanRuntime& r = rt_[scanId];
-    bool any = false;
-    if (r.thumb.isNull()) {
-        QImage img(thumbFile(*s, nullptr));
-        if (!img.isNull()) {
-            r.thumb = img;
-            any = true;
-        }
+void AppController::indexDiskThumbs() {
+    diskThumbs_.clear();
+    diskThumbFiles_.clear();
+    diskThumbsIndexed_ = false;
+    if (!isLibrary()) return;
+    // the file each thumbnail would have (named by what it shows), worked out here; the folder is listed on
+    // the io lane; the pictures are read only when a list shows them (ThumbProvider, image loader thread)
+    struct Want {
+        QString key, name;
+        std::string scanId;
+        int rotation = 0;
+    };
+    auto wants = std::make_shared<std::vector<Want>>();
+    for (const auto& s : project_.scans) {
+        if (s.missing || s.fingerprint.quickSha256.empty()) continue;
+        wants->push_back({QStringLiteral("scan/") + toQ(s.scanId),
+                          QFileInfo(thumbFile(s, nullptr)).fileName(), s.scanId, s.rotation});
+        for (const auto& it : s.items)
+            wants->push_back({QStringLiteral("item/") + toQ(it.itemId),
+                              QFileInfo(thumbFile(s, &it)).fileName(), s.scanId, 0});
     }
-    for (const auto& it : s->items)
-        if (!r.itemThumbs.count(it.itemId)) {
-            QImage img(thumbFile(*s, &it));
-            if (!img.isNull()) {
-                r.itemThumbs[it.itemId] = img;
-                any = true;
+    const QString dir = QDir(libraryFolder_).filePath(QStringLiteral("cache/thumbs"));
+    auto present = std::make_shared<QStringList>();
+    const JobSnapshot snap = snapshotFor({}, {});
+    jobs_->start(
+        Lane::io, QString(),
+        [dir, present](JobContext&) {
+            *present = QDir(dir).entryList({QStringLiteral("*.jpg")}, QDir::Files);
+        },
+        [this, wants, present, dir, snap](const JobOutcome& o) -> JobDone {
+            if (o.cancelled || !sameProject(snap) || !isLibrary()) return JobApply::outdated;
+            const QSet<QString> files(present->begin(), present->end());
+            for (const QString& f : *present) // a print's or scan's files: "<id>-<what it shows>.jpg"
+                if (const qsizetype dash = f.lastIndexOf(QLatin1Char('-')); dash > 0)
+                    diskThumbFiles_[f.left(dash)] << f;
+            const auto profile = std::make_shared<const fk::Profile>(currentDisplayProfile().profile);
+            std::set<std::string> found;
+            for (const Want& w : *wants) {
+                if (!files.contains(w.name)) continue;
+                const fk::ScanRecord* s = findScan(w.scanId);
+                if (!s) continue;
+                auto r = rt_.find(w.scanId);
+                // a thumbnail made in this session (memory) wins over the cached file
+                const bool inMemory =
+                    r != rt_.end() && (w.key.startsWith(QLatin1String("scan/"))
+                                           ? !r->second.thumb.isNull()
+                                           : r->second.itemThumbs.count(toStd(w.key.mid(5))) > 0);
+                if (inMemory) continue;
+                diskThumbs_.set(w.key, {QDir(dir).filePath(w.name), s->rotation, profile});
+                found.insert(w.scanId);
             }
-        }
-    if (any) {
-        ++r.rev;
-        noteScanImages(scanId);
-    }
+            for (const auto& id : found)
+                rt_[id].rev = nextThumbRev();
+            diskThumbsIndexed_ = true;
+            rebuildModels();
+            const std::set<std::string> asked = std::move(pendingThumbRequests_);
+            pendingThumbRequests_.clear();
+            for (const auto& id : asked)
+                libraryRequestThumb(toQ(id));
+            return JobApply::applied;
+        },
+        0, 1);
 }
 
 QVariantMap AppController::libraryInfo(const QString& id) {
@@ -1684,7 +2380,9 @@ QVariantMap AppController::libraryInfo(const QString& id) {
             {"filmType", it ? toQ(it->filmType) : QString()},
             {"missing", s->missing},
             {"added", toQ(m.addedAt.empty() ? s->library.addedAt : m.addedAt)},
-            {"edits", m.editCount}};
+            {"edits", m.editCount},
+            // W-12c (#70): a print's workflow and review state ("Exported · Accepted automatically")
+            {"status", it ? (s->missing ? tr("Missing") : libraryPrintStatus(*it)) : QString()}};
 }
 
 bool AppController::isLibraryPath(const QVariant& url) const {
@@ -1750,21 +2448,29 @@ void AppController::touch(bool structural) {
 }
 
 void AppController::importScans(const QVariantList& urls) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     std::string first;
     int added = 0;
+    QStringList already; // ST-U041-1: skipped because the project or library has them (said, not silent)
     for (const QVariant& u : urls) {
         const QString path = localPath(u);
-        const QString suffix = QFileInfo(path).suffix().toLower();
-        if (suffix != QLatin1String("tif") && suffix != QLatin1String("tiff")) {
+        if (QFileInfo(path).fileName().isEmpty()) { // W-M2: said as what it is, not as "not a TIFF"
+            notify(tr("A file could not be imported: no file path reached FrameKeeper (%1).")
+                       .arg(u.toString().isEmpty() ? QString::fromLatin1(u.typeName()) : u.toString()),
+                   QStringLiteral("warning"));
+            continue;
+        }
+        if (!isTiffScanName(path)) {
             notify(tr("Skipped %1: only TIFF scans can be imported.").arg(QFileInfo(path).fileName()),
                    QStringLiteral("warning"));
             continue;
         }
         const std::string sp = toStd(QFileInfo(path).absoluteFilePath());
         if (std::any_of(project_.scans.begin(), project_.scans.end(),
-                        [&](const fk::ScanRecord& s) { return s.path == sp; }))
+                        [&](const fk::ScanRecord& s) { return fk::samePathText(s.path, sp); })) {
+            if (!already.contains(QFileInfo(path).fileName())) already << QFileInfo(path).fileName();
             continue;
+        }
         fk::ScanRecord s;
         s.scanId = fk::newUuid();
         s.path = sp;
@@ -1785,6 +2491,12 @@ void AppController::importScans(const QVariantList& urls) {
         if (first.empty()) first = s.scanId;
         ++added;
     }
+    if (already.size() == 1)
+        notify(isLibrary() ? tr("%1 is in this library already.").arg(already.first())
+                           : tr("%1 is in this project already.").arg(already.first()));
+    else if (already.size() > 1)
+        notify(isLibrary() ? tr("%n scan(s) were in this library already.", nullptr, already.size())
+                           : tr("%n scan(s) were in this project already.", nullptr, already.size()));
     if (!added) return;
     dirty_ = true;
     rebuildModels();
@@ -1797,6 +2509,11 @@ void AppController::importScans(const QVariantList& urls) {
 
 void AppController::importFolder(const QVariant& url) {
     const QString dir = localPath(url);
+    if (!QFileInfo(dir).isDir()) { // ST-U049-4: gone (moved, renamed, an unplugged drive) — not "no scans"
+        notify(tr("The folder %1 does not exist.").arg(QDir::toNativeSeparators(dir)),
+               QStringLiteral("warning"));
+        return;
+    }
     QVariantList files;
     QDirIterator it(dir,
                     {QStringLiteral("*.tif"), QStringLiteral("*.tiff"), QStringLiteral("*.TIF"),
@@ -1812,52 +2529,140 @@ void AppController::importFolder(const QVariant& url) {
     importScans(files);
 }
 
-void AppController::removeScan(const QString& scanId) {
+bool AppController::canEdit() {
+    if (!readOnly_) return true;
+    // one notice for a burst of refused edits (a held key, a batch)
+    if (!readOnlyNotice_.isValid() || readOnlyNotice_.elapsed() > 3000) {
+        notify(isLibrary() ? tr("This library is open read-only here; nothing was changed.")
+                           : tr("This project is open read-only; nothing was changed."),
+               QStringLiteral("warning"));
+        readOnlyNotice_.start();
+    }
+    return false;
+}
+
+bool AppController::removeScan(const QString& scanId) {
+    if (!canEdit()) return false;
     const std::string id = toStd(scanId);
     auto& v = project_.scans;
-    if (const fk::ScanRecord* gone = findScan(id))
-        for (const auto& it : gone->items)
-            invalidateItem(it.itemId);
+    const auto pos =
+        std::find_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; });
+    if (pos == v.end()) return false;
+    // F17 H4: kept so that Undo can put it back with its prints, history and detected boundaries
+    RemovedScan gone{*pos, static_cast<size_t>(pos - v.begin()), projectGen_, {}, {}};
+    for (const auto& it : pos->items) {
+        if (auto u = undo_.find(it.itemId); u != undo_.end()) gone.undo[it.itemId] = u->second;
+        if (auto dd = detected_.find(it.itemId); dd != detected_.end()) gone.detected[it.itemId] = dd->second;
+        invalidateItem(it.itemId);
+    }
+    const QString name = QFileInfo(toQ(pos->path)).fileName();
     ++scanGen_[id];
     forgetScanCaches(id);
     v.erase(std::remove_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; }),
             v.end());
     rt_.erase(id);
+    if (pendingRedetect_.erase(id)) Q_EMIT redetectReviewChanged();
+    removedScans_.push_back(std::move(gone));
+    if (removedScans_.size() > 10) removedScans_.erase(removedScans_.begin());
     if (curScan_ == id) {
         curScan_.clear();
         curItem_.clear();
         if (!v.empty()) curScan_ = v.front().scanId;
     }
+    selection_.erase(std::remove_if(selection_.begin(), selection_.end(),
+                                    [&](const std::string& i) { return item(i) == nullptr; }),
+                     selection_.end());
     dirty_ = true;
+    if (recoveryTimer_) recoveryTimer_->start();
     rebuildModels();
     Q_EMIT projectChanged();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
     if (!curScan_.empty()) Q_EMIT scanImageChanged(toQ(curScan_));
+    Q_EMIT scanRemoved(name);
+    return true;
+}
+
+bool AppController::canUndoRemoveScan() const {
+    return !readOnly_ && std::any_of(removedScans_.begin(), removedScans_.end(),
+                                     [&](const RemovedScan& r) { return r.project == projectGen_; });
+}
+
+bool AppController::undoRemoveScan() {
+    if (!canEdit()) return false;
+    // scans removed from an earlier project never come back into this one
+    removedScans_.erase(std::remove_if(removedScans_.begin(), removedScans_.end(),
+                                       [&](const RemovedScan& r) { return r.project != projectGen_; }),
+                        removedScans_.end());
+    if (removedScans_.empty()) return false;
+    RemovedScan r = std::move(removedScans_.back());
+    removedScans_.pop_back();
+    const std::string id = r.scan.scanId;
+    const QString name = QFileInfo(toQ(r.scan.path)).fileName();
+    if (findScan(id) || std::any_of(project_.scans.begin(), project_.scans.end(),
+                                    [&](const fk::ScanRecord& s) { return s.path == r.scan.path; })) {
+        notify(tr("%1 is in the project again already.").arg(name), QStringLiteral("warning"));
+        return false;
+    }
+    auto& v = project_.scans;
+    v.insert(v.begin() + static_cast<std::ptrdiff_t>(std::min(r.position, v.size())), r.scan);
+    for (auto& [itemId, u] : r.undo)
+        undo_[itemId] = std::move(u);
+    for (auto& [itemId, dd] : r.detected)
+        detected_[itemId] = std::move(dd);
+    ++scanGen_[id];
+    rt_[id].state = r.scan.missing   ? QStringLiteral("missing")
+                    : r.scan.changed ? QStringLiteral("changed")
+                                     : QStringLiteral("pending");
+    if (r.scan.changed) rt_[id].error = scanChangeText(r.scan.changeReason);
+    dirty_ = true;
+    if (recoveryTimer_) recoveryTimer_->start();
+    rebuildModels();
+    Q_EMIT projectChanged();
+    selectScan(toQ(id));
+    notify(tr("%1 is back in the project with its prints.").arg(name));
+    return true;
 }
 
 void AppController::relocateMissing(const QVariant& folderUrl) {
+    if (!canEdit()) return;
     const QString folder = localPath(folderUrl);
     const QString projDir = projectPath_.isEmpty() ? folder : QFileInfo(projectPath_).absolutePath();
-    const int n = fk::relocateScans(project_, toPath(projDir), toPath(folder));
-    notify(tr("Relocated %n scan(s).", nullptr, n));
-    if (n > 0) {
-        for (const auto& s : project_.scans)
-            if (!s.missing && !s.changed &&
-                (rt_[s.scanId].state == QLatin1String("missing") ||
-                 rt_[s.scanId].state == QLatin1String("changed"))) {
-                rt_[s.scanId].state = QStringLiteral("pending");
-                loadPreview(s.scanId);
+    // audit M11: the folder walk (a whole drive, an offline share) runs in a cancellable job on a copy of the
+    // scans; the paths found are applied to scans that are still missing in the same project
+    auto found = std::make_shared<fk::Project>();
+    found->scans = project_.scans;
+    const JobSnapshot snap = snapshotFor({}, {});
+    jobs_->start(
+        Lane::exportJob, tr("Looking for missing scans"),
+        [found, projDir, folder](JobContext& ctx) {
+            fk::relocateScans(*found, toPath(projDir), toPath(folder), &ctx.cancel);
+        },
+        [this, found, snap](const JobOutcome& o) -> JobDone {
+            if (o.cancelled) return JobApply::outdated;
+            if (!sameProject(snap)) return JobApply::outdated;
+            int n = 0;
+            for (const auto& f : found->scans) {
+                fk::ScanRecord* s = findScan(f.scanId);
+                if (!s || f.missing || f.changed || (!s->missing && !s->changed)) continue;
+                s->path = f.path;
+                s->missing = s->changed = false;
+                s->changeReason.clear();
+                rt_[s->scanId].state = QStringLiteral("pending");
+                rt_[s->scanId].error.clear();
+                loadPreview(s->scanId, -1, false);
+                ++n;
             }
-        touch(true);
-    }
+            notify(tr("Relocated %n scan(s).", nullptr, n));
+            if (n > 0) touch(true);
+            return JobApply::applied;
+        });
 }
 
 // ---- detection / preview jobs
 // ------------------------------------------------------------------------------
 
-namespace {
-struct DetectResult {
+struct AppController::DetectResult {
     bool ok = false;
     QString error;
     fk::ImageInfo info;
@@ -1872,11 +2677,12 @@ struct DetectResult {
     std::string fullSha256; ///< computed while opening a scan whose fingerprint had none (older projects)
     fk::MetadataSet meta;
 };
-} // namespace
 
-void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl) {
+void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
+                                bool replaceManual) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
+    if (pendingRedetect_.erase(scanId)) Q_EMIT redetectReviewChanged(); // a newer detection replaces it
     rt_[scanId].state = QStringLiteral("detecting");
     rebuildModels();
     const std::string path = s->path;
@@ -1886,9 +2692,34 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     auto res = std::make_shared<DetectResult>();
     const JobSnapshot snap = snapshotFor(scanId, {});
     const QString title = tr("Detecting prints — %1").arg(QFileInfo(toQ(path)).fileName());
-    jobs_->start(
+    // Audit-perf #2: the picture is shown as soon as the proxy is read, before detection ends (the state
+    // stays "detecting": no prints, no export until the result is applied)
+    auto showProxy = [this, scanId, snap](QImage display, QString profile, fk::ImageInfo info, int scale) {
+        fk::ScanRecord* sr = findScan(scanId);
+        if (!sr || !sameProject(snap)) return;
+        ScanRuntime& r = rt_[scanId];
+        // FK-011: made for a display profile that is no longer current; a picture already shown stays
+        if (r.state != QLatin1String("detecting") || !r.display.isNull() || display.isNull() ||
+            profile != currentDisplayProfile().id)
+            return;
+        if (sr->info.width <= 0) {
+            sr->info = info; // what the file is (the canvas maps the proxy onto it); applied again at the end
+            sr->info.icc.clear();
+        }
+        r.display = std::move(display);
+        r.proxyScale = scale;
+        r.thumb = boxDownscale(r.display, kThumbLong);
+        r.rev = nextThumbRev();
+        noteScanImages(scanId);
+        rebuildModels();
+        Q_EMIT scanImageChanged(toQ(scanId));
+    };
+    const bool failFingerprint = failFingerprintForTest_;
+    QObject* uiThread = this;
+    const int priority = scanId == curScan_ ? 1 : 0;
+    detectJobs_[scanId] = jobs_->start(
         Lane::detect, title,
-        [res, path, expected, safety, tmpl, known](JobContext& ctx) {
+        [res, path, expected, safety, tmpl, known, showProxy, failFingerprint, uiThread](JobContext& ctx) {
             // FK-007: a scan detected before must still be the same file (its exports refer to it)
             if (!known.quickSha256.empty()) {
                 const fk::IdentityCheck c =
@@ -1909,14 +2740,39 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             res->meta = (*src)->metadata();
             res->iccSha =
                 res->info.icc.empty() ? "" : fk::sha256Hex(res->info.icc.data(), res->info.icc.size());
-            // the whole file is hashed once at import (streamed), so later checks see any change
-            if (auto fp = fk::fingerprintFile(fk::pathFromUtf8(path), true, &ctx.cancel)) res->fp = *fp;
+            // the whole file is hashed once at import (streamed), so later checks see any change; audit R6:
+            // a hash that fails is an error shown to the user, never an empty fingerprint stored silently
+            auto fp = failFingerprint
+                          ? fk::Result<fk::Fingerprint>(fk::makeError(fk::Errc::io_read, "test: read error"))
+                          : fk::fingerprintFile(fk::pathFromUtf8(path), true, &ctx.cancel);
+            if (ctx.cancel.cancelled()) return;
+            if (!fp) {
+                res->error =
+                    tr("The scan could not be read to the end to record its fingerprint (%1); it was "
+                       "not detected.")
+                        .arg(errText(fp.error()));
+                return;
+            }
+            res->fp = *fp;
             auto proxy = fk::buildProxy(**src, 3000, ctx.cancel, [&](double f, std::string_view) {
                 ctx.progress(0.5 * f, tr("Reading"));
             });
             if (!proxy) {
                 res->error = errText(proxy.error());
                 return;
+            }
+            {
+                DisplayConverter conv;
+                if (conv.init(res->info)) {
+                    res->display = conv.convertProxy(*proxy);
+                    res->displayProfile = conv.profileId();
+                }
+                res->proxyScale = proxy->scale;
+                QMetaObject::invokeMethod(
+                    uiThread,
+                    [showProxy, img = res->display, prof = res->displayProfile, info = res->info,
+                     scale = res->proxyScale]() { showProxy(img, prof, info, scale); },
+                    Qt::QueuedConnection);
             }
             fk::DetectParams p;
             p.expectedCount = expected;
@@ -1930,17 +2786,12 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                 return;
             }
             res->det = std::move(*det);
-            DisplayConverter conv;
-            if (conv.init(res->info)) {
-                res->display = conv.convertProxy(*proxy);
-                res->displayProfile = conv.profileId();
-            }
-            res->proxyScale = proxy->scale;
             res->ok = true;
         },
-        [this, res, scanId, snap](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, replaceManual](const JobOutcome& o) -> JobDone {
             fk::ScanRecord* s = findScan(scanId);
             if (!s || !sameProject(snap)) return JobApply::outdated; // scan removed or project replaced
+            detectJobs_.erase(scanId);
             ScanRuntime& r = rt_[scanId];
             if (o.cancelled) {
                 r.state = s->items.empty() ? QStringLiteral("error") : QStringLiteral("ready");
@@ -1956,6 +2807,8 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                 notify(tr("%1: %2").arg(QFileInfo(toQ(s->path)).fileName(), res->error),
                        QStringLiteral("error"));
                 rebuildModels();
+                // A-Q-L3: the canvas reads its status again (it showed "Loading…" for a scan that failed)
+                if (curScan_ == scanId) Q_EMIT scanImageChanged(toQ(scanId));
                 return {JobApply::failed, res->error};
             }
             if (!sameScan(snap)) {
@@ -1968,91 +2821,261 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                        QStringLiteral("warning"));
                 return JobApply::outdated;
             }
-            s->info = res->info;
-            s->info.icc.clear();
-            s->iccSha256 = res->iccSha;
-            s->fingerprint = res->fp;
-            s->detectedAt = fk::isoDateTimeNowUtc();
-            s->dpiUsed = res->det.dpiUsed;
-            s->proxyScale = res->proxyScale;
-            s->warnings = res->det.warnings;
-            // replacing items drops their history (the user confirmed re-detection in the UI)
-            for (const auto& it : s->items)
-                undo_.erase(it.itemId);
-            for (const auto& it : s->items)
-                invalidateItem(it.itemId);
-            s->items.clear();
-            ++scanGen_[scanId];
-            int idx = 1;
-            // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise),
-            // in mm when the DPI is reliable
-            const fk::MaskChoice newMask =
-                fk::naturalBlend(maskModeOf(settings_.value("newPrintMask").toString()), dpiReliable(*s));
-            for (const auto& d : res->det.items) {
-                fk::ItemRecord it = fk::itemFromDetection(d, idx++);
-                it.composite.mask = newMask;
-                it.composite.maskSet = true;
-                detected_[it.itemId] = {it.outer, it.inner};
-                s->items.push_back(it);
+            if (readOnly_) { // the library was taken over while detecting
+                r.state = QStringLiteral("ready");
+                rebuildModels();
+                notify(
+                    tr("%1: detection finished, but the project is now open read-only; nothing was changed.")
+                        .arg(QFileInfo(toQ(s->path)).fileName()),
+                    QStringLiteral("warning"));
+                return JobApply::outdated;
             }
-            fk::updateCountWarning(*s); // the count setting may have changed while detection ran (UX-01)
-            // FK-011: a proxy converted for a display profile that is no longer current is not shown
-            const bool staleDisplay = res->displayProfile != currentDisplayProfile().id;
-            r.display = staleDisplay ? QImage() : res->display;
-            r.meta = res->meta;
-            r.metaKnown = true;
-            r.proxyScale = res->proxyScale;
-            if (!staleDisplay) r.thumb = boxDownscale(res->display, kThumbLong);
-            r.state = QStringLiteral("ready");
-            r.error.clear();
-            ++r.rev;
-            refreshItemThumbs(scanId);
-            if (staleDisplay && curScan_ == scanId) loadPreview(scanId);
-            dirty_ = true;
-            if (curScan_ == scanId && !s->items.empty() && item(curItem_) == nullptr)
-                curItem_ = s->items.front().itemId;
-            rebuildModels();
-            Q_EMIT projectChanged();
-            Q_EMIT selectionChanged();
-            Q_EMIT currentChanged();
-            Q_EMIT scanImageChanged(toQ(scanId));
-            const QString name = QFileInfo(toQ(s->path)).fileName();
-            for (const auto& w : s->warnings) {
-                const QString q = toQ(w);
-                if (q.startsWith(QLatin1String("count_mismatch")))
-                    notify(tr("%1: found %2 prints, expected %3 — please review.")
-                               .arg(name)
-                               .arg(s->items.size())
-                               .arg(s->expectedCount),
-                           QStringLiteral("warning"));
-                else if (q.startsWith(QLatin1String("possible_missed")))
-                    notify(
-                        tr("%1: found %2 prints; %3 more objects may be prints that were not found — please "
-                           "review.")
-                            .arg(name)
-                            .arg(s->items.size())
-                            .arg(q.section(QLatin1Char(' '), 1).toInt()),
-                        QStringLiteral("warning"));
-                else if (q == QLatin1String("no_prints_found"))
-                    notify(tr("%1: no prints found.").arg(name), QStringLiteral("warning"));
+            fk::RedetectOptions opt;
+            opt.replaceManual = replaceManual;
+            // F17 H2: prints that are not found again are removed only when the user says so
+            const fk::RedetectResult plan = fk::mergeRedetection(s->items, res->det.items, opt);
+            if (!plan.removedIds.empty()) {
+                pendingRedetect_[scanId] = {res,
+                                            opt,
+                                            projectGen_,
+                                            plan.removedIds,
+                                            plan.removedData,
+                                            static_cast<int>(res->det.items.size())};
+                r.state = QStringLiteral("ready");
+                rebuildModels();
+                Q_EMIT redetectReviewChanged();
+                return JobApply::applied;
             }
+            applyDetection(scanId, *res, opt);
             return JobApply::applied;
         },
-        scanWorkBytes(*s));
+        scanWorkBytes(*s), priority);
 }
 
-void AppController::loadPreview(const std::string& scanId) {
+void AppController::applyDetection(const std::string& scanId, const DetectResult& res,
+                                   const fk::RedetectOptions& o) {
+    fk::ScanRecord* s = findScan(scanId);
+    if (!s) return;
+    ScanRuntime& r = rt_[scanId];
+    s->info = res.info;
+    s->info.icc.clear();
+    s->iccSha256 = res.iccSha;
+    s->fingerprint = res.fp;
+    s->detectedAt = fk::isoDateTimeNowUtc();
+    s->dpiUsed = res.det.dpiUsed;
+    s->proxyScale = res.proxyScale;
+    s->warnings = res.det.warnings;
+    // F17 H2: prints found again keep their id and everything recorded for them (mergeRedetection); the
+    // boundaries a detection replaced are one undo step of that print
+    const std::vector<fk::ItemRecord> before = s->items;
+    fk::RedetectResult m = fk::mergeRedetection(before, res.det.items, o);
+    for (const auto& id : m.removedIds) {
+        invalidateItem(id);
+        undo_.erase(id);
+        detected_.erase(id);
+        relinkChecks_.erase(id);
+    }
+    const std::set<std::string> changed(m.changedIds.begin(), m.changedIds.end());
+    for (const auto& pair : m.plan.matched) {
+        const fk::ItemRecord& was = before[pair.oldIndex];
+        const fk::DetectedItem& d = res.det.items[pair.foundIndex];
+        detected_[was.itemId] = {d.outer, d.inner};
+        if (!changed.count(was.itemId)) continue;
+        auto& u = undo_[was.itemId];
+        u.undo.push_back(snap(was));
+        u.undo.back().seq = ++undoSeq_;
+        if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
+        u.redo.clear();
+        invalidateItem(was.itemId);
+    }
+    // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise), in mm when
+    // the DPI is reliable
+    const fk::MaskChoice newMask =
+        fk::naturalBlend(maskModeOf(settings_.value("newPrintMask").toString()), dpiReliable(*s));
+    const std::set<std::string> added(m.addedIds.begin(), m.addedIds.end());
+    const QString now = toQ(fk::isoDateTimeNowUtc());
+    for (auto& it : m.items) {
+        if (added.count(it.itemId)) {
+            it.composite.mask = newMask;
+            it.composite.maskSet = true;
+            detected_[it.itemId] = {it.outer, it.inner};
+        } else if (changed.count(it.itemId) && isLibrary()) { // U020: the library sorts by edit time
+            it.library.editedAt = toStd(now);
+            ++it.library.editCount;
+        }
+    }
+    s->items = std::move(m.items);
+    ++scanGen_[scanId];
+    fk::updateCountWarning(*s); // the count setting may have changed while detection ran (UX-01)
+    selection_.erase(std::remove_if(selection_.begin(), selection_.end(),
+                                    [&](const std::string& id) { return item(id) == nullptr; }),
+                     selection_.end());
+    // FK-011: a proxy converted for a display profile that is no longer current is not shown
+    const bool staleDisplay = res.displayProfile != currentDisplayProfile().id;
+    r.display = staleDisplay ? QImage() : res.display;
+    r.meta = res.meta;
+    r.metaKnown = true;
+    r.proxyScale = res.proxyScale;
+    if (!staleDisplay) r.thumb = boxDownscale(res.display, kThumbLong);
+    r.state = QStringLiteral("ready");
+    r.error.clear();
+    r.rev = nextThumbRev();
+    refreshItemThumbs(scanId);
+    if (staleDisplay && curScan_ == scanId) loadPreview(scanId, 1, true);
+    dirty_ = true;
+    if (recoveryTimer_) recoveryTimer_->start();
+    if (curScan_ == scanId && !s->items.empty() && item(curItem_) == nullptr)
+        curItem_ = s->items.front().itemId;
+    rebuildModels();
+    Q_EMIT projectChanged();
+    Q_EMIT selectionChanged();
+    Q_EMIT currentChanged();
+    Q_EMIT scanImageChanged(toQ(scanId));
+    const QString name = QFileInfo(toQ(s->path)).fileName();
+    if (!m.removedIds.empty() || o.keepUnmatched) {
+        const int kept = static_cast<int>(m.plan.unmatchedOld.size() - m.removedIds.size());
+        if (kept > 0)
+            notify(tr("%1: %n print(s) not found again were kept as they were.", nullptr, kept).arg(name));
+        if (!m.removedIds.empty())
+            notify(tr("%1: %n print(s) not found again were removed.", nullptr,
+                      static_cast<int>(m.removedIds.size()))
+                       .arg(name));
+    }
+    for (const auto& w : s->warnings) {
+        const QString q = toQ(w);
+        if (q.startsWith(QLatin1String("count_mismatch")))
+            notify(tr("%1: found %2 prints, expected %3 — please review.")
+                       .arg(name)
+                       .arg(s->items.size())
+                       .arg(s->expectedCount),
+                   QStringLiteral("warning"));
+        else if (q.startsWith(QLatin1String("possible_missed")))
+            notify(tr("%1: found %2 prints; %3 more objects may be prints that were not found — please "
+                      "review.")
+                       .arg(name)
+                       .arg(s->items.size())
+                       .arg(q.section(QLatin1Char(' '), 1).toInt()),
+                   QStringLiteral("warning"));
+        else if (q == QLatin1String("no_prints_found"))
+            notify(tr("%1: no prints found.").arg(name), QStringLiteral("warning"));
+    }
+}
+
+QString AppController::dataLossText(const fk::ItemDataSummary& d) const {
+    QStringList parts;
+    if (d.rated > 0) parts << tr("ratings of %n print(s)", nullptr, d.rated);
+    if (d.picked > 0) parts << tr("pick or reject flags of %n print(s)", nullptr, d.picked);
+    if (d.labelled > 0) parts << tr("labels of %n print(s)", nullptr, d.labelled);
+    if (d.ordered > 0) parts << tr("the manual order of %n print(s)", nullptr, d.ordered);
+    if (d.exported > 0) parts << tr("exports of %n print(s)", nullptr, d.exported);
+    if (d.relinked > 0) parts << tr("relinked graded files of %n print(s)", nullptr, d.relinked);
+    if (d.finals > 0) parts << tr("final outputs of %n print(s)", nullptr, d.finals);
+    if (d.strokes > 0) parts << tr("mask strokes of %n print(s)", nullptr, d.strokes);
+    if (d.manual > 0) parts << tr("hand-edited boundaries of %n print(s)", nullptr, d.manual);
+    if (parts.isEmpty()) return tr("their detected boundaries only (no ratings, labels, exports or relinks)");
+    return parts.join(tr(", "));
+}
+
+QVariantMap AppController::scanDataInfo(const QString& scanId) const {
+    fk::ItemDataSummary d;
+    int scans = 0, withPrints = 0;
+    QString name;
+    for (const auto& s : project_.scans) {
+        if (!scanId.isEmpty() && toQ(s.scanId) != scanId) continue;
+        ++scans;
+        if (!s.items.empty()) ++withPrints;
+        d += fk::summarizeItemData(s.items);
+        if (!scanId.isEmpty()) name = QFileInfo(toQ(s.path)).fileName();
+    }
+    return {{"name", name},
+            {"scans", scans},
+            {"scansWithPrints", withPrints},
+            {"prints", d.prints},
+            {"rated", d.rated},
+            {"picked", d.picked},
+            {"labelled", d.labelled},
+            {"ordered", d.ordered},
+            {"exported", d.exported},
+            {"relinked", d.relinked},
+            {"finals", d.finals},
+            {"strokes", d.strokes},
+            {"manual", d.manual},
+            {"userData", d.hasUserData()},
+            {"lossText", dataLossText(d)}};
+}
+
+QVariantMap AppController::redetectReview() const {
+    for (const auto& [id, pr] : pendingRedetect_) {
+        const fk::ScanRecord* s = findScan(id);
+        if (!s || pr.project != projectGen_) continue;
+        const QString name = QFileInfo(toQ(s->path)).fileName();
+        const int removed = static_cast<int>(pr.removedIds.size());
+        return {{"scanId", toQ(id)},
+                {"name", name},
+                {"found", pr.found},
+                {"prints", static_cast<int>(s->items.size())},
+                {"removed", removed},
+                {"userData", pr.removedData.hasUserData()},
+                {"message",
+                 tr("Detecting “%1” again found %2 print(s). %n of its current prints were not found again. "
+                    "Removing them loses %3.",
+                    nullptr, removed)
+                     .arg(name)
+                     .arg(pr.found)
+                     .arg(dataLossText(pr.removedData))}};
+    }
+    return {};
+}
+
+void AppController::resolveRedetection(const QString& scanId, const QString& choice) {
+    const std::string id = toStd(scanId);
+    auto f = pendingRedetect_.find(id);
+    if (f == pendingRedetect_.end()) return;
+    PendingRedetect pr = std::move(f->second);
+    pendingRedetect_.erase(f);
+    Q_EMIT redetectReviewChanged();
+    const fk::ScanRecord* s = findScan(id);
+    if (!s || pr.project != projectGen_) return;
+    const QString name = QFileInfo(toQ(s->path)).fileName();
+    if (choice != QLatin1String("remove") && choice != QLatin1String("keep")) {
+        notify(tr("%1: the new detection was not applied; the prints are unchanged.").arg(name));
+        return;
+    }
+    if (!canEdit()) return;
+    fk::RedetectOptions o = pr.options;
+    o.keepUnmatched = choice == QLatin1String("keep");
+    // the prints may have changed while the user was asked: never remove others than those named
+    if (!o.keepUnmatched &&
+        fk::mergeRedetection(s->items, pr.result->det.items, o).removedIds != pr.removedIds) {
+        notify(
+            tr("%1: the prints changed meanwhile; nothing was removed. Detect again to see the new result.")
+                .arg(name),
+            QStringLiteral("warning"));
+        return;
+    }
+    applyDetection(id, *pr.result, o);
+}
+
+void AppController::loadPreview(const std::string& scanId, int priority, bool forDisplay) {
     const fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     ScanRuntime& r = rt_[scanId];
-    if (r.state == QLatin1String("loading")) return;
+    if (r.state == QLatin1String("loading")) {
+        // already opening: wanted for the thumbnails too (kept when the scan is left), or wanted first now
+        if (auto f = openJobs_.find(scanId); f != openJobs_.end()) {
+            f->second.forDisplay = f->second.forDisplay && forDisplay;
+            if (priority > 0) jobs_->raise(f->second.id, priority);
+        }
+        return;
+    }
     r.state = QStringLiteral("loading");
     ++previewDecodes_; // U020 diagnostics (self-test: the grid never decodes every scan)
     const std::string path = s->path;
     const fk::Fingerprint known = s->fingerprint;
     auto res = std::make_shared<DetectResult>();
     const JobSnapshot snap = snapshotFor(scanId, {});
-    jobs_->start(
+    auto self = std::make_shared<int>(0);
+    *self = jobs_->start(
         Lane::detect, tr("Opening %1").arg(QFileInfo(toQ(path)).fileName()),
         [res, path, known](JobContext& ctx) {
             // FK-007: verify the file against its fingerprint (streamed, off the UI thread) before showing it
@@ -2091,12 +3114,23 @@ void AppController::loadPreview(const std::string& scanId) {
             res->proxyScale = proxy->scale;
             res->ok = true;
         },
-        [this, res, scanId, snap](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, self](const JobOutcome& o) -> JobDone {
             if (!findScan(scanId) || !sameProject(snap)) return JobApply::outdated;
+            bool superseded = false;
+            if (auto f = openJobs_.find(scanId); f != openJobs_.end() && f->second.id == *self) {
+                superseded = f->second.superseded;
+                openJobs_.erase(f);
+            }
             ScanRuntime& r = rt_[scanId];
+            // A-L-L1: a detection started meanwhile owns the state; it says "ready" (or why not) when it ends
+            const bool detecting = detectJobs_.count(scanId) != 0;
+            if (detecting && (o.cancelled || !res->ok || res->displayProfile != currentDisplayProfile().id))
+                return o.cancelled ? JobDone(JobApply::applied) : JobDone(JobApply::outdated);
             if (o.cancelled) {
                 r.state = QStringLiteral("pending");
                 rebuildModels();
+                // stopped because another scan was shown, and the user came back to it meanwhile
+                if (superseded && curScan_ == scanId && r.display.isNull()) loadPreview(scanId, 1, true);
                 return JobApply::applied;
             }
             if (!res->ok) {
@@ -2107,6 +3141,7 @@ void AppController::loadPreview(const std::string& scanId) {
                     sr->changeReason = res->changeReason;
                 }
                 rebuildModels();
+                if (curScan_ == scanId) Q_EMIT scanImageChanged(toQ(scanId)); // A-Q-L3: the canvas status
                 return {JobApply::failed, res->error};
             }
             if (fk::ScanRecord* sr = findScan(scanId);
@@ -2115,7 +3150,7 @@ void AppController::loadPreview(const std::string& scanId) {
             if (res->displayProfile != currentDisplayProfile().id) {
                 // FK-011: converted for a display profile that is no longer current: read it again
                 r.state = QStringLiteral("pending");
-                if (curScan_ == scanId) loadPreview(scanId);
+                if (curScan_ == scanId) loadPreview(scanId, 1, true);
                 return JobApply::outdated;
             }
             r.display = res->display;
@@ -2127,8 +3162,8 @@ void AppController::loadPreview(const std::string& scanId) {
                 sr->library.capturedAt = exifToIso(res->meta.dateTimeOriginal);
             r.proxyScale = res->proxyScale;
             r.thumb = boxDownscale(res->display, kThumbLong);
-            r.state = QStringLiteral("ready");
-            ++r.rev;
+            if (!detecting) r.state = QStringLiteral("ready");
+            r.rev = nextThumbRev();
             // FK-005: counted in the cache budget (refreshItemThumbs); scans that are not on screen give
             // their proxy back first, least recently used first
             refreshItemThumbs(scanId);
@@ -2136,25 +3171,26 @@ void AppController::loadPreview(const std::string& scanId) {
             Q_EMIT scanImageChanged(toQ(scanId));
             return JobApply::applied;
         },
-        scanWorkBytes(*s));
+        scanWorkBytes(*s), priority);
+    openJobs_[scanId] = {*self, forDisplay};
 }
 
-void AppController::detectScan(const QString& scanId, const QString& templateName) {
-    if (readOnly_) return;
+void AppController::detectScan(const QString& scanId, const QString& templateName, bool replaceManual) {
+    if (!canEdit()) return;
     std::shared_ptr<fk::Template> tmpl;
     if (!templateName.isEmpty()) {
-        auto t = fk::loadTemplate(toPath(
-            QDir(templatesDir()).filePath(templateName + QString::fromLatin1(fk::product::kTemplateSuffix))));
+        auto t = fk::loadTemplate(toPath(templateFile(templateName)));
         if (!t) {
             notify(tr("Cannot read the template: %1").arg(errText(t.error())), QStringLiteral("error"));
             return;
         }
         tmpl = std::make_shared<fk::Template>(*t);
     }
-    startDetect(toStd(scanId), tmpl);
+    startDetect(toStd(scanId), tmpl, replaceManual);
 }
 
 void AppController::setScanCount(const QString& scanId, bool autoCount, int expectedCount) {
+    if (!canEdit()) return;
     fk::ScanRecord* s = findScan(toStd(scanId));
     if (!s) return;
     const int expected = expectedCount >= 1 && expectedCount <= 12 ? expectedCount : s->expectedCount;
@@ -2165,9 +3201,13 @@ void AppController::setScanCount(const QString& scanId, bool autoCount, int expe
     touch(true);                 // unsaved change (recovery snapshot follows)
 }
 
-void AppController::detectSelectedScans(const QString& templateName) {
+void AppController::detectAllScans(const QString& templateName, bool replaceManual) {
+    if (!canEdit()) return;
+    std::vector<std::string> ids;
     for (const auto& s : project_.scans)
-        detectScan(toQ(s.scanId), templateName);
+        ids.push_back(s.scanId);
+    for (const auto& id : ids)
+        detectScan(toQ(id), templateName, replaceManual);
 }
 
 // ---- selection
@@ -2177,19 +3217,37 @@ void AppController::selectScan(const QString& scanId) {
     const std::string id = toStd(scanId);
     const fk::ScanRecord* s = findScan(id);
     if (!s) return;
+    const std::string before = curScan_;
     curScan_ = id;
     if (!item(curItem_) || scanOf(curItem_) != s)
         curItem_ = s->items.empty() ? std::string() : s->items.front().itemId;
     selection_.clear();
     if (!curItem_.empty()) selection_.push_back(curItem_);
+    reprioritiseOnScreen(before);
     ScanRuntime& r = rt_[id];
     if (r.display.isNull() && r.state != QLatin1String("detecting") && r.state != QLatin1String("missing") &&
         r.state != QLatin1String("changed"))
-        loadPreview(id);
+        loadPreview(id, 1, true);
     rebuildModels();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
     Q_EMIT scanImageChanged(scanId);
+}
+
+void AppController::reprioritiseOnScreen(const std::string& before) {
+    if (before == curScan_) return;
+    // audit-perf #3: the scan left behind no longer goes first; an opening only the canvas wanted stops
+    if (auto f = openJobs_.find(before); f != openJobs_.end()) {
+        if (f->second.forDisplay) {
+            f->second.superseded = true;
+            jobs_->cancel(f->second.id); // its `done` sets it back to "pending"
+        } else
+            jobs_->raise(f->second.id, -1); // still wanted for its thumbnails
+    }
+    if (auto f = detectJobs_.find(before); f != detectJobs_.end()) jobs_->raise(f->second, 0);
+    // the scan on screen goes before everything queued on the detect lane
+    if (auto f = openJobs_.find(curScan_); f != openJobs_.end()) jobs_->raise(f->second.id, 1);
+    if (auto f = detectJobs_.find(curScan_); f != detectJobs_.end()) jobs_->raise(f->second, 1);
 }
 
 void AppController::selectItem(const QString& itemId, bool extend, bool toggle) {
@@ -2218,10 +3276,15 @@ void AppController::selectItem(const QString& itemId, bool extend, bool toggle) 
         selection_.assign(1, id);
     }
     const bool scanChanged = curScan_ != s->scanId;
+    const std::string before = curScan_;
     curScan_ = s->scanId;
     curItem_ = id;
+    reprioritiseOnScreen(before);
     ScanRuntime& r = rt_[curScan_];
-    if (scanChanged && r.display.isNull() && r.state == QLatin1String("ready")) loadPreview(curScan_);
+    // audit-perf #3: projects open their scans when shown, so a print of a scan not read yet opens it too
+    if (scanChanged && r.display.isNull() && r.state != QLatin1String("detecting") &&
+        r.state != QLatin1String("missing") && r.state != QLatin1String("changed"))
+        loadPreview(curScan_, 1, true);
     rebuildModels();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
@@ -2268,8 +3331,8 @@ void AppController::stepScan(int delta) {
 // ---- edits / undo --------------------------------------------------------------------------------------
 
 AppController::Snapshot AppController::snap(const fk::ItemRecord& it) const {
-    return {it.outer,    it.inner, it.outerSource,    it.innerSource,      it.upright,
-            it.reviewed, 0,        it.composite.mask, it.composite.maskSet};
+    return {it.outer, it.inner,          it.outerSource,       it.innerSource, it.upright,      it.reviewed,
+            0,        it.composite.mask, it.composite.maskSet, it.excluded,    it.uprightSource};
 }
 
 void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
@@ -2278,7 +3341,9 @@ void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
     it.outerSource = s.outerSource;
     it.innerSource = s.innerSource;
     it.upright = s.upright;
+    it.uprightSource = s.uprightSource;
     it.reviewed = s.reviewed;
+    it.excluded = s.excluded;
     it.composite.mask = s.mask;
     it.composite.maskSet = s.maskSet;
 }
@@ -2296,21 +3361,59 @@ void AppController::pushUndo(fk::ItemRecord& it) {
 }
 
 bool AppController::canUndo() const {
+    if (readOnly_) return false;
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.undo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.undo.empty());
+           (sc != scanUndo_.end() && !sc->second.undo.empty()) || libraryStepFor(libraryUndo_);
 }
 bool AppController::canRedo() const {
+    if (readOnly_) return false;
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.redo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.redo.empty());
+           (sc != scanUndo_.end() && !sc->second.redo.empty()) || libraryStepFor(libraryRedo_);
+}
+
+void AppController::pushLibraryStep(std::vector<LibraryMetaChange> changes) {
+    if (changes.empty()) return;
+    const QString ws = settings_.value(QStringLiteral("workspace")).toString() == QLatin1String("edit")
+                           ? QStringLiteral("edit")
+                           : QStringLiteral("library");
+    libraryUndo_.push_back({++undoSeq_, ws, std::move(changes)});
+    if (libraryUndo_.size() > 100) libraryUndo_.erase(libraryUndo_.begin());
+    libraryRedo_.clear();
+}
+
+const AppController::LibraryStep* AppController::libraryStepFor(const std::vector<LibraryStep>& steps) const {
+    if (steps.empty()) return nullptr;
+    const LibraryStep& s = steps.back();
+    const QString ws = settings_.value(QStringLiteral("workspace")).toString() == QLatin1String("edit")
+                           ? QStringLiteral("edit")
+                           : QStringLiteral("library");
+    if (s.workspace == ws) return &s;
+    for (const auto& c : s.changes)
+        if ((!curItem_.empty() && c.id == curItem_) || (!curScan_.empty() && c.id == curScan_)) return &s;
+    return nullptr;
+}
+
+void AppController::applyLibraryStep(const LibraryStep& step, bool forward) {
+    for (const auto& c : step.changes) {
+        fk::LibraryMeta* m = metaOf(project_, c.id);
+        if (!m) continue; // removed since (its scan): nothing to put back
+        const fk::LibraryMeta& v = forward ? c.after : c.before;
+        m->rating = v.rating;
+        m->pick = v.pick;
+        m->colorLabel = v.colorLabel;
+        m->textLabels = v.textLabels;
+    }
+    touch(false);
 }
 
 // One history per scan view: the current print's steps and the scan's steps (UX-04 rotation) interleave by
 // `seq`. Undo takes the most recent; redo the most recently undone.
 void AppController::undo() {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(curItem_);
     fk::ScanRecord* sc = findScan(curScan_);
     auto ui = undo_.find(curItem_);
@@ -2318,6 +3421,14 @@ void AppController::undo() {
     const quint64 si = it && ui != undo_.end() && !ui->second.undo.empty() ? ui->second.undo.back().seq : 0;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.undo.empty() ? us->second.undo.back().seq : 0;
+    // ST-U049-3: a rating, pick or label step, when it is the newest
+    if (const LibraryStep* ls = libraryStepFor(libraryUndo_); ls && ls->seq > std::max(si, ss)) {
+        LibraryStep step = libraryUndo_.back();
+        libraryUndo_.pop_back();
+        applyLibraryStep(step, false);
+        libraryRedo_.push_back(std::move(step));
+        return;
+    }
     if (ss > si) {
         auto& u = us->second;
         u.redo.push_back({sc->rotation, ss});
@@ -2340,6 +3451,7 @@ void AppController::undo() {
 }
 
 void AppController::redo() {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(curItem_);
     fk::ScanRecord* sc = findScan(curScan_);
     auto ui = undo_.find(curItem_);
@@ -2349,6 +3461,13 @@ void AppController::redo() {
         it && ui != undo_.end() && !ui->second.redo.empty() ? ui->second.redo.back().seq : none;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.redo.empty() ? us->second.redo.back().seq : none;
+    if (const LibraryStep* ls = libraryStepFor(libraryRedo_); ls && ls->seq < std::min(si, ss)) {
+        LibraryStep step = libraryRedo_.back();
+        libraryRedo_.pop_back();
+        applyLibraryStep(step, true);
+        libraryUndo_.push_back(std::move(step));
+        return;
+    }
     if (ss < si) {
         auto& u = us->second;
         u.undo.push_back({sc->rotation, ss});
@@ -2371,7 +3490,7 @@ void AppController::redo() {
 }
 
 void AppController::rotateScan(const QString& scanId, int delta) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     const std::string id = toStd(scanId);
     fk::ScanRecord* s = findScan(id);
     if (!s || ((delta % 4) + 4) % 4 == 0) return;
@@ -2385,16 +3504,21 @@ void AppController::rotateScan(const QString& scanId, int delta) {
 
 void AppController::afterScanRotation(const std::string& scanId) {
     // the view only: no boundary, export record or file changes; thumbnails and the canvas turn at once
-    ++rt_[scanId].rev;
+    rt_[scanId].rev = nextThumbRev();
+    if (const fk::ScanRecord* s = findScan(scanId))
+        diskThumbs_.setRotation(QStringLiteral("scan/") + toQ(scanId), s->rotation);
     touch(false);
     Q_EMIT scanImageChanged(toQ(scanId));
 }
 
-void AppController::commitShape(const std::string& itemId, bool outer, const fk::Shape& s) {
-    if (readOnly_) return;
+void AppController::commitShape(const std::string& itemId, bool outer, const fk::Shape& s0) {
+    if (!canEdit()) return;
     fk::ScanRecord* scan = nullptr;
     fk::ItemRecord* it = findItemMut(itemId, &scan);
-    if (!it || !fk::isValid(s)) return;
+    if (!it || !fk::isValid(s0)) return;
+    const auto d = detected_.find(itemId);
+    const fk::Shape s =
+        d != detected_.end() ? snapToDetected(s0, outer ? d->second.first : d->second.second) : s0;
     const fk::Shape& cur = outer ? it->outer : it->inner;
     if (cur == s) return; // nothing changed (e.g. a radius nudged across its axis): no undo step
     if (cur.kind == s.kind && cur.kind == fk::ShapeKind::quad) {
@@ -2404,12 +3528,17 @@ void AppController::commitShape(const std::string& itemId, bool outer, const fk:
         if (same) return; // a drag back to the start is not an undo step
     }
     pushUndo(*it);
+    // W-6 remark (#76): the edited state follows the values — a boundary put back where detection (or the
+    // template) placed it, corner by corner, typed as the field shows it (W-6c), dragged back or by a
+    // double-click reset, is no longer "edited"
+    const bool asDetected = d != detected_.end() && sameShape(outer ? d->second.first : d->second.second, s);
+    const fk::BoundarySource src = asDetected ? detectedSource(*it) : fk::BoundarySource::manual;
     if (outer) {
         it->outer = s;
-        it->outerSource = fk::BoundarySource::manual;
+        it->outerSource = src;
     } else {
         it->inner = s;
-        it->innerSource = fk::BoundarySource::manual;
+        it->innerSource = src;
     }
     invalidateItem(itemId);
     if (scan) refreshItemThumbs(scan->scanId);
@@ -2458,18 +3587,42 @@ void AppController::setInnerKind(const QString& itemId, const QString& kind) {
 }
 
 void AppController::resetToDetected(const QString& itemId) {
+    if (!canEdit()) return;
     fk::ScanRecord* scan = nullptr;
     fk::ItemRecord* it = findItemMut(toStd(itemId), &scan);
     auto d = detected_.find(toStd(itemId));
-    if (!it || d == detected_.end()) return;
+    if (!it) return;
+    if (d == detected_.end()) {
+        notify(tr("The detected boundaries of %1 were not saved with this project. Detect the scan again to "
+                  "get them.")
+                   .arg(toQ(it->label)),
+               QStringLiteral("warning"));
+        return;
+    }
+    const fk::BoundarySource src = detectedSource(*it);
+    if (it->outer == d->second.first && it->inner == d->second.second && it->outerSource == src &&
+        it->innerSource == src)
+        return; // already the detected boundaries: no undo step
     pushUndo(*it);
     it->outer = d->second.first;
     it->inner = d->second.second;
-    it->outerSource = it->innerSource = fk::BoundarySource::automatic;
+    it->outerSource = it->innerSource = src;
     invalidateItem(it->itemId);
     if (scan) refreshItemThumbs(scan->scanId);
     touch(false);
     Q_EMIT geometryChanged(itemId);
+}
+
+void AppController::resetOuterCorner(const QString& itemId, int corner) {
+    const fk::ItemRecord* it = item(toStd(itemId));
+    const auto d = detected_.find(toStd(itemId));
+    if (!it || corner < 0 || corner > 3 || d == detected_.end() ||
+        d->second.first.kind != fk::ShapeKind::quad)
+        return;
+    const fk::Vec2 p = d->second.first.quad.p[corner];
+    const fk::Vec2 q = it->outer.quad.p[corner];
+    if (std::abs(p.x - q.x) < 1e-9 && std::abs(p.y - q.y) < 1e-9) return; // already detected: no undo step
+    setOuterNumeric(itemId, corner, p.x, p.y);
 }
 
 void AppController::snapOuter(const QString& itemId) {
@@ -2505,18 +3658,23 @@ void AppController::snapOuter(const QString& itemId) {
 }
 
 void AppController::rotateUpright(const QString& itemId, int delta) {
-    fk::ItemRecord* it = findItemMut(toStd(itemId));
-    if (!it) return;
+    if (!canEdit()) return;
+    fk::ScanRecord* scan = nullptr;
+    fk::ItemRecord* it = findItemMut(toStd(itemId), &scan);
+    if (!it || delta % 4 == 0) return; // audit L2: a full turn is no change and no undo step
     pushUndo(*it);
     it->upright = ((it->upright + delta) % 4 + 4) % 4;
+    it->uprightSource = fk::UprightSource::manual; // M-10: a turn by hand survives Detect Again
     invalidateItem(it->itemId);
+    if (scan)
+        refreshItemThumbs(scan->scanId); // audit L2: filmstrip, library cell and disk thumbnail turn too
     touch(false);
 }
 
 // ---- UX-08: per-print mask ----------------------------------------------------------------------------
 
 void AppController::setMask(const std::string& itemId, const fk::MaskChoice& m, bool undoStep) {
-    if (readOnly_) return;
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(itemId);
     if (!it || (it->composite.maskSet && it->composite.mask == m)) return;
     if (undoStep) pushUndo(*it);
@@ -2566,6 +3724,10 @@ void AppController::setItemMaskWidthLive(const QString& itemId, double width) {
 }
 
 void AppController::endMaskEdit(const QString& itemId, bool commit) {
+    if (readOnly_) { // nothing changed during the drag (setMask refused it)
+        maskEditStart_.erase(toStd(itemId));
+        return;
+    }
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     auto f = maskEditStart_.find(toStd(itemId));
     if (!it || f == maskEditStart_.end()) return;
@@ -2612,6 +3774,7 @@ int AppController::applyMaskToItems(const QString& fromItemId, const QStringList
 }
 
 void AppController::setReviewed(const QString& itemId, bool reviewed) {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     if (!it || it->reviewed == reviewed) return;
     pushUndo(*it);
@@ -2620,15 +3783,21 @@ void AppController::setReviewed(const QString& itemId, bool reviewed) {
 }
 
 void AppController::setExcluded(const QString& itemId, bool excluded) {
+    if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
     if (!it || it->excluded == excluded) return;
+    pushUndo(*it); // U040 (ST-U040-3): one undo step, so Undo never skips it and undoes an earlier edit
     it->excluded = excluded;
     touch(false);
 }
 
 void AppController::toggleExcludedSelection() {
+    if (!canEdit()) return;
     for (const auto& id : selection_)
-        if (fk::ItemRecord* it = findItemMut(id)) it->excluded = !it->excluded;
+        if (fk::ItemRecord* it = findItemMut(id)) {
+            pushUndo(*it);
+            it->excluded = !it->excluded;
+        }
     touch(false);
 }
 
@@ -2647,6 +3816,8 @@ QString AppController::statusOf(const fk::ItemRecord& it) const {
 void AppController::rebuildModels() {
     std::vector<ScanRow> srows;
     std::vector<ItemRow> irows;
+    srows.reserve(project_.scans.size());
+    const std::unordered_set<std::string> selected(selection_.begin(), selection_.end());
     for (const auto& s : project_.scans) {
         const ScanRuntime* r = nullptr;
         if (auto f = rt_.find(s.scanId); f != rt_.end()) r = &f->second;
@@ -2666,9 +3837,8 @@ void AppController::rebuildModels() {
         row.thumb = QStringLiteral("image://fk/scan/%1?%2").arg(row.scanId).arg(r ? r->rev : 0);
         row.itemCount = static_cast<int>(s.items.size());
         for (const auto& it : s.items)
-            if (!it.reviewed && !it.excluded) ++row.needReview;
+            if (needsReview(it) && !it.excluded) ++row.needReview;
         row.current = s.scanId == curScan_;
-        srows.push_back(row);
         for (const auto& it : s.items) {
             ItemRow ir;
             ir.itemId = toQ(it.itemId);
@@ -2690,10 +3860,14 @@ void AppController::rebuildModels() {
             ir.composited = !it.composite.lastOutput.empty();
             ir.finalExported = !it.finalExport.empty();
             ir.current = it.itemId == curItem_;
-            ir.selected = std::find(selection_.begin(), selection_.end(), it.itemId) != selection_.end();
+            ir.selected = selected.count(it.itemId) > 0;
             ir.edits = static_cast<int>(it.edits.size());
-            irows.push_back(ir);
+            ir.rating = it.library.rating;
+            ir.pick = toQ(it.library.pick);
+            ir.colorLabel = toQ(it.library.colorLabel);
+            irows.push_back(std::move(ir));
         }
+        srows.push_back(std::move(row));
     }
     scans_->setRows(std::move(srows));
     items_->setRows(std::move(irows));
@@ -2703,7 +3877,11 @@ void AppController::rebuildModels() {
 void AppController::refreshItemThumbs(const std::string& scanId) {
     auto f = rt_.find(scanId);
     const fk::ScanRecord* s = findScan(scanId);
-    if (f == rt_.end() || !s || f->second.display.isNull()) return;
+    if (!s) return;
+    if (f == rt_.end() || f->second.display.isNull()) {
+        followDiskItemThumbs(*s); // no picture to crop from: the cached files are turned instead
+        return;
+    }
     ScanRuntime& r = f->second;
     const double k = 1.0 / std::max(1, r.proxyScale);
     for (const auto& it : s->items) {
@@ -2721,15 +3899,56 @@ void AppController::refreshItemThumbs(const std::string& scanId) {
         }
         r.itemThumbs[it.itemId] =
             crop.scaledToHeight(std::min(kItemThumbH, crop.height()), Qt::SmoothTransformation);
+        diskThumbs_.remove(QStringLiteral("item/") + toQ(it.itemId)); // the picture in memory is shown now
     }
-    ++r.rev;
+    if (!r.thumb.isNull()) diskThumbs_.remove(QStringLiteral("scan/") + toQ(scanId));
+    r.rev = nextThumbRev();
     noteScanImages(scanId); // FK-005: proxy and thumbnails counted in the cache budget
     saveDiskThumbs(scanId); // U020: a library keeps them for the next time it opens
+}
+
+void AppController::followDiskItemThumbs(const fk::ScanRecord& s) {
+    bool changed = false;
+    for (const auto& it : s.items) {
+        const QString key = QStringLiteral("item/") + toQ(it.itemId);
+        const auto e = diskThumbs_.find(key);
+        if (!e) continue;
+        // the file is named by the Outer and upright it shows (thumbFile): which upright was it made for?
+        const QString file = QFileInfo(e->file).fileName();
+        fk::ItemRecord probe = it;
+        int made = -1;
+        for (int u = 0; u < 4 && made < 0; ++u) {
+            probe.upright = u;
+            if (QFileInfo(thumbFile(s, &probe)).fileName() == file) made = u;
+        }
+        if (made < 0) { // other boundaries than the print has now: never shown for it
+            diskThumbs_.remove(key);
+            changed = true;
+            continue;
+        }
+        const int turns = ((it.upright - made) % 4 + 4) % 4;
+        if (turns != e->rotation) {
+            diskThumbs_.setRotation(key, turns);
+            changed = true;
+        }
+    }
+    if (changed) rt_[s.scanId].rev = nextThumbRev(); // the cells ask for the picture again
 }
 
 QImage AppController::thumbnail(const QString& id) const {
     const QString kind = id.section(QLatin1Char('/'), 0, 0);
     const std::string key = toStd(id.section(QLatin1Char('/'), 1).section(QLatin1Char('?'), 0, 0));
+    if (kind == QLatin1String("loupe")) return loupeImage_; // U034: the single view's full-resolution patch
+    if (kind == QLatin1String("scanview")) {
+        // U034 single view of a scan: its preview turned as the scan is shown (the thumbnail until it is
+        // read)
+        auto f = rt_.find(key);
+        const fk::ScanRecord* s = findScan(key);
+        if (f == rt_.end() || !s) return {};
+        const QImage& img = f->second.display.isNull() ? f->second.thumb : f->second.display;
+        if (s->rotation == 0 || img.isNull()) return img;
+        return img.transformed(QTransform().rotate(90.0 * s->rotation));
+    }
     if (kind == QLatin1String("scan")) {
         auto f = rt_.find(key);
         if (f == rt_.end()) return {};
@@ -2771,7 +3990,7 @@ QVariantMap AppController::counts() const {
             ++prints;
             if (it.excluded)
                 ++excluded;
-            else if (!it.reviewed)
+            else if (needsReview(it))
                 ++review;
             if (!it.edits.empty()) ++exported;
             if (std::any_of(it.edits.begin(), it.edits.end(),
@@ -2816,6 +4035,7 @@ QVariantMap AppController::currentScan() const {
 }
 
 QVariantMap AppController::currentItem() const {
+    ++currentItemBuilds_;
     const fk::ItemRecord* it = item(curItem_);
     const fk::ScanRecord* s = scanOf(curItem_);
     if (!it || !s) return {};
@@ -2855,6 +4075,9 @@ QVariantMap AppController::currentItem() const {
     }
     m["outer"] = shapeToVariant(it->outer);
     m["inner"] = shapeToVariant(it->inner);
+    // W-6 (#76): the detected outline, for the corner rows' changed dot and their double-click reset
+    if (const auto d = detected_.find(it->itemId); d != detected_.end())
+        m["detectedOuter"] = shapeToVariant(d->second.first);
     m["outerSource"] = sourceName(it->outerSource);
     m["innerSource"] = sourceName(it->innerSource);
     const double dpi = s->dpiUsed > 0 ? s->dpiUsed : (s->info.dpiX > 0 ? s->info.dpiX : 0);
@@ -2865,9 +4088,14 @@ QVariantMap AppController::currentItem() const {
     m["outerWidthMm"] = dpi > 0 ? wpx / dpi * 25.4 : 0.0;
     m["outerHeightMm"] = dpi > 0 ? hpx / dpi * 25.4 : 0.0;
     m["angleDeg"] = fk::frameAngle(q) * 180.0 / 3.14159265358979323846;
+    // W-11 remark (#69): the inner size is the size the image area will be exported at (the core's plan:
+    // straightened, turned upright), not the scan-aligned bounding box of a tilted print
+    const QVariantMap plan = outputPlan(*it, false);
     const fk::RectI ib = fk::boundingRect(it->inner);
-    m["innerWidthPx"] = static_cast<qlonglong>(ib.w);
-    m["innerHeightPx"] = static_cast<qlonglong>(ib.h);
+    m["innerWidthPx"] =
+        plan.contains("width") ? plan.value("width").toLongLong() : static_cast<qlonglong>(ib.w);
+    m["innerHeightPx"] =
+        plan.contains("height") ? plan.value("height").toLongLong() : static_cast<qlonglong>(ib.h);
     QVariantList edits;
     bool relinked = false;
     for (const auto& e : it->edits) {
@@ -2890,7 +4118,6 @@ QVariantMap AppController::currentItem() const {
     m["finalExport"] = toQ(it->finalExport);
     m["relinkCheck"] = relinkChecks_.count(it->itemId) ? relinkChecks_.at(it->itemId) : QVariantMap();
     // FK-010: what the export will really be (core plan), not a guess from two settings
-    const QVariantMap plan = outputPlan(*it, false);
     m["exportPlan"] = plan;
     m["frameBitExact"] = plan.value("bitExact").toBool();
     m["notExactReason"] = plan.value("reasons").toStringList().join(QStringLiteral("; "));
@@ -2920,7 +4147,8 @@ AppController::CanvasScan AppController::canvasScan() const {
     return c;
 }
 
-void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done) {
+void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done,
+                                  const QObject* requester) {
     const fk::ScanRecord* s = findScan(curScan_);
     if (!s || s->missing || outW <= 0 || outH <= 0) return;
     ScanRuntime& rt = rt_[curScan_];
@@ -2933,7 +4161,12 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
     const std::string scanId = curScan_;
     // FK-005: one scan's decoded strips take at most a quarter of the cache budget
     const uint64_t decodeBudget = std::min<uint64_t>(96 * kMB, cache_.budget() / 4);
-    jobs_->start(
+    // audit-perf #3: the view moved on — the request it replaces stops (queued: at once; running: at its next
+    // row), so the newest view does not wait for stale ones behind the scan's source lock
+    if (requester)
+        if (auto f = detailJobs_.find(requester); f != detailJobs_.end()) jobs_->cancel(f->second);
+    auto self = std::make_shared<int>(0);
+    *self = jobs_->start(
         Lane::io, QString(),
         [=](JobContext& ctx) {
             std::lock_guard<std::mutex> lk(*mtx);
@@ -2990,8 +4223,11 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
             *result = std::move(img);
             *cached = src.cachedBytes();
         },
-        [this, result, srcHolder, cached, profileUsed, decodeBudget, r, generation, done,
-         scanId](const JobOutcome& o) -> JobDone {
+        [this, result, srcHolder, cached, profileUsed, decodeBudget, r, generation, done, scanId, requester,
+         self](const JobOutcome& o) -> JobDone {
+            if (auto f = detailJobs_.find(requester);
+                requester && f != detailJobs_.end() && f->second == *self)
+                detailJobs_.erase(f);
             if (auto f = rt_.find(scanId); f != rt_.end() && *srcHolder) {
                 if (!f->second.source) f->second.source = *srcHolder;
                 // the size measured at the end of the read; a job that stopped early counts its upper bound
@@ -3003,6 +4239,40 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
                 done(*result, r, generation); // the canvas checks its generation
             return JobApply::applied;
         });
+    if (requester) detailJobs_[requester] = *self;
+}
+
+struct AppController::CompositeInputs {
+    std::string key;
+    fk::FileStamp scanStamp, gradedStamp;
+    fk::ImageInfo scanInfo; ///< the scan's header (the display conversion of the preview)
+    /// U038e: the scan and the graded file sampled onto the preview grid (the graded file itself is not
+    /// kept); scanOnly() is the scan alone for the edge-change measure
+    std::optional<fk::CompositePreview> preview;
+    uint64_t bytes() const { return preview ? preview->bytes() : 0; }
+};
+
+std::string AppController::compositeInputKey(const fk::ScanRecord& s, const fk::ItemRecord& it,
+                                             const fk::EditVersion& ev, const fk::Result<fk::Sidecar>& record,
+                                             const fk::IccStore& icc) {
+    // everything the inputs are made from, the mask, the strokes and the library data left out
+    fk::Project p;
+    fk::ScanRecord sc = s;
+    sc.library = {};
+    fk::ItemRecord one = it;
+    one.composite = {};
+    one.library = {};
+    sc.items = {one};
+    p.scans = {sc};
+    p.iccProfiles = icc;
+    std::string key = fk::projectToJson(p) + "|" + ev.relinkedPath + "|" + ev.relinkedSha256;
+    if (record) {
+        for (double v : record->geometry.scanToOut.m)
+            key += "|" + std::to_string(v);
+        key += "|" + std::to_string(record->exportSize.w) + "x" + std::to_string(record->exportSize.h) +
+               (record->geometry.resampled ? "r" : "e");
+    }
+    return key;
 }
 
 void AppController::requestCompositePreview(const QString& itemId) {
@@ -3033,41 +4303,54 @@ void AppController::requestCompositePreview(const QString& itemId) {
     auto change = std::make_shared<double>(0.0);
     auto maskUsed = std::make_shared<fk::MaskParams>();
     auto previewProfile = std::make_shared<QString>();
+    auto seconds = std::make_shared<double>(0.0);
+    const bool fullTest = fullCompositePreviewForTest_;
+    // audit-perf #6 (U038b, U038e): what does not depend on the mask (the scan and the verified graded file,
+    // with its profile and adjustment, sampled onto the preview grid: fk::CompositePreview) is kept for the
+    // print and reused while neither file's stamp nor anything it was made from changed — a mask change then
+    // only blends again
+    const std::string inputKey = compositeInputKey(scanCopy, itemCopy, evCopy, record, iccStore);
+    std::shared_ptr<const CompositeInputs> cachedInputs;
+    if (auto f = compositeInputs_.find(id); f != compositeInputs_.end() && f->second->key == inputKey)
+        cachedInputs = f->second;
+    auto madeInputs = std::make_shared<std::shared_ptr<const CompositeInputs>>();
+    auto reused = std::make_shared<bool>(false);
     const JobSnapshot snap = snapshotFor(s->scanId, id);
     auto self = std::make_shared<int>(0);
     previewJob_[id] = *self = jobs_->start(
         Lane::exportJob, tr("Composite preview %1").arg(toQ(it->label)),
         [=](JobContext& ctx) {
-            if (QString e = ScanGuard().verify(scanCopy, ctx.cancel); !e.isEmpty()) {
-                *err = e;
-                return;
-            }
-            auto src = fk::openTiff(fk::pathFromUtf8(scanPath));
-            if (!src) {
-                *err = errText(src.error());
-                return;
+            const auto scanFile = fk::pathFromUtf8(scanPath), gradedFile = fk::pathFromUtf8(editPath);
+            std::shared_ptr<const CompositeInputs> in = cachedInputs;
+            // stamp-validated within the session, as a job's own ScanGuard (RFC-0009): a file written since
+            // is read and verified again
+            if (in &&
+                (fk::fileStamp(scanFile) != in->scanStamp || fk::fileStamp(gradedFile) != in->gradedStamp))
+                in.reset();
+            const fk::FileStamp scanStamp = fk::fileStamp(scanFile), gradedStamp = fk::fileStamp(gradedFile);
+            if (!in)
+                if (QString e = ScanGuard().verify(scanCopy, ctx.cancel); !e.isEmpty()) {
+                    *err = e;
+                    return;
+                }
+            // U038e: a mask change only blends again (no scan or graded-file read, no resampling)
+            const bool full = fullTest;
+            std::unique_ptr<fk::TiffSource> scanSource;
+            if (!in || full) {
+                auto src = fk::openTiff(scanFile);
+                if (!src) {
+                    *err = errText(src.error());
+                    return;
+                }
+                scanSource = std::move(*src);
             }
             const auto& sc = record;
             if (!sc) {
                 *err = errText(sc.error());
                 return;
             }
-            fk::ImageInfo ei;
-            auto gradedSha = fk::sha256File(fk::pathFromUtf8(editPath), &ctx.cancel);
-            auto edited = fk::readImageFile(fk::pathFromUtf8(editPath), &ei);
-            if (!edited) {
-                *err = errText(edited.error());
-                return;
-            }
-            std::string regraded;
-            if (!gradedSha) {
-                *err = errText(gradedSha.error());
-                return;
-            }
-            if (QString e = verifyGraded(evCopy, *sc, *edited, ei, *gradedSha, regraded); !e.isEmpty()) {
-                *err = e;
-                return;
-            }
+            const fk::RectI b = fk::boundingRect(itemCopy.outer);
+            const double scale = std::min(1.0, 2400.0 / static_cast<double>(std::max(b.w, b.h)));
             fk::CompositeRequest req;
             req.outerRegion = itemCopy.outer;
             req.frame = itemCopy.outer.quad;
@@ -3075,35 +4358,94 @@ void AppController::requestCompositePreview(const QString& itemId) {
             req.scanToEdit = sc->geometry.scanToOut;
             req.editSize = sc->exportSize;
             req.editExact = !sc->geometry.resampled;
-            req.edited = &*edited;
-            auto prof = fk::gradedProfile(ei, evCopy.relinkTransform, *sc, (*src)->info().icc, iccStore);
-            if (!prof) {
-                *err = errText(prof.error());
-                return;
-            }
-            req.editedIcc = *prof;
-            if (!relinkAdjust(evCopy, *sc, *edited, ei, true, true, req.adjust, *err)) return;
             req.mask = maskParamsOf(itemCopy, scanCopy, st); // the same as the final output (UX-08)
             *maskUsed = req.mask;
             req.strokes = itemCopy.composite.strokes;
-            const fk::RectI b = fk::boundingRect(itemCopy.outer);
-            const double scale = std::min(1.0, 2400.0 / static_cast<double>(std::max(b.w, b.h)));
-            auto buf = fk::compositeToBuffer(**src, req, scale, ctx.cancel);
+            std::shared_ptr<CompositeInputs> made;
+            std::optional<fk::ImageBuffer> gradedForFull; // the test hook's full composite
+            if (in && !full) {
+                *reused = true;
+            } else {
+                made = std::make_shared<CompositeInputs>();
+                made->key = inputKey;
+                made->scanStamp = scanStamp;
+                made->gradedStamp = gradedStamp;
+                made->scanInfo = scanSource->info();
+                fk::ImageInfo ei;
+                auto gradedSha = fk::sha256File(gradedFile, &ctx.cancel);
+                auto edited = fk::readImageFile(gradedFile, &ei);
+                if (!edited) {
+                    *err = errText(edited.error());
+                    return;
+                }
+                std::string regraded;
+                if (!gradedSha) {
+                    *err = errText(gradedSha.error());
+                    return;
+                }
+                if (QString e = verifyGraded(evCopy, *sc, *edited, ei, *gradedSha, regraded); !e.isEmpty()) {
+                    *err = e;
+                    return;
+                }
+                auto prof =
+                    fk::gradedProfile(ei, evCopy.relinkTransform, *sc, scanSource->info().icc, iccStore);
+                if (!prof) {
+                    *err = errText(prof.error());
+                    return;
+                }
+                req.editedIcc = *prof;
+                if (!relinkAdjust(evCopy, *sc, *edited, ei, true, true, req.adjust, *err)) return;
+                gradedForFull = std::move(*edited);
+                req.edited = &*gradedForFull;
+            }
+            const auto tc = std::chrono::steady_clock::now();
+            fk::Result<fk::ImageBuffer> buf = fk::makeError(fk::Errc::internal, "no composite");
+            const fk::ImageBuffer* scanOnly = nullptr;
+            std::optional<fk::ImageBuffer> fullScanOnly;
+            if (full) {
+                // the reference: everything read and resampled again (as before U038e)
+                buf = fk::compositeToBuffer(*scanSource, req, scale, ctx.cancel);
+                *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - tc).count();
+                fk::CompositeRequest plain = req;
+                plain.mask = {fk::MaskMode::preserve_edge, 0, 1e12};
+                plain.strokes.clear();
+                if (buf)
+                    if (auto so = fk::compositeToBuffer(*scanSource, plain, scale, ctx.cancel)) {
+                        fullScanOnly = std::move(*so);
+                        scanOnly = &*fullScanOnly;
+                    }
+                made.reset();
+            } else {
+                if (made) {
+                    auto prev = fk::CompositePreview::prepare(*scanSource, req, scale, ctx.cancel);
+                    if (!prev) {
+                        *err = errText(prev.error());
+                        return;
+                    }
+                    made->preview = std::move(*prev);
+                    gradedForFull.reset(); // sampled onto the preview grid: not kept
+                    // kept only when neither file changed while it was read
+                    if (fk::fileStamp(scanFile) == scanStamp && fk::fileStamp(gradedFile) == gradedStamp)
+                        *madeInputs = made;
+                }
+                const fk::CompositePreview& pv = made ? *made->preview : *in->preview;
+                buf = pv.render(req.mask, req.strokes, ctx.cancel);
+                scanOnly = &pv.scanOnly();
+            }
             if (!buf) {
                 *err = errText(buf.error());
                 return;
             }
+            if (!full)
+                *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - tc).count();
             // UX-08: how strongly the grade changes the picture at the edge (the same view without the
             // grade); above kStrongEdgeChange the mask alone cannot promise a seamless edge — the user is
             // asked to check
-            fk::CompositeRequest plain = req;
-            plain.mask = {fk::MaskMode::preserve_edge, 0, 1e12};
-            plain.strokes.clear();
-            if (auto scanOnly = fk::compositeToBuffer(**src, plain, scale, ctx.cancel))
+            if (scanOnly && !scanOnly->empty())
                 *change = fk::edgeChange(*buf, *scanOnly, itemCopy.inner,
                                          {static_cast<double>(b.x), static_cast<double>(b.y)}, scale,
                                          scanDpi(scanCopy) > 0 ? scanDpi(scanCopy) / 25.4 : 300.0 / 25.4);
-            fk::ImageInfo info = (*src)->info();
+            fk::ImageInfo info = scanSource ? scanSource->info() : in->scanInfo;
             info.channels = buf->channels();
             info.bitsPerSample = buf->bits();
             info.photometric = info.channels >= 3 ? fk::Photometric::rgb : fk::Photometric::min_is_black;
@@ -3116,9 +4458,22 @@ void AppController::requestCompositePreview(const QString& itemId) {
                                 reinterpret_cast<uint32_t*>(img.scanLine(static_cast<int>(y))));
             *out = std::move(img);
         },
-        [this, out, err, change, maskUsed, previewProfile, id, snap, self](const JobOutcome& o) -> JobDone {
+        [this, out, err, change, maskUsed, previewProfile, id, snap, self, madeInputs, reused,
+         seconds](const JobOutcome& o) -> JobDone {
+            if (!o.cancelled && err->isEmpty()) lastCompositeSeconds_ = *seconds;
             if (auto f = previewJob_.find(id); f != previewJob_.end() && f->second == *self)
                 previewJob_.erase(f);
+            // the inputs read for this print are kept (this print only), also when the mask changed meanwhile
+            if (*madeInputs && sameProject(snap) && item(id)) {
+                for (const auto& [other, in] : compositeInputs_)
+                    if (other != id) cache_.erase("compositeinput:" + other);
+                compositeInputs_.clear();
+                compositeInputs_[id] = *madeInputs;
+                noteCache("compositeinput:" + id, (*madeInputs)->bytes());
+            } else if (*reused) {
+                ++compositeInputReuses_;
+                cache_.touch("compositeinput:" + id);
+            }
             // a request arrived while this ran: serve it now, with the current state
             // (started here, not queued: whoever waits for the jobs to finish also waits for this one)
             if (previewPending_.erase(id) && sameProject(snap)) requestCompositePreview(toQ(id));
@@ -3219,6 +4574,8 @@ void AppController::dropCacheEntry(const std::string& key) {
         // shown again → computed again (the canvas asks for it)
         compositePreviews_.erase(id);
         previewGen_.erase(id);
+    } else if (kind == "compositeinput") {
+        compositeInputs_.erase(id); // read again by the next preview
     }
 }
 
@@ -3226,8 +4583,11 @@ void AppController::forgetScanCaches(const std::string& scanId) {
     for (const char* kind : {"display:", "source:", "thumb:"})
         cache_.erase(kind + scanId);
     if (const fk::ScanRecord* s = findScan(scanId))
-        for (const auto& it : s->items)
+        for (const auto& it : s->items) {
             cache_.erase("composite:" + it.itemId);
+            cache_.erase("compositeinput:" + it.itemId);
+            compositeInputs_.erase(it.itemId);
+        }
 }
 
 void AppController::onMemoryPressure() {
@@ -3236,6 +4596,9 @@ void AppController::onMemoryPressure() {
     // current scan's proxy and the current print's preview): the decoded strips of the current scan too
     for (const auto& k : cache_.shrinkTo(0))
         dropCacheEntry(k);
+    for (const auto& [id, in] : compositeInputs_)
+        cache_.erase("compositeinput:" + id);
+    compositeInputs_.clear();
     if (!curScan_.empty() && cache_.contains("source:" + curScan_)) {
         cache_.erase("source:" + curScan_);
         dropCacheEntry("source:" + curScan_);
@@ -3283,7 +4646,7 @@ QVariantMap AppController::memoryReport() const {
     r["cacheMB"] = mb(cache_.bytes());
     r["fixedMB"] = mb(cache_.fixedBytes());
     r["reservedMB"] = mb(cache_.reserved());
-    for (const char* kind : {"display", "source", "composite", "thumb", "canvas"}) {
+    for (const char* kind : {"display", "source", "composite", "compositeinput", "thumb", "canvas"}) {
         const std::string prefix = kind == std::string("canvas") ? "canvas" : std::string(kind) + ":";
         r[QStringLiteral("%1MB").arg(QLatin1String(kind))] = mb(cache_.bytes(prefix));
         r[QStringLiteral("%1Count").arg(QLatin1String(kind))] = static_cast<int>(cache_.count(prefix));
@@ -3419,10 +4782,14 @@ QVariantMap AppController::prepareExport(const QStringList& itemIds) {
     QVariantList unreviewed;
     for (const auto& id : ids) {
         const fk::ItemRecord* it = item(id);
-        if (it && !it->reviewed && it->confidence < fk::kLowConfidence)
+        // W-12 (#70): every print nobody reviewed that is not of high confidence — "check recommended" ones
+        // too
+        if (it && needsReview(*it))
             unreviewed << QVariantMap{{"id", toQ(id)},
                                       {"label", toQ(it->label)},
-                                      {"scan", QFileInfo(toQ(scanOf(id)->path)).fileName()}};
+                                      {"scan", QFileInfo(toQ(scanOf(id)->path)).fileName()},
+                                      {"confidence", confidenceClass(it->confidence)},
+                                      {"status", reviewStatus(*it)}};
     }
     // FK-010: prompts follow the core's plan of each output
     bool reduces = false;
@@ -3459,12 +4826,29 @@ struct ExportOutcome {
 
 } // namespace
 
+int AppController::reportMissingScans(const std::vector<std::string>& itemIds) {
+    QStringList names;
+    for (const auto& id : itemIds) {
+        const fk::ItemRecord* it = item(id);
+        const fk::ScanRecord* s = scanOf(id);
+        if (it && s && s->missing)
+            names << tr("%1 (%2)").arg(toQ(it->label), QFileInfo(toQ(s->path)).fileName());
+    }
+    if (!names.isEmpty())
+        notify(tr("%n print(s) not exported because the scan file is missing: %1", nullptr,
+                  static_cast<int>(names.size()))
+                   .arg(names.join(tr(", "))),
+               QStringLiteral("error"));
+    return static_cast<int>(names.size());
+}
+
 void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepthReduction) {
     const auto ids = resolveItems(itemIds);
     if (ids.empty()) return;
     const QString folder = defaultExportFolder();
     QDir().mkpath(folder);
     std::vector<ExportJobItem> work;
+    const int skipped = reportMissingScans(ids); // F17 M12: never skipped silently
     for (const auto& id : ids) {
         const fk::ItemRecord* it = item(id);
         const fk::ScanRecord* s = scanOf(id);
@@ -3534,6 +4918,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     continue;
                 }
                 ev.path = fk::pathToUtf8(rep->output);
+                ev.version = rep->version; // the next one when another writer took the name meanwhile
                 ev.exportedAt = fk::isoDateTimeNowUtc();
                 ev.fileSha256 = rep->sha256;
                 ev.format = fk::fileExtension(req.write.format);
@@ -3554,8 +4939,8 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 outcomes->push_back(o);
             }
         },
-        [this, outcomes, folder, snap](const JobOutcome& jo) -> JobDone {
-            int ok = 0, failed = 0;
+        [this, outcomes, folder, snap, skipped](const JobOutcome& jo) -> JobDone {
+            int ok = 0, failed = skipped, unrecorded = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {
                 if (!o.ok) {
@@ -3565,13 +4950,25 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     continue;
                 }
                 // export records describe the geometry that was exported, so they stay valid after later
-                // edits; they are never written into a project opened after the export started
-                if (fk::ItemRecord* it = sameProj ? findItemMut(o.itemId) : nullptr) {
+                // edits; they are never written into a project opened after the export started, nor into a
+                // read-only one (F17 M6)
+                if (sameProj && readOnly_) {
+                    ++readOnlyWritten;
+                } else if (fk::ItemRecord* it = sameProj ? findItemMut(o.itemId) : nullptr) {
                     it->edits.push_back(o.ev);
                     if (o.record) project_.exportRecords.push_back(*o.record);
                     ++ok;
+                } else if (sameProj) {
+                    ++unrecorded; // F17 M12: the print was removed while the export ran
+                    notify(tr("Written but not recorded (its print was removed meanwhile): %1")
+                               .arg(QDir::toNativeSeparators(toQ(o.ev.path))),
+                           QStringLiteral("warning"));
                 }
             }
+            if (readOnlyWritten)
+                notify(tr("%n file(s) written but not recorded: the project is open read-only.", nullptr,
+                          readOnlyWritten),
+                       QStringLiteral("warning"));
             if (jo.cancelled)
                 notify(tr("Export cancelled; finished files were kept."), QStringLiteral("warning"));
             if (!sameProj) {
@@ -3581,8 +4978,10 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 return JobApply::outdated;
             }
             if (ok) touch(false);
-            Q_EMIT exportFinished(folder, ok, failed);
-            if (failed) return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(ok + failed)};
+            const int written = ok + unrecorded + readOnlyWritten;
+            Q_EMIT exportFinished(folder, written, failed);
+            if (failed)
+                return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(written + failed)};
             return JobApply::applied;
         },
         workBytes);
@@ -3594,6 +4993,7 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
     const QString folder = defaultExportFolder();
     QDir().mkpath(folder);
     std::vector<ExportJobItem> work;
+    const int skipped = reportMissingScans(ids); // F17 M12: never skipped silently
     for (const auto& id : ids) {
         const fk::ItemRecord* it = item(id);
         const fk::ScanRecord* s = scanOf(id);
@@ -3651,8 +5051,8 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                 outcomes->push_back(o);
             }
         },
-        [this, outcomes, folder, snap](const JobOutcome&) -> JobDone {
-            int ok = 0, failed = 0;
+        [this, outcomes, folder, snap, skipped](const JobOutcome&) -> JobDone {
+            int ok = 0, failed = skipped;
             for (const auto& o : *outcomes) {
                 if (o.ok)
                     ++ok;
@@ -4075,6 +5475,25 @@ void AppController::dropFiles(const QVariantList& urls) {
     if (!graded.isEmpty()) relinkFiles(graded);
 }
 
+void AppController::openSystemFiles(const QStringList& paths) {
+    QVariantList urls;
+    for (const QString& p : paths)
+        urls << QUrl::fromLocalFile(QFileInfo(p).absoluteFilePath());
+    if (!urls.isEmpty()) dropFiles(urls);
+}
+
+bool AppController::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::FileOpen) {
+        const auto* fo = static_cast<QFileOpenEvent*>(event);
+        const QString file = fo->file().isEmpty() ? fo->url().toLocalFile() : fo->file();
+        if (!file.isEmpty()) {
+            openSystemFiles({file});
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
 QVariantList AppController::privacyPreview() const {
     QVariantList out;
     auto r = rt_.find(curScan_);
@@ -4108,6 +5527,7 @@ QVariantMap AppController::loadIccProfile(const QVariant& url) {
 }
 
 void AppController::applyRelink(const QVariantList& rows) {
+    if (!canEdit()) return;
     int n = 0, changed = 0, unoriented = 0, noProfile = 0;
     for (const QVariant& v : rows) {
         const QVariantMap r = v.toMap();
@@ -4193,6 +5613,62 @@ void AppController::applyRelink(const QVariantList& rows) {
 
 // ---- final output -------------------------------------------------------------------------------------
 
+namespace {
+/// `img` (grey+alpha or RGB+alpha, 8 or 16 bits) composited onto an opaque colour (16-bit RGB): the alpha
+/// channel is gone.
+fk::Result<fk::ImageBuffer> flattenOnto(const fk::ImageBuffer& img, const std::array<uint16_t, 3>& color) {
+    const int ch = img.channels(), out = ch - 1, bits = img.bits();
+    auto r = fk::ImageBuffer::create(img.width(), img.height(), out, bits);
+    if (!r) return r.error();
+    const double maxV = bits == 16 ? 65535.0 : 255.0;
+    double bg[3];
+    for (int c = 0; c < 3; ++c)
+        bg[c] = color[c] / 65535.0 * maxV;
+    const double grey = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
+    auto get = [bits](const uint8_t* p, int64_t i) -> double {
+        if (bits == 16) {
+            uint16_t v;
+            std::memcpy(&v, p + i * 2, 2);
+            return v;
+        }
+        return p[i];
+    };
+    auto put = [bits](uint8_t* p, int64_t i, double v) {
+        if (bits == 16) {
+            const auto u = static_cast<uint16_t>(std::lround(std::clamp(v, 0.0, 65535.0)));
+            std::memcpy(p + i * 2, &u, 2);
+        } else {
+            p[i] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0, 255.0)));
+        }
+    };
+    for (int64_t y = 0; y < img.height(); ++y) {
+        const uint8_t* s = img.row(y);
+        uint8_t* d = r->row(y);
+        for (int64_t x = 0; x < img.width(); ++x) {
+            const double a = get(s, x * ch + out) / maxV;
+            for (int c = 0; c < out; ++c) {
+                const double b = out == 1 ? grey : bg[c];
+                put(d, x * out + c, get(s, x * ch + c) * a + b * (1.0 - a));
+            }
+        }
+    }
+    return std::move(*r);
+}
+
+/// The depth a final output is written in from material of `srcBits` (format and "final bits" settings).
+int finalOutputBits(const QVariantMap& st, int srcBits) {
+    const QString fmt = st.value("finalFormat").toString();
+    if (fmt == QLatin1String("jpg")) return 8;
+    if (fmt == QLatin1String("dng")) return 16;
+    const int b = st.value("finalBits").toInt();
+    return b > 0 ? b : srcBits;
+}
+} // namespace
+
+bool AppController::finalReducesDepth(int srcBits) const {
+    return finalOutputBits(settings_, srcBits) < srcBits;
+}
+
 QVariantMap AppController::prepareFinal(const QStringList& itemIds) {
     const auto ids = resolveItems(itemIds);
     QVariantList ready, missing;
@@ -4201,7 +5677,12 @@ QVariantMap AppController::prepareFinal(const QStringList& itemIds) {
         const fk::ItemRecord* it = item(id);
         const bool rel = std::any_of(it->edits.begin(), it->edits.end(),
                                      [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
-        const QVariantMap m{{"id", toQ(id)}, {"label", toQ(it->label)}};
+        // M-3 leftover (#82): "P01" alone repeats on every single-print scan; the scan's name tells them
+        // apart
+        const fk::ScanRecord* sc = scanOf(id);
+        const QVariantMap m{{"id", toQ(id)},
+                            {"label", toQ(it->label)},
+                            {"scan", sc ? QFileInfo(toQ(sc->path)).fileName() : QString()}};
         if (rel) {
             ready << m;
             const fk::EditVersion* ev = nullptr;
@@ -4213,6 +5694,17 @@ QVariantMap AppController::prepareFinal(const QStringList& itemIds) {
                     if (!needs.contains(a)) needs << a;
         } else {
             missing << m;
+        }
+    }
+    // audit M1/H5: writing 8 bits from 16-bit material is its own consent, asked here — the relink's "accept
+    // a graded file of lower depth" is not it
+    const bool synthetic = settings_.value("finalMode").toString() == QLatin1String("synthetic");
+    for (const QVariant& r : ready) {
+        const fk::ScanRecord* s = scanOf(toStd(r.toMap().value("id").toString()));
+        // a synthetic frame is written from the graded file, which may have 16 bits whatever the scan has
+        if (s && finalReducesDepth(synthetic ? 16 : s->info.bitsPerSample)) {
+            needs << QStringLiteral("reduce_output_depth");
+            break;
         }
     }
     return {{"ready", ready}, {"missing", missing}, {"actions", needs}, {"folder", defaultExportFolder()}};
@@ -4253,6 +5745,8 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
     const QVariantMap st = settings_;
     const bool allowScale = confirmations.value("scale").toBool();
     const bool allowDepth = confirmations.value("accept_lower_depth").toBool();
+    // audit M1: the output's own consent (8-bit or JPEG final from 16-bit material), never the relink's
+    const bool allowOutputDepth = confirmations.value("reduce_output_depth").toBool();
     const std::string dir = toStd(folder), projectId = project_.projectId;
     const fk::IccStore iccStore = project_.iccProfiles;
     auto outcomes = std::make_shared<std::vector<ExportOutcome>>();
@@ -4262,7 +5756,8 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
         workBytes = std::max(workBytes, itemWorkBytes(w.scan, w.item, true));
     jobs_->start(
         Lane::exportJob, tr("Final export of %n print(s)", nullptr, static_cast<int>(work.size())),
-        [work, st, allowScale, allowDepth, dir, projectId, outcomes, iccStore](JobContext& ctx) {
+        [work, st, allowScale, allowDepth, allowOutputDepth, dir, projectId, outcomes,
+         iccStore](JobContext& ctx) {
             const bool synthetic = st.value("finalMode").toString() == QLatin1String("synthetic");
             ScanGuard guard;
             for (size_t i = 0; i < work.size(); ++i) {
@@ -4342,6 +5837,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                                          : fk::GeometryMode::pixel_crop;
                     req.upright = fk::exportTurns(w.scan, w.item, st.value("applyUpright").toBool());
                     req.write = wo;
+                    req.allowOutputDepthReduction = allowOutputDepth;
                     req.privacy = privacyOf(st.value("privacy").toString());
                     req.output = fk::nextFreeVersionPath(fk::pathFromUtf8(dir),
                                                          stemOf(w.scan.path) + "_" + w.item.label + "_FINAL",
@@ -4388,19 +5884,43 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                                       static_cast<uint16_t>(c.green() * 257),
                                       static_cast<uint16_t>(c.blue() * 257)};
                     }
+                    // audit H5: the graded pixels are in the profile confirmed at relink (as the real-frame
+                    // path reads them), never in a missing embedded one; "none" = the scan's own space
+                    auto prof =
+                        fk::gradedProfile(ei, w.ev.relinkTransform, *sc, (*src)->info().icc, iccStore);
+                    if (!prof) {
+                        fail(errText(prof.error()));
+                        continue;
+                    }
                     auto framed = fk::renderSyntheticFrame(*edited, spec);
                     if (!framed) {
                         fail(errText(framed.error()));
                         continue;
                     }
+                    // JPEG has no alpha: a graded file with transparency (a round image area) is laid onto
+                    // the frame colour, as the real-frame JPEG fills outside a round image (ST, U039c)
+                    if (wo.format == fk::FileFormat::jpeg &&
+                        (framed->channels() == 2 || framed->channels() == 4)) {
+                        auto flat = flattenOnto(*framed, spec.color);
+                        if (!flat) {
+                            fail(errText(flat.error()));
+                            continue;
+                        }
+                        framed = std::move(*flat);
+                    }
+                    // audit H5: 16-bit never silently becomes 8-bit (JPEG, "final bits 8")
+                    wo.bits = finalOutputBits(st, framed->bits());
+                    if (wo.bits < framed->bits() && !allowOutputDepth) {
+                        fail(errText(fk::makeError(fk::Errc::needs_confirmation,
+                                                   "This export would reduce 16-bit data to 8-bit")));
+                        continue;
+                    }
                     const auto out = fk::nextFreeVersionPath(
                         fk::pathFromUtf8(dir), stemOf(w.scan.path) + "_" + w.item.label + "_FRAMED", ext,
                         &version);
-                    wo.icc = ei.icc;
+                    wo.icc = prof->empty() ? (*src)->info().icc : *prof;
                     wo.dpiX = ei.dpiX;
                     wo.dpiY = ei.dpiY;
-                    if (wo.bits == 0 || wo.format == fk::FileFormat::jpeg)
-                        wo.bits = wo.format == fk::FileFormat::jpeg ? 8 : framed->bits();
                     wo.xmp =
                         fk::buildXmp(fk::XmpIds{projectId, w.scan.scanId, w.item.itemId, w.ev.editVersionId,
                                                 fk::newUuid(), version, w.item.label, "synthetic"});
@@ -4436,7 +5956,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
             }
         },
         [this, outcomes, folder, snap](const JobOutcome&) -> JobDone {
-            int ok = 0, failed = 0;
+            int ok = 0, failed = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {
                 if (!o.ok) {
@@ -4445,6 +5965,10 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     continue;
                 }
                 if (o.mask) masksUsed_[o.itemId].second = *o.mask;
+                if (sameProj && readOnly_) { // F17 M6: written, never recorded in a read-only project
+                    ++readOnlyWritten;
+                    continue;
+                }
                 if (fk::ItemRecord* it = sameProj ? findItemMut(o.itemId) : nullptr) {
                     it->finalExport = o.fullPath;
                     it->composite.lastOutput = o.fullPath;
@@ -4466,9 +5990,15 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                 }
             }
             if (!sameProj) return JobApply::outdated; // files kept; not recorded in a newer project
+            if (readOnlyWritten)
+                notify(tr("%n file(s) written but not recorded: the project is open read-only.", nullptr,
+                          readOnlyWritten),
+                       QStringLiteral("warning"));
             if (ok) touch(false);
-            Q_EMIT exportFinished(folder, ok, failed);
-            if (failed) return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(ok + failed)};
+            Q_EMIT exportFinished(folder, ok + readOnlyWritten, failed);
+            if (failed)
+                return {JobApply::failed,
+                        tr("%1 of %2 exports failed").arg(failed).arg(ok + readOnlyWritten + failed)};
             return JobApply::applied;
         },
         workBytes);
@@ -4481,6 +6011,17 @@ QString AppController::templatesDir() const {
     const QString base = dir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                                        : QString::fromLocal8Bit(dir);
     return QDir(base).filePath(QStringLiteral("templates"));
+}
+
+QString AppController::templateFile(const QString& name) const {
+    // audit L11: a name is a file name inside the templates folder, never a path ("a/b", "../x")
+    QString n = name.trimmed();
+    for (QChar& c : n)
+        if (c < QChar(0x20) || QStringLiteral("/\\:*?\"<>|").contains(c)) c = QLatin1Char('_');
+    while (n.startsWith(QLatin1Char('.')))
+        n.remove(0, 1);
+    if (n.isEmpty()) n = QStringLiteral("_");
+    return QDir(templatesDir()).filePath(n + QString::fromLatin1(fk::product::kTemplateSuffix));
 }
 
 QStringList AppController::templates() const {
@@ -4506,9 +6047,7 @@ bool AppController::saveTemplate(const QString& name) {
     const fk::Template t =
         fk::makeTemplate(items, {s->info.width, s->info.height}, s->dpiUsed, toStd(name.trimmed()));
     QDir().mkpath(templatesDir());
-    const auto st = fk::saveTemplate(
-        t, toPath(QDir(templatesDir())
-                      .filePath(name.trimmed() + QString::fromLatin1(fk::product::kTemplateSuffix))));
+    const auto st = fk::saveTemplate(t, toPath(templateFile(name)));
     if (!st.ok()) {
         notify(tr("Saving the template failed: %1").arg(errText(st.error())), QStringLiteral("error"));
         return false;
@@ -4519,11 +6058,52 @@ bool AppController::saveTemplate(const QString& name) {
 }
 
 void AppController::deleteTemplate(const QString& name) {
-    QFile::remove(QDir(templatesDir()).filePath(name + QString::fromLatin1(fk::product::kTemplateSuffix)));
+    QFile::remove(templateFile(name));
     Q_EMIT templatesChanged();
 }
 
 // ---- misc ---------------------------------------------------------------------------------------------
+
+void AppController::refreshCurrentViews() {
+    QVariantMap scan = currentScan(), item = currentItem();
+    if (scan != currentScanView_) {
+        currentScanView_ = std::move(scan);
+        Q_EMIT currentScanChanged();
+    }
+    if (item != currentItemView_) {
+        currentItemView_ = std::move(item);
+        Q_EMIT currentItemChanged();
+    }
+}
+
+void AppController::refreshCounts() {
+    QVariantMap c = counts();
+    if (c == countsView_) return;
+    countsView_ = std::move(c);
+    Q_EMIT countsChanged();
+}
+
+QString AppController::shortcutText(const QVariant& shortcut) const {
+    QKeySequence seq;
+    if (shortcut.metaType().id() == QMetaType::QString) {
+        seq = QKeySequence(shortcut.toString(), QKeySequence::PortableText);
+    } else if (shortcut.metaType() == QMetaType::fromType<QKeySequence>()) {
+        seq = shortcut.value<QKeySequence>();
+    } else {
+        bool ok = false;
+        const int key = shortcut.toInt(&ok);
+        if (!ok || key <= 0) return {};
+        const QList<QKeySequence> all =
+            QKeySequence::keyBindings(static_cast<QKeySequence::StandardKey>(key));
+        for (const QKeySequence& k : all)
+            if (k.count() == 1 && k[0].key() >= Qt::Key_A && k[0].key() <= Qt::Key_Z) {
+                seq = k;
+                break;
+            }
+        if (seq.isEmpty() && !all.isEmpty()) seq = all.first();
+    }
+    return seq.toString(QKeySequence::NativeText);
+}
 
 void AppController::revealInFileManager(const QString& path) {
     const QFileInfo fi(path);

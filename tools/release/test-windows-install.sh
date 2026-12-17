@@ -38,6 +38,7 @@ no_assoc() {
   ! (noconv reg query "$ASSOC" /ve 2> /dev/null | grep -q 'FrameKeeper.Project') &&
     ! haskey 'HKCU\Software\Classes\FrameKeeper.Project'
 }
+no_assoc_key() { ! haskey "$ASSOC"; }
 shortcut() { echo "$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/FrameKeeper.lnk"; }
 
 install() { # <setup.exe> <log name> <expected version>
@@ -124,6 +125,8 @@ check "fresh install: Start menu shortcut" test -f "$(shortcut)"
 check "fresh install: the installed app's self-test passes and reports $VER, commit $SHA" selftest "$DIR/FrameKeeper.exe" "$WORK/st-fresh"
 check "uninstall removes the program, its registration and the shortcut" uninstall
 check "uninstall removes the .fkproj association" no_assoc
+# W-14 (#83): nothing else on the clean runner lists itself under .fkproj, so the emptied key goes too
+check "uninstall removes the empty .fkproj key" no_assoc_key
 check "uninstall: Start menu shortcut removed" test ! -e "$(shortcut)"
 
 # 2. upgrade from every published release; rollback to the newest; upgrade again; uninstall keeps user data

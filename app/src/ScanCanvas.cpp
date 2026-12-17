@@ -7,11 +7,13 @@
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QtMath>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace fkapp {
 
@@ -170,7 +172,9 @@ void ScanCanvas::setSpaceHeld(bool v) {
 }
 
 void ScanCanvas::setSurroundColor(const QColor& c) {
+    if (c == surround_) return;
     surround_ = c;
+    Q_EMIT surroundChanged();
     update();
 }
 
@@ -254,6 +258,7 @@ void ScanCanvas::reportBytes() {
     uint64_t b = detail_.isNull() ? 0 : static_cast<uint64_t>(detail_.sizeInBytes());
     for (size_t i = 1; i < pyramid_.size(); ++i)
         b += static_cast<uint64_t>(pyramid_[i].sizeInBytes());
+    b += layerBytes_; // U038c: the cached scan layer
     app_->setCanvasBytes(b);
 }
 
@@ -442,17 +447,24 @@ void ScanCanvas::requestDetail() {
     const QString scan = scanId_;
     detailPending_ = true;
     updateBadge();
-    app_->requestDetail(r, ow, oh, gen, [this, scan](QImage img, QRectF rect, quint64 g) {
-        if (scan != scanId_) return; // superseded: another scan is shown
-        detail_ = std::move(img);
-        detailProfile_ = currentDisplayProfile().id; // delivered only when made for the current profile
-        reportBytes();
-        detailRect_ = rect;
-        detailGen_ = g;
-        if (g == generation_) detailPending_ = false;
-        updateBadge();
-        update();
-    });
+    // audit R4: the canvas may be gone when the patch arrives (a guarded pointer, never a raw `this`); a
+    // newer request of this canvas cancels the one it supersedes (audit-perf #3)
+    QPointer<ScanCanvas> self(this);
+    app_->requestDetail(
+        r, ow, oh, gen,
+        [self, scan](QImage img, QRectF rect, quint64 g) {
+            if (!self || scan != self->scanId_) return; // destroyed, or superseded: another scan is shown
+            self->detail_ = std::move(img);
+            self->detailProfile_ =
+                currentDisplayProfile().id; // delivered only when made for the current profile
+            self->reportBytes();
+            self->detailRect_ = rect;
+            self->detailGen_ = g;
+            if (g == self->generation_) self->detailPending_ = false;
+            self->updateBadge();
+            self->update();
+        },
+        this);
 }
 
 void ScanCanvas::updateBadge() {
@@ -475,7 +487,194 @@ void ScanCanvas::updateBadge() {
 // ---- painting ---------------------------------------------------------------------------------------------
 
 void ScanCanvas::paint(QPainter* p) {
-    p->fillRect(QRectF(0, 0, width(), height()), surround_);
+    QElapsedTimer t;
+    t.start();
+    paintContent(p);
+    const double ms = static_cast<double>(t.nsecsElapsed()) / 1e6;
+    ++stats_.count;
+    stats_.lastMs = ms;
+    stats_.maxMs = std::max(stats_.maxMs, ms);
+    stats_.totalMs += ms;
+}
+
+QVariantMap ScanCanvas::paintStats() const {
+    return {{QStringLiteral("count"), stats_.count},
+            {QStringLiteral("lastMs"), stats_.lastMs},
+            {QStringLiteral("maxMs"), stats_.maxMs},
+            {QStringLiteral("totalMs"), stats_.totalMs},
+            {QStringLiteral("layerBuilds"), stats_.layerBuilds},
+            {QStringLiteral("layerScrolls"), stats_.layerScrolls}};
+}
+
+void ScanCanvas::resetPaintStats() {
+    stats_ = {};
+}
+
+bool ScanCanvas::LayerKey::sameExceptOffset(const LayerKey& o) const {
+    return overlays == o.overlays && size == o.size && dpr == o.dpr && scale == o.scale &&
+           rotation == o.rotation && proxy == o.proxy && detail == o.detail && composite == o.composite &&
+           detailRect == o.detailRect && mode == o.mode && item == o.item && showOriginal == o.showOriginal &&
+           compare == o.compare && comparePos == o.comparePos && outer == o.outer && inner == o.inner &&
+           surround == o.surround;
+}
+
+ScanCanvas::LayerKey ScanCanvas::layerKey() const {
+    LayerKey k;
+    k.dpr = dpr();
+    k.size = QSize(qCeil(width() * k.dpr), qCeil(height() * k.dpr));
+    k.scale = scale_;
+    k.offset = offset_;
+    k.rotation = rotation_;
+    k.proxy = pyramid_.empty() ? 0 : pyramid_.front().cacheKey();
+    k.detail = detail_.isNull() ? 0 : detail_.cacheKey();
+    k.detailRect = detailRect_;
+    k.mode = mode_;
+    k.showOriginal = showOriginal_;
+    k.compare = compare_;
+    k.comparePos = comparePos_;
+    k.surround = surround_.rgba();
+    if (app_) {
+        k.item = app_->currentItemId();
+        if (mode_ == QLatin1String("composite") && !showOriginal_) {
+            const QImage comp = app_->compositePreview(k.item.toStdString());
+            k.composite = comp.isNull() ? 0 : comp.cacheKey();
+        }
+        if (const fk::Shape* o = currentShape(true)) k.outer = *o;
+        if (const fk::Shape* i = currentShape(false)) k.inner = *i;
+    }
+    k.overlays = overlaySignature();
+    return k;
+}
+
+QByteArray ScanCanvas::overlaySignature() const {
+    // everything drawOverlays reads, apart from the dragged print's shape (drawn on top during a drag)
+    QByteArray b;
+    if (!overlays_ || !app_) return b;
+    auto put = [&b](const auto& v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    auto shape = [&](const fk::Shape& sh) {
+        put(static_cast<int>(sh.kind));
+        for (const auto& q : sh.quad.p) {
+            put(q.x);
+            put(q.y);
+        }
+        put(sh.ellipse.c.x);
+        put(sh.ellipse.c.y);
+        put(sh.ellipse.rx);
+        put(sh.ellipse.ry);
+        put(sh.ellipse.angleRad);
+    };
+    b.append(app_->currentItemId().toUtf8()).append('\0').append(tool_.toUtf8()).append('\0');
+    put(handle_.has_value());
+    if (handle_) {
+        put(static_cast<int>(handle_->kind));
+        put(handle_->index);
+        put(handle_->outer);
+    }
+    put(dragging_);
+    if (dragging_) b.append(QByteArray::fromStdString(dragItem_)).append('\0');
+    for (const QColor& c : {chromeFill_, chromeText_, chromeLine_, accentColor_, markColor_})
+        put(c.rgba());
+    for (const fk::ItemRecord* it : app_->canvasScan().items) {
+        b.append(QByteArray::fromStdString(it->itemId)).append('\0');
+        b.append(QByteArray::fromStdString(it->label)).append('\0');
+        shape(it->outer);
+        shape(it->inner);
+        put(static_cast<int>(it->outerSource));
+        put(static_cast<int>(it->innerSource));
+        put(!it->reviewed && it->confidence < fk::kLowConfidence);
+        put(it->excluded);
+        put(std::any_of(it->edits.begin(), it->edits.end(),
+                        [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); }));
+    }
+    return b;
+}
+
+namespace {
+/// moves the pixels of a 32-bit image by (dx, dy); what is uncovered keeps stale pixels (redrawn by the
+/// caller)
+void shiftPixels(QImage& img, int dx, int dy) {
+    const int w = img.width(), h = img.height();
+    const int n = w - std::abs(dx);
+    if (n <= 0 || std::abs(dy) >= h) return;
+    const int dstX = std::max(dx, 0), srcX = std::max(-dx, 0);
+    auto move = [&](int y) {
+        auto* dst = reinterpret_cast<uint32_t*>(img.scanLine(y)) + dstX;
+        const auto* src = reinterpret_cast<const uint32_t*>(img.constScanLine(y - dy)) + srcX;
+        std::memmove(dst, src, static_cast<size_t>(n) * 4);
+    };
+    if (dy > 0)
+        for (int y = h - 1; y >= dy; --y)
+            move(y);
+    else
+        for (int y = 0; y < h + dy; ++y)
+            move(y);
+}
+} // namespace
+
+void ScanCanvas::updateLayer(const LayerKey& k) {
+    if (layerValid_ && layer_.size() == k.size && k.sameExceptOffset(layerKey_)) {
+        if (k.offset == layerKey_.offset) return; // drag frames, hover, overlays only: the layer stands
+        const QPointF d = (k.offset - layerKey_.offset) * k.dpr;
+        const int dx = qRound(d.x()), dy = qRound(d.y());
+        if (std::abs(d.x() - dx) < 1e-6 && std::abs(d.y() - dy) < 1e-6 && std::abs(dx) < k.size.width() &&
+            std::abs(dy) < k.size.height()) {
+            // a pan by whole device pixels: shift what is there, draw only the strips that came into view
+            shiftPixels(layer_, dx, dy);
+            QPainter lp(&layer_);
+            lp.setRenderHint(QPainter::Antialiasing, antialiasing());
+            const double W = k.size.width() / k.dpr, H = k.size.height() / k.dpr;
+            const double ex = std::abs(dx) / k.dpr, ey = std::abs(dy) / k.dpr;
+            QList<QRectF> strips;
+            if (dy != 0) strips << QRectF(0, dy > 0 ? 0 : H - ey, W, ey);
+            if (dx != 0) strips << QRectF(dx > 0 ? 0 : W - ex, 0, ex, H);
+            for (const QRectF& r : strips) {
+                lp.save();
+                lp.setClipRect(r);
+                paintLayer(&lp);
+                lp.restore();
+            }
+            layerKey_ = k;
+            ++stats_.layerScrolls;
+            return;
+        }
+    }
+    if (layer_.size() != k.size) {
+        layer_ = QImage(k.size, QImage::Format_RGB32);
+        const auto bytes = static_cast<quint64>(layer_.sizeInBytes());
+        if (bytes != layerBytes_) {
+            layerBytes_ = bytes;
+            // FK-005: counted with the canvas's images (paint may run on the render thread: report on the UI
+            // thread)
+            QMetaObject::invokeMethod(this, [this] { reportBytes(); }, Qt::QueuedConnection);
+        }
+    }
+    layer_.setDevicePixelRatio(k.dpr);
+    QPainter lp(&layer_);
+    lp.setRenderHint(QPainter::Antialiasing, antialiasing());
+    paintLayer(&lp);
+    layerKey_ = k;
+    layerValid_ = true;
+    ++stats_.layerBuilds;
+}
+
+void ScanCanvas::paintContent(QPainter* p) {
+    updateLayer(layerKey());
+    p->save();
+    p->setRenderHint(QPainter::SmoothPixmapTransform, false);
+    p->drawImage(QPointF(0, 0), layer_); // device pixel for device pixel
+    p->restore();
+    // a drag frame: only the dragged print's overlays are drawn (the others are in the layer)
+    if (overlays_ && dragging_) drawOverlays(p, OverlaySet::dragged);
+}
+
+void ScanCanvas::paintLayer(QPainter* p) {
+    paintScanLayer(p);
+    drawCompareDivider(p);
+    if (overlays_) drawOverlays(p, dragging_ ? OverlaySet::allButDragged : OverlaySet::all);
+}
+
+void ScanCanvas::paintScanLayer(QPainter* p) {
+    p->fillRect(QRectF(0, 0, width() + 1, height() + 1), surround_); // + 1: the layer's last device pixel
     if (pyramid_.empty()) return;
     const bool pixelExact = scale_ * dpr() >= 0.999;
     // proxy level: the smallest image that still has ≥ 1 source pixel per ~1.5 screen pixels
@@ -487,9 +686,11 @@ void ScanCanvas::paint(QPainter* p) {
     const double lvl = proxyScale_ * std::pow(2.0, L); // scan px per level px
     // images are drawn in scan coordinates under the view transform (UX-04: turned by quarter turns)
     const QRectF vis = scanRectOf(QRectF(0, 0, width(), height()));
-    QRectF src(std::floor(vis.left() / lvl) - 1, std::floor(vis.top() / lvl) - 1, 0, 0);
-    src.setRight(std::ceil(vis.right() / lvl) + 1);
-    src.setBottom(std::ceil(vis.bottom() / lvl) + 1);
+    // 2 level pixels past the view: smooth sampling never meets the source rectangle's edge inside the view,
+    // so strips drawn after a pan (U038c) match the pixels kept from before
+    QRectF src(std::floor(vis.left() / lvl) - 2, std::floor(vis.top() / lvl) - 2, 0, 0);
+    src.setRight(std::ceil(vis.right() / lvl) + 2);
+    src.setBottom(std::ceil(vis.bottom() / lvl) + 2);
     src = src.intersected(QRectF(0, 0, img.width(), img.height()));
     p->setRenderHint(QPainter::SmoothPixmapTransform, !pixelExact);
     p->save();
@@ -517,30 +718,18 @@ void ScanCanvas::paint(QPainter* p) {
             p->setTransform(viewTransform(), true);
             p->drawImage(box, comp);
             p->restore();
-            if (compare_) {
-                const double x = dst.left() + comparePos_ * dst.width();
-                p->setPen(QPen(QColor(0, 0, 0, 153), 3));
-                p->drawLine(QPointF(x, dst.top()), QPointF(x, dst.bottom()));
-                p->setPen(QPen(QColor(0xF0, 0xF1, 0xF3), 1));
-                p->drawLine(QPointF(x, dst.top()), QPointF(x, dst.bottom()));
-                const QPointF c(x, dst.center().y());
-                p->setBrush(QColor(0x2A, 0x2B, 0x2E, 178));
-                p->setPen(QPen(QColor(0x38, 0x39, 0x3D), 1));
-                p->drawEllipse(c, 14, 14);
-                p->setPen(QPen(QColor(0xF0, 0xF1, 0xF3), 1.5));
-                p->drawLine(c + QPointF(-3, -5), c + QPointF(-7, 0));
-                p->drawLine(c + QPointF(-7, 0), c + QPointF(-3, 5));
-                p->drawLine(c + QPointF(3, -5), c + QPointF(7, 0));
-                p->drawLine(c + QPointF(7, 0), c + QPointF(3, 5));
-            }
         }
     }
     // Full Print / Image Area modes: dim everything outside the boundary being looked at
     if ((mode_ == QLatin1String("print") || mode_ == QLatin1String("image")) && app_) {
         const fk::Shape* s = currentShape(mode_ == QLatin1String("print"));
         if (s) {
+            // the scan outside the boundary is dimmed, never the surround: the surround keeps the chosen
+            // colour (F17 A19; the whole item was dimmed before, the surround drew at half its brightness)
             QPainterPath all;
-            all.addRect(QRectF(0, 0, width(), height()));
+            const QRectF scanOnScreen =
+                screenRect(QRectF(0, 0, static_cast<double>(scanW_), static_cast<double>(scanH_)));
+            all.addRect(scanOnScreen.intersected(QRectF(-4, -4, width() + 8, height() + 8)));
             QPainterPath hole;
             if (s->kind == fk::ShapeKind::quad) {
                 hole.addPolygon(quadPoly(s->quad, [this](fk::Vec2 v) { return toScreen(v); }));
@@ -556,7 +745,43 @@ void ScanCanvas::paint(QPainter* p) {
             p->fillPath(all.subtracted(hole), QColor(0, 0, 0, 128));
         }
     }
-    if (overlays_) drawOverlays(p);
+}
+
+void ScanCanvas::drawCompareDivider(QPainter* p) {
+    // Composite compare split: the divider and its knob (theme chrome; the line is a mark on the image)
+    if (mode_ != QLatin1String("composite") || !compare_ || showOriginal_ || !app_) return;
+    if (app_->compositePreview(app_->currentItemId().toStdString()).isNull()) return;
+    const fk::Shape* outer = currentShape(true);
+    if (!outer) return;
+    const fk::RectI bi = fk::boundingRect(*outer);
+    const QRectF dst = screenRect(QRectF(static_cast<double>(bi.x), static_cast<double>(bi.y),
+                                         static_cast<double>(bi.w), static_cast<double>(bi.h)));
+    const double x = dst.left() + comparePos_ * dst.width();
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setPen(QPen(QColor(0, 0, 0, 153), 3));
+    p->drawLine(QPointF(x, dst.top()), QPointF(x, dst.bottom()));
+    p->setPen(QPen(markColor_, 1));
+    p->drawLine(QPointF(x, dst.top()), QPointF(x, dst.bottom()));
+    const QPointF c(x, dst.center().y());
+    p->setBrush(chromeFill_);
+    p->setPen(QPen(chromeLine_, 1));
+    p->drawEllipse(c, 14, 14);
+    p->setPen(QPen(chromeText_, 1.5));
+    p->drawLine(c + QPointF(-3, -5), c + QPointF(-7, 0));
+    p->drawLine(c + QPointF(-7, 0), c + QPointF(-3, 5));
+    p->drawLine(c + QPointF(3, -5), c + QPointF(7, 0));
+    p->drawLine(c + QPointF(7, 0), c + QPointF(3, 5));
+    p->restore();
+}
+
+QRectF ScanCanvas::overlayBounds(const fk::Shape& outer, const fk::Shape& inner) const {
+    auto bounds = [&](const fk::Shape& sh) {
+        const fk::RectD b = fk::boundsOf(sh);
+        return screenRect(QRectF(QPointF(b.x0, b.y0), QPointF(b.x1, b.y1)));
+    };
+    // outline + halo, handles, inward ticks, the label capsule and the state marks all lie within 40 px
+    return bounds(outer).united(bounds(inner)).adjusted(-40, -40, 40, 40);
 }
 
 void ScanCanvas::drawShape(QPainter* p, const fk::Shape& s, const QPen& pen, bool ticks) const {
@@ -567,7 +792,24 @@ void ScanCanvas::drawShape(QPainter* p, const fk::Shape& s, const QPen& pen, boo
         p->setPen(pn);
         p->setBrush(Qt::NoBrush);
         if (s.kind == fk::ShapeKind::quad) {
-            p->drawPolygon(quadPoly(s.quad, [this](fk::Vec2 v) { return toScreen(v); }));
+            // U038c: four lines, not a polygon — QPainter strokes antialiased lines on its fast scanline path
+            // (a stroked polygon goes through the general path filler: ≈ 10× slower for a print filling the
+            // view). Each edge, flat-capped, is moved forward by half the pen width so that it covers its end
+            // corner and the next edge starts beyond it: the corner is drawn once, as a miter join would be
+            // (translucent pens drawn twice there would darken it).
+            const double w = pn.widthF();
+            QLineF edges[4];
+            for (int i = 0; i < 4; ++i) {
+                const QPointF a = toScreen(s.quad.p[i]), b = toScreen(s.quad.p[(i + 1) % 4]);
+                const double len = std::hypot(b.x() - a.x(), b.y() - a.y());
+                const QPointF ahead = len > 1e-9 ? (b - a) / len * (w / 2) : QPointF();
+                edges[i] = QLineF(a + ahead, b + ahead);
+            }
+            QPen flat(pn);
+            flat.setCapStyle(Qt::FlatCap);
+            p->setPen(flat);
+            p->drawLines(edges, 4);
+            p->setPen(pn);
             if (ticks) {
                 // inward corner ticks: Inner differs from Outer by shape, not only by colour (CONTRACT §4)
                 const fk::Vec2 c = fk::centroid(s);
@@ -599,7 +841,7 @@ void ScanCanvas::drawShape(QPainter* p, const fk::Shape& s, const QPen& pen, boo
     draw(pen);
 }
 
-void ScanCanvas::drawOverlays(QPainter* p) {
+void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
     if (!app_) return;
     const auto cs = app_->canvasScan();
     const std::string cur = app_->currentItemId().toStdString();
@@ -609,6 +851,9 @@ void ScanCanvas::drawOverlays(QPainter* p) {
     f.setWeight(QFont::DemiBold);
     p->setFont(f);
     for (const fk::ItemRecord* it : cs.items) {
+        const bool dragged = dragging_ && it->itemId == dragItem_;
+        if ((which == OverlaySet::dragged && !dragged) || (which == OverlaySet::allButDragged && dragged))
+            continue;
         const bool isCur = it->itemId == cur;
         const bool low = !it->reviewed && it->confidence < fk::kLowConfidence;
         const bool relinked = std::any_of(it->edits.begin(), it->edits.end(),
@@ -646,20 +891,25 @@ void ScanCanvas::drawOverlays(QPainter* p) {
         for (const auto& c : outer.quad.p)
             if (const QPointF q = toScreen(c); q.x() + q.y() < tl.x() + tl.y()) tl = q;
         const QString label = QString::fromStdString(it->label);
-        const QRectF lab(tl + QPointF(6, 6), QSizeF(30, 18));
+        // W-13 (#81): the current print's handles are never drawn over its label (a selected corner hid
+        // "P01")
+        const std::vector<HandleBox> handles =
+            isCur && !it->excluded ? handleBoxes(outer, inner) : std::vector<HandleBox>{};
+        const QRectF lab = labelRectAt(tl, handles);
         p->setPen(Qt::NoPen);
-        p->setBrush(QColor(0x2A, 0x2B, 0x2E, 217));
+        p->setBrush(chromeFill_);
         p->drawRoundedRect(lab, 9, 9);
-        p->setPen(QColor(0xF0, 0xF1, 0xF3));
+        p->setPen(chromeText_);
         p->drawText(lab, Qt::AlignCenter, label);
         if (low) {
             QPolygonF tri;
-            const QPointF o = tl + QPointF(-4, -20);
+            // at the corner, or beside the label when it moved outside above it
+            const QPointF o = lab.top() < tl.y() ? lab.topRight() + QPointF(4, 2) : tl + QPointF(-4, -20);
             tri << o + QPointF(7, 0) << o + QPointF(14, 13) << o + QPointF(0, 13);
             p->setPen(QPen(QColor(0, 0, 0, 153), 1));
             p->setBrush(kLow);
             p->drawPolygon(tri);
-            p->setPen(QPen(Qt::white, 1.5));
+            p->setPen(QPen(markColor_, 1.5));
             p->drawLine(o + QPointF(7, 4), o + QPointF(7, 8.5));
             p->drawPoint(o + QPointF(7, 11));
         }
@@ -673,44 +923,93 @@ void ScanCanvas::drawOverlays(QPainter* p) {
             p->drawEllipse(QRectF(o + QPointF(6, 6), QSizeF(8, 8)));
         }
         // handles of the current item
-        if (isCur && !it->excluded) {
-            const bool outerTool = tool_ == QLatin1String("select") || tool_ == QLatin1String("outer");
-            const bool innerTool = tool_ == QLatin1String("inner");
-            auto handleSq = [&](QPointF c, double s, bool sel) {
-                p->setPen(QPen(Qt::black, 1));
-                p->setBrush(sel ? QColor(0x35, 0xB5, 0xA8) : QColor(Qt::white));
-                p->drawRect(QRectF(c.x() - s / 2, c.y() - s / 2, s, s));
-            };
-            auto isSel = [&](fk::EditHandle k, int idx, bool o) {
-                return handle_ && handle_->kind == k && handle_->index == idx && handle_->outer == o;
-            };
-            if (outerTool || innerTool) {
-                const fk::Shape& s = outerTool ? outer : inner;
-                const bool o = outerTool;
-                if (s.kind == fk::ShapeKind::quad) {
-                    for (int i = 0; i < 4; ++i) {
-                        handleSq(toScreen(s.quad.p[i]), 9, isSel(fk::EditHandle::corner, i, o));
-                        handleSq(toScreen((s.quad.p[i] + s.quad.p[(i + 1) % 4]) * 0.5), 7,
-                                 isSel(fk::EditHandle::edge, i, o));
-                    }
-                } else {
-                    const auto& e = s.ellipse;
-                    handleSq(toScreen(e.c), 9, isSel(fk::EditHandle::center, 0, o));
-                    // on the rotated axes (UX-03): the handles sit on the outline whatever its angle
-                    handleSq(toScreen(fk::ellipseHandle(e, true)), 7, isSel(fk::EditHandle::radiusX, 0, o));
-                    handleSq(toScreen(fk::ellipseHandle(e, false)), 7, isSel(fk::EditHandle::radiusY, 0, o));
-                }
-            }
+        for (const HandleBox& h : handles) {
+            p->setPen(QPen(Qt::black, 1));
+            p->setBrush(h.selected ? accentColor_ : markColor_);
+            p->drawRect(h.rect);
         }
     }
 }
 
+std::vector<ScanCanvas::HandleBox> ScanCanvas::handleBoxes(const fk::Shape& outer,
+                                                           const fk::Shape& inner) const {
+    std::vector<HandleBox> out;
+    const bool outerTool = tool_ == QLatin1String("select") || tool_ == QLatin1String("outer");
+    const bool innerTool = tool_ == QLatin1String("inner");
+    if (!outerTool && !innerTool) return out;
+    auto add = [&](QPointF c, double s, fk::EditHandle k, int idx, bool o) {
+        const bool sel = handle_ && handle_->kind == k && handle_->index == idx && handle_->outer == o;
+        out.push_back({QRectF(c.x() - s / 2, c.y() - s / 2, s, s), sel});
+    };
+    const fk::Shape& s = outerTool ? outer : inner;
+    const bool o = outerTool;
+    if (s.kind == fk::ShapeKind::quad) {
+        for (int i = 0; i < 4; ++i) {
+            add(toScreen(s.quad.p[i]), 9, fk::EditHandle::corner, i, o);
+            add(toScreen((s.quad.p[i] + s.quad.p[(i + 1) % 4]) * 0.5), 7, fk::EditHandle::edge, i, o);
+        }
+    } else {
+        const auto& e = s.ellipse;
+        add(toScreen(e.c), 9, fk::EditHandle::center, 0, o);
+        // on the rotated axes (UX-03): the handles sit on the outline whatever its angle
+        add(toScreen(fk::ellipseHandle(e, true)), 7, fk::EditHandle::radiusX, 0, o);
+        add(toScreen(fk::ellipseHandle(e, false)), 7, fk::EditHandle::radiusY, 0, o);
+    }
+    return out;
+}
+
+QRectF ScanCanvas::labelRectAt(QPointF topLeft, const std::vector<HandleBox>& handles) {
+    const QSizeF size(30, 18);
+    auto clear = [&](const QRectF& r) {
+        const QRectF room = r.adjusted(-1, -1, 1, 1); // a little air between a handle and the capsule
+        return std::none_of(handles.begin(), handles.end(),
+                            [&](const HandleBox& h) { return h.rect.intersects(room); });
+    };
+    // inside the corner first (as before), then further in, then outside above it (all within the 40 px of
+    // overlayBounds)
+    const QPointF tries[] = {{6, 6}, {6, 14}, {16, 6}, {16, 16}, {28, 6}, {6, 26}, {0, -24}};
+    for (const QPointF& d : tries)
+        if (const QRectF r(topLeft + d, size); clear(r)) return r;
+    return QRectF(topLeft + QPointF(6, 6), size);
+}
+
+QVariantMap ScanCanvas::currentOverlayLayout() const {
+    if (!app_) return {};
+    const auto cs = app_->canvasScan();
+    const std::string cur = app_->currentItemId().toStdString();
+    for (const fk::ItemRecord* it : cs.items) {
+        if (it->itemId != cur) continue;
+        QPointF tl = toScreen(it->outer.quad.p[0]);
+        for (const auto& c : it->outer.quad.p)
+            if (const QPointF q = toScreen(c); q.x() + q.y() < tl.x() + tl.y()) tl = q;
+        const auto handles = it->excluded ? std::vector<HandleBox>{} : handleBoxes(it->outer, it->inner);
+        QVariantList hl;
+        for (const HandleBox& h : handles)
+            hl << h.rect;
+        return {{QStringLiteral("label"), labelRectAt(tl, handles)}, {QStringLiteral("handles"), hl}};
+    }
+    return {};
+}
+
 QImage ScanCanvas::grab() {
     const double d = dpr();
-    QImage img(static_cast<int>(width() * d), static_cast<int>(height() * d), QImage::Format_RGB32);
+    QImage img(qCeil(width() * d), qCeil(height() * d), QImage::Format_RGB32);
     img.setDevicePixelRatio(d);
     QPainter p(&img);
-    paint(&p);
+    p.setRenderHint(QPainter::Antialiasing, antialiasing());
+    paintContent(&p);
+    return img;
+}
+
+QImage ScanCanvas::grabUncached() {
+    const double d = dpr();
+    QImage img(qCeil(width() * d), qCeil(height() * d), QImage::Format_RGB32);
+    img.setDevicePixelRatio(d);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, antialiasing());
+    paintScanLayer(&p);
+    drawCompareDivider(&p);
+    if (overlays_) drawOverlays(&p, OverlaySet::all);
     return img;
 }
 
@@ -750,9 +1049,19 @@ void ScanCanvas::applyDrag(QPointF pos) {
     // corners keep the rectangle (aspect, right angles, rotation), moves lock to an axis, radii scale
     // together.
     const fk::Vec2 d = toScan(pos) - toScan(pressPos_);
+    // U038c: only the dragged print's overlays change — repaint the screen area they covered and cover now
+    const fk::Shape before = dragShape_;
     if (auto s = fk::editShape(dragStart_, {handle_->kind, handle_->index, d, constrain_}))
         dragShape_ = *s; // otherwise keep the last valid shape
-    update();
+    const fk::ItemRecord* it = app_ ? app_->item(dragItem_) : nullptr;
+    if (!it) {
+        update();
+        return;
+    }
+    auto area = [&](const fk::Shape& sh) {
+        return dragOuter_ ? overlayBounds(sh, it->inner) : overlayBounds(it->outer, sh);
+    };
+    update(area(before).united(area(dragShape_)).toAlignedRect());
 }
 
 void ScanCanvas::nudge(int dx, int dy) {
@@ -770,6 +1079,7 @@ void ScanCanvas::nudge(int dx, int dy) {
 void ScanCanvas::mousePressEvent(QMouseEvent* e) {
     forceActiveFocus(Qt::MouseFocusReason);
     pressPos_ = lastPos_ = e->position();
+    if (e->button() == Qt::RightButton) return; // the context menu opens on release (mouseReleaseEvent)
     if (e->button() == Qt::MiddleButton || tool_ == QLatin1String("hand") || space_) {
         panning_ = true;
         setCursor(Qt::ClosedHandCursor);
@@ -836,6 +1146,20 @@ void ScanCanvas::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void ScanCanvas::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::RightButton) {
+        // F17 A19: the canvas context menu (QML) — the surround choice when no print is under the pointer.
+        // On release, so the release cannot pick the menu item that opened under the pointer; a right
+        // click during a left drag or pan ends nothing.
+        if (dragging_ || panning_ || compareDrag_) return;
+        bool overPrint = false;
+        if (app_ && hasImage()) {
+            const fk::Vec2 q = toScan(e->position());
+            for (const fk::ItemRecord* it : app_->canvasScan().items)
+                overPrint = overPrint || fk::contains(it->outer, q);
+        }
+        Q_EMIT contextMenuRequested(e->position(), overPrint);
+        return;
+    }
     if (dragging_ && app_) {
         constrain_ = e->modifiers() & Qt::ShiftModifier;
         applyDrag(e->position());
@@ -939,6 +1263,13 @@ void ScanCanvas::hoverMoveEvent(QHoverEvent* e) {
 }
 
 bool ScanCanvas::event(QEvent* e) {
+    // M3: Esc mid-drag cancels the drag; the window's Escape shortcut (Select tool) is tried before key
+    // delivery and must not take it
+    if (e->type() == QEvent::ShortcutOverride && dragging_ &&
+        static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
+        e->accept();
+        return true;
+    }
     if (e->type() == QEvent::NativeGesture) {
         auto* g = static_cast<QNativeGestureEvent*>(e);
         if (g->gestureType() == Qt::ZoomNativeGesture) {

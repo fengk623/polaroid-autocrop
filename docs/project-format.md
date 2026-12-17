@@ -22,7 +22,7 @@ All files: UTF-8 JSON, LF, 2-space indent, keys in lower camelCase. Unknown keys
       "itemId": "uuid", "index": 1, "label": "P01", "filmType": "polaroid_600",
       "outer": {"kind": "quad", "points": [[x,y],[x,y],[x,y],[x,y]], "source": "auto", "cornerRadiusPx": 0},
       "inner": {"kind": "ellipse", "center": [x,y], "rx": 0, "ry": 0, "angle": 0, "source": "manual"},
-      "upright": 0, "confidence": 0.93, "reasons": [], "reviewed": false, "excluded": false,
+      "upright": 0, "uprightSource": "auto", "confidence": 0.93, "reasons": [], "reviewed": false, "excluded": false,
       "edits": [{"editVersionId": "uuid", "version": 1, "path": "…_P01_EDIT_v001.tif",
                  "sidecar": "", "exportedAt": "ISO-8601",
                  "relinked": {"path": "…", "sha256": "hex", "matchedBy": "file_hash+embedded_ids+content",
@@ -39,6 +39,22 @@ All files: UTF-8 JSON, LF, 2-space indent, keys in lower camelCase. Unknown keys
   "iccProfiles": [{"sha256": "hex", "description": "Adobe RGB (1998)…", "data": "base64 of the ICC bytes"}]
 }
 ```
+`items[].index` and `label`: the position given at the first detection (P01, P02…). Since F17 (H2, U039b)
+detecting a scan again keeps the index, label and id of every print found again and gives new prints the
+smallest free index, so indices can have gaps; versions before read such projects unchanged (RFC-0004
+§Re-detection).
+`items[].uprightSource` (since 1.0.0-rc.3, M-10, RFC-0004 §Re-detection): where the print's `upright` came
+from — `auto` (detection gave it) or `manual` (the user turned the print: Turn This Print Upright). Detecting the
+scan again gives an automatic upright the new detection's upright; a manual one is kept unless the user ticks
+"also replace what was edited by hand", which makes it automatic again. Undo restores both fields.
+Absent (files written before the key existed) = `auto`. Why not `manual`, or a guess: the file holds nothing that
+tells a turn by hand from what detection gave (the detected upright was never stored), and "differs from what
+detection finds now" is exactly what a wrong upright of an older detector looks like (M-10: an Instax Mini kept a
+180° that the improved detector no longer finds), so a guess would keep the very errors detecting again is meant
+to fix. Reading it as `auto` costs at most one hand turn of an older project, only when the user detects that scan
+again, as part of that print's re-detection undo step (Undo turns it back) — and only once: the key is written on
+the next save. Earlier versions keep the key verbatim (unknown keys, FK-014); a print turned by hand in such a
+version keeps the key it had, so detecting that scan again in this version may give it the detected upright.
 `exportRecords` (since 0.6.0-alpha.3, UX-07): one record per export, with exactly the fields of a sidecar (§4):
 the exported geometry snapshot, sizes, bit depth, ICC, file name and SHA-256, content signature. Relinking takes
 the geometry from here, so no `.fk.json` is needed beside the graded file. `edits[].sidecar` is empty unless the
@@ -90,9 +106,14 @@ recorded by every undoable edit of a print in a library): `rating` (0–5), `pic
 `editedAt`, `editCount`. Written only when something is set, as the whole object; absent = nothing set. Values
 out of range are read safely (rating clamped, counts ≥ 0); unknown pick or colour values are kept as read.
 Earlier versions keep the object verbatim (unknown keys). `relPath` is written with `/` since 0.8.0-alpha.1;
-a `\` path written by earlier Windows versions still resolves everywhere.
-Save: write `name.fkproj.tmp-<rand>` → flush+fsync → rename over `name.fkproj`; previous file copied to
-`name.fkproj.bak` first. Load failure → offer `.bak`.
+a `\` path written by earlier Windows versions still resolves everywhere. On Windows the absolute `path` of a
+scan, an edit and a library source is stored in one form (U039a, A-L-M9: `/` separators, upper-case drive
+letter, no trailing separator; `normalizePathText`); `C:\…` written by earlier versions is read into that form,
+and paths are compared without regard to the separator or ASCII case. macOS and Linux paths are unchanged.
+Save: write `name.fkproj.fk-tmp-<rand>` → flush, close and fsync, each checked (any failure keeps the previous
+file, U039a A-L-M2) → rename over `name.fkproj`; previous file copied to `name.fkproj.bak` first. Load failure →
+offer `.bak`. Temp files of ours (`*.fk-tmp-` + 8 of `[a-z0-9]`) untouched for 24 h are removed from a folder
+the first time this process writes into it (A-P-R3).
 
 ## 2. Migrations and compatibility
 `v1` is the first and only schema so far: every version has added keys, none has changed or removed one in a way
@@ -148,7 +169,10 @@ Summer 2026.fklibrary/
   moves the damaged file aside as `catalog.fkproj.damaged-<UTC>`. Damaged `library.json`: its `.bak`, else
   rebuilt from the catalog.
 - Lock: a second app instance opens the library read-only and names the holder; a lock not renewed for 3 minutes
-  (or left by an ended process on the same computer) is taken over only after asking.
+  (30 minutes while its process still runs on the same computer: App Nap), or left by an ended process on the
+  same computer, is taken over only after asking. A process id now held by a process that started after the lock
+  was written counts as ended. A lock left by an ended process of the same computer and the same user (a crash,
+  a restart) is taken over without asking (M-6).
 - Old projects are imported as a copy ("Import Project into New Library"): the `.fkproj` and its `.bak` are only
   read; the catalog keeps the project id, the library gets its own id; a failed import leaves nothing behind.
 - Recovery snapshots of a library are keyed by its library id and reopen the same library.

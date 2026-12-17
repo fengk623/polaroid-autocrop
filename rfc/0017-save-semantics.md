@@ -13,8 +13,15 @@ Status: Accepted (2026-10-30) · Unit U008 · Tickets FK-001, FK-008 (UX-05 late
    | --- | --- | --- | --- | --- |
    | Project file | the user's work | `<name>.fkproj` | Save | never by the app |
    | Backup | the previous **good** project file | `<name>.fkproj.bak` | each successful save (only if the previous file is a readable project) | replaced by the next good one |
-   | Recovery snapshot | the open project's unsaved state | app data `recovery/<projectId>.fkrecovery` | ~3 s after a change while unsaved | after a successful save, or when the user chooses "Don't save" |
+   | Recovery snapshot | the open project's unsaved state | app data `recovery/<projectId>.<path hash>.fkrecovery` | ~3 s after a change while unsaved | after a successful save, or when the user chooses "Don't save" and the replacement succeeded |
    A damaged project file never replaces a good backup (the save checks that the previous file reads).
+   *Snapshot key (1.0.0-rc.2, audit H3):* the id **and** the first 16 hex digits of the SHA-256 of the document's
+   canonical path (folded to lower case on Windows and macOS). Save As copies, copies made in Finder/Explorer and a
+   library's "Save As project" keep the id; keyed by the id alone they overwrote and deleted each other's snapshots.
+   A never-saved project has no path: its key is the id alone; its snapshot is removed when the work is first saved.
+   Snapshots named by the id alone (earlier versions) are renamed once at start to the key of the document they
+   name; a name already taken leaves the old file as it is (it is still listed). "Don't save" removes the snapshot
+   only after the new document opened (a failed open keeps the project, unsaved, with its snapshot; audit L9).
 3. **Every replacement asks first (FK-001).** New, Open (menu, shortcut, recent, dropped file), Restore backup,
    Recover snapshot and Quit go through one question when there are unsaved changes or running tasks:
    *Save / Don't save / Cancel* (without unsaved changes: *Continue / Cancel*, naming the tasks that will be
@@ -29,7 +36,8 @@ Status: Accepted (2026-10-30) · Unit U008 · Tickets FK-001, FK-008 (UX-05 late
 6. **Output parameters travel with the project.** Besides the typed export settings, the output parameters
    (geometry, upright, final mode/format/depth, mask, frame, sidecar option, JPEG quality) are saved in
    `settings.output`, so a reopened project — also on another machine — produces the same outputs. Projects of
-   earlier versions keep the current parameters.
+   earlier versions, a project without an export folder of its own and a new project use the user's own settings
+   (the values last chosen in the app) — never the previously open project's (1.0.0-rc.2, audit M10).
 7. **Undo history.** Per-print undo/redo stacks are already saved with the project (bounded); no change.
 
 ## Atomic write (unchanged, recorded here)

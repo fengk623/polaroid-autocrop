@@ -17,6 +17,15 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
 7. Card test: a component is one card when its size matches a film type within
    min(type tolerance, 2.5 mm) + 1 % of the long side (DPI known; 4 mm + 3 % when the DPI is estimated).
    The outline may include ≈ 1 mm of scanner shadow; stage B removes it.
+   a. **Band along the scan border** (since 1.0.0-rc.2, U055, W-11): a candidate cut by the scan border may
+      have absorbed a soft shade between the print and the border (weak foreground joined to the paper); stage
+      B looks only ≈ 2 mm inside the outline and would never reach the paper. For each side whose central 60 %
+      lies on the border (≥ 25 % of it within 2 px or beyond), the line-averaged colour inward (in-scan samples
+      only) is compared with the frame colour of the other sides (mean of their 1–3 mm bands, which must agree
+      within ΔE 6). When the side starts with a band of another colour (ΔE > 4 for 0.5 mm) and the frame colour
+      begins within 6 mm (ΔE below max(2.5, half the band's) for 1 mm), the side moves in to 0.5 mm short of
+      that point, provided the rectangle still is a card. A side whose band is frame coloured (paper continuing
+      past the border) is left alone. Not for split, single-print or frame-not-visible candidates.
 8. Not a card →
    a. **Touching prints**: `splitByHull` cuts the component's boundary points with a straight line (tilted up to
       ±6° against the merged rectangle, every 1° and L/160) so that both parts are card sized; points within
@@ -38,7 +47,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
 10. **Single-print scans** (cropped to one print in the scanner software): when no candidate is a card and the
    scan itself is card sized (−8 … +12 mm), the whole scan is the print (`print_fills_scan`). Thin background
    slivers along the border (colour differs from the frame band 3–4 mm inside, ending within 3 mm) are
-   trimmed. Sides on the scan border are locked (not refined, not counted in refinement statistics) and the
+   trimmed — unless the sliver has the colour of another side's frame band (ΔE < 6): then it is the frame of a
+   print with thin borders whose band 3–4 mm inside is already the picture (BUG-MAC-1: a cropped Instax Mini
+   lost its 3 mm side and bottom frame from the outer). Sides on the scan border are locked (not refined, not counted in refinement statistics) and the
    outer is clamped to the scan; confidence ≤ 0.8 (check recommended), since the frame may continue beyond
    the scan.
 11. Film type and orientation: see Inner detection.
@@ -85,8 +96,14 @@ depth, the fraction of non-frame pixels and the line-averaged gradient |ΔE(d+1)
 60 % of the side. For every film type × 4 orientations within size tolerance, the predicted border per side
 selects the strongest real edge (peak/texture ≥ 2.5; ≥ 4 = strong) within ±max(3 mm, 50 % of the border),
 weighted by a Gaussian of the distance to the prediction; texture peaks are used only when no real edge
-exists. Real Polaroid 600 prints measured 5.6 / 6.8 / 7.9 / ≈21 mm borders (left/right/top/bottom) against
+exists. A real edge with picture already outside it (the lines 0.3–1 mm outside are mostly non-frame) lies
+inside the picture and is used only when no real edge in the window has frame outside it (since 1.0.0-rc.2,
+U055, W-11: a light strip along the frame, then a dark picture — the strip→dark edge is stronger than the
+frame→strip edge and lay nearer the prediction). Real Polaroid 600 prints measured 5.6 / 6.8 / 7.9 / ≈21 mm borders (left/right/top/bottom) against
 the nominal 4.5 / 4.5 / 6 / 22 mm, so the window must be wide. Score = size error + per-side distance to prediction +
+picture inside the predicted border (0.5 × the depth, in mm, of lines that are mostly non-frame between the edge
+and 1 mm before the chosen inner edge, ≤ 6; since 1.0.0-rc.2, BUG-MAC-1: on a thick-border-at-the-bottom
+Instax Mini the half-turned orientation found texture and label edges near its predictions and won) +
 corner evidence (round frames: the image-square corners are frame coloured). Best (type, orientation) wins;
 the inner quad uses found edges, the prior elsewhere (`inner_prior_fallback`). Left/right asymmetry
 > max(1.5 mm, 35 %) → `inner_asymmetric`. Round frames: radial refinement on the proxy, circle prior otherwise
@@ -136,6 +153,28 @@ in-app hint).
 
 ## Ordering
 Rows by clustering print centres on y (tolerance ½ median print height), left→right within a row.
+
+## Re-detection (F17 H2, U039b)
+Detecting a scan again never rebuilds its prints blindly (`fk/redetect.hpp`, `mergeRedetection`):
+- New detections are matched to the current prints by the intersection over union of the Outers in scan
+  coordinates (quads exactly, ellipses as 64-gons; `shapeIoU`), every pair with IoU ≥ `kRedetectMinIoU` = 0.5,
+  best first, one partner each; ties go to the lower current index, then the lower new index. Prints on a flatbed
+  do not overlap, so a print found again overlaps its old Outer far above 0.5 and a neighbour never reaches it.
+- A matched print keeps its id, index, label, excluded flag, exports and relinks, final output, mask and
+  strokes, library data and history; only automatic and template boundaries and an automatic upright are replaced
+  (the app makes that one undo step), with the new film type, confidences and reasons. Boundaries edited by hand
+  and an upright turned by hand (`ItemRecord::uprightSource` manual, set by every Turn This Print Upright) are
+  kept unless the user ticks "also replace what was edited by hand"; replaced, they become automatic again. A
+  print whose boundaries changed is no longer marked reviewed (W-12, #70: `reviewed` is a person's mark; detection
+  never sets it, however confident); a new upright alone keeps the review flag. M-10: before 1.0.0-rc.3 the upright was always kept, so a wrong upright
+  of an older detector survived Detect Again. Projects written before `uprightSource` existed read it as automatic
+  (`docs/project-format.md` explains why).
+- Prints not found again are reported with what they carry (`ItemDataSummary`: ratings, picks, labels, manual
+  order, exports, relinks, final outputs, strokes, hand-edited boundaries and hand turns); the app removes them
+  only after the user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel").
+- New detections get new ids and the smallest index not used by a kept print nor by a removed print that was
+  exported (export file names carry the index, and relinking by file name uses it). Indices may therefore have
+  gaps; the format is unchanged.
 
 ## Templates
 `fk.template/1`: slots with relative quads (outer, inner), film type, DPI at creation. Applying: scale to the

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Display.hpp"
+#include "ImageProvider.hpp"
 #include "Jobs.hpp"
 #include "Models.hpp"
 
@@ -10,7 +11,9 @@
 #include "fk/composite.hpp"
 #include "fk/library.hpp"
 #include "fk/project.hpp"
+#include "fk/redetect.hpp"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QObject>
 #include <QRectF>
@@ -23,6 +26,12 @@
 #include <mutex>
 #include <optional>
 #include <set>
+
+/// U038b's app-side performance work is in this build (self-test checks that need its test hooks).
+#define FK_U038B 1
+/// U038e: the composite preview keeps a core fk::CompositePreview per print (a mask change only blends
+/// again).
+#define FK_U038E 1
 
 namespace fkapp {
 
@@ -42,15 +51,21 @@ class AppController : public QObject {
     Q_PROPERTY(QObject* jobs READ jobsObj CONSTANT)
     Q_PROPERTY(QString currentScanId READ currentScanId NOTIFY selectionChanged)
     Q_PROPERTY(QString currentItemId READ currentItemId NOTIFY selectionChanged)
-    Q_PROPERTY(QVariantMap currentScan READ currentScan NOTIFY currentChanged)
-    Q_PROPERTY(QVariantMap currentItem READ currentItem NOTIFY currentChanged)
+    // P3: QML reads cached copies, rebuilt once per change (and announced only when they differ); C++ callers
+    // of currentScan() / currentItem() / counts() still get them computed afresh
+    Q_PROPERTY(QVariantMap currentScan READ currentScanView NOTIFY currentScanChanged)
+    Q_PROPERTY(QVariantMap currentItem READ currentItemView NOTIFY currentItemChanged)
     Q_PROPERTY(QStringList selectedItemIds READ selectedItemIds NOTIFY selectionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QStringList templates READ templates NOTIFY templatesChanged)
-    Q_PROPERTY(QVariantMap counts READ counts NOTIFY projectChanged)
+    Q_PROPERTY(QVariantMap counts READ countsView NOTIFY countsChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY currentChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY currentChanged)
+    /// F17 H2: a re-detection that would remove prints, waiting for the user (empty when none).
+    Q_PROPERTY(QVariantMap redetectReview READ redetectReview NOTIFY redetectReviewChanged)
+    /// F17 H4: the last removed scan can be put back.
+    Q_PROPERTY(bool canUndoRemoveScan READ canUndoRemoveScan NOTIFY projectChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString buildCommit READ buildCommit CONSTANT)
     Q_PROPERTY(QString buildId READ buildId CONSTANT)
@@ -81,6 +96,11 @@ class AppController : public QObject {
     QString currentItemId() const { return QString::fromStdString(curItem_); }
     QVariantMap currentScan() const;
     QVariantMap currentItem() const;
+    QVariantMap currentScanView() const { return currentScanView_; }
+    QVariantMap currentItemView() const { return currentItemView_; }
+    QVariantMap countsView() const { return countsView_; }
+    /// Diagnostics (self-test P3): how often currentItem() was built (each build plans the export).
+    int currentItemBuilds() const { return currentItemBuilds_; }
     QStringList selectedItemIds() const;
     bool busy() const { return jobs_->busy(); }
     QVariantMap settings() const;
@@ -131,8 +151,15 @@ class AppController : public QObject {
     Q_INVOKABLE QVariantMap libraryLockInfo() const;
     /// U019 (home page): the libraries this app knows (opened before, newest first): {folder, name, exists,
     /// readable, cover (image URL or ""), scans, prints (−1 unknown), opened, modified (local text), current,
-    /// inUse (another instance writes it), readOnly}.
+    /// inUse (another instance writes it), readOnly}; U036: openedAgo (relative: "2 days ago"), openedFull
+    /// and modifiedFull (long local date and time, for the tooltip).
     QVariantList libraryCards() const;
+    /// U036 (spec §4.16): `then` relative to `now` (seconds since the epoch; `now` < 0 = the current time) in
+    /// the UI language: "just now", "5 minutes ago", "3 hours ago", "yesterday", "4 days ago", "2 weeks ago",
+    /// "3 months ago", "2 years ago". A time in the future reads "just now".
+    Q_INVOKABLE QString relativeTime(qint64 then, qint64 now = -1) const;
+    /// Diagnostic (audit M11): library folders read for the cards since start.
+    int libraryCardDiskReads() const { return cardDiskReads_; }
     /// Writes the open library's cover thumbnail into its cache (when this instance writes the library) and
     /// refreshes libraryCards.
     Q_INVOKABLE void refreshHome();
@@ -155,6 +182,15 @@ class AppController : public QObject {
     /// Library data for the selection: the selected prints, or the current scan in the scans list
     /// (setLibraryMeta's keys).
     Q_INVOKABLE bool libraryApply(const QVariantMap& values);
+    /// F17 A11–A13 (U033): a rating, colour label or pick given with a key. `scope` "selection" (the grid):
+    /// every selected print the grid shows (ST-U049-2: never one the filter hides); "current" (the single
+    /// view): only the print shown; "edit" (Edit Photos, the filmstrip): only the current print; in the
+    /// library's scans list the current scan. With `advance` the next entry (grid order; filmstrip order in
+    /// Edit Photos) becomes the current one, taken before the change (a filter may hide the changed entry).
+    /// Returns how many entries it was applied to (0: refused, read-only or nothing current); the catalog
+    /// changes once, as one undo step (ST-U049-3; setLibraryMeta too, when it changes a rating, pick or
+    /// label).
+    Q_INVOKABLE int libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance);
     /// Manual order: moves `id` "first", "earlier", "later" or "last" in the shown list (switches the sort to
     /// manual, numbering every entry in the order shown).
     Q_INVOKABLE void libraryMove(const QString& id, const QString& where);
@@ -163,6 +199,17 @@ class AppController : public QObject {
     Q_INVOKABLE void libraryRequestThumb(const QString& scanId);
     /// The single view shows this scan's print: its preview is read when not in memory.
     Q_INVOKABLE void libraryRequestPreview(const QString& scanId);
+    /// F17 A17/A18 (U034) the single view (loupe) of a print or a scan: its picture's size in scan pixels as
+    /// shown (upright print, turned scan), the proxy's scale, whether the preview is read yet, and the info
+    /// overlay's fields {kind, width, height, proxyScale, preview, loading, title, scanName, rating,
+    /// colorLabel, pick, dpi, status}.
+    Q_INVOKABLE QVariantMap libraryLoupe(const QString& id) const;
+    /// The loupe at 100 %: reads the rectangle (x, y, w, h in the picture's shown pixels) of the current
+    /// scan at full resolution on the io lane; libraryDetailReady gives it as image://fk/loupe/<id>?<gen>.
+    /// Only one patch is kept (counted in the cache budget as "loupe").
+    Q_INVOKABLE void libraryRequestDetail(const QString& id, double x, double y, double w, double h);
+    /// Drops the loupe's full-resolution patch (back to fit, another print, single view left).
+    Q_INVOKABLE void libraryReleaseDetail();
     /// Diagnostics (self-test): scans decoded for a preview since the start.
     Q_INVOKABLE int previewDecodes() const { return previewDecodes_; }
     /// A folder holding a library (or a file inside one).
@@ -184,11 +231,33 @@ class AppController : public QObject {
     Q_INVOKABLE void discardCurrentRecovery();
     /// Writes the recovery snapshot now (normally a few seconds after the last change).
     Q_INVOKABLE void writeRecovery();
+    /// What the timer does a few seconds after the last change: the project is copied here and written on
+    /// the io lane (audit-perf #10).
+    void writeRecoveryInBackground();
+    /// The current work's snapshot file: the one this session last wrote or recovered, else the one it would
+    /// write — named by the document's id and its file (audit H3).
+    Q_INVOKABLE QString currentRecoveryFile() const;
     Q_INVOKABLE void importScans(const QVariantList& urls);
     Q_INVOKABLE void importFolder(const QVariant& url);
-    Q_INVOKABLE void removeScan(const QString& scanId);
-    Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {});
-    Q_INVOKABLE void detectSelectedScans(const QString& templateName = {});
+    /// F17 H4: removes a scan and all its work from the project (never its file); refused read-only. The
+    /// UI asks first (scanDataInfo); undoRemoveScan puts the last removed scan back.
+    Q_INVOKABLE bool removeScan(const QString& scanId);
+    Q_INVOKABLE bool undoRemoveScan();
+    bool canUndoRemoveScan() const;
+    /// F17 H1/H2/H4: what a scan's prints carry (all scans when `scanId` is empty): {name, scans,
+    /// scansWithPrints, prints, rated, picked, labelled, ordered, exported, relinked, finals, strokes,
+    /// manual, userData, lossText}.
+    Q_INVOKABLE QVariantMap scanDataInfo(const QString& scanId) const;
+    /// F17 H2: prints found again keep their id and data; boundaries edited by hand are kept unless
+    /// `replaceManual`; prints not found again are removed only after resolveRedetection.
+    Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {},
+                                bool replaceManual = false);
+    /// Every scan of the project.
+    Q_INVOKABLE void detectAllScans(const QString& templateName = {}, bool replaceManual = false);
+    /// F17 H2: the answer to redetectReview: "remove" (apply, the prints not found again are removed),
+    /// "keep" (apply, they stay) or "cancel" (the scan keeps its prints as they were).
+    Q_INVOKABLE void resolveRedetection(const QString& scanId, const QString& choice);
+    QVariantMap redetectReview() const;
     /// UX-01: the scan's count — automatic (no count warning) or the expected number of prints (1–12, kept
     /// while automatic). Updates the count warning at once; does not detect again.
     Q_INVOKABLE void setScanCount(const QString& scanId, bool autoCount, int expectedCount);
@@ -207,6 +276,9 @@ class AppController : public QObject {
     Q_INVOKABLE void setOuterNumeric(const QString& itemId, int corner, double x, double y);
     Q_INVOKABLE void setInnerKind(const QString& itemId, const QString& kind);
     Q_INVOKABLE void resetToDetected(const QString& itemId);
+    /// W-6 (#76): one outer corner back to its detected position (double-click on the corner's label); one
+    /// undo step; nothing when the detected outline was not kept or the corner is already there.
+    Q_INVOKABLE void resetOuterCorner(const QString& itemId, int corner);
     Q_INVOKABLE void rotateUpright(const QString& itemId, int delta);
     /// UX-04: turns the whole scan's view by `delta` quarter turns (clockwise positive). Every print follows;
     /// no boundary, file or export record changes; one undo step for the whole scan.
@@ -234,6 +306,12 @@ class AppController : public QObject {
 
     // ---- settings ----
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
+    /// A setting's default (F17 A23: a number field's double-click reset and its "changed" dot).
+    Q_INVOKABLE QVariant settingDefault(const QString& key) const;
+    /// F17 A6/A7 (U032): panel layout state under `ui/v1/<key>` (section open/closed, solo mode per rail):
+    /// stored at once, no settingsChanged (nothing else depends on it). `fallback` gives the type.
+    Q_INVOKABLE QVariant uiState(const QString& key, const QVariant& fallback) const;
+    Q_INVOKABLE void setUiState(const QString& key, const QVariant& value);
     Q_INVOKABLE void setExportFolder(const QVariant& url);
     Q_INVOKABLE void cancelJob(int id);
 
@@ -254,6 +332,12 @@ class AppController : public QObject {
     /// Window drop: projects open, scans import, graded files (our metadata, an export name, or not a TIFF)
     /// relink.
     Q_INVOKABLE void dropFiles(const QVariantList& urls);
+    /// Files the system asks to open (command line, Finder's QFileOpenEvent): the same path as a drop, so a
+    /// project or a library asks about unsaved changes first (audit M5, L4).
+    void openSystemFiles(const QStringList& paths);
+    /// Audit M5: macOS delivers a double-clicked document as QEvent::FileOpen (installed on the
+    /// application).
+    bool eventFilter(QObject* watched, QEvent* event) override;
     /// Reads an ICC profile chosen to interpret a graded file (FK-003): {ok, id "file", label, sha256} or
     /// {ok false, error}. Unreadable profiles are refused.
     Q_INVOKABLE QVariantMap loadIccProfile(const QVariant& url);
@@ -271,6 +355,9 @@ class AppController : public QObject {
 
     // ---- misc ----
     Q_INVOKABLE void revealInFileManager(const QString& path);
+    /// M5: a shortcut as the platform writes it ("Ctrl+N", "⌘N"); a StandardKey (a number in QML) is shown as
+    /// its letter binding when it has one.
+    Q_INVOKABLE QString shortcutText(const QVariant& shortcut) const;
     Q_INVOKABLE QString defaultExportFolder() const;
     Q_INVOKABLE QString fileUrl(const QString& path) const;
     Q_INVOKABLE void notify(const QString& text, const QString& kind = QStringLiteral("info"));
@@ -301,11 +388,28 @@ class AppController : public QObject {
     const fk::ScanRecord* scanOf(const std::string& itemId) const;
     /// Live (uncommitted) geometry while dragging; committed with setOuter/setInner on release.
     void commitShape(const std::string& itemId, bool outer, const fk::Shape& s);
+    /// W-12c (#70): a print's state in the library ("Exported · Accepted automatically"): the single view,
+    /// the info panel and the grid cell's tip read the same
+    static QString libraryPrintStatus(const fk::ItemRecord& it);
     /// Full-resolution view: renders scan rect `r` (scan px) at `outW`×`outH` on the io lane.
     using DetailFn = std::function<void(QImage, QRectF, quint64)>;
-    void requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done);
+    /// Audit-perf #3: a newer request of the same `requester` (a canvas) cancels the one it supersedes.
+    void requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done,
+                       const QObject* requester = nullptr);
     QImage compositePreview(const std::string& itemId) const;
     QImage thumbnail(const QString& id) const;
+    /// U038b: the open library's cached thumbnails that are read on the image loader thread.
+    const DiskThumbIndex& diskThumbs() const { return diskThumbs_; }
+    /// Test hook (self-test R6): the whole-file fingerprint of the next imports fails as on an I/O error.
+    void setTestFingerprintFailure(bool fail) { failFingerprintForTest_ = fail; }
+    /// Diagnostics (self-test, audit-perf #6): composite previews made from cached inputs (no scan or
+    /// graded-file read).
+    int compositeInputReuses() const { return compositeInputReuses_; }
+    /// Test hook (self-test, U038e): composite previews read and resample everything again with
+    /// fk::compositeToBuffer, as before U038e (the reference for the pixel-identity check and the timings).
+    void setTestFullCompositePreview(bool full) { fullCompositePreviewForTest_ = full; }
+    /// Diagnostics (self-test, U038e): seconds the last composite preview spent compositing (blend or full).
+    double lastCompositeSeconds() const { return lastCompositeSeconds_; }
     JobRunner* jobRunner() { return jobs_; }
     bool waitIdle(int timeoutMs);
     // ---- memory budget (FK-005) ----
@@ -355,6 +459,14 @@ class AppController : public QObject {
     /// The known libraries or what their cards show changed (U019).
     void librariesChanged();
     void libraryViewChanged();
+    /// U034: the loupe's full-resolution patch for `id` (picture pixels x, y, w, h), generation `gen`.
+    void libraryDetailReady(const QString& id, double x, double y, double w, double h, int gen);
+    void redetectReviewChanged();
+    /// F17 H4: a scan was removed; QML offers Undo.
+    void scanRemoved(const QString& name);
+    void currentScanChanged();
+    void currentItemChanged();
+    void countsChanged();
 
   private:
     struct ScanRuntime {
@@ -380,6 +492,8 @@ class AppController : public QObject {
         quint64 seq = 0; ///< order across the print's and the scan's steps (one undo history)
         fk::MaskChoice mask{};
         bool maskSet = false;
+        bool excluded = false;                                          ///< U040: Exclude is an undo step
+        fk::UprightSource uprightSource = fk::UprightSource::automatic; ///< M-10
     };
     struct UndoState {
         std::vector<Snapshot> undo, redo;
@@ -402,15 +516,74 @@ class AppController : public QObject {
     void restore(fk::ItemRecord& it, const Snapshot& s);
     void rebuildModels();
     void refreshItemThumbs(const std::string& scanId);
-    void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl);
-    void loadPreview(const std::string& scanId);
+    /// ST-U047-1: a library's cached print thumbnails follow an upright turn (or its undo) while the scan's
+    /// preview is not in memory: the file's picture is turned, or dropped when it shows other boundaries.
+    void followDiskItemThumbs(const fk::ScanRecord& s);
+    void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
+                     bool replaceManual = false);
+    /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
+    bool canEdit();
+    // ---- F17 H2: identity-preserving re-detection ----
+    struct DetectResult;
+    struct PendingRedetect {
+        std::shared_ptr<DetectResult> result;
+        fk::RedetectOptions options;
+        quint64 project = 0;
+        std::vector<std::string> removedIds; ///< what the user is asked about
+        fk::ItemDataSummary removedData;
+        int found = 0;
+    };
+    std::map<std::string, PendingRedetect> pendingRedetect_;
+    /// Applies a finished detection to the scan's prints (mergeRedetection) and updates scan and runtime.
+    void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o);
+    QString dataLossText(const fk::ItemDataSummary& d) const;
+    /// F17 M12: names the prints of `itemIds` whose scan file is missing (an error notice); returns how many.
+    int reportMissingScans(const std::vector<std::string>& itemIds);
+    // ---- F17 H4: undo of a removed scan ----
+    struct RemovedScan {
+        fk::ScanRecord scan;
+        size_t position = 0;
+        quint64 project = 0;
+        std::map<std::string, UndoState> undo;
+        std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected;
+    };
+    std::vector<RemovedScan> removedScans_;
+    QElapsedTimer readOnlyNotice_;
+    /// Opens a scan for display (proxy, thumbnails) on the detect lane. `priority`: the scan on screen 1,
+    /// thumbnails only −1 (audit-perf #3); `forDisplay`: only the canvas wants it, so leaving the scan
+    /// cancels it (thumbnails wanted too: kept, at low priority).
+    void loadPreview(const std::string& scanId, int priority = 0, bool forDisplay = true);
+    struct OpenJob {
+        int id = 0;
+        bool forDisplay = true;
+        bool superseded = false; ///< cancelled because another scan was shown
+    };
+    std::map<std::string, OpenJob> openJobs_;  ///< scan → its opening in flight
+    std::map<std::string, int> detectJobs_;    ///< scan → its detection in flight
+    std::map<const QObject*, int> detailJobs_; ///< requester → its full-resolution request in flight
+    /// The scan on screen changed from `before`: its opening (display only) is cancelled, its jobs go back
+    /// to normal priority, and the new scan's jobs go first.
+    void reprioritiseOnScreen(const std::string& before);
+    bool failFingerprintForTest_ = false;
     fk::ExportRequest baseExportRequest(const fk::ItemRecord& it, bool fullPrint,
                                         bool allowDepthReduction = false) const;
     /// FK-010: the core's plan of the real output of `it` with the current settings, worded for the UI.
     QVariantMap outputPlan(const fk::ItemRecord& it, bool fullPrint) const;
     QString statusOf(const fk::ItemRecord& it) const;
+    /// Audit M1/H5: a final output of material with `srcBits` would be written with fewer bits.
+    bool finalReducesDepth(int srcBits) const;
     void loadSettings();
+    /// The user's stored value of a setting, in the type of `fallback` (its default).
+    QVariant storedOrDefault(const QString& key, const QVariant& fallback) const;
+    /// Audit M10: the project-level settings (export folder, formats, output parameters…) back to the user's
+    /// own defaults, so that one project's values never carry over into the next or into a new project.
+    void restoreProjectSettingDefaults();
+    /// Audit M7: everything kept per open project (undo histories, previews, checks, offers…) forgotten in
+    /// one place.
+    void resetProjectRuntime();
     QString templatesDir() const;
+    /// The file of the template `name` (made safe as a file name inside templatesDir()).
+    QString templateFile(const QString& name) const;
     std::vector<std::string> resolveItems(const QStringList& ids) const;
 
     fk::Project project_;
@@ -428,6 +601,26 @@ class AppController : public QObject {
     void setMask(const std::string& itemId, const fk::MaskChoice& m, bool undoStep = true);
     std::map<std::string, std::pair<fk::MaskChoice, bool>> maskEditStart_; ///< UX-09: mask before a drag
     quint64 undoSeq_ = 0;
+    // ---- ST-U049-3: undo of library data (rating, pick, colour label, text labels) ----
+    struct LibraryMetaChange {
+        std::string id; ///< a print or a scan
+        fk::LibraryMeta before, after;
+    };
+    /// One key press, click or typed label: every entry it changed. Ordered with the prints' and the
+    /// scans' steps by `seq` (one history); `workspace` is where it was made ("library" or "edit").
+    struct LibraryStep {
+        quint64 seq = 0;
+        QString workspace;
+        std::vector<LibraryMetaChange> changes;
+    };
+    std::vector<LibraryStep> libraryUndo_, libraryRedo_;
+    void pushLibraryStep(std::vector<LibraryMetaChange> changes);
+    /// The newest step of `steps` when Undo / Redo may take it now: it was made in the workspace shown, or
+    /// it changed the current print or scan; else null.
+    const LibraryStep* libraryStepFor(const std::vector<LibraryStep>& steps) const;
+    /// Sets the step's entries to their data after it (`forward`) or before it; other library data
+    /// (manual order, edit time and count) is left as it is now.
+    void applyLibraryStep(const LibraryStep& step, bool forward);
     void afterScanRotation(const std::string& scanId);
     std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected_; ///< itemId → detected outer/inner
     std::map<std::string, QImage> compositePreviews_;
@@ -484,6 +677,9 @@ class AppController : public QObject {
     bool lockHeld_ = false;       ///< the open library's lock is ours
     fk::LibraryLock staleLock_;   ///< the abandoned lock the user is being asked about
     QTimer* lockTimer_ = nullptr; ///< heartbeat (kLibraryLockHeartbeatSeconds)
+    /// Holds or gives up the library lock's heartbeat: the timer and, on macOS, the App Nap activity.
+    bool takeOverEndedLock(const QString& folder, const fk::LibraryLock& seen);
+    void setLockHeld(bool held);
     /// Releases our lock and forgets the open library (newProject does it before anything replaces it).
     void closeLibrary();
     /// Opens `folder`; `content` (a recovery snapshot) replaces the saved catalog, unsaved.
@@ -502,12 +698,68 @@ class AppController : public QObject {
     /// the print's Outer and upright): stale ones are never used.
     QString thumbFile(const fk::ScanRecord& s, const fk::ItemRecord* it) const;
     void saveDiskThumbs(const std::string& scanId);
-    void loadDiskThumbs(const std::string& scanId);
+    /// Audit-perf #5: which cached thumbnails the open library has (one folder listing on the io lane);
+    /// they are read when shown, on the image loader thread, never all at open on the UI thread.
+    void indexDiskThumbs();
+    DiskThumbIndex diskThumbs_;
+    bool diskThumbsIndexed_ = false;
+    bool openingLibrary_ = false;
+    std::set<std::string> pendingThumbRequests_;    ///< asked for before the listing ended
+    std::map<QString, QStringList> diskThumbFiles_; ///< id → its cached files (older ones are replaced)
     /// Recovery snapshots are keyed by the library id for a library (an imported library keeps the
-    /// project's id, so the project and the library would share a key) and by the project id otherwise.
+    /// project's id, so the project and the library would share a key) and by the project id otherwise,
+    /// plus a hash of the document's canonical path (audit H3: Save As copies, Finder copies and a library's
+    /// Save As keep the id; keyed by id alone they overwrote and deleted each other's snapshots). An
+    /// untitled project has no path: its key is the id alone.
     std::string recoveryKey() const;
     QString recoveryDir() const;
-    QString recoveryFileFor(const std::string& projectId) const;
+    QString recoveryFileFor(const std::string& key) const;
+    /// Snapshots of versions before 1.0.0-rc.2 are named by the id alone: renamed once to the new key of
+    /// the document they name (kept as they are when that name is taken).
+    void migrateRecoverySnapshots();
+    /// The snapshot this session last wrote or recovered: removed with the current one when the work is
+    /// saved or discarded (the key changes on Save As).
+    QString recoveryWritten_;
+    /// Audit-perf #10: snapshots are written on the io lane, in order; a discard waits for a write in
+    /// flight and stops the ones not yet written.
+    struct RecoveryWriter {
+        std::mutex m;          ///< one write at a time; a discard waits for the write in flight
+        quint64 written = 0;   ///< newest snapshot written
+        quint64 discarded = 0; ///< snapshots up to this one are no longer wanted (saved, discarded)
+    };
+    std::shared_ptr<RecoveryWriter> recoveryWriter_;
+    /// Writes snapshot `seq` unless a newer one was written or it was discarded meanwhile (any thread).
+    static bool writeRecoveryFile(RecoveryWriter& w, quint64 seq, const QString& dir, const QString& file,
+                                  const std::string& text);
+    quint64 recoverySeq_ = 0;
+    void recoveryWritten(const QString& file);
+    /// The snapshot's text: a small header around fk::projectToJson (no second parse).
+    static std::string recoveryText(const QString& projectPath, const QString& libraryFolder,
+                                    const std::string& name, const std::string& projectJson);
+    // ---- audit-perf #6: the composite preview's inputs that do not depend on the mask ----
+    struct CompositeInputs;
+    std::map<std::string, std::shared_ptr<const CompositeInputs>> compositeInputs_; ///< current print only
+    static std::string compositeInputKey(const fk::ScanRecord& s, const fk::ItemRecord& it,
+                                         const fk::EditVersion& ev, const fk::Result<fk::Sidecar>& record,
+                                         const fk::IccStore& icc);
+    int compositeInputReuses_ = 0;
+    bool fullCompositePreviewForTest_ = false;
+    double lastCompositeSeconds_ = 0;
+    /// Audit M11: what the library cards read from disk, per folder, until the next librariesChanged.
+    struct LibraryCardDisk {
+        bool exists = false;
+        std::optional<fk::LibraryManifest> manifest;
+        QString cover;
+        bool inUse = false;
+    };
+    mutable std::map<QString, LibraryCardDisk> cardDisk_;
+    mutable int cardDiskReads_ = 0;
+    /// U034 the loupe's one full-resolution patch (display space of its picture) and its request count.
+    QImage loupeImage_;
+    int loupeGen_ = 0;
+    const LibraryCardDisk& libraryCardDisk(const QString& folder) const;
+    /// Emits librariesChanged after dropping the cards' disk reads (every emit goes through here).
+    void notifyLibrariesChanged();
     /// Takes over a loaded project (open, restore, recover): runtime state, settings, previews.
     /// `lazy` (a library): previews are decoded when needed, thumbnails come from the library's cache.
     void adoptProject(fk::Project p, const QString& path, bool readOnly, bool dirty, bool lazy = false);
@@ -517,6 +769,11 @@ class AppController : public QObject {
     ItemListModel* items_;
     QSettings* qs_;
     QVariantMap settings_;
+    // ---- P3: what QML reads ----
+    QVariantMap currentScanView_, currentItemView_, countsView_;
+    mutable int currentItemBuilds_ = 0;
+    void refreshCurrentViews();
+    void refreshCounts();
 };
 
 } // namespace fkapp

@@ -18,6 +18,10 @@ inline constexpr int kLibraryBackupsKept = 10;             ///< rotating catalog
 inline constexpr int kLibraryBackupIntervalSeconds = 3600; ///< at most one history entry per hour of work
 inline constexpr int kLibraryLockHeartbeatSeconds = 60;    ///< the app refreshes its lock this often
 inline constexpr int kLibraryLockStaleSeconds = 180;       ///< a lock not refreshed for this long is stale
+/// A-L-L13: a lock whose process still runs on this computer stays held this long without a heartbeat (macOS
+/// App Nap or a debugger can delay a live instance's beats); a reused process id cannot keep it for ever
+inline constexpr int kLibraryLockSuspendedGraceSeconds = 1800;
+inline constexpr int kUnreadableLockSettleSeconds = 10; ///< an unreadable lock this old is not being written
 
 /// A folder the library was imported from (left-hand folder list, U020). A reference: removing one never
 /// touches the disk.
@@ -128,6 +132,7 @@ struct LibraryLock {
     bool ours = false; ///< same token as the caller
     bool stale =
         false; ///< heartbeat older than kLibraryLockStaleSeconds, or a process of this host that ended
+    bool ended = false; ///< written by a process of this computer that is no longer running (M-6)
 };
 LibraryLock readLibraryLock(const std::filesystem::path& folder, const LockOwner& me,
                             const std::string& nowUtc = {});
@@ -142,7 +147,10 @@ struct LockAttempt {
 /// cannot be written (then the library opens read-only too).
 Result<LockAttempt> acquireLibraryLock(const std::filesystem::path& folder, const LockOwner& me,
                                        const std::string& nowUtc = {});
-/// Renews the heartbeat of our lock; Errc::conflict when the lock is no longer ours (taken over).
+/// Renews the heartbeat of our lock. Errc::conflict only when a readable lock with another token is there
+/// (taken over). A lock that is gone is created again (exclusively: one another instance created meanwhile
+/// wins → conflict); one that stays unreadable is written again once it is kUnreadableLockSettleSeconds old,
+/// before that Errc::io_read (keep the lock, try again at the next heartbeat).
 Status refreshLibraryLock(const std::filesystem::path& folder, const LockOwner& me,
                           const std::string& nowUtc = {});
 /// Replaces a stale lock with ours — only when the lock is still the one the user was asked about (`seen`)

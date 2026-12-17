@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <functional>
+#include <new>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -29,14 +31,49 @@ inline float sampleAt(const uint8_t* buf, size_t rowBytes, int ch, int bits, int
     return v * (1.0f / 65535.0f);
 }
 
-/// Lanczos-3 sample at continuous position (x,y) (pixel (i,j) centre at i+0.5, j+0.5) of a w×h buffer.
-/// `kscale` ≥ 1 widens the kernel for downscaling. Writes `ch` normalised values (edge-clamped, clamped to
-/// [0,1]).
+/// Lanczos-3 resampling kernel for one `kscale` (≥ 1 widens the kernel for downscaling). Build it once per
+/// image and call sample() per output pixel: the tap weights of an axis come from one sin/cos pair and an
+/// angle-addition recurrence instead of two sin() per tap (perf audit #8), and the inner loop is
+/// specialised per depth and channel count. Thread-safe (const).
+class Lanczos3 {
+  public:
+    explicit Lanczos3(double kscale);
+    /// Sample at continuous position (x,y) (pixel (i,j) centre at i+0.5, j+0.5) of a w×h buffer. Writes `ch`
+    /// (≤ 4) normalised values (edge-clamped, clamped to [0,1]).
+    void sample(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits, double x, double y,
+                float* out) const;
+    double kscale() const { return kscale_; }
+
+  private:
+    double kscale_, support_;
+    double stepSin_, stepCos_; ///< sin/cos of π/(3·kscale): the phase step of sin(πx/3) between taps
+};
+
+/// One-off Lanczos-3 sample (builds the kernel per call; prefer a Lanczos3 object in loops).
 void lanczosSample(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits, double x, double y,
                    double kscale, float* out);
 
-/// Runs fn(i) for i in [0,n) on up to (hardware threads − 1) workers (≥ 1).
+/// The previous per-tap implementation (two sin() per tap), kept as the reference for tests and benchmarks.
+void lanczosSampleReference(const uint8_t* buf, int64_t w, int64_t h, int ch, int bits, double x, double y,
+                            double kscale, float* out);
+
+/// Runs fn(i) for i in [0,n) on up to (hardware threads − 1) workers (≥ 1); the calling thread is one of
+/// them. An exception thrown by fn stops the remaining iterations and is rethrown here (the first one).
 void parallelFor(int64_t n, const std::function<void(int64_t)>& fn);
+/// Same with at most `maxWorkers` threads (≥ 1).
+void parallelFor(int64_t n, const std::function<void(int64_t)>& fn, int64_t maxWorkers);
+
+/// Runs `body` (returning a Result) and turns an exception that reached it — a worker's bad_alloc rethrown by
+/// parallelFor — into an Error: no exception crosses the core API.
+template <class Body> auto errorsInsteadOfExceptions(Body&& body) -> decltype(body()) {
+    try {
+        return body();
+    } catch (const std::bad_alloc&) {
+        return makeError(Errc::memory_budget, "Out of memory");
+    } catch (const std::exception& e) {
+        return makeError(Errc::internal, "Internal error", e.what());
+    }
+}
 
 /// Converts rows from the working layout (source channels/depth) to the output layout:
 /// channel mapping (drop alpha, grey→RGB), optional colour transform (single conversion), depth.

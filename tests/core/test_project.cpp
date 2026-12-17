@@ -1,6 +1,7 @@
 // RFC-0009 / ADR-0005 / docs/project-format.md: projects, sidecars, relink matching order, templates.
 #include <gtest/gtest.h>
 
+#include "file_safety.hpp"
 #include "fk/project.hpp"
 #include "fk/util.hpp"
 #include "support/test_support.hpp"
@@ -70,6 +71,57 @@ TEST(Project, SaveLoadRoundTripIsLossless) {
     ASSERT_EQ(q->scans[0].items.size(), 2u);
     EXPECT_EQ(q->scans[0].items[1].inner.kind, ShapeKind::ellipse);
     EXPECT_EQ(q->scans[0].items[0].composite.strokes.size(), 1u);
+}
+
+// U040 ST-U040-1: the detected boundaries are kept with the project (Reset to Detected after reopening)
+TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    ItemRecord& it = p.scans[0].items[0];
+    ASSERT_TRUE(it.detectedOuter && it.detectedInner);
+    const Shape found = it.outer;
+    it.outer = Shape::fromQuad(rectQuad(14, 16, 150, 220));
+    it.outerSource = BoundarySource::manual;
+    const auto file = dir / "d.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    const ItemRecord& r = q->scans[0].items[0];
+    ASSERT_TRUE(r.detectedOuter && r.detectedInner);
+    EXPECT_EQ(*r.detectedOuter, found);
+    EXPECT_FALSE(r.outer == found);
+    EXPECT_EQ(q->scans[0].items[1].detectedInner->kind, ShapeKind::ellipse);
+    EXPECT_TRUE(r.unknownJson.empty() || r.unknownJson.find("detected") == std::string::npos);
+}
+
+// M-10: where an upright came from is kept with the project; files written before the key read as automatic
+TEST(Project, UprightSourceRoundTripsAndDefaultsToAutomatic) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    p.scans[0].items[0].uprightSource = UprightSource::manual; // turned by hand
+    const auto file = dir / "u.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    EXPECT_EQ(q->scans[0].items[0].uprightSource, UprightSource::manual);
+    EXPECT_EQ(q->scans[0].items[1].uprightSource, UprightSource::automatic);
+    EXPECT_EQ(q->scans[0].items[0].upright, 1);
+    EXPECT_TRUE(q->scans[0].items[0].unknownJson.empty() ||
+                q->scans[0].items[0].unknownJson.find("uprightSource") == std::string::npos);
+    // a file of an earlier version: no uprightSource key
+    std::ifstream in(file, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string stripped =
+        std::regex_replace(text, std::regex(R"(\s*"uprightSource"\s*:\s*"[a-z]+",?)"), "");
+    ASSERT_EQ(stripped.find("uprightSource"), std::string::npos);
+    const auto old = dir / "old.fkproj";
+    writeText(old, stripped);
+    auto r = loadProject(old);
+    ASSERT_TRUE(r.ok()) << r.error().message;
+    for (const auto& it : r->scans[0].items)
+        EXPECT_EQ(it.uprightSource, UprightSource::automatic) << it.label;
+    EXPECT_EQ(r->scans[0].items[0].upright, 1); // the upright itself is read as it was
 }
 
 TEST(Project, SecondSaveKeepsBackupAndIsAtomic) {
@@ -153,6 +205,26 @@ TEST(Project, RelocatesMovedScansByNameAndFingerprint) {
     EXPECT_EQ(relocateScans(p, dir.path(), dir / "new"), 1);
     EXPECT_FALSE(p.scans[0].missing);
     EXPECT_EQ(pathFromUtf8(p.scans[0].path).filename(), "renamed.tif");
+}
+
+// audit M11: the app searches in a background job; cancelling it (quit, another project) stops the search
+TEST(Project, RelocationStopsWhenCancelled) {
+    TempDir dir;
+    const ImageBuffer img = fk::test::makePatternImage(64, 48, 3, 8, 1);
+    std::filesystem::create_directories(dir / "new" / "deep");
+    fk::test::writeTestTiff(dir / "scan.tif", img);
+    Project p = sampleProject(dir / "scan.tif");
+    auto fp = fingerprintFile(dir / "scan.tif");
+    ASSERT_TRUE(fp.ok());
+    p.scans[0].fingerprint = *fp;
+    std::filesystem::rename(dir / "scan.tif", dir / "new" / "deep" / "renamed.tif");
+    p.scans[0].relPath = "nowhere/scan.tif";
+    CancelToken cancel;
+    cancel.cancel();
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &cancel), 0);
+    EXPECT_TRUE(p.scans[0].missing);
+    CancelToken live;
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &live), 1);
 }
 
 TEST(Project, FingerprintDetectsContentChange) {
@@ -507,6 +579,74 @@ TEST(RelinkV2, EditorSuffixUnderscoreNumberIsStripped) {
     ASSERT_FALSE(a.options.empty());
     EXPECT_TRUE(hasEvidence(a.options[0], EvidenceKind::file_name, true));
     EXPECT_TRUE(a.options[0].contentPass);
+}
+
+TEST(RelinkV2, AnAdditionAfterTheExportedNameStillNamesThePrint) {
+    // N-1 (#89): graded copies named "<exported name>-graded" or "<exported name> final v2" start with the
+    // exported name; the name is weak evidence, so a prefix up to a separator counts
+    for (const char* stem :
+         {"roll1_P01_EDIT_v001-graded", "roll1_P01_EDIT_v001_graded", "roll1_P01_EDIT_v001 final v2",
+          "roll1_P01_EDIT_v001.graded", "roll1_P01_EDIT_v001-Edit-graded"}) {
+        const auto e = parseEditFileName(stem);
+        ASSERT_TRUE(e.has_value()) << stem;
+        EXPECT_EQ(e->scanStem, "roll1") << stem;
+        EXPECT_EQ(e->itemIndex, 1) << stem;
+        EXPECT_EQ(e->version, 1) << stem;
+    }
+    // not a prefix: digits run on, or no separator
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDIT_v001graded").has_value());
+    const auto longer = parseEditFileName("roll1_P01_EDIT_v0012");
+    ASSERT_TRUE(longer.has_value());
+    EXPECT_EQ(longer->version, 12);
+    auto f = smoothExport();
+    const auto a = assessRelink(describe(plainCopy(*f, "roll1_P01_EDIT_v001-graded.png")), f->p);
+    EXPECT_EQ(a.decision, RelinkDecision::unique);
+    ASSERT_FALSE(a.options.empty());
+    EXPECT_TRUE(hasEvidence(a.options[0], EvidenceKind::file_name, true));
+}
+
+TEST(RelinkV2, ANameWithoutTheVersionNamesThePrintsLatestExport) {
+    // N-1b (#89): "<scan>_Pnn_EDIT" + a separator + anything, without "_vNNN", names print Pnn of that
+    // scan; with no version it is taken as the print's latest export (version 0 = the latest)
+    for (const char* stem : {"roll1_P01_EDIT-graded", "roll1_P01_EDIT_graded", "roll1_P01_EDIT graded",
+                             "roll1_P01_EDIT.final", "roll1_P01_EDIT(1)", "roll1_P01_EDIT-graded-Edit"}) {
+        const auto e = parseEditFileName(stem);
+        ASSERT_TRUE(e.has_value()) << stem;
+        EXPECT_EQ(e->scanStem, "roll1") << stem;
+        EXPECT_EQ(e->itemIndex, 1) << stem;
+        EXPECT_EQ(e->version, 0) << stem;
+    }
+    // a version, when there, is still read; a run-on or bare name is not a match
+    const auto versioned = parseEditFileName("roll1_P01_EDIT_v002-graded");
+    ASSERT_TRUE(versioned.has_value());
+    EXPECT_EQ(versioned->version, 2);
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDITgraded").has_value());
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDIT_v001graded").has_value());
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDIT-").has_value());
+
+    auto f = smoothExport();
+    // a second, later export of the same print: the unversioned name points at it
+    Sidecar later = f->p.exportRecords.back();
+    later.editVersionId = later.editVersionId + "-v2";
+    later.version = f->p.exportRecords.back().version + 1;
+    f->p.exportRecords.push_back(later);
+    const auto a = assessRelink(describe(plainCopy(*f, "roll1_P01_EDIT-graded.png")), f->p);
+    ASSERT_EQ(a.options.size(), 2u);
+    for (const auto& o : a.options)
+        EXPECT_TRUE(hasEvidence(o, EvidenceKind::file_name, true)) << o.editVersionId;
+    const auto& top = a.options[0];
+    EXPECT_EQ(top.editVersionId, later.editVersionId);
+    EXPECT_TRUE(top.versionEvidence);
+    EXPECT_FALSE(a.options[1].versionEvidence);
+    EXPECT_EQ(a.decision, RelinkDecision::unique); // the latest export, among two that look alike
+
+    // one export, the picture agrees: decided without asking
+    auto g = smoothExport();
+    const auto b = assessRelink(describe(plainCopy(*g, "roll1_P01_EDIT-graded.png")), g->p);
+    EXPECT_EQ(b.decision, RelinkDecision::unique);
+    ASSERT_FALSE(b.options.empty());
+    EXPECT_TRUE(hasEvidence(b.options[0], EvidenceKind::file_name, true));
+    EXPECT_TRUE(b.options[0].contentPass);
 }
 
 TEST(RelinkV2, EmbeddedIdsAndContentThatDisagreeAreShownAsAConflict) {
@@ -1288,4 +1428,184 @@ TEST(MaskChoice, SavedPerPrintAndOlderPrintsKeepTheProjectSetting) {
     ASSERT_TRUE(old.ok()) << old.error().message;
     EXPECT_FALSE(old->scans[0].items[0].composite.maskSet);
     EXPECT_FALSE(old->scans[0].items[1].composite.maskSet);
+}
+
+// M13 (audit-logic 2026-12-15): system error texts reach the UI as UTF-8 on every system. MSVC's
+// std::system_category().message() is in the ANSI code page (GBK on Chinese Windows), which the app showed as
+// mojibake. Only a Chinese Windows reproduces the garbling; this checks the text is valid UTF-8 everywhere.
+namespace {
+bool validUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        const size_t n = c < 0x80 ? 0 : (c >> 5) == 0x6 ? 1 : (c >> 4) == 0xE ? 2 : (c >> 3) == 0x1E ? 3 : 9;
+        if (n == 9 || i + n >= s.size() + (n == 0)) return n == 0 && i < s.size();
+        for (size_t k = 1; k <= n; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) >> 6) != 0x2) return false;
+        i += n + 1;
+    }
+    return true;
+}
+} // namespace
+
+TEST(Util, SystemErrorTextIsUtf8) {
+#ifdef _WIN32
+    const std::error_code denied(5 /* ERROR_ACCESS_DENIED */, std::system_category());
+#else
+    const std::error_code denied(EACCES, std::generic_category());
+#endif
+    const std::string t = systemErrorText(denied);
+    EXPECT_FALSE(t.empty());
+    EXPECT_TRUE(validUtf8(t)) << t;
+    EXPECT_EQ(t.find('\r'), std::string::npos); // FormatMessage's trailing CR/LF is trimmed
+    EXPECT_EQ(t.find('\n'), std::string::npos);
+    EXPECT_TRUE(systemErrorText(std::error_code()).empty());
+    // the conversion the Windows text goes through
+    EXPECT_EQ(wideToUtf8(L"拒绝访问。"), "\xe6\x8b\x92\xe7\xbb\x9d\xe8\xae\xbf\xe9\x97\xae\xe3\x80\x82");
+}
+// ---------------------------------------------------------------- A-L-M2: atomic writes check every step
+
+namespace {
+std::string readAll(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+int tempFilesIn(const std::filesystem::path& dir) {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(dir))
+        if (pathToUtf8(e.path().filename()).find(".fk-tmp-") != std::string::npos) ++n;
+    return n;
+}
+struct HookReset {
+    ~HookReset() { detail::fileTestHooks() = {}; }
+};
+} // namespace
+
+TEST(Project, AtomicWriteReportsTheRenameError) {
+    TempDir t;
+    // the target is a folder with content: the final rename fails on every system
+    const auto target = t / "catalog.fkproj";
+    std::filesystem::create_directory(target);
+    std::ofstream(target / "inside.txt") << "x";
+    const auto st = writeFileAtomic(target, "{}", false);
+    ASSERT_FALSE(st.ok());
+    EXPECT_EQ(st.error().code, Errc::io_write);
+    EXPECT_FALSE(st.error().detail.empty());
+    EXPECT_NE(st.error().detail, std::error_code().message()) << "the cleanup's success text was reported";
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+TEST(Project, AtomicWriteKeepsTheOldFileWhenCloseFails) {
+    HookReset reset;
+    TempDir t;
+    const auto target = t / "catalog.fkproj";
+    ASSERT_TRUE(writeFileAtomic(target, "good", false));
+    detail::fileTestHooks().failClose = true; // a deferred write error that shows only at close (SMB, NFS)
+    const auto st = writeFileAtomic(target, "truncated", false);
+    EXPECT_FALSE(st.ok());
+    EXPECT_EQ(readAll(target), "good");
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+TEST(Project, AtomicWriteKeepsTheOldFileWhenTheFlushToDiskFails) {
+    HookReset reset;
+    TempDir t;
+    const auto target = t / "catalog.fkproj";
+    ASSERT_TRUE(writeFileAtomic(target, "good", true));
+    detail::fileTestHooks().failSync = true;
+    const auto st = writeFileAtomic(target, "unsynced", true);
+    EXPECT_FALSE(st.ok());
+    if (!st.ok()) {
+        EXPECT_EQ(st.error().code, Errc::io_write);
+    }
+    EXPECT_EQ(readAll(target), "good");
+    EXPECT_EQ(tempFilesIn(t.path()), 0);
+}
+
+// ---------------------------------------------------------------- A-L-M9: one stored form for scan paths
+
+TEST(Project, ResolvedAndLoadedScanPathsUseOneForm) {
+    TempDir t;
+    std::filesystem::create_directories(t / "scans");
+    const auto file = t / "scans" / "a.tif";
+    std::ofstream(file, std::ios::binary) << "not a real scan";
+    Project p = newProject("paths");
+    ScanRecord s;
+    s.scanId = newUuid();
+    s.path = pathToUtf8(t / "moved-away" / "a.tif"); // the project moved together with its scans
+    s.relPath = "scans/a.tif";
+    p.scans.push_back(s);
+    resolveScanPaths(p, t.path());
+    ASSERT_FALSE(p.scans[0].missing);
+    EXPECT_EQ(p.scans[0].path, normalizePathText(p.scans[0].path)) << "found by relPath: the stored form";
+#if defined(_WIN32)
+    EXPECT_EQ(p.scans[0].path.find('\\'), std::string::npos);
+#endif
+    // a project saved by an earlier version with native separators loads in the stored form
+    const std::string native = pathToUtf8(std::filesystem::path(file).make_preferred());
+    p.scans[0].path = native;
+    ASSERT_TRUE(saveProject(p, t / "p.fkproj"));
+    auto back = loadProject(t / "p.fkproj");
+    ASSERT_TRUE(back.ok());
+    EXPECT_EQ(back->scans[0].path, normalizePathText(native));
+    EXPECT_TRUE(samePathText(back->scans[0].path, pathToUtf8(file)));
+}
+
+// ---------------------------------------------------------------- A-P-R6: a read error is not a fingerprint
+
+#if defined(__linux__)
+TEST(SourceIdentity, AShortReadIsAnErrorNotAPartialFingerprint) {
+    // what a file that reads shorter than its size looks like (an I/O error, a file truncated while it is
+    // hashed): Linux sysfs attributes say 4096 bytes and hold a few
+    std::filesystem::path shortFile;
+    for (const char* c : {"/sys/devices/system/cpu/online", "/sys/kernel/uevent_seqnum"}) {
+        std::error_code ec;
+        if (std::filesystem::file_size(c, ec) == 4096 && !ec) {
+            shortFile = c;
+            break;
+        }
+    }
+    ASSERT_FALSE(shortFile.empty()) << "no sysfs attribute to read";
+    auto fp = fingerprintFile(shortFile);
+    EXPECT_FALSE(fp.ok()) << "quick hash of a partial read: " << (fp.ok() ? fp->quickSha256 : "");
+    if (!fp.ok()) {
+        EXPECT_EQ(fp.error().code, Errc::io_read);
+    }
+}
+#endif
+
+// ------------------------------------------- A-L-L12: a path that is absolute only on another OS
+
+TEST(Project, AForeignAbsolutePathIsNotResolvedAgainstTheCurrentFolderOrDrive) {
+    // A Mac path (/Users/…) on Windows means "the current drive"; a Windows path (C:\…) on macOS/Linux is a
+    // relative name in the working folder. Neither is where the scan is: the project's relative path is.
+    TempDir t;
+    std::filesystem::create_directories(t / "scans");
+    std::ofstream(t / "scans" / "a.tif", std::ios::binary) << "the scan";
+    const std::filesystem::path before = std::filesystem::current_path();
+    std::filesystem::current_path(t.path());
+#if defined(_WIN32)
+    // the temporary folder without its drive: "\Users\…\decoy\a.tif" read on the current drive
+    const std::string root = pathToUtf8(t.path().root_name());
+    std::string foreign = pathToUtf8(t / "decoy" / "a.tif").substr(root.size());
+    std::replace(foreign.begin(), foreign.end(), '\\', '/');
+    std::filesystem::create_directories(t / "decoy");
+    std::ofstream(t / "decoy" / "a.tif", std::ios::binary) << "another file of the same name";
+#else
+    const std::string foreign = "C:\\Users\\someone\\a.tif"; // one file name here
+    std::ofstream(t / foreign, std::ios::binary) << "another file of the same name";
+#endif
+    ASSERT_FALSE(std::filesystem::path(foreign).is_absolute());
+    ASSERT_TRUE(std::filesystem::exists(std::filesystem::path(foreign))) << "the decoy is where it is read";
+    Project p = newProject("paths");
+    ScanRecord s;
+    s.scanId = newUuid();
+    s.path = foreign;
+    s.relPath = "scans/a.tif";
+    p.scans.push_back(s);
+    resolveScanPaths(p, t.path());
+    std::filesystem::current_path(before);
+    ASSERT_FALSE(p.scans[0].missing);
+    EXPECT_EQ(p.scans[0].path,
+              normalizePathText(pathToUtf8(std::filesystem::weakly_canonical(t / "scans" / "a.tif"))))
+        << "resolved through its relative path, not the file the foreign path names here";
 }

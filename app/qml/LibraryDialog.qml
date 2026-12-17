@@ -38,7 +38,7 @@ FkDialog {
             font.pixelSize: Theme.fontBody
             color: Theme.textPrimary
             background: Rectangle { radius: Theme.radius; color: Theme.controlFill; border.color: nameField.activeFocus ? Theme.accent : Theme.controlStroke; border.width: nameField.activeFocus ? 2 : 1 }
-            onAccepted: if (d.canAccept) okButton.clicked()
+            onAccepted: buttons.accept() // Enter is the row's shortcut; this covers a field that takes the key
         }
         Text { text: qsTr("Location"); font.pixelSize: Theme.fontBody; color: Theme.textSecondary }
         RowLayout {
@@ -73,23 +73,22 @@ FkDialog {
                         .arg(d.check.scans).arg(d.check.prints).arg(d.check.exportRecords)
                     + (d.check.missingScans > 0 ? " " + qsTr("%1 scans are missing: the library refers to them as the project did; relocate them later.").arg(d.check.missingScans) : "")
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            FkButton { text: qsTr("Cancel"); onClicked: d.close() }
-            FkButton {
-                id: okButton
-                objectName: "libraryCreate"
-                primary: true
-                enabled: d.canAccept
-                text: d.mode === "import" ? qsTr("Import") : qsTr("Create")
-                onClicked: { d.close(); d.accepted2(d.mode, d.parentFolder, d.name.trim(), d.projectUrl) }
-            }
+        FkButtonRow {
+            id: buttons
+            Layout.fillWidth: true
+            dialog: d
+            focusOnOpen: false // the name field has the focus
+            primaryName: "libraryCreate"
+            primaryEnabled: d.canAccept
+            primaryText: d.mode === "import" ? qsTr("Import") : qsTr("Create")
+            onAccepted: { if (!d.visible) return; d.close(); d.accepted2(d.mode, d.parentFolder, d.name.trim(), d.projectUrl) }
         }
     }
     FolderDialog {
         id: parentDialog
         title: qsTr("Folder for the library")
-        onAccepted: d.parentFolder = App.localFile(selectedFolder)
+        currentFolder: App.settings.lastDialogFolder ? App.settings.lastDialogFolder : App.fileUrl(d.parentFolder) // M-4
+        onAccepted: { App.setSetting("lastDialogFolder", String(selectedFolder)); d.parentFolder = App.localFile(selectedFolder) }
     }
     onOpened: { nameField.forceActiveFocus(); nameField.selectAll() }
 }

@@ -1,12 +1,12 @@
 // Projects, sidecars, templates (RFC-0009, docs/project-format.md).
 #include "fk/project.hpp"
 
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/hash.hpp"
 #include "fk/product_info.hpp"
 #include "fk/util.hpp"
 #include "fk/version.hpp"
-#include "sink_base.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -36,6 +36,14 @@ const char* boundarySourceName(BoundarySource s) {
     }
     return "auto";
 }
+const char* uprightSourceName(UprightSource s) {
+    return s == UprightSource::manual ? "manual" : "auto";
+}
+
+static UprightSource uprightSourceFrom(const std::string& s) {
+    return s == "manual" ? UprightSource::manual : UprightSource::automatic;
+}
+
 static BoundarySource boundarySourceFrom(const std::string& s) {
     if (s == "template") return BoundarySource::templated;
     if (s == "manual") return BoundarySource::manual;
@@ -61,28 +69,41 @@ const char* matchSourceName(MatchSource m) {
 // ---------------------------------------------------------------------------------------------------
 // file helpers
 Status writeFileAtomic(const std::filesystem::path& path, const std::string& content, bool keepBackup) {
+    detail::removeStaleTempFilesOnce(path.parent_path());
     auto tmp = path;
     tmp += ".fk-tmp-" + randomToken(8);
     std::FILE* f = openFile(tmp, "wb");
     if (!f) return makeError(Errc::io_write, "Cannot write file", pathToUtf8(path));
     const size_t n = std::fwrite(content.data(), 1, content.size(), f);
-    const bool ok = n == content.size() && std::fflush(f) == 0;
-    std::fclose(f);
-    std::error_code ec;
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
+    const bool written = n == content.size() && std::fflush(f) == 0;
+    // network shares often report a deferred write error only here
+    const bool closed = std::fclose(f) == 0 && !detail::fileTestHooks().failClose;
+    std::error_code cleanup; // never reported: the error of the failed step is
+    if (!written || !closed) {
+        std::filesystem::remove(tmp, cleanup);
         return makeError(Errc::disk_full, "Writing the file failed (disk full?)", pathToUtf8(path));
     }
-    detail::syncFile(tmp);
+    if (auto st = detail::syncFile(tmp); !st) {
+        std::filesystem::remove(tmp, cleanup);
+        return st.error();
+    }
+    std::error_code ec;
+    const uint64_t size = std::filesystem::file_size(tmp, ec);
+    if (ec || size != content.size()) {
+        std::filesystem::remove(tmp, cleanup);
+        return makeError(Errc::io_write, "The written file is incomplete", pathToUtf8(path));
+    }
     if (keepBackup && std::filesystem::exists(path, ec)) {
         auto bak = path;
         bak += ".bak";
         std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
     }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return makeError(Errc::io_write, "Cannot replace the file", ec.message());
+    std::error_code moved;
+    std::filesystem::rename(tmp, path, moved);
+    if (moved) {
+        std::filesystem::remove(tmp, cleanup);
+        return makeError(Errc::io_write, "Cannot replace the file",
+                         systemErrorText(moved) + ": " + pathToUtf8(path));
     }
     return {};
 }
@@ -131,16 +152,25 @@ Result<Fingerprint> fingerprintFile(const std::filesystem::path& p, bool full, c
     const std::string sz = std::to_string(fp.size);
     h.update(sz.data(), sz.size());
     std::vector<uint8_t> buf(1 << 20);
+    // A-P-R6: a short read (an I/O error, a file shorter than its size) is an error, never the hash of a part
+    auto readError = [&] {
+        std::fclose(f);
+        return makeError(Errc::io_read, "Read error while hashing file", pathToUtf8(p));
+    };
+    const size_t head = static_cast<size_t>(std::min<uint64_t>(buf.size(), fp.size));
     size_t n = std::fread(buf.data(), 1, buf.size(), f);
+    if (n != head) return readError();
     h.update(buf.data(), n);
     if (fp.size > buf.size()) {
         const uint64_t tail = std::min<uint64_t>(buf.size(), fp.size - buf.size());
 #if defined(_WIN32)
-        _fseeki64(f, -static_cast<int64_t>(tail), SEEK_END);
+        const int sought = _fseeki64(f, -static_cast<int64_t>(tail), SEEK_END);
 #else
-        fseeko(f, -static_cast<off_t>(tail), SEEK_END);
+        const int sought = fseeko(f, -static_cast<off_t>(tail), SEEK_END);
 #endif
+        if (sought != 0) return readError();
         n = std::fread(buf.data(), 1, static_cast<size_t>(tail), f);
+        if (n != tail) return readError();
         h.update(buf.data(), n);
     }
     std::fclose(f);
@@ -377,7 +407,7 @@ json itemJson(const ItemRecord& it) {
         }
         edits.push_back({{"editVersionId", e.editVersionId},
                          {"version", e.version},
-                         {"path", e.path},
+                         {"path", normalizePathText(e.path)},
                          {"sidecar", e.sidecar},
                          {"exportedAt", e.exportedAt},
                          {"fileSha256", e.fileSha256},
@@ -397,6 +427,7 @@ json itemJson(const ItemRecord& it) {
         {"outer", outer},
         {"inner", inner},
         {"upright", it.upright},
+        {"uprightSource", uprightSourceName(it.uprightSource)},
         {"confidence", it.confidence},
         {"outerConfidence", it.outerConfidence},
         {"innerConfidence", it.innerConfidence},
@@ -415,6 +446,8 @@ json itemJson(const ItemRecord& it) {
         {"finalExport", it.finalExport},
         {"history", {{"undo", it.undo}, {"redo", it.redo}}}};
     if (!it.library.empty()) out["library"] = libraryMetaJson(it.library);
+    if (it.detectedOuter && it.detectedInner)
+        out["detected"] = {{"outer", shapeJson(*it.detectedOuter)}, {"inner", shapeJson(*it.detectedInner)}};
     mergeUnknown(out, it.unknownJson);
     return out;
 }
@@ -431,6 +464,8 @@ ItemRecord itemFrom(const json& j) {
     it.inner = shapeFrom(j.at("inner"));
     it.innerSource = boundarySourceFrom(j.at("inner").value("source", "auto"));
     it.upright = j.value("upright", 0);
+    // M-10: absent in files before 1.0.0-rc.3 — automatic (see docs/project-format.md for why)
+    it.uprightSource = uprightSourceFrom(j.value("uprightSource", "auto"));
     it.confidence = j.value("confidence", 0.0);
     it.outerConfidence = j.value("outerConfidence", 0.0);
     it.innerConfidence = j.value("innerConfidence", 0.0);
@@ -441,7 +476,7 @@ ItemRecord itemFrom(const json& j) {
         EditVersion ev;
         ev.editVersionId = e.value("editVersionId", "");
         ev.version = e.value("version", 0);
-        ev.path = e.value("path", "");
+        ev.path = normalizePathText(e.value("path", ""));
         ev.sidecar = e.value("sidecar", "");
         ev.exportedAt = e.value("exportedAt", "");
         ev.fileSha256 = e.value("fileSha256", "");
@@ -492,6 +527,11 @@ ItemRecord itemFrom(const json& j) {
         it.redo = j["history"].value("redo", std::vector<std::string>{});
     }
     if (j.contains("library")) it.library = libraryMetaFrom(j["library"]);
+    if (j.contains("detected") && j["detected"].is_object() && j["detected"].contains("outer") &&
+        j["detected"].contains("inner")) {
+        it.detectedOuter = shapeFrom(j["detected"]["outer"]);
+        it.detectedInner = shapeFrom(j["detected"]["inner"]);
+    }
     // retired keys are not carried along: the per-print placeholders of versions before 0.7.0-alpha.5
     json raw = j;
     if (raw.contains("composite") && raw["composite"].is_object())
@@ -506,7 +546,7 @@ json scanJson(const ScanRecord& s) {
     for (const auto& it : s.items)
         items.push_back(itemJson(it));
     json out{{"scanId", s.scanId},
-             {"path", s.path},
+             {"path", normalizePathText(s.path)}, // A-L-M9: the stored form, also for paths set in memory
              {"relPath", s.relPath},
              {"fingerprint", fpJson(s.fingerprint)},
              {"info",
@@ -536,7 +576,7 @@ json scanJson(const ScanRecord& s) {
 ScanRecord scanFrom(const json& j) {
     ScanRecord s;
     s.scanId = j.at("scanId").get<std::string>();
-    s.path = j.value("path", "");
+    s.path = normalizePathText(j.value("path", "")); // A-L-M9: one stored form
     s.relPath = j.value("relPath", "");
     s.fingerprint = fpFrom(j.value("fingerprint", json::object()));
     const auto& in = j.value("info", json::object());
@@ -782,7 +822,7 @@ Result<std::filesystem::path> setAsideDamaged(const std::filesystem::path& proje
         aside += ".damaged-" + stamp + "-" + std::to_string(i);
     }
     std::filesystem::rename(projectPath, aside, ec);
-    if (ec) return makeError(Errc::io_write, "Cannot move the damaged project aside", ec.message());
+    if (ec) return makeError(Errc::io_write, "Cannot move the damaged project aside", systemErrorText(ec));
     return aside;
 }
 
@@ -813,11 +853,15 @@ Status saveProject(const Project& p, const std::filesystem::path& path) {
 void resolveScanPaths(Project& p, const std::filesystem::path& projectDir) {
     for (auto& s : p.scans) {
         std::error_code ec;
-        if (std::filesystem::exists(pathFromUtf8(s.path), ec)) {
+        // A-L-L12: only a path that is absolute here is looked at as it is. A Mac path (/Users/…) means the
+        // current drive on Windows and a Windows path (C:\…) a name in the working folder on macOS: either
+        // can find another file of the same name; the relative path finds the scan
+        const std::filesystem::path recorded = pathFromUtf8(s.path);
+        if (recorded.is_absolute() && std::filesystem::exists(recorded, ec)) {
             s.missing = false;
             // cheap here (no reading): a different size is a different file; content is verified by
             // verifyScans
-            const uint64_t size = std::filesystem::file_size(pathFromUtf8(s.path), ec);
+            const uint64_t size = std::filesystem::file_size(recorded, ec);
             if (!ec && s.fingerprint.size != 0 && size != s.fingerprint.size) {
                 s.changed = true;
                 s.changeReason = "size";
@@ -832,7 +876,7 @@ void resolveScanPaths(Project& p, const std::filesystem::path& projectDir) {
             for (const std::string& rel : {s.relPath, slashed}) {
                 const auto cand = projectDir / pathFromUtf8(rel);
                 if (std::filesystem::exists(cand, ec)) {
-                    s.path = pathToUtf8(std::filesystem::weakly_canonical(cand, ec));
+                    s.path = normalizePathText(pathToUtf8(std::filesystem::weakly_canonical(cand, ec)));
                     s.missing = false;
                     found = true;
                     break;
@@ -880,11 +924,14 @@ int verifyScans(Project& p, const CancelToken* cancel) {
     return n;
 }
 
-int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder) {
+int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder,
+                  const CancelToken* cancel) {
     resolveScanPaths(p, projectDir);
     int found = 0;
     std::error_code ec;
+    auto stopped = [cancel] { return cancel && cancel->cancelled(); };
     for (auto& s : p.scans) {
+        if (stopped()) break;
         if (!s.missing && !s.changed) continue; // FK-007: a replaced file is looked for like a missing one
         const auto name = pathFromUtf8(s.path).filename();
         std::filesystem::path hit;
@@ -896,7 +943,7 @@ int relocateScans(Project& p, const std::filesystem::path& projectDir, const std
         if (hit.empty()) {
             for (auto it = std::filesystem::recursive_directory_iterator(folder, ec);
                  it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-                if (ec) break;
+                if (ec || stopped()) break;
                 if (!it->is_regular_file(ec) || it->file_size(ec) != s.fingerprint.size) continue;
                 auto fp = fingerprintFile(it->path());
                 if (fp && *fp == s.fingerprint) {
@@ -906,7 +953,7 @@ int relocateScans(Project& p, const std::filesystem::path& projectDir, const std
             }
         }
         if (!hit.empty()) {
-            s.path = pathToUtf8(hit);
+            s.path = normalizePathText(pathToUtf8(hit));
             s.missing = false;
             s.changed = false;
             s.changeReason.clear();
@@ -925,12 +972,14 @@ ItemRecord itemFromDetection(const DetectedItem& d, int index) {
     it.outer = d.outer;
     it.cornerRadiusPx = d.cornerRadiusPx;
     it.inner = d.inner;
+    it.detectedOuter = d.outer;
+    it.detectedInner = d.inner;
     it.upright = d.upright;
     it.confidence = d.confidence;
     it.outerConfidence = d.outerConfidence;
     it.innerConfidence = d.innerConfidence;
     it.reasons = d.reasons;
-    it.reviewed = d.confidence >= kLowConfidence;
+    it.reviewed = false; // W-12 (#70): a person's mark only; detection never sets it, however confident
     const bool templ = std::find(d.reasons.begin(), d.reasons.end(), "template") != d.reasons.end();
     it.outerSource = it.innerSource = templ ? BoundarySource::templated : BoundarySource::automatic;
     return it;
@@ -1160,12 +1209,16 @@ RelinkCandidate findMatch(const std::filesystem::path& edited, const Project& p)
     // 3. file name pattern
     if (auto e = parseEditFileName(stem)) {
         for (const auto& s : p.scans) {
-            if (pathToUtf8(pathFromUtf8(s.path).stem()) != e->scanStem) continue;
+            if (exportStem(s.path) != e->scanStem) continue;
             for (const auto& it : s.items) {
                 if (it.index != e->itemIndex) continue;
                 std::string evId;
+                int latest = 0; // N-1b (#89): no version in the name: the latest export
                 for (const auto& ev : it.edits)
-                    if (ev.version == e->version) evId = ev.editVersionId;
+                    if (e->version > 0 ? ev.version == e->version : ev.version > latest) {
+                        evId = ev.editVersionId;
+                        latest = ev.version;
+                    }
                 fill(it.itemId, evId, MatchSource::file_name);
                 return c;
             }

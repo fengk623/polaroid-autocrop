@@ -47,13 +47,22 @@ FkDialog {
             text: qsTr("Free software under the GNU GPL version 3 (GPL-3.0-only), with no warranty. Uses Qt (LGPL-3.0), libtiff, libpng, libjpeg-turbo, zlib, Little CMS and nlohmann/json — see THIRD-PARTY-LICENSES. Not affiliated with Polaroid or Fujifilm.")
         }
         Text {
+            objectName: "aboutLink"
             Layout.alignment: Qt.AlignHCenter
             text: "<a href='https://github.com/fengk623/polaroid-autocrop'>github.com/fengk623/polaroid-autocrop</a>"
             font.pixelSize: Theme.fontCaption
             color: Theme.accent
             linkColor: Theme.accent
             onLinkActivated: (l) => Qt.openUrlExternally(l)
+            // A-Q-L14: a pointing hand over the link
+            HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
         }
-        FkButton { Layout.alignment: Qt.AlignRight; primary: true; text: qsTr("OK"); onClicked: d.close() }
+        FkButtonRow {
+            Layout.fillWidth: true
+            dialog: d
+            showCancel: false
+            primaryText: qsTr("OK")
+            onAccepted: d.close()
+        }
     }
 }

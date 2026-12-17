@@ -5,6 +5,7 @@
 // (docs/project-format.md §Compatibility).
 #include <gtest/gtest.h>
 
+#include "fk/library.hpp"
 #include "fk/project.hpp"
 #include "fk/version.hpp"
 #include "support/test_support.hpp"
@@ -266,4 +267,159 @@ TEST(Compat, ProjectRecordsTheVersionThatSavedIt) {
     ASSERT_TRUE(q.ok());
     EXPECT_EQ(q->savedBy, productVersion());
     EXPECT_EQ(compareVersions(q->savedBy, productVersion()), 0);
+}
+
+// U048: what 1.0.0-rc.1 wrote (tests/data/compat/v1.0.0-rc.1, written by that release's own core with
+// tools/compat/fixtures.cpp and tools/compat/library-fixtures.cpp) opens here with every field: the owner's
+// projects, libraries (ratings, picks, colour and text labels, manual order, source folders, sort) and the
+// library lock of a running rc.1 (docs/v1/COMPAT-rc1.md).
+namespace {
+const std::filesystem::path kRc1 = kCompat / "v1.0.0-rc.1";
+
+/// The library of the fixture in a folder of its own (opening and saving write into it).
+std::filesystem::path copyRc1Library(const TempDir& dir) {
+    const auto dest = dir / "Compat.fklibrary";
+    std::filesystem::copy(kRc1 / "Compat.fklibrary", dest, std::filesystem::copy_options::recursive);
+    return dest;
+}
+
+void expectRc1LibraryContent(const Library& lib) {
+    EXPECT_EQ(lib.manifest.libraryId, "lib-0001");
+    EXPECT_EQ(lib.manifest.name, "Compat");
+    EXPECT_EQ(lib.manifest.cover, "item-0002");
+    ASSERT_EQ(lib.manifest.sources.size(), 2u);
+    EXPECT_EQ(lib.manifest.sources[0].path, "/Users/example/Scans");
+    EXPECT_EQ(lib.manifest.sources[1].path, "/Users/example/Scans/Roll 2");
+    const json sort = json::parse(lib.manifest.sortJson);
+    EXPECT_EQ(sort["prints"]["key"], "rating");
+    EXPECT_EQ(sort["prints"]["descending"], true);
+    EXPECT_EQ(sort["scans"]["key"], "name");
+    EXPECT_EQ(lib.manifest.createdAt, "2026-10-02T08:00:00Z");
+    EXPECT_TRUE(lib.manifest.unknownJson.empty()) << lib.manifest.unknownJson;
+    const Project& p = lib.catalog;
+    EXPECT_EQ(p.projectId, "9c1d8d47-6e3f-4a62-8b4f-3a8b2e1d5f22");
+    EXPECT_DOUBLE_EQ(p.settings.safetyMarginPx, 2.0);
+    ASSERT_EQ(p.scans.size(), 1u);
+    const ScanRecord& s = p.scans[0];
+    EXPECT_EQ(s.scanId, "scan-0001");
+    EXPECT_EQ(s.path, "/Users/example/Scans/roll-01.tif");
+    EXPECT_EQ(s.fingerprint.quickSha256, std::string(64, 'a')); // the thumbnail cache is keyed by it
+    EXPECT_EQ(s.rotation, 1);
+    EXPECT_EQ(s.library.rating, 2);
+    EXPECT_EQ(s.library.colorLabel, "blue");
+    EXPECT_EQ(s.library.capturedAt, "2026-09-29T15:30:00");
+    ASSERT_EQ(s.items.size(), 2u);
+    const ItemRecord& a = s.items[0];
+    EXPECT_EQ(a.itemId, "item-0001");
+    EXPECT_EQ(a.index, 1);
+    EXPECT_EQ(a.label, "Beach");
+    EXPECT_EQ(a.outer.quad.p[2], (Vec2{1310, 2031}));
+    EXPECT_EQ(a.outerSource, BoundarySource::manual);
+    EXPECT_EQ(a.upright, 3);
+    EXPECT_EQ(a.library.rating, 5);
+    EXPECT_EQ(a.library.pick, "picked");
+    EXPECT_EQ(a.library.colorLabel, "red");
+    EXPECT_EQ(a.library.textLabels, (std::vector<std::string>{"beach", "2026", "\xe5\xae\xb6\xe6\x97\x8f"}));
+    EXPECT_EQ(a.library.manualOrder, 2);
+    EXPECT_EQ(a.library.addedAt, "2026-10-02T08:00:00Z");
+    EXPECT_EQ(a.library.editedAt, "2026-10-02T08:40:00Z");
+    EXPECT_EQ(a.library.editCount, 7);
+    EXPECT_TRUE(a.unknownJson.empty()) << a.unknownJson;
+    const ItemRecord& b = s.items[1];
+    EXPECT_EQ(b.inner, Shape::fromEllipse(Ellipse{Vec2{2300, 1000}, 600, 590, 0.1}));
+    EXPECT_EQ(b.innerSource, BoundarySource::manual);
+    EXPECT_EQ(b.upright, 1);
+    EXPECT_EQ(b.library.rating, 1);
+    EXPECT_EQ(b.library.pick, "rejected");
+    EXPECT_EQ(b.library.colorLabel, "purple");
+    EXPECT_EQ(b.library.manualOrder, 1);
+}
+} // namespace
+
+TEST(Compat, OpensProjectsOfReleaseCandidate1) {
+    OpenMode mode = OpenMode::read_only;
+    auto p = loadProject(kRc1 / "project.fkproj", &mode);
+    ASSERT_TRUE(p.ok()) << p.error().message << " " << p.error().detail;
+    EXPECT_EQ(mode, OpenMode::read_write);
+    EXPECT_EQ(p->savedBy, "1.0.0-rc.1");
+    expectFixtureContent(*p);
+    // the fields rc.1 had and 0.6.0-alpha.1 did not are read as written
+    EXPECT_FALSE(p->settings.autoCount);
+    EXPECT_FALSE(p->settings.outputJson.empty());
+    EXPECT_TRUE(p->scans[0].autoCount);
+    EXPECT_EQ(p->scans[0].rotation, 3);
+    EXPECT_TRUE(p->scans[0].items[0].composite.maskSet);
+    EXPECT_TRUE(p->scans[0].items[0].edits[0].relinkTransform.set);
+    ASSERT_EQ(p->exportRecords.size(), 1u);
+    EXPECT_FALSE(p->iccProfiles.empty());
+    EXPECT_TRUE(p->unknownJson.empty()) << p->unknownJson;
+    EXPECT_TRUE(p->settings.unknownJson.empty()) << p->settings.unknownJson;
+    EXPECT_TRUE(p->scans[0].unknownJson.empty()) << p->scans[0].unknownJson;
+    for (const auto& it : p->scans[0].items)
+        EXPECT_TRUE(it.unknownJson.empty()) << it.unknownJson;
+    // saved here, nothing of it changes but the folder-relative path and the saving version
+    TempDir dir;
+    ASSERT_TRUE(saveProject(*p, dir / "again.fkproj").ok());
+    json was = readJson(kRc1 / "project.fkproj"), now = readJson(dir / "again.fkproj");
+    for (json* j : {&was, &now}) {
+        (*j)["scans"][0].erase("relPath");
+        j->erase("app");
+        j->erase("modifiedAt");
+    }
+    // M-10: rc.1 wrote no uprightSource; its uprights read as automatic and are written so
+    for (auto& it : now["scans"][0]["items"]) {
+        EXPECT_EQ(it.value("uprightSource", ""), "auto");
+        it.erase("uprightSource");
+    }
+    for (const auto& it : p->scans[0].items)
+        EXPECT_EQ(it.uprightSource, UprightSource::automatic);
+    EXPECT_EQ(was.dump(1), now.dump(1));
+    auto sc = loadSidecar(kRc1 / "export_01.fk.json");
+    ASSERT_TRUE(sc.ok()) << sc.error().message;
+    EXPECT_EQ(sc->editVersionId, "ev-0001");
+    EXPECT_TRUE(sc->unknownJson.empty()) << sc->unknownJson;
+    auto t = loadTemplate(kRc1 / "jig.fktemplate");
+    ASSERT_TRUE(t.ok()) << t.error().message;
+    EXPECT_EQ(t->slots.size(), 2u);
+}
+
+TEST(Compat, OpensLibrariesOfReleaseCandidate1) {
+    TempDir dir;
+    const auto folder = copyRc1Library(dir);
+    LibraryOpenInfo info;
+    auto lib = openLibrary(folder, &info);
+    ASSERT_TRUE(lib.ok()) << lib.error().message << " " << lib.error().detail;
+    EXPECT_EQ(lib->catalog.savedBy, "1.0.0-rc.1");
+    expectRc1LibraryContent(*lib);
+    // saved here and opened again: the same
+    ASSERT_TRUE(saveLibrary(*lib, "2026-12-16T09:00:00Z").ok());
+    auto again = openLibrary(folder);
+    ASSERT_TRUE(again.ok()) << again.error().message;
+    expectRc1LibraryContent(*again);
+    EXPECT_EQ(readJson(folder / "library.json")["schema"], "fk.library/1");
+}
+
+// A running rc.1 holds its library with this lock file: a later version reads it (and does not take the
+// library), and rc.1 reads the lock this version writes (tools/compat/library-fixtures.cpp "lock").
+TEST(Compat, LockFileOfReleaseCandidate1IsRead) {
+    TempDir dir;
+    const auto folder = copyRc1Library(dir);
+    LockOwner me = thisLockOwner();
+    const LibraryLock l = readLibraryLock(folder, me, "2026-10-02T09:01:00Z");
+    EXPECT_TRUE(l.present);
+    EXPECT_TRUE(l.readable);
+    EXPECT_FALSE(l.ours);
+    EXPECT_FALSE(l.stale);
+    EXPECT_EQ(l.owner.token, "tok-fixture-0001");
+    EXPECT_EQ(l.owner.pid, 4242);
+    EXPECT_EQ(l.owner.host, "example-host");
+    EXPECT_EQ(l.startedAt, "2026-10-02T09:00:00Z");
+    auto attempt = acquireLibraryLock(folder, me, "2026-10-02T09:01:00Z");
+    ASSERT_TRUE(attempt.ok());
+    EXPECT_EQ(attempt->state, LockState::held);
+    // the field names and schema rc.1 reads
+    const json j = readJson(folder / "library.lock");
+    EXPECT_EQ(j["schema"], "fk.lock/1");
+    for (const char* k : {"pid", "host", "user", "app", "token", "startedAt", "heartbeatAt"})
+        EXPECT_TRUE(j.contains(k)) << k;
 }

@@ -11,6 +11,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 
@@ -404,10 +406,40 @@ TEST(Library, ALockLeftByAnEndedProcessOnThisComputerIsStale) {
     auto a = acquireLibraryLock(lib->folder, me, plus(kT0, 5));
     ASSERT_TRUE(a.ok());
     EXPECT_EQ(a->state, LockState::stale) << "same computer, the process ended: no need to wait 3 minutes";
+    EXPECT_TRUE(a->lock.ended);
     // the same heartbeat on another computer is fresh
     LockOwner elsewhere = me;
     elsewhere.host = "another";
     EXPECT_EQ(acquireLibraryLock(lib->folder, elsewhere, plus(kT0, 5))->state, LockState::held);
+}
+
+TEST(Library, ALockWhoseProcessIdNowBelongsToALaterProcessHasEnded) {
+    // M-6: after a restart the lock's process id may belong to another program (here: this test, which
+    // started long after the lock says it was written). That process did not write it: the lock has ended.
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner before = thisLockOwner(); // this process id, written "in 2001"
+    ASSERT_EQ(acquireLibraryLock(lib->folder, before, "2001-01-01T00:00:00Z")->state, LockState::acquired);
+    ASSERT_TRUE(refreshLibraryLock(lib->folder, before, isoDateTimeNowUtc())); // a fresh heartbeat
+    const LockOwner me = thisLockOwner();
+    const LibraryLock l = readLibraryLock(lib->folder, me); // the real clock
+    EXPECT_TRUE(l.ended) << "a process that started after the lock was written did not write it";
+    EXPECT_TRUE(l.stale);
+    EXPECT_EQ(acquireLibraryLock(lib->folder, me)->state, LockState::stale);
+}
+
+TEST(Library, ALockOfThisRunningProcessHasNotEnded) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner holder = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, holder)->state, LockState::acquired); // the real clock
+    const LockOwner me = thisLockOwner();
+    const LibraryLock l = readLibraryLock(lib->folder, me);
+    EXPECT_FALSE(l.ended);
+    EXPECT_FALSE(l.stale);
+    EXPECT_EQ(acquireLibraryLock(lib->folder, me)->state, LockState::held);
 }
 
 TEST(Library, ALockThatChangedSinceTheUserWasAskedIsNotTakenOver) {
@@ -441,6 +473,55 @@ TEST(Library, AnUnreadableLockCountsAsHeldUntilItIsOld) {
     EXPECT_FALSE(a->lock.readable);
     EXPECT_EQ(acquireLibraryLock(lib->folder, me, plus(nowIso, kLibraryLockStaleSeconds + 60))->state,
               LockState::stale);
+}
+
+// A-L-M8: only another token in a readable lock means "taken over"
+TEST(Library, ARemovedLockIsRecreatedByItsHolderNotReportedAsTakenOver) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner me = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, me, kT0)->state, LockState::acquired);
+    fs::remove(libraryLockPath(lib->folder)); // a sync tool removed it, or the share dropped it
+    const auto st = refreshLibraryLock(lib->folder, me, plus(kT0, 60));
+    EXPECT_TRUE(st.ok()) << (st.ok() ? "" : st.error().message);
+    EXPECT_TRUE(readLibraryLock(lib->folder, me).ours) << "our lock is back";
+    // gone, and another instance created its own meanwhile: that one is taken over
+    fs::remove(libraryLockPath(lib->folder));
+    const LockOwner other = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, other, plus(kT0, 90))->state, LockState::acquired);
+    const auto lost = refreshLibraryLock(lib->folder, me, plus(kT0, 120));
+    ASSERT_FALSE(lost.ok());
+    EXPECT_EQ(lost.error().code, Errc::conflict);
+    EXPECT_TRUE(readLibraryLock(lib->folder, other).ours) << "another instance's lock is never replaced";
+}
+
+TEST(Library, AnUnreadableLockDoesNotEndOurOwnership) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner me = thisLockOwner();
+    ASSERT_EQ(acquireLibraryLock(lib->folder, me, kT0)->state, LockState::acquired);
+    const fs::path lock = libraryLockPath(lib->folder);
+    // just now unreadable (antivirus, a share that is back half-way): not a take-over; tried again later
+    writeText(lock, "{ \"pid\": 1");
+    const auto st = refreshLibraryLock(lib->folder, me, plus(kT0, 60));
+    if (!st.ok()) {
+        EXPECT_NE(st.error().code, Errc::conflict) << st.error().message;
+    }
+    // unreadable for a while: nobody is writing it, and no other token is in it: ours again
+    writeText(lock, "{ damaged");
+    fs::last_write_time(lock, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    const auto again = refreshLibraryLock(lib->folder, me, plus(kT0, 120));
+    EXPECT_TRUE(again.ok()) << (again.ok() ? "" : again.error().message);
+    EXPECT_TRUE(readLibraryLock(lib->folder, me).ours);
+    // a readable lock with another token still means it was taken over
+    const LockOwner other = thisLockOwner();
+    fs::remove(lock);
+    ASSERT_EQ(acquireLibraryLock(lib->folder, other, plus(kT0, 130))->state, LockState::acquired);
+    const auto lost = refreshLibraryLock(lib->folder, me, plus(kT0, 180));
+    ASSERT_FALSE(lost.ok());
+    EXPECT_EQ(lost.error().code, Errc::conflict);
 }
 
 TEST(Library, OldProjectsAreImportedAsACopyAndTheProjectIsNeverTouched) {
@@ -485,7 +566,8 @@ TEST(Library, OldProjectsAreImportedAsACopyAndTheProjectIsNeverTouched) {
     ASSERT_EQ(lib->catalog.scans.size(), 2u);
     for (size_t i = 0; i < 2; ++i) {
         EXPECT_EQ(lib->catalog.scans[i].scanId, p.scans[i].scanId);
-        EXPECT_EQ(lib->catalog.scans[i].path, p.scans[i].path) << "absolute paths kept";
+        EXPECT_EQ(lib->catalog.scans[i].path, normalizePathText(p.scans[i].path))
+            << "absolute paths kept (stored form)";
         EXPECT_EQ(lib->catalog.scans[i].fingerprint, p.scans[i].fingerprint);
         EXPECT_FALSE(lib->catalog.scans[i].missing);
         ASSERT_EQ(lib->catalog.scans[i].items.size(), 2u);
@@ -814,4 +896,146 @@ TEST(LibraryView, ManualOrderNumbersEveryEntryAfterAMove) {
     EXPECT_EQ(r[1], (std::pair<std::string, int64_t>{"d", 2}));
     EXPECT_EQ(r[3], (std::pair<std::string, int64_t>{"c", 4}));
     EXPECT_EQ(reorderManually({"a", "b"}, "a", 99).back().first, "a") << "past the end = last";
+}
+
+// A-L-M9: `C:\x\scans` and `C:/x/scans` are one folder on Windows
+TEST(LibraryView, FolderFilterIgnoresSeparatorForm) {
+    TempDir t;
+    Project p = viewProject(t);
+    const std::string folder = pathToUtf8(t / "roll2");
+    const size_t expected = libraryEntries(p, false, {}, folder).size();
+    ASSERT_EQ(expected, 1u);
+    std::string slashed = folder, native = pathToUtf8(fs::path(folder).make_preferred());
+    std::replace(slashed.begin(), slashed.end(), '\\', '/');
+#if defined(_WIN32)
+    for (auto& s : p.scans) // what relinking by relPath stored before (backslashes)
+        s.path = pathToUtf8(fs::path(s.path).make_preferred());
+    std::replace(native.begin(), native.end(), '/', '\\');
+#endif
+    EXPECT_EQ(libraryEntries(p, false, {}, slashed).size(), expected) << "Qt's form";
+    EXPECT_EQ(libraryEntries(p, false, {}, native).size(), expected) << "the native form";
+    const auto all = libraryEntries(p, false);
+    for (const auto& e : all)
+        EXPECT_EQ(e.folder, normalizePathText(e.folder)) << "one form for the folder list";
+}
+
+// ---------------------------------------------------------------- A-L-L8, L10, L13 (U051)
+
+TEST(Library, BackupsWithTheSameStampSortNewestFirst) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    ASSERT_TRUE(saveLibrary(*lib, kT0)); // catalog-20261112-100000.fkproj
+    const fs::path dir = libraryBackupDir(lib->folder);
+    const std::string catalog = slurp(libraryCatalogPath(lib->folder));
+    // the clock went back: two more entries in the same second got -2 and -3 (and -10 sorts after -9)
+    for (const char* n : {"catalog-20261112-100000-2.fkproj", "catalog-20261112-100000-3.fkproj",
+                          "catalog-20261112-100000-10.fkproj", "catalog-20261112-095959.fkproj"})
+        writeText(dir / n, catalog);
+    std::vector<std::string> names;
+    for (const auto& f : libraryBackups(lib->folder))
+        names.push_back(pathToUtf8(f.filename()));
+    EXPECT_EQ(names, (std::vector<std::string>{
+                         "catalog-20261112-100000-10.fkproj", "catalog-20261112-100000-3.fkproj",
+                         "catalog-20261112-100000-2.fkproj", "catalog-20261112-100000.fkproj",
+                         "catalog-20261112-095959.fkproj"}));
+}
+
+TEST(Library, AClockSetBackKeepsTheHistoryGoing) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    for (int h = 0; h < kLibraryBackupsKept; ++h) { // ten hourly entries, the newest at hour 19
+        lib->catalog.name = "before " + std::to_string(h);
+        ASSERT_TRUE(saveLibrary(*lib, plus(kT0, (10 + h) * 3600)));
+    }
+    ASSERT_EQ(libraryBackups(lib->folder).size(), static_cast<size_t>(kLibraryBackupsKept));
+    // the clock is set back by a day: the work saved now is history too, and it is not the first to go
+    lib->catalog.name = "after 0";
+    ASSERT_TRUE(saveLibrary(*lib, plus(kT0, -12 * 3600)));
+    auto names = [&] {
+        std::vector<std::string> out;
+        for (const auto& f : libraryBackups(lib->folder))
+            if (auto p = loadProject(f)) out.push_back(p->name);
+        return out;
+    };
+    auto has = [&](const std::string& n) {
+        const auto v = names();
+        return std::find(v.begin(), v.end(), n) != v.end();
+    };
+    EXPECT_TRUE(has("after 0")) << "a clock set back stopped the history";
+    EXPECT_EQ(libraryBackups(lib->folder).size(), static_cast<size_t>(kLibraryBackupsKept));
+    EXPECT_FALSE(has("before 0")) << "the oldest entry goes first";
+    // still at most one entry per hour
+    lib->catalog.name = "after 0b";
+    ASSERT_TRUE(saveLibrary(*lib, plus(kT0, -12 * 3600 + 1800)));
+    EXPECT_FALSE(has("after 0b"));
+    lib->catalog.name = "after 1";
+    ASSERT_TRUE(saveLibrary(*lib, plus(kT0, -11 * 3600)));
+    EXPECT_TRUE(has("after 1"));
+    EXPECT_TRUE(has("after 0")) << "the entries written since the clock change are kept, the oldest go";
+    EXPECT_FALSE(has("before 1"));
+}
+
+TEST(Library, ARebuiltManifestKeepsItsIdAcrossOpens) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "Trip");
+    ASSERT_TRUE(lib.ok());
+    ASSERT_TRUE(saveLibrary(*lib));
+    fs::remove(libraryManifestPath(lib->folder));
+    fs::remove(pathFromUtf8(pathToUtf8(libraryManifestPath(lib->folder)) + ".bak"));
+    LibraryOpenInfo info;
+    auto a = openLibrary(lib->folder, &info);
+    ASSERT_TRUE(a.ok());
+    ASSERT_EQ(info.manifestSource, "catalog");
+    auto b = openLibrary(lib->folder, &info);
+    ASSERT_TRUE(b.ok());
+    EXPECT_FALSE(a->manifest.libraryId.empty());
+    EXPECT_EQ(a->manifest.libraryId, b->manifest.libraryId)
+        << "recovery snapshots are keyed by the id: a new one at every open hides them";
+    EXPECT_EQ(a->manifest.libraryId.size(), 36u) << "a UUID, as written by createLibrary";
+    EXPECT_NE(a->manifest.libraryId, lib->manifest.libraryId) << "derived from the catalog, not guessed";
+}
+
+TEST(Library, ASilentLockOfALiveProcessOnThisComputerIsHeldForLonger) {
+    // A-L-L13: macOS App Nap (or a debugger, or a suspended laptop lid on battery) can delay a live
+    // instance's heartbeat. On the same computer the process is seen to be alive: its lock stays held
+    // for kLibraryLockSuspendedGraceSeconds, then a process id reused by another program cannot keep it.
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner napping = thisLockOwner(); // this process: alive
+    ASSERT_EQ(acquireLibraryLock(lib->folder, napping, kT0)->state, LockState::acquired);
+    const LockOwner me = thisLockOwner(); // another session on this computer
+    ASSERT_NE(me.token, napping.token);
+    EXPECT_EQ(acquireLibraryLock(lib->folder, me, plus(kT0, 10 * 60))->state, LockState::held)
+        << "a live process whose heartbeat is late is not offered for takeover";
+    EXPECT_EQ(acquireLibraryLock(lib->folder, me, plus(kT0, kLibraryLockSuspendedGraceSeconds + 1))->state,
+              LockState::stale);
+    LockOwner elsewhere = me;
+    elsewhere.host = "another";
+    EXPECT_EQ(acquireLibraryLock(lib->folder, elsewhere, plus(kT0, kLibraryLockStaleSeconds + 1))->state,
+              LockState::stale)
+        << "another computer cannot see the process: the usual limit";
+}
+
+TEST(Library, AHolderWhoseHeartbeatWasLateKeepsItsLockWhenItRenewsBeforeATakeover) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    LockOwner a = thisLockOwner(), b = thisLockOwner();
+    a.host = "machine-a";
+    b.host = "machine-b";
+    ASSERT_EQ(acquireLibraryLock(lib->folder, a, kT0)->state, LockState::acquired);
+    // a was suspended for 5 minutes: b finds the lock stale and asks its user
+    auto seen = acquireLibraryLock(lib->folder, b, plus(kT0, 300));
+    ASSERT_TRUE(seen.ok());
+    ASSERT_EQ(seen->state, LockState::stale);
+    // a wakes up and beats before b's user answers
+    ASSERT_TRUE(refreshLibraryLock(lib->folder, a, plus(kT0, 310)));
+    auto took = takeOverLibraryLock(lib->folder, b, seen->lock, plus(kT0, 320));
+    ASSERT_TRUE(took.ok());
+    EXPECT_EQ(took->state, LockState::held) << "the lock renewed since b's user was asked stays a's";
+    EXPECT_TRUE(readLibraryLock(lib->folder, a, plus(kT0, 320)).ours);
+    EXPECT_TRUE(refreshLibraryLock(lib->folder, a, plus(kT0, 330)).ok());
 }

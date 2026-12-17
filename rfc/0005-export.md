@@ -19,7 +19,8 @@ Status: Accepted Â· Module: `core/src/export.cpp`, `core/src/output_stage.cpp` Â
 ## Naming
 `<ScanStem>_P<nn>_EDIT_v<nnn>.<ext>` for image areas; `<ScanStem>_P<nn>_FULL.<ext>` for full prints;
 `<ScanStem>_P<nn>_FINAL_v<nnn>.<ext>` for composites; `_SYNTH` suffix for synthetic frames. Never overwrite:
-the next free version number is chosen.
+the next free version number is chosen. When another writer takes that name before the final move, `exportRegion` / `compositeItem`
+write the next free version instead (`ExportReport::version`, U039a A-L-M3).
 
 ## Output plan drives every prompt; labelled straightening by default (v0.6.0-alpha.10, U010, UX-02, FK-010)
 

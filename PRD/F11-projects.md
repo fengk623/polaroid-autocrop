@@ -9,6 +9,8 @@ RFC: `rfc/0009-project.md`, ADR-0005, `docs/project-format.md` · Tests: `tests/
 - Atomic save (temp → flush → rename), previous version kept as `.fkproj.bak`; autosave every 2 minutes and on quit.
 - Corruption: falls back to `.bak` with a message.
 - Missing sources: relocate by folder (name + fingerprint).
+- F17 H4/M12 (U039b): removing a scan asks first, naming its prints and what they carry, and can be undone from the
+  notice; exports name the prints they skip because their scan file is missing.
 - Newer unknown schema: open read-only with an explicit message.
 - External graded versions list; revert item to original; conflict detection when a graded file changed since relink (SHA-256).
 - Project panel shows: project file size, cache size, size of referenced external files, estimated packaged size.

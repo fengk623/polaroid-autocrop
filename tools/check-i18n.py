@@ -3,6 +3,9 @@
 
 Sources: qsTr("…") in app/qml, tr("…") in app/src, and core error messages (makeError(Errc::…, "…"))
 which the app shows through QCoreApplication::translate("Errors", …).
+M-12: every detection warning and reason code the core writes (`warnings.push_back("code…")`,
+`reasons.push_back("code")`, snprintf'd "code: …" warnings) must be handled by the app's translation functions
+(Main.qml warningText, RightRail.qml reasonText), so no English code or detail reaches the Chinese UI.
 Usage: tools/check-i18n.py [--update]   (--update adds missing keys with empty values for translators)
 """
 import json
@@ -33,7 +36,9 @@ def collect() -> list[str]:
     for f in sorted((ROOT / "app" / "src").glob("*.cpp")):
         text = f.read_text(encoding="utf-8")
         found += [join_literals(r) for r in re.findall(r"(?<![A-Za-z_])tr\(\s*" + STRS, text)]
-    for f in sorted((ROOT / "core" / "src").rglob("*.cpp")):
+    # core error messages, also those made in headers (cancelledError() in fk/common.hpp) and by the app
+    core = sorted((ROOT / "core" / "src").rglob("*.cpp")) + sorted((ROOT / "core" / "include").rglob("*.hpp"))
+    for f in core + sorted((ROOT / "app" / "src").glob("*.cpp")):
         text = f.read_text(encoding="utf-8")
         found += [join_literals(r) for r in re.findall(r"makeError\(\s*Errc::\w+,\s*" + STRS, text)]
     out, seen = [], set()
@@ -45,7 +50,39 @@ def collect() -> list[str]:
     return out
 
 
+def detection_codes_unhandled() -> list[str]:
+    core = sorted((ROOT / "core" / "src").rglob("*.cpp"))
+    warnings, reasons = set(), set()
+    for f in core:
+        text = f.read_text(encoding="utf-8")
+        warnings.update(re.findall(r'warnings\.push_back\(\s*"([a-z]+(?:_[a-z]+)+)', text))
+        warnings.update(re.findall(r'snprintf\([^;]*?"([a-z]+(?:_[a-z]+)+):', text))
+        reasons.update(re.findall(r'reasons\.push_back\(\s*"([a-z]+(?:_[a-z]+)+)"', text))
+    main_qml = (ROOT / "app" / "qml" / "Main.qml").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "qml" / "RightRail.qml").read_text(encoding="utf-8")
+
+    def body(text: str, name: str) -> str:
+        i = text.find("function " + name + "(")
+        if i < 0:
+            return ""
+        j = text.find("\n        }\n", i)  # the function's closing brace (nested in cmd) or the map's end
+        k = text.find("\n    }\n", i)
+        ends = [e for e in (j, k) if e > i]
+        return text[i:min(ends)] if ends else text[i:]
+
+    wbody, rbody = body(main_qml, "warningText"), body(rail, "reasonText")
+    missing = [f"warning '{c}' (Main.qml warningText)" for c in sorted(warnings) if f'"{c}"' not in wbody]
+    missing += [f"reason '{c}' (RightRail.qml reasonText)" for c in sorted(reasons) if f'"{c}"' not in rbody]
+    return missing
+
+
 def main() -> int:
+    unhandled = detection_codes_unhandled()
+    if unhandled:
+        print(f"check-i18n: {len(unhandled)} detection codes are shown untranslated:")
+        for s in unhandled:
+            print("  -", s)
+        return 1
     strings = collect()
     table = json.loads(TABLE.read_text(encoding="utf-8")) if TABLE.exists() else {}
     flat = table.setdefault("*", {})

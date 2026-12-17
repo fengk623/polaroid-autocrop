@@ -16,8 +16,16 @@ Item {
         objectName: "scanCanvas"
         anchors.fill: parent
         app: App
-        surroundColor: Theme.surfaceCanvas
+        // F17 A19 (U038c): the chosen surround; canvas chrome from the theme (overlay colours: CONTRACT §4)
+        surroundColor: Theme.surroundColor(App.settings.canvasSurround)
+        chromeFill: Theme.badgeFill
+        chromeText: Theme.textPrimary
+        chromeLine: Theme.lineSection
+        accentColor: Theme.accent
+        markColor: Theme.glyphOnScrim
         focus: true
+        // right-click on the canvas outside every print: the surround choice
+        onContextMenuRequested: (pos, overPrint) => { if (!overPrint) surroundMenu.popup(scanCanvas, pos) }
         Keys.onPressed: (e) => {
             if (scanCanvas.handleActive && (e.key === Qt.Key_Left || e.key === Qt.Key_Right || e.key === Qt.Key_Up || e.key === Qt.Key_Down)) {
                 const s = (e.modifiers & Qt.ShiftModifier) ? 10 : 1
@@ -32,6 +40,20 @@ Item {
         Keys.onReleased: (e) => { if (e.key === Qt.Key_Space && !e.isAutoRepeat) { scanCanvas.spaceHeld = false; e.accepted = true } }
     }
 
+    // F17 A19: image surround (also View ▸ Canvas Surround and Settings)
+    FkMenu {
+        id: surroundMenu
+        objectName: "surroundMenu"
+        Repeater {
+            model: Theme.surroundChoices
+            FkMenuItem {
+                required property var modelData
+                text: modelData.text
+                keys: (App.settings.canvasSurround || "medium") === modelData.value ? "✓" : "" // the current one
+                onTriggered: App.setSetting("canvasSurround", modelData.value)
+            }
+        }
+    }
     // badges
     Column {
         anchors.top: parent.top
@@ -55,7 +77,9 @@ Item {
     // UX-03: which boundary the handles edit, always stated (colour of its outline + words), with the Shift hint
     Rectangle {
         objectName: "editTargetBadge"
+        // M-5: ⌘⇧H / Ctrl+Shift+H hides it with the other overlays (a clean view of the print)
         visible: App.currentItemId.length > 0 && scanCanvas.editTarget.length > 0 && scanCanvas.status.length === 0
+                 && scanCanvas.showOverlays
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.topMargin: 10
@@ -73,7 +97,7 @@ Item {
                 width: 10; height: 10; radius: 2
                 color: "transparent"
                 border.width: 2
-                border.color: scanCanvas.editTarget === "inner" ? "#F2C744" : "#3D8BFF"
+                border.color: scanCanvas.editTarget === "inner" ? Theme.overlayInner : Theme.overlayOuter
             }
             Text {
                 id: editText
@@ -107,12 +131,22 @@ Item {
         anchors.margins: 12
         color: Theme.surfaceWell
         border.color: Theme.lineSection
+        // P4: read again only when the scan's picture changes (the URL carries a revision; the rotation reloads it
+        // when the whole scan is turned, UX-04), never while hidden, off the UI thread, at the size it is shown
+        property int rev: 0
+        Connections {
+            target: App
+            function onScanImageChanged(id) { if (id === App.currentScanId) nav.rev++ }
+        }
         Image {
             id: navImg
+            objectName: "navigatorImage"
             anchors.fill: parent
             anchors.margins: 4
-            // the rotation in the URL reloads the navigator when the whole scan is turned (UX-04)
-            source: App.currentScanId.length ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + Date.now() : ""
+            source: nav.visible && navImg.visible && App.currentScanId.length
+                    ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + nav.rev : ""
+            sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+            asynchronous: true
             fillMode: Image.PreserveAspectFit
             cache: false
             visible: scanCanvas.mode === "scan"
@@ -165,9 +199,11 @@ Item {
     }
     // loading / error card
     Rectangle {
+        objectName: "canvasStatusCard"
         visible: App.scans.count > 0 && scanCanvas.status.length > 0
         anchors.centerIn: parent
-        width: Math.min(parent.width - 40, statusText.implicitWidth + 40)
+        // A-Q-L3: never wider than the canvas; a long message ("Cannot read scan: …" with a file name) wraps
+        width: Math.min(parent.width - 40, Math.max(statusText.implicitWidth, actions.implicitWidth) + 40)
         height: col.implicitHeight + 24
         radius: 6
         color: Theme.badgeFill
@@ -177,16 +213,21 @@ Item {
             spacing: 8
             Text {
                 id: statusText
+                objectName: "canvasStatusText"
                 text: scanCanvas.status
                 font.pixelSize: Theme.fontBody
                 color: Theme.textPrimary
                 Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: col.parent.width - 40
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                horizontalAlignment: Text.AlignHCenter
             }
             RowLayout {
+                id: actions
                 visible: App.currentScan.state === "missing" || App.currentScan.state === "error" || App.currentScan.state === "changed"
                 Layout.alignment: Qt.AlignHCenter
                 FkButton { text: qsTr("Relocate…"); onClicked: cmd.relocate() }
-                FkButton { text: qsTr("Remove from project"); onClicked: App.removeScan(App.currentScanId) }
+                FkButton { text: qsTr("Remove from project"); onClicked: cmd.removeScan(App.currentScanId) }
             }
         }
     }

@@ -6,12 +6,15 @@
 #include <QEvent>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QPointF>
+#include <QSize>
 #include <QString>
 
 #include <functional>
 
+class QQmlEngine;
 class QQuickItem;
 class QQuickWindow;
 
@@ -105,6 +108,18 @@ class SelfTest : public QObject {
     /// information panel (unknown stays unknown), manual order and everything kept after reopening, scan →
     /// prints, folders, one at a time, edit and back to the same print, edits recorded.
     void runLibraryGrid();
+    /// F17 U033 (A10–A13, SelfTestRatings.cpp): icon-drawn stars, swatches and flags (no glyphs), Shift + key
+    /// = apply and go to the next item (grid, single view, edit filmstrip), the HUD with its count, the key's
+    /// scope (selection in the grid, the current item elsewhere), the information panel's order and rows.
+    void runRatings();
+    /// F17 U035b (pro-polish §4.8, SelfTestFilmstrip.cpp): the filmstrip under the library single view (a
+    /// click shows that print, it follows the view), the current ring with its gap round the thumbnail, stars
+    /// and label bar with the option only, the height dragged at the top hairline (96–200 px, stored).
+    void runFilmstrip();
+    /// F17 U041 (SelfTestLibraryFlows.cpp): exploratory Library-workflow checks — importing what the library
+    /// already has, the same file twice, long non-ASCII names, the manual order changed under a filter and
+    /// kept after reopening, a filter that hides everything and Clear.
+    void runLibraryFlows();
     /// UX-06 part 2 (U021): the A1 flow from a new library to an edited print and back to it; switching
     /// workspaces keeps zoom, position, selection, unsaved changes and running jobs; opening and creating
     /// projects live in the Library workspace and a project opens in Edit Photos.
@@ -124,11 +139,78 @@ class SelfTest : public QObject {
     /// overflows or overlaps at any window size and rail width (it compacts in a fixed order); the centre
     /// column keeps its minimum; the workflow steps follow the current print and lead to each step.
     void runToolbar();
+    /// F17 U039b: re-detection keeps prints found again (H2) and asks about the scan it re-detects (H1);
+    /// removing a scan asks first (H4); a read-only library refuses every edit (M6); exports name the prints
+    /// they skip (M12).
+    void runDetectSafety();
+    /// Audit-logic 2026-12-15 (U039c): recovery snapshots of copies, the final output's depth consent and
+    /// profile, files opened by the system, per-project state and settings, file system work off the UI
+    /// thread (SelfTestLifecycle.cpp).
+    void runLifecycle();
+    /// F17 U040 (SelfTestEditFlows.cpp): edit-workflow flows end to end on their edge cases — Reset to
+    /// Detected after reopening, non-ASCII folders, very long scan names, exporting into a folder with
+    /// earlier exports.
+    void runEditFlows();
+    /// M-10: Detect Again gives an automatic upright the new detection's; a turn by hand stays (unless hand
+    /// edits are replaced); thumbnails and the single view follow.
+    void runRedetectUpright();
+    /// F17 U031 (A4, A5, A8): the workspace switch always on screen (also with the edit left rail hidden),
+    /// one activity indicator per workspace with a popover that cancels jobs, every removed top-bar action in
+    /// a menu with the same shortcut, the breadcrumb, toasts (three at most, 4 s / 8 s / until closed)
+    /// (SelfTestWorkspace.cpp).
+    void runWorkspaceActivity();
     /// FK-009 (U024): every visible text has glyphs in its font (no boxes), stays inside its box and its
     /// clipping parent (no cut words), key controls are not covered; dark and light, three window sizes,
     /// rails shown and folded, the three right-rail tabs and the main dialogs. Language and scale come from
     /// the process (CI runs English and Chinese, 1× and 2×). Returns the number of problems.
     int runTextLayout();
+    /// F17 A1/A3 (U030): every Theme token resolves in the dark and the light theme (no undefined value, no
+    /// transparent colour where none is intended, the light theme maps every role), and the text and state
+    /// colours meet WCAG contrast (text ≥ 4.5:1, state borders and marks ≥ 3:1) on the surfaces they are
+    /// used on, in both themes.
+    void runThemeTokens();
+    /// F17 A6/A7/A9/A23 (U032, SelfTestPanels.cpp): rail sections keep their state across a settings reload,
+    /// solo mode and expand/collapse all (mouse with modifiers, header menu, keyboard), the right rail's
+    /// full-width tabs and one-row steps, number fields reset by a double-click on the label in one undo
+    /// step, the changed dot, the wheel only with the focus.
+    void runPanels();
+    /// F17 A9: the right rail's label column from the widest label of the current language (also in the
+    /// text scenario, which CI runs in Chinese).
+    void runLabelColumn();
+    QList<QQuickItem*> railSections(const QString& railKey) const;
+    QQuickItem* sectionByKey(const QString& key) const;
+    QQuickItem* sectionHeader(QQuickItem* section) const;
+    void scrollIntoView(QQuickItem* item);
+    /// Every rail section open (true) or back to its default state (false).
+    void expandSections(bool expanded);
+    /// F17 (U038c): a handle-drag frame paints within the budget from the cached scan layer, the cache
+    /// changes no pixel (fit, after panning at 100 %, Full Print), the surround setting (A19) changes the
+    /// pixels around the scan — also in Full Print — and persists, the context menu offers it, and the canvas
+    /// chrome (label capsule, selected handle) takes the Theme's colours in both themes.
+    void runCanvasChrome();
+    /// F17 A20–A22 (U036, SelfTestDialogs.cpp): every dialog's buttons in both platform orders, Enter / Esc
+    /// and the destructive default, the home page's keys and relative dates, Tab / Shift+Tab hiding the
+    /// panels from the canvas and the library grid while Tab in a rail or a dialog still moves the focus.
+    void runDialogsHome();
+    /// F17 A15–A19 (U034, SelfTestLibrary.cpp): the library bar (≤ 36 px, fits), \ and the filter row, Clear,
+    /// the thumbnail size (slider, Ctrl/⌘ + wheel, kept), the empty states and their ways out, and the single
+    /// view as a loupe (Loading…, surround, Z / click / Space about the pointer, the full-resolution patch, I
+    /// and the brief overlay, edge chevrons).
+    void runLibraryLoupe();
+    /// U034: the library bar fits at 1100 px with the widest rails (scope chips, filter row open) and wider,
+    /// in the process's language; the text scenario runs it in Chinese and at 2× (runLibraryBarText).
+    void checkLibraryBarFit();
+    void runLibraryBarText();
+    /// The text of a File-menu entry by objectName, in the menu bar the platform builds ("" when absent).
+    QString menuEntryText(const QString& objectName) const;
+    /// M-11: File-menu items name the open document: 图库 while a library is open, 工程 for a project.
+    void checkFileMenuWording(bool library, const QString& where);
+    /// M-12: detection warnings with details read wholly in the UI language (no English detail in zh_CN).
+    void checkDetectionWarningText();
+    void runLibraryCell();     ///< U034b: the library grid cell (pro-polish §4.6)
+    void runLibraryCellText(); ///< U034b: the cell footer fits the smallest cell in this language and scale
+    int checkLibraryCellFooter(const QString& where);
+    QList<QQuickItem*> libraryCells() const;
     void doubleClick(QQuickItem* item, QPointF local = QPointF(-1, -1));
     /// Real input through the window system interface (as Qt Test): a key, a mouse event on `item` at
     /// `local`.
@@ -136,6 +218,9 @@ class SelfTest : public QObject {
     void mouse(QQuickItem* item, QPointF local, QEvent::Type type,
                Qt::KeyboardModifiers mods = Qt::NoModifier);
     QQuickItem* findItemIf(const std::function<bool(QQuickItem*)>& pred) const;
+    /// A right click / a pointer move with no button held (hover) through the window system interface.
+    void rightClick(QQuickItem* item, QPointF local);
+    void hover(QQuickItem* item, QPointF local);
     int inputTs_ = 0;
     void runTaskSafety(const QString& exportDir, const QString& projectPath);
     int scenarioMinIsWhite();
@@ -145,6 +230,60 @@ class SelfTest : public QObject {
     int scenarioUpright();
     /// FK-005: memory after each stage of a batch (`--scan <dir>`, FK_BENCH_SCANS=N).
     int scenarioMemory();
+    /// U038c: canvas paint and frame times (`--scenario canvasperf`; FK_BENCH_WINDOW=WxH, default 1440x900).
+    int scenarioCanvasPerf();
+    /// U038c: press at `from` on the canvas, `frames` moves by `step` (each waits for the frame it causes),
+    /// release. Paint ms (ScanCanvas::paint alone) and frame ms (input → frame swapped) per move: median,
+    /// p90, max; plus layer rebuilds and scrolls.
+    QJsonObject measureCanvasFrames(QQuickItem* canvas, QPointF from, QPointF step, int frames);
+    /// U038b: what the user waits for (import, project open, scan switches, full view, composite preview,
+    /// a library of FK_BENCH_LIBRARY scans) in <dir>/scenario-timings.json (SelfTestPerf.cpp).
+    int scenarioTimings();
+    /// U044: time and memory of each step on a very large scan (`--scenario largescan`, SelfTestLarge.cpp).
+    int scenarioLargeScan();
+    /// U038b: the checks that pin the app-side performance work (SelfTestPerf.cpp).
+    void runPerformance();
+    /// U038d: scan switches in the edit workspace (`passes` × 6 scans; every other later pass jumps from one
+    /// end of the strip to the other); `--scenario thumbs` runs it alone (FK_THUMB_PASSES, default 10).
+    void runEditThumbs(const QString& base, int passes);
+    /// U038e: a mask change re-blends from the kept samples (timed; compared with the full composite).
+    struct CompositeBlend {
+        double blendMs = -1, fullMs = -1, blendRequestMs = -1, fullRequestMs = -1;
+        bool identical = false;
+        QSize size;
+    };
+    CompositeBlend compositeBlendCheck(const QString& itemId, const QString& what, double budgetS);
+    /// A library of `n` scans in `dir` (n names of one small scan, cached thumbnails copied); its folder.
+    QString makeLibrary(int n, const QString& dir);
+    /// U047: checks for the defects the review of the F17 change found (SelfTestReview.cpp, ST-U047-n).
+    void runReview();
+    /// U050: the deferred low-severity QML defects (SelfTestLows.cpp, BUGLOG A-Q-L*, ST-1, ST-INT-10):
+    /// behaviour (full run, `--scenario lows`) and text fit (text scenario, full run).
+    void runLows();
+    void runLowsStates();
+    void runLowsAccessibility(const QString& base);
+    void runLowsThumbRevision(const QString& base);
+    void runLowsText();
+    /// M-2 (Mac acceptance): files chosen in a file panel (a QML list<url>) reach relinking by name.
+    void runFileUrls();
+    void runImportScanUrls(QQmlEngine* engine, const QString& base); // W-M2 (#68)
+    void runReviewMarks();                                           // W-12 (#70)
+    void runShortcutKeyNames();                                      // W-8 (#78)
+    /// U057 (SelfTestWinAcceptanceUi.cpp): the Windows acceptance findings W-2, W-4–W-7, W-9, W-10, W-13
+    /// (#73–#81).
+    void runWinAcceptance();
+    /// U062 (SelfTestWinRound2.cpp): the Windows re-test round 2 — N-1 (#89), N-2 (#90) and the remarks on
+    /// #69, #70, #76, #82.
+    void runWinRound2();
+    /// U063 (SelfTestWinRound3.cpp): the Windows re-test round 3 — #76 (a corner typed back as shown) and
+    /// #70 (the review state in the library; a hand-edited print is not accepted automatically).
+    void runWinRound3();
+    /// U064 (SelfTestWinRound4.cpp): the Windows re-test round 4 — #70 (the library single view's filmstrip
+    /// tip) and N-1b (#89: a graded file named without the version).
+    void runWinRound4();
+    /// W-10 (#80): every shown number field keeps its unit clear of the number (also in the text scenario).
+    void checkNumFieldUnits(const QString& where);
+    void runUnitText(); ///< W-10 in the text scenario: a print in Edit Photos, every right-rail tab
     QJsonArray observations_;
 
     AppController* app_;

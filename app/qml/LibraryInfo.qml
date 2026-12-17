@@ -1,5 +1,8 @@
-// UX-05 (U020): right rail of the library — the selected print's or scan's information (unknown values say so;
-// the capture time is never the scan date) and its rating, pick, colour label and text labels.
+// UX-05 (U020): right rail of the library — the selected print's or scan's rating, pick, colour label and text
+// labels (always open, on top), then its information (unknown values say so; the capture time is never the scan
+// date). F17 U033 (pro-polish-spec §4.10): icon-drawn stars, swatches and flags; information rows with the labels
+// right-aligned in a column as wide as the widest label of the language, values left; an unknown value is "—" in
+// tertiary text with the tooltip "Unknown"; the explanations sit in (i) tooltips.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
@@ -21,21 +24,76 @@ Rectangle {
     }
     Component.onCompleted: refresh()
     readonly property string unknown: qsTr("Unknown")
+    readonly property string captureTip: qsTr("The capture time comes only from the photo's own data; the scan date is shown apart.")
+    readonly property string identityTip: qsTr("Not written to exports: the privacy preset removes identity.")
+    // U033 (A13): the panel's stars, pick and colour act like the keys — every selected print in the grid, the
+    // print shown in the single view
+    readonly property string scope: App.libraryView.mode === "single" ? "current" : "selection"
+    function apply(values) { App.libraryApplyKey(values, scope, false) }
+    readonly property bool identityHidden: !!info.identityHidden && (info.artist || "").length > 0
+
+    // the label column: as wide as the widest label in this language (with room for an (i) where it has one),
+    // never more than 45 % of the rail
+    readonly property var rowLabels: [[qsTr("File name"), false], [qsTr("Library"), false], [qsTr("Copyright"), false],
+                                      [qsTr("Author"), true], [qsTr("Capture time"), true], [qsTr("Scanned"), false],
+                                      [qsTr("Pixel size"), false], [qsTr("File size"), false], [qsTr("DPI"), false],
+                                      [qsTr("Prints"), false], [qsTr("Status"), false]]
+    FontMetrics { id: labelMetrics; font.pixelSize: Theme.fontBody }
+    readonly property real labelColumn: {
+        let w = 0
+        for (const l of rowLabels)
+            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(l[0])) + (l[1] ? Theme.iconInline + Theme.spacingXs : 0))
+        return Math.min(w, Math.floor((rail.width - 2 * Theme.rowInset) * 0.45))
+    }
+
     component Row2: RowLayout {
+        id: r2
         property string label
         property string value
-        property bool known: value.length > 0
+        property string tip: "" // an (i) before the label with this explanation
+        readonly property bool known: value.length > 0
         Layout.fillWidth: true
-        spacing: 8
-        Text { text: parent.label; Layout.preferredWidth: 96; font.pixelSize: Theme.fontBody; color: Theme.textSecondary; elide: Text.ElideRight }
+        spacing: Theme.spacingMd
         Text {
-            Layout.fillWidth: true
-            text: parent.known ? parent.value : rail.unknown
+            objectName: "infoRowLabel"
+            Layout.preferredWidth: rail.labelColumn
+            Layout.alignment: Qt.AlignTop
+            horizontalAlignment: Text.AlignRight
+            text: r2.label
             font.pixelSize: Theme.fontBody
-            color: parent.known ? Theme.textPrimary : Theme.textTertiary
+            color: Theme.textSecondary
+            elide: Text.ElideLeft
+            Icon {
+                objectName: "infoTip"
+                property string tip: r2.tip
+                visible: r2.tip.length > 0
+                x: parent.width - parent.contentWidth - width - Theme.spacingXs
+                anchors.verticalCenter: parent.verticalCenter
+                name: "info"
+                size: Theme.iconInline
+                stroke: 1.4
+                color: tipHover.hovered ? Theme.textPrimary : Theme.textTertiary
+                HoverHandler { id: tipHover; margin: 4 }
+                ToolTip.visible: tipHover.hovered
+                ToolTip.text: tip
+                ToolTip.delay: 300
+            }
+        }
+        Text {
+            objectName: "infoRowValue"
+            readonly property string tip: r2.known ? "" : rail.unknown
+            Layout.fillWidth: true
+            text: r2.known ? r2.value : "—"
+            font.pixelSize: Theme.fontBody
+            font.features: ({ "tnum": 1 })
+            color: r2.known ? Theme.textPrimary : Theme.textTertiary
             wrapMode: Text.WrapAnywhere
             maximumLineCount: 3
             elide: Text.ElideRight
+            HoverHandler { id: valueHover; enabled: !r2.known }
+            ToolTip.visible: valueHover.hovered && tip.length > 0
+            ToolTip.text: tip
+            ToolTip.delay: 300
         }
     }
 
@@ -70,98 +128,96 @@ Rectangle {
                 width: rail.width
                 spacing: 0
                 visible: rail.id.length > 0
+                // ---- rating and labels: the most used controls, always open (no fold)
+                ColumnLayout {
+                    objectName: "infoRatingSection"
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.lineSection }
+                    Text {
+                        objectName: "infoRatingTitle"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Theme.sectionHeader
+                        leftPadding: Theme.rowInset
+                        verticalAlignment: Text.AlignVCenter
+                        text: qsTr("Rating and labels")
+                        font.pixelSize: Theme.fontSectionTitle
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                        elide: Text.ElideRight
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.rowInset
+                        Layout.rightMargin: Theme.rowInset
+                        Layout.bottomMargin: 10
+                        spacing: Theme.spacingMd
+                        RatingStars {
+                            objectName: "infoRating"
+                            value: rail.info.rating || 0
+                            size: Theme.iconButton
+                            interactive: !App.readOnly
+                            tip: qsTr("Rating: 0–5 on the keyboard, Shift + key moves on; click the set star to clear")
+                            onPicked: (v) => rail.apply({ rating: v })
+                        }
+                        FlagButtons {
+                            objectName: "infoPick"
+                            value: rail.info.pick || "none"
+                            interactive: !App.readOnly
+                            onPicked: (v) => rail.apply({ pick: v })
+                        }
+                        ColorLabelPicker {
+                            objectName: "infoColor"
+                            Layout.leftMargin: -4 // the swatch, not its ring, lines up with the stars
+                            value: rail.info.colorLabel || "none"
+                            interactive: !App.readOnly
+                            onPicked: (v) => rail.apply({ colorLabel: v })
+                        }
+                        Text { text: qsTr("Text labels (comma-separated)"); font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
+                        TextField {
+                            id: labels
+                            objectName: "infoLabels"
+                            Layout.fillWidth: true
+                            enabled: !App.readOnly
+                            font.pixelSize: Theme.fontBody
+                            color: Theme.textPrimary
+                            text: (rail.info.textLabels || []).join(", ")
+                            background: Rectangle { radius: Theme.radius; color: Theme.controlFill; border.color: labels.activeFocus ? Theme.accent : Theme.controlStroke; border.width: labels.activeFocus ? 2 : 1 }
+                            // H3: the field shows this print's (or scan's) labels, so an edit is this one's labels; leaving
+                            // the field without changing them writes nothing (it copied them onto every selected print)
+                            onEditingFinished: {
+                                const typed = text.split(/[,，]/).map((x) => x.trim()).filter((x) => x.length > 0)
+                                const shown = (rail.info.textLabels || [])
+                                if (rail.id.length === 0 || typed.join("\n") === shown.join("\n")) return
+                                App.setLibraryMeta(rail.id, { textLabels: typed })
+                            }
+                        }
+                        Text {
+                            visible: !rail.scansList && rail.scope === "selection" && App.selectedItemIds.length > 1
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: qsTr("Text labels belong to the print shown; stars, pick and colour apply to all %n selected prints.", "", App.selectedItemIds.length)
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textTertiary
+                        }
+                    }
+                }
                 Section {
+                    objectName: "infoInformationSection"
                     title: qsTr("Information")
+                    sectionKey: "libraryInfo.information"
                     Row2 { label: qsTr("File name"); value: rail.info.fileName || "" }
                     Row2 { label: qsTr("Library"); value: rail.info.library || "" }
                     Row2 { label: qsTr("Copyright"); value: rail.info.copyright || "" }
-                    Row2 { label: qsTr("Author"); value: rail.info.artist || "" }
-                    Text {
-                        visible: !!rail.info.identityHidden && (rail.info.artist || "").length > 0
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: qsTr("Not written to exports: the privacy preset removes identity.")
-                        font.pixelSize: Theme.fontCaption
-                        color: Theme.textTertiary
-                    }
-                    Row2 { objectName: "infoCaptured"; label: qsTr("Capture time"); value: rail.info.captured || "" }
+                    Row2 { label: qsTr("Author"); value: rail.info.artist || ""; tip: rail.identityHidden ? rail.identityTip : "" }
+                    Row2 { objectName: "infoCaptured"; label: qsTr("Capture time"); value: rail.info.captured || ""; tip: rail.captureTip }
                     Row2 { label: qsTr("Scanned"); value: rail.info.scanned || "" }
                     Row2 { label: qsTr("Pixel size"); value: rail.info.pixels || "" }
                     Row2 { label: qsTr("File size"); value: rail.info.fileBytes || "" }
                     Row2 { label: qsTr("DPI"); value: rail.info.dpi || "" }
                     Row2 { visible: rail.info.kind === "scan"; label: qsTr("Prints"); value: rail.info.kind === "scan" ? String(rail.info.prints) : "" }
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: qsTr("The capture time comes only from the photo's own data; the scan date is shown apart.")
-                        font.pixelSize: Theme.fontCaption
-                        color: Theme.textTertiary
-                    }
-                }
-                Section {
-                    title: qsTr("Rating and labels")
-                    RowLayout {
-                        spacing: 2
-                        Repeater {
-                            model: 5
-                            delegate: Text {
-                                required property int index
-                                objectName: "star" + (index + 1)
-                                text: index < (rail.info.rating || 0) ? "★" : "☆"
-                                font.pixelSize: 20
-                                color: index < (rail.info.rating || 0) ? Theme.warning : Theme.textTertiary
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: !App.readOnly
-                                    cursorShape: Qt.PointingHandCursor
-                                    // clicking the current rating again clears it
-                                    onClicked: App.libraryApply({ rating: (rail.info.rating === parent.index + 1) ? 0 : parent.index + 1 })
-                                }
-                            }
-                        }
-                        Text {
-                            text: qsTr("0–5 on the keyboard")
-                            font.pixelSize: Theme.fontCaption
-                            color: Theme.textTertiary
-                            leftPadding: 6
-                        }
-                    }
-                    Segmented {
-                        objectName: "infoPick"
-                        model: [{ text: qsTr("Picked"), value: "picked", tip: "P" }, { text: qsTr("Unflagged"), value: "none", tip: "U" },
-                                { text: qsTr("Rejected"), value: "rejected", tip: "X" }]
-                        value: rail.info.pick || "none"
-                        enabled: !App.readOnly
-                        onActivated: (x) => App.libraryApply({ pick: x })
-                    }
-                    RowLayout {
-                        spacing: 6
-                        Repeater {
-                            model: [{ c: "none", col: "transparent" }, { c: "red", col: "#E5484D" }, { c: "yellow", col: "#F2C744" },
-                                    { c: "green", col: "#38C172" }, { c: "blue", col: "#3D8BFF" }, { c: "purple", col: "#A36EF2" }]
-                            delegate: Rectangle {
-                                required property var modelData
-                                width: 20; height: 20; radius: 10
-                                color: modelData.col
-                                border.width: rail.info.colorLabel === modelData.c ? 2 : 1
-                                border.color: rail.info.colorLabel === modelData.c ? Theme.accent : Theme.lineSection
-                                Text { anchors.centerIn: parent; visible: parent.modelData.c === "none"; text: "∅"; font.pixelSize: 11; color: Theme.textTertiary }
-                                MouseArea { anchors.fill: parent; enabled: !App.readOnly; onClicked: App.libraryApply({ colorLabel: parent.modelData.c }) }
-                            }
-                        }
-                    }
-                    Text { text: qsTr("Text labels (comma-separated)"); font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
-                    TextField {
-                        id: labels
-                        objectName: "infoLabels"
-                        Layout.fillWidth: true
-                        enabled: !App.readOnly
-                        font.pixelSize: Theme.fontBody
-                        color: Theme.textPrimary
-                        text: (rail.info.textLabels || []).join(", ")
-                        background: Rectangle { radius: Theme.radius; color: Theme.controlFill; border.color: labels.activeFocus ? Theme.accent : Theme.controlStroke; border.width: labels.activeFocus ? 2 : 1 }
-                        onEditingFinished: App.libraryApply({ textLabels: text.split(/[,，]/) })
-                    }
+                    // W-12c (#70): the print's workflow and review state, the words of the Edit panel and the filmstrip
+                    Row2 { objectName: "infoStatus"; visible: rail.info.kind === "print"; label: qsTr("Status"); value: rail.info.kind === "print" ? (rail.info.status || "") : "" }
                 }
             }
         }

@@ -1,6 +1,37 @@
 #include "util.hpp"
 
+#include <QFileInfo>
+
 namespace fkapp {
+
+QString withoutExtendedPrefix(const QString& path) {
+    for (const QString& unc : {QStringLiteral("\\\\?\\UNC\\"), QStringLiteral("//?/UNC/")})
+        if (path.startsWith(unc, Qt::CaseInsensitive)) return path.left(2) + path.mid(unc.size());
+    for (const QString& ext : {QStringLiteral("\\\\?\\"), QStringLiteral("//?/")})
+        if (path.startsWith(ext)) return path.mid(ext.size());
+    return path;
+}
+
+QString localPath(const QVariant& v) {
+    QVariant x = v;
+    if (x.metaType() == QMetaType::fromType<QJSValue>()) x = x.value<QJSValue>().toVariant();
+    if (x.metaType() == QMetaType::fromType<QUrl>()) {
+        const QUrl u = x.toUrl();
+        return withoutExtendedPrefix(u.isLocalFile() ? u.toLocalFile() : u.toString());
+    }
+    const QString s = x.toString();
+    // only a "file:" text is a URL; anything else is a path as typed (C:\…, \\server\…, a name with # or %)
+    if (s.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+        const QUrl u(s, QUrl::TolerantMode);
+        if (u.isLocalFile()) return withoutExtendedPrefix(u.toLocalFile());
+    }
+    return withoutExtendedPrefix(s);
+}
+
+bool isTiffScanName(const QString& path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return suffix == QLatin1String("tif") || suffix == QLatin1String("tiff");
+}
 
 QVariantMap shapeToVariant(const fk::Shape& s) {
     QVariantMap m;

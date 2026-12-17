@@ -1,0 +1,10 @@
+{
+  "schema": "fk.lock/1",
+  "pid": 4242,
+  "host": "example-host",
+  "user": "example",
+  "app": "FrameKeeper fixture",
+  "token": "tok-fixture-0001",
+  "startedAt": "2026-10-02T09:00:00Z",
+  "heartbeatAt": "2026-10-02T09:00:00Z"
+}

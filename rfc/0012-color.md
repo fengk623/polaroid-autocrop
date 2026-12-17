@@ -39,3 +39,17 @@ live in `relinked.transform` (dropped by earlier versions on save → handled as
 Tests: core `GradedProfile.*` (3: Adobe RGB scan → sRGB export → untagged graded file restored with mean error
 < 0.1 % vs ≈ 1 % when assumed to be in the scan's space, frame unchanged; unreadable/unknown profiles not guessed;
 saved with the project); self-test FK-003 checks (4).
+
+## Precision and speed of transforms (U038a, 2026-12-15)
+
+- Inputs or outputs of 16 bits or more run LittleCMS's full-precision pipeline (`cmsFLAGS_NOOPTIMIZE`, T11): its
+  own optimisation is thousands of 16-bit codes off near black, and up to 29 8-bit codes off for 16-bit → 8-bit
+  (measured, `test_perf_paths`). 8-bit → 8-bit keeps LittleCMS's optimisation (unchanged; up to 3 codes off).
+- 16-bit or float RGB → 8-bit RGB between matrix-shaper profiles (the display) uses a table fast path built from
+  the full pipeline: input TRC table (65 536 entries per channel; float input is quantised to 16 bits), the affine
+  map between the linear spaces (intent and black-point compensation included), and the 255 linear thresholds of
+  each output code. It is checked against the full pipeline on ≈ 45 000 colours whenever a transform is created
+  and used only if no output differs by more than 1 code (`Color.EightBitOutputOptimisedWithinOneCode`); otherwise
+  the full pipeline stays. 4–7× faster (PERFORMANCE-BUDGET §3.2). This also covers a 16-bit scan exported to an
+  8-bit file with a profile conversion (≤ 1 code from before).
+

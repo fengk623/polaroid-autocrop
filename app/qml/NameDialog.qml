@@ -18,12 +18,17 @@ FkDialog {
             font.pixelSize: Theme.fontBody
             color: Theme.textPrimary
             background: Rectangle { radius: Theme.radius; color: Theme.controlFill; border.color: field.activeFocus ? Theme.accent : Theme.controlStroke; border.width: field.activeFocus ? 2 : 1 }
-            onAccepted: { d.done(text); d.close() }
+            onAccepted: buttons.accept() // Enter is the row's shortcut; this covers a field that takes the key
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            FkButton { text: qsTr("Cancel"); onClicked: d.close() }
-            FkButton { primary: true; text: qsTr("Save"); enabled: field.text.trim().length > 0; onClicked: { d.done(field.text); d.close() } }
+        FkButtonRow {
+            id: buttons
+            Layout.fillWidth: true
+            dialog: d
+            focusOnOpen: false // the field has the focus
+            primaryName: "nameDialogSave"
+            primaryText: qsTr("Save")
+            primaryEnabled: field.text.trim().length > 0
+            onAccepted: { if (!d.visible) return; d.done(field.text); d.close() }
         }
     }
     onOpened: field.forceActiveFocus()

@@ -1,5 +1,6 @@
 #include "tiff_util.hpp"
 
+#include "file_safety.hpp"
 #include "fk/color.hpp"
 
 #include <cstdarg>
@@ -30,7 +31,7 @@ void installHandlers() {
 TIFF* tiffOpenPath(const std::filesystem::path& p, const char* mode) {
     installHandlers();
 #if defined(_WIN32)
-    return TIFFOpenW(p.wstring().c_str(), mode);
+    return TIFFOpenW(win32Path(p).c_str(), mode); // `\\?\` when long (A-L-M4)
 #else
     return TIFFOpen(p.c_str(), mode);
 #endif
@@ -149,6 +150,10 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
         TIFFGetField(t, TIFFTAG_TILELENGTH, &info.tileHeight);
         if (info.tileWidth == 0 || info.tileHeight == 0)
             return makeError(Errc::damaged_file, "Invalid TIFF tile size");
+        if (info.tileWidth > kMaxTiffTileSide || info.tileHeight > kMaxTiffTileSide ||
+            TIFFTileSize64(t) > kMaxTiffTileBytes)
+            return makeError(Errc::damaged_file, "Invalid TIFF tile size (the file is damaged)",
+                             std::to_string(info.tileWidth) + " x " + std::to_string(info.tileHeight));
     } else {
         uint32_t rps = 0;
         TIFFGetFieldDefaulted(t, TIFFTAG_ROWSPERSTRIP, &rps);

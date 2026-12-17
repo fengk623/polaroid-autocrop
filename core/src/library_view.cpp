@@ -115,8 +115,8 @@ std::vector<LibraryEntry> libraryEntries(const Project& p, bool prints, const st
     int order = 0;
     for (const auto& s : p.scans) {
         const std::filesystem::path path = pathFromUtf8(s.path);
-        const std::string dir = pathToUtf8(path.parent_path());
-        if (!folder.empty() && dir != folder) continue;
+        const std::string dir = normalizePathText(pathToUtf8(path.parent_path()));
+        if (!folder.empty() && !samePathText(dir, folder)) continue; // A-L-M9: `C:\\x` is `C:/x`
         std::string ext = pathToUtf8(path.extension());
         if (!ext.empty() && ext.front() == '.') ext.erase(ext.begin());
         LibraryEntry base;
