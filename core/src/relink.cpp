@@ -177,6 +177,18 @@ std::optional<EditFileName> parseEditFileName(const std::string& stem) {
             return e;
         }
     }
+    // N-1b (#89): "<scan>_Pnn_EDIT" + a separator + anything, without "_vNNN" ("…_P01_EDIT-graded"): print
+    // Pnn of that scan, version 0 = its latest export. Still weak evidence (RFC-0006 §Relink v2). A
+    // malformed version ("_EDIT_v001graded") is not read as "no version".
+    static const std::regex unversioned(R"re(^(.*)_P(\d{2,3})_EDIT(?!_v\d)[-_ .(].+$)re");
+    std::smatch m;
+    if (std::regex_match(stem, m, unversioned)) {
+        EditFileName e;
+        e.scanStem = m[1].str();
+        e.itemIndex = std::stoi(m[2].str());
+        e.version = 0;
+        return e;
+    }
     return std::nullopt;
 }
 

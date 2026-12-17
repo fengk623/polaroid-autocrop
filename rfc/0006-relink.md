@@ -9,7 +9,10 @@ Status: Accepted · Module: `core/src/relink.cpp`, `core/src/relink_assess.cpp` 
   sidecar (exact name, then stems with editor suffixes removed: `-Edit`, `_edit`, ` copy`, ` (1)`, `-1`…`-9`,
   then — N-1, #89 — the exported name when the stem starts with it and continues after a separator `-`, `_`,
   space, `.` or `(`: `<exported>-graded`, `<exported> final v2`) → file-name regex
-  `^(.*)_P(\d{2,3})_EDIT_v(\d{3,})` on those stems → none.
+  `^(.*)_P(\d{2,3})_EDIT_v(\d{3,})` on those stems, then — N-1b, #89 round 4 — `<scan>_Pnn_EDIT` + a separator
+  (`-`, `_`, space, `.`, `(`) + anything without the `_vNNN` version (`<scan>_P01_EDIT-graded`), which names
+  print Pnn of that scan and is taken as its latest export (a malformed version such as `_EDIT_v001graded` is
+  not read as "no version") → none.
 - `RelinkCheck check(candidate, edited)`: size/aspect/orientation, bit depth, ICC presence/equality,
   signature correlation (pass ≥ 0.80), producing `actions[]` the UI must confirm (scale, rotate, assume ICC, accept lower depth).
 - Sidecar schema `fk.sidecar/1` (`docs/project-format.md §4`).
@@ -32,7 +35,7 @@ matching sources are **evidence**, weighed together; a conflict is shown, never 
 | --- | --- | --- | --- |
 | File SHA-256 | equals the record's file SHA-256 (unchanged export) | — | decisive (+10) |
 | Embedded IDs (XMP) | item id equals the option (+1 if the edit-version id does too) | the file names another print of this project | strong (±3) |
-| File name `<scan>_Pnn_EDIT_vNNN` (editor suffixes `-Edit`, `_edit`, ` copy`, ` (n)`, `-n`, `_n` stripped; any addition after the exported name and a separator, e.g. `-graded`, is ignored — N-1, #89) | scan stem and print index equal the option (+0.5 if the version does too) | names another print of this project | weak (±1) |
+| File name `<scan>_Pnn_EDIT_vNNN` (editor suffixes `-Edit`, `_edit`, ` copy`, ` (n)`, `-n`, `_n` stripped; any addition after the exported name and a separator, e.g. `-graded`, is ignored — N-1, #89; `<scan>_Pnn_EDIT` + separator + anything without `_vNNN`, e.g. `…_P01_EDIT-graded`, names the print without a version — N-1b) | scan stem and print index equal the option (+0.5 if the version does too; a name without a version counts as the print's latest export) | names another print of this project | weak (±1) |
 | Content signature (best of 4 rotations) | correlation ≥ 0.80 | correlation < 0.50 | +2…+4 / −2 |
 | User target | option belongs to the chosen print | other prints are not considered | restricts |
 

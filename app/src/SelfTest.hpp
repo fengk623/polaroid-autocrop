@@ -278,6 +278,9 @@ class SelfTest : public QObject {
     /// U063 (SelfTestWinRound3.cpp): the Windows re-test round 3 — #76 (a corner typed back as shown) and
     /// #70 (the review state in the library; a hand-edited print is not accepted automatically).
     void runWinRound3();
+    /// U064 (SelfTestWinRound4.cpp): the Windows re-test round 4 — #70 (the library single view's filmstrip
+    /// tip) and N-1b (#89: a graded file named without the version).
+    void runWinRound4();
     /// W-10 (#80): every shown number field keeps its unit clear of the number (also in the text scenario).
     void checkNumFieldUnits(const QString& where);
     void runUnitText(); ///< W-10 in the text scenario: a print in Edit Photos, every right-rail tab

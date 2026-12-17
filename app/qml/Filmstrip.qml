@@ -131,8 +131,12 @@ Rectangle {
             Accessible.name: label + " " + scanName
             ToolTip.visible: hovered
             ToolTip.delay: 600
-            // W-12c (#70): the library's filmstrip names the review state too, as Edit's does
-            ToolTip.text: label + (scanName.length ? " · " + scanName : "") + "\n" + cmd.statusText(cell)
+            // W-12c (#70): the library's filmstrip names the review state too, as Edit's does. W-12d (#70, round
+            // 4): the library list has no confidence / reviewed roles, so statusText() read every print as
+            // "review required"; it carries the Status row's own text (AppController::libraryPrintStatus)
+            readonly property string status: strip.library ? (model.status || "") : cmd.statusText(cell)
+            readonly property string tipText: label + (scanName.length ? " · " + scanName : "") + (status.length ? "\n" + status : "")
+            ToolTip.text: tipText
             function choose(shift, toggle) {
                 if (strip.library) {
                     App.librarySelect(itemId, shift, toggle)
