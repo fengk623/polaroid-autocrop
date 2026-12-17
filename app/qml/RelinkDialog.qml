@@ -40,6 +40,7 @@ FkDialog {
         const o = (r.options || [])[value]
         if (!o) return
         r.choice = value
+        r.userChosen = true
         for (const k of choiceKeys) r[k] = o[k]
         r.accept = o.ok === true
         r.message = o.message || ""
@@ -57,11 +58,6 @@ FkDialog {
         r.accept = r.ok === true
         next[index] = r
         rows = next
-    }
-    function indexIn(model, value) {
-        for (let i = 0; i < model.length; ++i)
-            if (model[i].value === value) return i
-        return 0
     }
     // FK-003: a graded file without a usable profile — how its colours are read is chosen, never guessed
     function needsIcc(r) { return (r.actions || []).indexOf("choose_icc") >= 0 && !r.iccSha256 }
@@ -109,6 +105,8 @@ FkDialog {
     }
     function decisionText(r) {
         if (r.decision === "unique") return r.newAlignment ? qsTr("new alignment") : qsTr("matched")
+        // N-1 (#89): a print chosen by hand is no longer waiting for a choice
+        if (r.userChosen === true && typeof r.choice === "number" && r.choice >= 0) return qsTr("chosen by you")
         if (r.decision === "ambiguous") return qsTr("choose")
         return qsTr("no match")
     }
@@ -160,13 +158,16 @@ FkDialog {
                         }
                         Text { Layout.fillWidth: true; text: rowItem.modelData.fileName; elide: Text.ElideMiddle; font.pixelSize: Theme.fontBody; color: Theme.textPrimary }
                         Badge {
+                            objectName: "relinkDecision"
                             text: d.decisionText(rowItem.modelData)
                         }
                         FkCombo {
                             Layout.preferredWidth: 260
+                            objectName: "relinkChoice"
                             model: d.choiceModel(rowItem.modelData)
-                            // index from the model itself (indexOfValue is not re-evaluated when the model changes)
-                            currentIndex: d.indexIn(model, rowItem.modelData.choice === undefined ? -1 : rowItem.modelData.choice)
+                            // N-1 (#89): FkCombo shows its `value` (a `currentIndex` set here was replaced by
+                            // FkCombo's own index once the list arrived, so every row read "Choose the print…")
+                            value: rowItem.modelData.choice === undefined ? -1 : rowItem.modelData.choice
                             onPicked: (v) => { if (v !== -1) d.choose(rowItem.index, v) }
                         }
                     }
@@ -190,7 +191,7 @@ FkDialog {
                         FkCombo {
                             Layout.preferredWidth: 240
                             model: d.orientationModel(rowItem.modelData)
-                            currentIndex: d.indexIn(model, d.needsOrientation(rowItem.modelData) ? -1 : rowItem.modelData.rotate)
+                            value: d.needsOrientation(rowItem.modelData) ? -1 : rowItem.modelData.rotate
                             onPicked: (v) => { if (v !== -1) d.setRotation(rowItem.index, v) }
                         }
                     }
@@ -207,8 +208,7 @@ FkDialog {
                         FkCombo {
                             Layout.preferredWidth: 280
                             model: d.iccModel(rowItem.modelData)
-                            currentIndex: d.indexIn(model, d.needsIcc(rowItem.modelData) ? ""
-                                                    : rowItem.modelData.iccChoice + "|" + rowItem.modelData.iccSha256)
+                            value: d.needsIcc(rowItem.modelData) ? "" : rowItem.modelData.iccChoice + "|" + rowItem.modelData.iccSha256
                             onPicked: (v) => { if (v) d.setIcc(rowItem.index, v.split("|")[0], v.split("|")[1]) }
                         }
                         FkButton { text: qsTr("Profile file…"); onClicked: { d.iccRow = rowItem.index; iccFileDialog.open() } }

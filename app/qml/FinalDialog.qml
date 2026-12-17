@@ -29,12 +29,13 @@ FkDialog {
                   + " " + qsTr("%n print(s) ready.", "", (d.plan.ready || []).length)
         }
         Text {
+            objectName: "finalSkipped"
             visible: (d.plan.missing || []).length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             font.pixelSize: Theme.fontCaption
             color: Theme.warning
-            text: qsTr("Skipped (no graded file relinked): %1").arg((d.plan.missing || []).map(x => x.label).join(", "))
+            text: qsTr("Skipped (no graded file relinked): %1").arg((d.plan.missing || []).map(x => x.scan ? x.label + " · " + x.scan : x.label).join(", "))
         }
         FkCheck { id: scaleBox; visible: (d.plan.actions || []).indexOf("scale") >= 0; text: qsTr("Allow scaling graded files that were resized (same aspect ratio)") }
         FkCheck { id: depthBox; visible: (d.plan.actions || []).indexOf("accept_lower_depth") >= 0; text: qsTr("Accept graded files with a lower bit depth than the scan") }

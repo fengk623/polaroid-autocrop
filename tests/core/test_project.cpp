@@ -581,6 +581,30 @@ TEST(RelinkV2, EditorSuffixUnderscoreNumberIsStripped) {
     EXPECT_TRUE(a.options[0].contentPass);
 }
 
+TEST(RelinkV2, AnAdditionAfterTheExportedNameStillNamesThePrint) {
+    // N-1 (#89): graded copies named "<exported name>-graded" or "<exported name> final v2" start with the
+    // exported name; the name is weak evidence, so a prefix up to a separator counts
+    for (const char* stem :
+         {"roll1_P01_EDIT_v001-graded", "roll1_P01_EDIT_v001_graded", "roll1_P01_EDIT_v001 final v2",
+          "roll1_P01_EDIT_v001.graded", "roll1_P01_EDIT_v001-Edit-graded"}) {
+        const auto e = parseEditFileName(stem);
+        ASSERT_TRUE(e.has_value()) << stem;
+        EXPECT_EQ(e->scanStem, "roll1") << stem;
+        EXPECT_EQ(e->itemIndex, 1) << stem;
+        EXPECT_EQ(e->version, 1) << stem;
+    }
+    // not a prefix: digits run on, or no separator
+    EXPECT_FALSE(parseEditFileName("roll1_P01_EDIT_v001graded").has_value());
+    const auto longer = parseEditFileName("roll1_P01_EDIT_v0012");
+    ASSERT_TRUE(longer.has_value());
+    EXPECT_EQ(longer->version, 12);
+    auto f = smoothExport();
+    const auto a = assessRelink(describe(plainCopy(*f, "roll1_P01_EDIT_v001-graded.png")), f->p);
+    EXPECT_EQ(a.decision, RelinkDecision::unique);
+    ASSERT_FALSE(a.options.empty());
+    EXPECT_TRUE(hasEvidence(a.options[0], EvidenceKind::file_name, true));
+}
+
 TEST(RelinkV2, EmbeddedIdsAndContentThatDisagreeAreShownAsAConflict) {
     auto f = smoothExport();
     RelinkInput in = describe(plainCopy(*f, "x.png"));

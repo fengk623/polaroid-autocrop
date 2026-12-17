@@ -192,6 +192,13 @@ std::vector<std::string> sidecarStemCandidates(const std::string& stem) {
         if (cur.empty()) break;
         out.push_back(cur);
     }
+    // N-1 (#89): an addition after the exported name ("<scan>_P01_EDIT_v001-graded", "… final v2"): the
+    // exported name up to a separator. File-name evidence is weak (RFC-0006 §Relink v2), so a prefix is
+    // enough.
+    static const std::regex exported(R"re(^(.*_P\d{2,3}_EDIT_v\d{3,})[-_ .(].+$)re");
+    std::smatch m;
+    if (std::regex_match(stem, m, exported) && std::find(out.begin(), out.end(), m[1].str()) == out.end())
+        out.push_back(m[1].str());
     return out;
 }
 

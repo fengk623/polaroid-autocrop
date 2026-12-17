@@ -88,6 +88,23 @@ QString reviewStatus(const fk::ItemRecord& it) {
     return AppController::tr("Review required");
 }
 
+/// W-6 remark (#76): where a print's detected boundaries came from — a template places them, detection
+/// otherwise (itemFromDetection marks template placements with the reason "template")
+fk::BoundarySource detectedSource(const fk::ItemRecord& it) {
+    return std::find(it.reasons.begin(), it.reasons.end(), "template") != it.reasons.end()
+               ? fk::BoundarySource::templated
+               : fk::BoundarySource::automatic;
+}
+
+/// the same boundary within a micro-pixel (the corner fields and the drag write doubles)
+bool sameShape(const fk::Shape& a, const fk::Shape& b) {
+    if (a == b) return true;
+    if (a.kind != b.kind || a.kind != fk::ShapeKind::quad) return false;
+    for (int i = 0; i < 4; ++i)
+        if (fk::norm(a.quad.p[i] - b.quad.p[i]) >= 1e-6) return false;
+    return true;
+}
+
 QString sourceName(fk::BoundarySource s) {
     switch (s) {
     case fk::BoundarySource::automatic:
@@ -2050,8 +2067,9 @@ QVariantMap AppController::libraryLoupe(const QString& id) const {
             status << tr("Relinked");
         else if (!it->edits.empty())
             status << tr("Exported");
-        else
-            status << reviewStatus(*it);
+        // W-12 wording (#70): the review state stays visible after export ("Exported · Accepted
+        // automatically"), as in the Edit panel and the filmstrip tooltip
+        status << reviewStatus(*it);
         if (confidenceClass(it->confidence) == QLatin1String("low")) status << tr("Low confidence");
     } else {
         status << tr("%n print(s)", "", static_cast<int>(s->items.size()));
@@ -3478,12 +3496,17 @@ void AppController::commitShape(const std::string& itemId, bool outer, const fk:
         if (same) return; // a drag back to the start is not an undo step
     }
     pushUndo(*it);
+    // W-6 remark (#76): the edited state follows the values — a boundary put back exactly where detection
+    // (or the template) placed it, corner by corner or by a double-click reset, is no longer "edited"
+    const auto d = detected_.find(itemId);
+    const bool asDetected = d != detected_.end() && sameShape(outer ? d->second.first : d->second.second, s);
+    const fk::BoundarySource src = asDetected ? detectedSource(*it) : fk::BoundarySource::manual;
     if (outer) {
         it->outer = s;
-        it->outerSource = fk::BoundarySource::manual;
+        it->outerSource = src;
     } else {
         it->inner = s;
-        it->innerSource = fk::BoundarySource::manual;
+        it->innerSource = src;
     }
     invalidateItem(itemId);
     if (scan) refreshItemThumbs(scan->scanId);
@@ -3544,13 +3567,14 @@ void AppController::resetToDetected(const QString& itemId) {
                QStringLiteral("warning"));
         return;
     }
-    if (it->outer == d->second.first && it->inner == d->second.second &&
-        it->outerSource == fk::BoundarySource::automatic && it->innerSource == fk::BoundarySource::automatic)
+    const fk::BoundarySource src = detectedSource(*it);
+    if (it->outer == d->second.first && it->inner == d->second.second && it->outerSource == src &&
+        it->innerSource == src)
         return; // already the detected boundaries: no undo step
     pushUndo(*it);
     it->outer = d->second.first;
     it->inner = d->second.second;
-    it->outerSource = it->innerSource = fk::BoundarySource::automatic;
+    it->outerSource = it->innerSource = src;
     invalidateItem(it->itemId);
     if (scan) refreshItemThumbs(scan->scanId);
     touch(false);
@@ -4032,9 +4056,14 @@ QVariantMap AppController::currentItem() const {
     m["outerWidthMm"] = dpi > 0 ? wpx / dpi * 25.4 : 0.0;
     m["outerHeightMm"] = dpi > 0 ? hpx / dpi * 25.4 : 0.0;
     m["angleDeg"] = fk::frameAngle(q) * 180.0 / 3.14159265358979323846;
+    // W-11 remark (#69): the inner size is the size the image area will be exported at (the core's plan:
+    // straightened, turned upright), not the scan-aligned bounding box of a tilted print
+    const QVariantMap plan = outputPlan(*it, false);
     const fk::RectI ib = fk::boundingRect(it->inner);
-    m["innerWidthPx"] = static_cast<qlonglong>(ib.w);
-    m["innerHeightPx"] = static_cast<qlonglong>(ib.h);
+    m["innerWidthPx"] =
+        plan.contains("width") ? plan.value("width").toLongLong() : static_cast<qlonglong>(ib.w);
+    m["innerHeightPx"] =
+        plan.contains("height") ? plan.value("height").toLongLong() : static_cast<qlonglong>(ib.h);
     QVariantList edits;
     bool relinked = false;
     for (const auto& e : it->edits) {
@@ -4057,7 +4086,6 @@ QVariantMap AppController::currentItem() const {
     m["finalExport"] = toQ(it->finalExport);
     m["relinkCheck"] = relinkChecks_.count(it->itemId) ? relinkChecks_.at(it->itemId) : QVariantMap();
     // FK-010: what the export will really be (core plan), not a guess from two settings
-    const QVariantMap plan = outputPlan(*it, false);
     m["exportPlan"] = plan;
     m["frameBitExact"] = plan.value("bitExact").toBool();
     m["notExactReason"] = plan.value("reasons").toStringList().join(QStringLiteral("; "));
@@ -5617,7 +5645,12 @@ QVariantMap AppController::prepareFinal(const QStringList& itemIds) {
         const fk::ItemRecord* it = item(id);
         const bool rel = std::any_of(it->edits.begin(), it->edits.end(),
                                      [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
-        const QVariantMap m{{"id", toQ(id)}, {"label", toQ(it->label)}};
+        // M-3 leftover (#82): "P01" alone repeats on every single-print scan; the scan's name tells them
+        // apart
+        const fk::ScanRecord* sc = scanOf(id);
+        const QVariantMap m{{"id", toQ(id)},
+                            {"label", toQ(it->label)},
+                            {"scan", sc ? QFileInfo(toQ(sc->path)).fileName() : QString()}};
         if (rel) {
             ready << m;
             const fk::EditVersion* ev = nullptr;

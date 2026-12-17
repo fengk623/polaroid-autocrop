@@ -6,8 +6,10 @@ Status: Accepted · Module: `core/src/relink.cpp`, `core/src/relink_assess.cpp` 
   to 64×64 → rank transform (ties averaged) → zero-mean, unit-norm vector.
 - `double compareSignatures(a, b)` = Pearson correlation; `bestRotation(a, edited)` tries 0/90/180/270.
 - `RelinkCandidate match(path, const Project&)`: XMP (`fk:ItemID`, `fk:EditVersionID`, `xmpMM:DocumentID`) →
-  sidecar (exact name, then stems with editor suffixes removed: `-Edit`, `_edit`, ` copy`, ` (1)`, `-1`…`-9`)
-  → file-name regex `^(.*)_P(\d{2,3})_EDIT_v(\d{3,})` → none.
+  sidecar (exact name, then stems with editor suffixes removed: `-Edit`, `_edit`, ` copy`, ` (1)`, `-1`…`-9`,
+  then — N-1, #89 — the exported name when the stem starts with it and continues after a separator `-`, `_`,
+  space, `.` or `(`: `<exported>-graded`, `<exported> final v2`) → file-name regex
+  `^(.*)_P(\d{2,3})_EDIT_v(\d{3,})` on those stems → none.
 - `RelinkCheck check(candidate, edited)`: size/aspect/orientation, bit depth, ICC presence/equality,
   signature correlation (pass ≥ 0.80), producing `actions[]` the UI must confirm (scale, rotate, assume ICC, accept lower depth).
 - Sidecar schema `fk.sidecar/1` (`docs/project-format.md §4`).
@@ -30,7 +32,7 @@ matching sources are **evidence**, weighed together; a conflict is shown, never 
 | --- | --- | --- | --- |
 | File SHA-256 | equals the record's file SHA-256 (unchanged export) | — | decisive (+10) |
 | Embedded IDs (XMP) | item id equals the option (+1 if the edit-version id does too) | the file names another print of this project | strong (±3) |
-| File name `<scan>_Pnn_EDIT_vNNN` (editor suffixes `-Edit`, `_edit`, ` copy`, ` (n)`, `-n`, `_n` stripped) | scan stem and print index equal the option (+0.5 if the version does too) | names another print of this project | weak (±1) |
+| File name `<scan>_Pnn_EDIT_vNNN` (editor suffixes `-Edit`, `_edit`, ` copy`, ` (n)`, `-n`, `_n` stripped; any addition after the exported name and a separator, e.g. `-graded`, is ignored — N-1, #89) | scan stem and print index equal the option (+0.5 if the version does too) | names another print of this project | weak (±1) |
 | Content signature (best of 4 rotations) | correlation ≥ 0.80 | correlation < 0.50 | +2…+4 / −2 |
 | User target | option belongs to the chosen print | other prints are not considered | restricts |
 
