@@ -127,7 +127,11 @@ jobs:
           if otool -L "$D/fkcli" | grep -v ':$' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
             echo "::error::fkcli links libraries outside /usr/lib and /System/Library"; exit 1
           fi
+          # the linker signs only the arm64 slice ("linker-signed"); an explicit ad-hoc signature covers both slices
+          # (Apple Silicon refuses unsigned arm64 code; no Developer ID, as for the app — docs/INSTALL.md)
+          codesign --force --sign - "$D/fkcli"
           codesign --verify --verbose "$D/fkcli"
+          codesign --verify --verbose --arch arm64 "$D/fkcli"
           "$D/fkcli" --version | tee build/fkcli-version.txt
           grep -qF "$FK_SOURCE_SHA" build/fkcli-version.txt
           # realeval --enforce on generated scans (same pipeline as ctest realeval_fixture)
