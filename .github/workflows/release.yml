@@ -110,6 +110,53 @@ jobs:
         run: |
           for f in build/package.log build/smoke.log; do [ -f "$f" ] && python3 tools/ci-annotate.py "$f"; done
           true
+      # Separate artifact for the owner's real-scan evaluation on his own Mac (REAL-SCAN-GT §3, U061): the fkcli
+      # of this build and tools/mac/run-mac-realeval.command, as a tar.gz so the execute bits survive. The app
+      # package above is not changed.
+      - name: macOS tools artifact (fkcli + run-mac-realeval.command) — static check and smoke test
+        run: |
+          set -euo pipefail
+          D=build/macos-tools/FrameKeeper-macos-tools
+          mkdir -p "$D/gt"
+          cp build/rel/bin/fkcli tools/mac/run-mac-realeval.command "$D/"
+          chmod 755 "$D/fkcli" "$D/run-mac-realeval.command"
+          lipo -info "$D/fkcli"
+          otool -L "$D/fkcli"
+          # a stock Mac has no Homebrew or Qt: only system libraries may be linked (deps are static, cmake/deps)
+          if otool -L "$D/fkcli" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
+            echo "::error::fkcli links libraries outside /usr/lib and /System/Library"; exit 1
+          fi
+          codesign --verify --verbose "$D/fkcli"
+          "$D/fkcli" --version | tee build/fkcli-version.txt
+          grep -qF "$FK_SOURCE_SHA" build/fkcli-version.txt
+          # realeval --enforce on generated scans (same pipeline as ctest realeval_fixture)
+          W="$PWD/build/realeval-smoke"
+          cmake -DFKFIXTURE="$PWD/build/rel/bin/fkfixture" -DFKCLI="$PWD/$D/fkcli" -DPYTHON=python3 \
+            -DCONVERT="$PWD/tools/gt/fixture-to-realgt.py" -DWORK="$W/fx" -P tests/realeval_fixture.cmake
+          # the script as the owner runs it: tools folder next to a read-only testfiles folder
+          mkdir -p "$W/site/testfiles"
+          cp "$W"/fx/scans/*.tif "$W/site/testfiles/"
+          chmod -R a-w "$W/site/testfiles"
+          cp -R "$D" "$W/site/tools"
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" "$W/site/tools/fkcli"
+          rc=0; FK_NO_PAUSE=1 "$W/site/tools/run-mac-realeval.command" || rc=$?
+          [ "$rc" -eq 4 ] || { echo "::error::no-GT run should exit 4, got $rc"; exit 1; }
+          ! xattr -p com.apple.quarantine "$W/site/tools/fkcli" 2>/dev/null
+          cp "$W"/fx/*.gt.json "$W/site/tools/gt/"
+          rc=0; FK_NO_PAUSE=1 "$W/site/tools/run-mac-realeval.command" || rc=$?
+          [ "$rc" -eq 0 ] || { echo "::error::GT run should pass (exit 0), got $rc"; exit 1; }
+          s=$(ls -d "$W"/site/tools/realeval-logs/*/ | tail -1)
+          grep -q "RESULT: PASS" "$s/summary.txt" && grep -q "testfiles unchanged" "$s/summary.txt"
+          chmod -R u+w "$W/site/testfiles"
+          tar -C build/macos-tools -czf build/macos-tools/FrameKeeper-macos-tools.tar.gz FrameKeeper-macos-tools
+          (cd build/macos-tools && shasum -a 256 FrameKeeper-macos-tools.tar.gz | tee SHA256SUMS-macos-tools.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-tools
+          path: |
+            build/macos-tools/FrameKeeper-macos-tools.tar.gz
+            build/macos-tools/SHA256SUMS-macos-tools.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: macos

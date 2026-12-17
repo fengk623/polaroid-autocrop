@@ -22,6 +22,7 @@ namespace {
 int usage() {
     std::cerr
         << fk::productNameAndVersion() << " — fkcli\n"
+        << "  fkcli --version\n"
         << "  fkcli info <scan.tif>\n"
         << "  fkcli integrity <scan.tif>\n"
         << "  fkcli detect <scan.tif> [--expected N] [--no-refine] [--json out.json] [--overlay out.png]\n"
@@ -265,6 +266,10 @@ int cmdPerf(const Args& a) {
 int main(int argc, char** argv) {
     if (argc < 2) return usage();
     const std::string cmd = argv[1];
+    if (cmd == "--version") {
+        std::cout << fk::buildInfoLine() << "\n";
+        return 0;
+    }
     std::vector<std::string> rest(argv + 2, argv + argc);
     const Args a = Args::parse(rest);
     try {
