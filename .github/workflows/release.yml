@@ -122,8 +122,9 @@ jobs:
           chmod 755 "$D/fkcli" "$D/run-mac-realeval.command"
           lipo -info "$D/fkcli"
           otool -L "$D/fkcli"
-          # a stock Mac has no Homebrew or Qt: only system libraries may be linked (deps are static, cmake/deps)
-          if otool -L "$D/fkcli" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
+          # a stock Mac has no Homebrew or Qt: only system libraries may be linked (deps are static, cmake/deps);
+          # a fat binary lists one "<file> (architecture x):" header per slice, skipped by the ':$' filter
+          if otool -L "$D/fkcli" | grep -v ':$' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
             echo "::error::fkcli links libraries outside /usr/lib and /System/Library"; exit 1
           fi
           codesign --verify --verbose "$D/fkcli"
