@@ -62,6 +62,11 @@
 草稿标注：`tools/gt/draft-gt.py`（只看像素、不调用检测算法；规则见文件头）；`--overlays DIR` 为每张相片生成复核图
 （外框、内框各边中段放大 3 倍并拉伸对比度，绿线为草稿边），复核图含扫描内容，只留在本地，不进仓库。
 
+在所有者的 Mac 上运行（U061）：Release 工作流的 macOS 任务另出构件 `macos-tools`（`FrameKeeper-macos-tools.tar.gz`：
+通用版 `fkcli`，只链接系统库，加 `tools/mac/run-mac-realeval.command` 与空的 `gt/`；应用安装包不变）。解压后与
+`testfiles/` 放在同一层，GT 放进 `gt/`，双击脚本：只读扫描，结果写到脚本旁的 `realeval-logs/<时间>/`
+（`summary.txt`、`realeval-report.json`、扫描的 SHA-256 列表）；`gt/` 为空时只做检测并注明门槛未评估。
+
 **门槛（2026-10-30 冻结，U012 检测修改之前；`realeval --enforce`）**，按相片的每条边（GT 边中间 80 % 的 40 个点）计算：
 
 | 编号 | 指标 | 门槛 | 依据 |
