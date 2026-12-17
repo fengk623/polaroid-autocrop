@@ -272,6 +272,9 @@ class SelfTest : public QObject {
     /// U057 (SelfTestWinAcceptanceUi.cpp): the Windows acceptance findings W-2, W-4–W-7, W-9, W-10, W-13
     /// (#73–#81).
     void runWinAcceptance();
+    /// U062 (SelfTestWinRound2.cpp): the Windows re-test round 2 — N-1 (#89), N-2 (#90) and the remarks on
+    /// #69, #70, #76, #82.
+    void runWinRound2();
     /// W-10 (#80): every shown number field keeps its unit clear of the number (also in the text scenario).
     void checkNumFieldUnits(const QString& where);
     void runUnitText(); ///< W-10 in the text scenario: a print in Edit Photos, every right-rail tab

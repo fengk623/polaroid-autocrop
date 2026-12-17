@@ -15,7 +15,7 @@ Rectangle {
     readonly property bool hasItem: it.id !== undefined
     // F17 A9 (spec §4.5): the label column fits the widest label in the current language (+ 8), 84–132; a
     // longer label wraps (FK-009). The list names every FieldRow label of this rail.
-    readonly property var labelTexts: [qsTr("Film type"), qsTr("Confidence"), qsTr("Size"), qsTr("Tilt"), qsTr("Top left"),
+    readonly property var labelTexts: [qsTr("Film type"), qsTr("Confidence"), qsTr("Size"), qsTr("Export size"), qsTr("Tilt"), qsTr("Top left"),
         qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left"), qsTr("Shape"), qsTr("Print upright"), qsTr("Outward"),
         qsTr("Format"), qsTr("Bit depth"), qsTr("Compression"), qsTr("Quality"), qsTr("Geometry"), qsTr("Folder"),
         qsTr("Profile"), qsTr("Preset"), qsTr("Edge"), qsTr("Feather"), qsTr("Inset"), qsTr("Mode"), qsTr("Unit"),
@@ -153,10 +153,14 @@ Rectangle {
                                 color: rail.it.confidenceClass === "high" ? Theme.accent : (rail.it.confidenceClass === "medium" ? Theme.warning : Theme.error)
                             }
                             Text {
+                                objectName: "confidenceText"
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
+                                // W-12 wording (#70): a person's review and an automatic acceptance read apart
                                 text: (rail.it.confidenceClass === "high" ? qsTr("High") : rail.it.confidenceClass === "medium" ? qsTr("Check recommended") : qsTr("Review required"))
                                       + "  " + Math.round((rail.it.confidence || 0) * 100) + " %"
+                                      + (rail.it.reviewed === true ? " · " + qsTr("Reviewed")
+                                         : rail.it.confidenceClass === "high" ? " · " + qsTr("Accepted automatically") : "")
                                 font.pixelSize: Theme.fontBody
                                 color: Theme.textPrimary
                             }
@@ -232,8 +236,9 @@ Rectangle {
                             }
                         }
                         FieldRow {
-                            label: qsTr("Size"); labelWidth: rail.lw
-                            Text { text: (rail.it.innerWidthPx || 0) + " × " + (rail.it.innerHeightPx || 0) + " px"; font.pixelSize: Theme.fontBody; font.features: { "tnum": 1 }; color: Theme.textPrimary }
+                            // W-11 remark (#69): the size the image area is exported at (straightened, upright)
+                            label: qsTr("Export size"); labelWidth: rail.lw
+                            Text { objectName: "innerSizeText"; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (rail.it.innerWidthPx || 0) + " × " + (rail.it.innerHeightPx || 0) + " px"; font.pixelSize: Theme.fontBody; font.features: { "tnum": 1 }; color: Theme.textPrimary }
                         }
                         FkButton { text: qsTr("Edit"); iconName: "inner"; onClicked: canvas.tool = "inner" }
                     }
