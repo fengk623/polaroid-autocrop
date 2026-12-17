@@ -160,6 +160,8 @@ Rectangle {
                                 text: (rail.it.confidenceClass === "high" ? qsTr("High") : rail.it.confidenceClass === "medium" ? qsTr("Check recommended") : qsTr("Review required"))
                                       + "  " + Math.round((rail.it.confidence || 0) * 100) + " %"
                                       + (rail.it.reviewed === true ? " · " + qsTr("Reviewed")
+                                         // W-12c (#70): an outline edited by hand is no longer the automatic result
+                                         : rail.it.outerSource === "manual" || rail.it.innerSource === "manual" ? " · " + qsTr("Edited · not reviewed")
                                          : rail.it.confidenceClass === "high" ? " · " + qsTr("Accepted automatically") : "")
                                 font.pixelSize: Theme.fontBody
                                 color: Theme.textPrimary

@@ -37,7 +37,7 @@ Rectangle {
     readonly property var rowLabels: [[qsTr("File name"), false], [qsTr("Library"), false], [qsTr("Copyright"), false],
                                       [qsTr("Author"), true], [qsTr("Capture time"), true], [qsTr("Scanned"), false],
                                       [qsTr("Pixel size"), false], [qsTr("File size"), false], [qsTr("DPI"), false],
-                                      [qsTr("Prints"), false]]
+                                      [qsTr("Prints"), false], [qsTr("Status"), false]]
     FontMetrics { id: labelMetrics; font.pixelSize: Theme.fontBody }
     readonly property real labelColumn: {
         let w = 0
@@ -216,6 +216,8 @@ Rectangle {
                     Row2 { label: qsTr("File size"); value: rail.info.fileBytes || "" }
                     Row2 { label: qsTr("DPI"); value: rail.info.dpi || "" }
                     Row2 { visible: rail.info.kind === "scan"; label: qsTr("Prints"); value: rail.info.kind === "scan" ? String(rail.info.prints) : "" }
+                    // W-12c (#70): the print's workflow and review state, the words of the Edit panel and the filmstrip
+                    Row2 { objectName: "infoStatus"; visible: rail.info.kind === "print"; label: qsTr("Status"); value: rail.info.kind === "print" ? (rail.info.status || "") : "" }
                 }
             }
         }

@@ -79,10 +79,17 @@ QString confidenceClass(double c) {
     return QStringLiteral("low");
 }
 
+/// W-6c / W-12c (#70): a boundary edited by hand is no longer the automatic result
+bool editedByHand(const fk::ItemRecord& it) {
+    return it.outerSource == fk::BoundarySource::manual || it.innerSource == fk::BoundarySource::manual;
+}
+
 /// W-12 (#70): a person's review, an automatic acceptance and the two kinds of print that need a look read
-/// differently
+/// differently. W-12c (#70, round 3): an outline edited by hand and not reviewed is no longer the automatic
+/// result, so it reads "Edited · not reviewed", never "Accepted automatically".
 QString reviewStatus(const fk::ItemRecord& it) {
     if (it.reviewed) return AppController::tr("Reviewed");
+    if (editedByHand(it)) return AppController::tr("Edited · not reviewed");
     if (it.confidence >= fk::kHighConfidence) return AppController::tr("Accepted automatically");
     if (it.confidence >= fk::kLowConfidence) return AppController::tr("Check recommended");
     return AppController::tr("Review required");
@@ -103,6 +110,22 @@ bool sameShape(const fk::Shape& a, const fk::Shape& b) {
     for (int i = 0; i < 4; ++i)
         if (fk::norm(a.quad.p[i] - b.quad.p[i]) >= 1e-6) return false;
     return true;
+}
+
+/// W-6c (#76, round 3): the corner fields show one decimal (px), so a typed-back shown value is up to half
+/// that digit away from the detected corner; a drag ends the same way at high zoom. A corner that close is
+/// the detected corner, set exactly, so the edited state and the stored geometry agree.
+constexpr double kDetectedCornerSnapPx = 0.05 + 1e-6;
+
+fk::Shape snapToDetected(fk::Shape s, const fk::Shape& detected) {
+    if (s.kind != fk::ShapeKind::quad || detected.kind != fk::ShapeKind::quad) return s;
+    for (int i = 0; i < 4; ++i) {
+        const fk::Vec2 d = detected.quad.p[i];
+        if (std::abs(s.quad.p[i].x - d.x) <= kDetectedCornerSnapPx &&
+            std::abs(s.quad.p[i].y - d.y) <= kDetectedCornerSnapPx)
+            s.quad.p[i] = d;
+    }
+    return s;
 }
 
 QString sourceName(fk::BoundarySource s) {
@@ -1841,6 +1864,8 @@ void AppController::rebuildLibraryGrid() {
                 if (!it->edits.empty() && !relinked) row.badges << QStringLiteral("exported");
                 if (relinked && !finalDone) row.badges << QStringLiteral("relinked");
                 if (finalDone) row.badges << QStringLiteral("final");
+                // W-12c (#70): the cell's tip names the workflow and review state, as the info panel does
+                row.status = s && s->missing ? tr("Missing") : libraryPrintStatus(*it);
             }
         } else {
             row.title = toQ(e.fileName);
@@ -2053,27 +2078,9 @@ QVariantMap AppController::libraryLoupe(const QString& id) const {
     const QString state = r ? r->state : QStringLiteral("pending");
     const bool preview = r && !r->display.isNull();
     const fk::LibraryMeta& m = it ? it->library : s->library;
-    QStringList status;
-    if (s->missing)
-        status << tr("Missing");
-    else if (it) {
-        const bool relinked = std::any_of(it->edits.begin(), it->edits.end(),
-                                          [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
-        if (it->excluded)
-            status << tr("Excluded");
-        else if (!it->finalExport.empty())
-            status << tr("Final");
-        else if (relinked)
-            status << tr("Relinked");
-        else if (!it->edits.empty())
-            status << tr("Exported");
-        // W-12 wording (#70): the review state stays visible after export ("Exported · Accepted
-        // automatically"), as in the Edit panel and the filmstrip tooltip
-        status << reviewStatus(*it);
-        if (confidenceClass(it->confidence) == QLatin1String("low")) status << tr("Low confidence");
-    } else {
-        status << tr("%n print(s)", "", static_cast<int>(s->items.size()));
-    }
+    const QString status = s->missing ? tr("Missing")
+                           : it       ? libraryPrintStatus(*it)
+                                      : tr("%n print(s)", "", static_cast<int>(s->items.size()));
     return {{"kind", it ? QStringLiteral("print") : QStringLiteral("scan")},
             {"width", static_cast<qlonglong>(w)},
             {"height", static_cast<qlonglong>(h)},
@@ -2087,7 +2094,27 @@ QVariantMap AppController::libraryLoupe(const QString& id) const {
             {"colorLabel", toQ(m.colorLabel)},
             {"pick", toQ(m.pick)},
             {"dpi", s->info.dpiX > 0 ? tr("%1 dpi").arg(std::lround(s->info.dpiX)) : QString()},
-            {"status", status.join(QStringLiteral(" · "))}};
+            {"status", status}};
+}
+
+QString AppController::libraryPrintStatus(const fk::ItemRecord& it) {
+    QStringList status;
+    const bool relinked = std::any_of(it.edits.begin(), it.edits.end(),
+                                      [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
+    if (it.excluded)
+        status << tr("Excluded");
+    else if (!it.finalExport.empty())
+        status << tr("Final");
+    else if (relinked)
+        status << tr("Relinked");
+    else if (!it.edits.empty())
+        status << tr("Exported");
+    // W-12 wording (#70): the review state stays visible after export ("Exported · Accepted automatically"),
+    // as in the Edit panel and the filmstrip tooltip; W-12c: the same words in the info panel and the grid
+    // cell's tip
+    status << reviewStatus(it);
+    if (confidenceClass(it.confidence) == QLatin1String("low")) status << tr("Low confidence");
+    return status.join(QStringLiteral(" · "));
 }
 
 void AppController::libraryRequestDetail(const QString& id, double x, double y, double w, double h) {
@@ -2353,7 +2380,9 @@ QVariantMap AppController::libraryInfo(const QString& id) {
             {"filmType", it ? toQ(it->filmType) : QString()},
             {"missing", s->missing},
             {"added", toQ(m.addedAt.empty() ? s->library.addedAt : m.addedAt)},
-            {"edits", m.editCount}};
+            {"edits", m.editCount},
+            // W-12c (#70): a print's workflow and review state ("Exported · Accepted automatically")
+            {"status", it ? (s->missing ? tr("Missing") : libraryPrintStatus(*it)) : QString()}};
 }
 
 bool AppController::isLibraryPath(const QVariant& url) const {
@@ -3482,11 +3511,14 @@ void AppController::afterScanRotation(const std::string& scanId) {
     Q_EMIT scanImageChanged(toQ(scanId));
 }
 
-void AppController::commitShape(const std::string& itemId, bool outer, const fk::Shape& s) {
+void AppController::commitShape(const std::string& itemId, bool outer, const fk::Shape& s0) {
     if (!canEdit()) return;
     fk::ScanRecord* scan = nullptr;
     fk::ItemRecord* it = findItemMut(itemId, &scan);
-    if (!it || !fk::isValid(s)) return;
+    if (!it || !fk::isValid(s0)) return;
+    const auto d = detected_.find(itemId);
+    const fk::Shape s =
+        d != detected_.end() ? snapToDetected(s0, outer ? d->second.first : d->second.second) : s0;
     const fk::Shape& cur = outer ? it->outer : it->inner;
     if (cur == s) return; // nothing changed (e.g. a radius nudged across its axis): no undo step
     if (cur.kind == s.kind && cur.kind == fk::ShapeKind::quad) {
@@ -3496,9 +3528,9 @@ void AppController::commitShape(const std::string& itemId, bool outer, const fk:
         if (same) return; // a drag back to the start is not an undo step
     }
     pushUndo(*it);
-    // W-6 remark (#76): the edited state follows the values — a boundary put back exactly where detection
-    // (or the template) placed it, corner by corner or by a double-click reset, is no longer "edited"
-    const auto d = detected_.find(itemId);
+    // W-6 remark (#76): the edited state follows the values — a boundary put back where detection (or the
+    // template) placed it, corner by corner, typed as the field shows it (W-6c), dragged back or by a
+    // double-click reset, is no longer "edited"
     const bool asDetected = d != detected_.end() && sameShape(outer ? d->second.first : d->second.second, s);
     const fk::BoundarySource src = asDetected ? detectedSource(*it) : fk::BoundarySource::manual;
     if (outer) {

@@ -131,8 +131,8 @@ Rectangle {
             Accessible.name: label + " " + scanName
             ToolTip.visible: hovered
             ToolTip.delay: 600
-            ToolTip.text: strip.library ? label + (scanName.length ? " · " + scanName : "")
-                                        : label + " · " + scanName + "\n" + cmd.statusText(cell)
+            // W-12c (#70): the library's filmstrip names the review state too, as Edit's does
+            ToolTip.text: label + (scanName.length ? " · " + scanName : "") + "\n" + cmd.statusText(cell)
             function choose(shift, toggle) {
                 if (strip.library) {
                     App.librarySelect(itemId, shift, toggle)

@@ -40,6 +40,11 @@ Contract version: **1** · RFC-0011 · Applies to `app/` (Qt Quick) and any futu
 ## 3. Item status (filmstrip badges) — derived, never stored separately
 `detection: none|auto|template|manual` · `confidence: high|medium|low` · `reviewed` · `excluded` ·
 `exported (latest edit version)` · `relinked` · `sizeAnomaly` · `iccAnomaly` · `composited` · `finalExported`.
+Review state (W-12/W-12c, one wording everywhere: Edit panel, filmstrip tip, library info panel `Status`
+row, grid cell tip, single view): `Reviewed` (a person's mark) › `Edited · not reviewed` (an outline edited by
+hand, `detection: manual`) › `Accepted automatically` (high) › `Check recommended` / `Review required`. A boundary
+put back on the detected one — a corner within half the field's last shown digit (0.05 px) is set to the
+detected corner exactly — is not edited (W-6c). The library grid's rows carry `status` (`libraryInfo` too).
 
 ## 4. Canvas contract
 - View transform: `scale` (screen px per scan px, device-independent), `offset`, and the whole-scan view rotation
