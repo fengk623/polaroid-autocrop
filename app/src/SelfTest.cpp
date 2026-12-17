@@ -7159,6 +7159,7 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("winacc")) { // U057: the Windows acceptance findings alone
         runWinAcceptance();
         runWinRound2(); // U062
+        runWinRound3(); // U063
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("editflows")) { // U040: edit-workflow flows and their edge cases
         runEditFlows();
@@ -8124,6 +8125,7 @@ int SelfTest::run() {
     runShortcutKeyNames(); // W-8 (Windows acceptance)
     runWinAcceptance();    // U057: Windows acceptance W-2 … W-13
     runWinRound2();        // U062: Windows re-test round 2 (#69, #70, #76, #82, #89, #90)
+    runWinRound3();        // U063: Windows re-test round 3 (#70, #76)
     runDialogsHome();
 
     QJsonObject report{{"product", "FrameKeeper"},

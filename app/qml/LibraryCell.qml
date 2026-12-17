@@ -29,6 +29,7 @@ Item {
     required property bool missing
     required property bool excluded
     required property var badges // "low", "edited", "exported", "relinked", "final" (the filmstrip's set)
+    required property string status // W-12c (#70): a print's workflow and review state ("Exported · Accepted automatically")
     signal activate(string id, string kind)
     signal selectRequested(string id, int mods)
     Component.onCompleted: App.libraryRequestThumb(scanId)
@@ -75,7 +76,8 @@ Item {
             cell.tipBlocked = true
         }
     }
-    // the whole title (the footer elides it) and the subtitle (file name, or a scan's print count).
+    // the whole title (the footer elides it), the subtitle (file name, or a scan's print count) and, for a print,
+    // its state (W-12c, #70: the review state the Edit panel and the filmstrip show).
     // W-13 (#81): inside the cell, over the bottom of its own picture — never over the tabs, the filter row or
     // the neighbouring cells' ratings (the default place, above the cell, covered them)
     ToolTip {
@@ -85,7 +87,7 @@ Item {
         visible: cellHover.hovered && !menu.visible && !cell.tipBlocked
                  && !(cell.Window.window && cell.Window.window.modalOpen === true)
         delay: 1000
-        text: cell.subtitle.length ? cell.title + "\n" + cell.subtitle : cell.title
+        text: [cell.title, cell.subtitle, cell.status].filter((t) => t.length > 0).join("\n")
         width: Math.min(implicitWidth, cell.width - 12)
         x: Math.round((cell.width - width) / 2)
         y: Math.max(4, cell.height - cell.footerH - cell.padding - height - 4)

@@ -190,6 +190,8 @@ QVariant LibraryGridModel::data(const QModelIndex& index, int role) const {
         return r.excluded;
     case BadgesRole:
         return r.badges;
+    case StatusRole:
+        return r.status;
     default:
         return {};
     }
@@ -211,7 +213,8 @@ QHash<int, QByteArray> LibraryGridModel::roleNames() const {
             {SelectedRole, "selected"},
             {MissingRole, "missing"},
             {ExcludedRole, "excluded"},
-            {BadgesRole, "badges"}};
+            {BadgesRole, "badges"},
+            {StatusRole, "status"}};
 }
 
 void LibraryGridModel::setRows(std::vector<LibraryRow> rows) {

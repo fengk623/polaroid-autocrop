@@ -112,6 +112,7 @@ struct LibraryRow {
     QString title, subtitle, thumb, pick, colorLabel;
     QStringList textLabels;
     QStringList badges; // pro-polish §4.6: low, edited, exported, relinked, final (filmstrip order)
+    QString status;     // W-12c (#70): a print's workflow and review state, for the cell's tip
     int rating = 0, prints = 0;
     bool current = false, selected = false, missing = false, excluded = false;
     friend bool operator==(const LibraryRow&, const LibraryRow&) = default;
@@ -160,7 +161,8 @@ class LibraryGridModel : public QAbstractListModel {
         SelectedRole,
         MissingRole,
         ExcludedRole,
-        BadgesRole
+        BadgesRole,
+        StatusRole
     };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(rows_.size()); }

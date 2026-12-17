@@ -388,6 +388,9 @@ class AppController : public QObject {
     const fk::ScanRecord* scanOf(const std::string& itemId) const;
     /// Live (uncommitted) geometry while dragging; committed with setOuter/setInner on release.
     void commitShape(const std::string& itemId, bool outer, const fk::Shape& s);
+    /// W-12c (#70): a print's state in the library ("Exported · Accepted automatically"): the single view,
+    /// the info panel and the grid cell's tip read the same
+    static QString libraryPrintStatus(const fk::ItemRecord& it);
     /// Full-resolution view: renders scan rect `r` (scan px) at `outW`×`outH` on the io lane.
     using DetailFn = std::function<void(QImage, QRectF, quint64)>;
     /// Audit-perf #3: a newer request of the same `requester` (a canvas) cancels the one it supersedes.

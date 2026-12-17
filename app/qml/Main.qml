@@ -178,6 +178,7 @@ ApplicationWindow {
             s.push(c.confidence === "high" ? qsTr("high confidence") : c.confidence === "medium" ? qsTr("check recommended") : qsTr("review required"))
             // W-12 wording (#70): a person's review, or an automatic acceptance of a high-confidence print
             if (c.reviewed) s.push(qsTr("reviewed"))
+            else if (c.detection === "manual") s.push(qsTr("edited · not reviewed")) // W-12c: not the automatic result
             else if (c.confidence === "high") s.push(qsTr("accepted automatically"))
             if (c.excluded) s.push(qsTr("excluded"))
             if (c.exported) s.push(qsTr("exported"))
