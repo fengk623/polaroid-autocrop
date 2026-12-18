@@ -61,6 +61,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Problem reports (#125): "the last session did not end normally" no longer follows --version, --help, a bad
   option, a self-test or a second window; only a window that actually ran tracks its end (session.lock now
   holds the owner's process, so a running FrameKeeper is not taken for a crash).
+- Self-test U036 A22 (#121): with macOS "Keyboard navigation" off, Tab reaching no buttons is the system's
+  choice and no longer fails the check.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

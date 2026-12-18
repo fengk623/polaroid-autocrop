@@ -11,10 +11,12 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJSValue>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
+#include <QStyleHints>
 
 #include <functional>
 
@@ -337,6 +339,12 @@ void SelfTest::runDialogsHome() {
         QVariant open;
         QMetaObject::invokeMethod(window_, "dialogOpen", Q_RETURN_ARG(QVariant, open));
         const QString dialogAfter = rails();
+        // #121: with macOS "Keyboard navigation" off (its default) Tab reaches only text fields and lists, so
+        // no button takes the focus by Tab; the system setting decides, not the app
+        const bool tabAllControls =
+            QGuiApplication::styleHints()->tabFocusBehavior() == Qt::TabFocusAllControls;
+        const bool railTabOk = railMoved || (!tabAllControls && !first);
+        const bool dialogTabOk = dialogMoved || !tabAllControls;
         QMetaObject::invokeMethod(window_, "closeDialogs");
         settle();
         check(QStringLiteral(
@@ -344,12 +352,13 @@ void SelfTest::runDialogsHome() {
                   "from the canvas; Tab in a rail or a dialog still moves the focus"),
               start == QLatin1String("LRF") && afterTab == QLatin1String("--F") &&
                   afterTab2 == QLatin1String("LRF") && afterShiftTab == QLatin1String("---") &&
-                  afterShiftTab2 == QLatin1String("LRF") && canvasKept && railMoved &&
-                  railAfter == QLatin1String("LRF") && dialogMoved && open.toBool() &&
+                  afterShiftTab2 == QLatin1String("LRF") && canvasKept && railTabOk &&
+                  railAfter == QLatin1String("LRF") && dialogTabOk && open.toBool() &&
                   dialogAfter == QLatin1String("LRF"),
               QStringLiteral(
                   "canvas: %1 → Tab %2 → Tab %3 → Shift+Tab %4 → Shift+Tab %5 (focus kept %6); rail %7: "
-                  "Tab moved %8 to %9, panels %10; dialog: Tab moved %11, open %12, panels %13")
+                  "Tab moved %8 to %9, panels %10; dialog: Tab moved %11, open %12, panels %13; Tab reaches "
+                  "buttons %14")
                   .arg(start, afterTab, afterTab2, afterShiftTab, afterShiftTab2)
                   .arg(canvasKept)
                   .arg(railFocus)
@@ -358,7 +367,8 @@ void SelfTest::runDialogsHome() {
                   .arg(railAfter)
                   .arg(dialogMoved)
                   .arg(open.toBool())
-                  .arg(dialogAfter));
+                  .arg(dialogAfter)
+                  .arg(tabAllControls));
         app_->setSetting(QStringLiteral("showLeftRail"), true);
         app_->setSetting(QStringLiteral("showRightRail"), true);
         app_->setSetting(QStringLiteral("showFilmstrip"), true);
