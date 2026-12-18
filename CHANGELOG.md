@@ -36,6 +36,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   Files live in <app data>/logs (with FK_SETTINGS_DIR, inside that folder).
 - Review: the "Reviewed" box sits under Confidence on the right rail; the filmstrip menu marks or unmarks
   every selected print at once. About names LibRaw and libwebp (#113).
+- Confidence: a single print cropped by the scanner (the scan is one card's size at a trusted DPI tag) is
+  "High" (90 %) instead of "Check recommended" (80 %); re-photographed prints and scans without a usable DPI
+  still ask for a check.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

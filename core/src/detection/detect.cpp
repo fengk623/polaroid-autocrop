@@ -2176,7 +2176,13 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 }
     }
 
-    // Confidence
+    // Confidence. Scott 2026-12-18: a scan that is exactly one card's size at a trusted DPI tag is a print
+    // cropped by the scanner software; its outline at the scan border is then measured, not guessed (all 23
+    // such real scans were right), so it may reach "high" when everything else is sure.
+    const bool sizeFromTag = params.dpiOverride <= 0 && dpiTagTrusted(src.info()) &&
+                             std::none_of(res.warnings.begin(), res.warnings.end(), [](const std::string& w) {
+                                 return w.rfind("dpi_rescaled", 0) == 0;
+                             });
     for (size_t i = 0; i < res.items.size(); ++i) {
         DetectedItem& it = res.items[i];
         const Candidate& c = cands[i];
@@ -2199,14 +2205,16 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             }
             if (st.residualSigma > 3.0) oc *= 0.8;
             if (st.sidesKept > 0) oc *= 0.6;
-        } else {
+        } else if (!(c.fillsScan && sizeFromTag &&
+                     c.type)) { // a scanner-cropped print has no edge to measure
             oc *= 0.8;
         }
         if (neighbour[i]) oc = std::min(oc, 0.55); // edge against a neighbour: always review
         if (c.rectangularity < 0.9 && !c.imageOnly) oc *= 0.8;
         if (c.split) oc *= 0.55;
         if (c.imageOnly) oc = std::min(oc, 0.3);
-        if (c.fillsScan) oc = std::min(oc, 0.8);                // outline = scan border: check recommended
+        if (c.fillsScan) // outline = scan border: check recommended, unless the tagged size confirms the card
+            oc = std::min(oc, sizeFromTag && c.type ? 0.9 : 0.8);
         if (has("low_frame_contrast")) oc = std::min(oc, 0.55); // found by averaging only: always review
         if (c.touchesEdge) oc = std::min(oc, 0.8); // may continue beyond the scan: check recommended
         if (!c.type) oc *= 0.6;
