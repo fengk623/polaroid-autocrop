@@ -26,6 +26,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Import: camera raw files (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus/OM, Phase One IIQ
   and mosaic DNG) open as scans through LibRaw 0.22.3 (LGPL-2.1, static; licence texts in `licenses/`),
   developed with the camera's white balance into 16-bit ProPhoto RGB.
+- Detection speed: photos and exports without a usable resolution tag, and scans whose tag finds no certain
+  print, are detected faster (a 4 MP PNG without a tag: 6.8 s → 4.6 s; a print cropped in the scanner, with a
+  tag: 2.3 s → 1.3 s; a scan whose tag finds nothing certain: 9.2 s → 4.2 s). The boxes are the same as before.
 - Camera raw (#124): files open about three times faster on a four-core PC (a 26 MP Fujifilm RAF: 12 s → 4 s),
   with the same pixels: LibRaw now uses all cores on Windows and Linux. macOS is unchanged.
 - Detection (#98): a print cropped in the scanner whose scan has exactly one card's size at its tagged DPI keeps

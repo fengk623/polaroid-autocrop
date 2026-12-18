@@ -88,6 +88,8 @@ struct DetectionResult {
     std::vector<std::string> warnings;
     int proxyScale = 1;
     double dpiUsed = 0;
+    /// secondsDetect: every pass over the proxy that the call made (the search for the resolution included);
+    /// secondsRefine: the full-resolution refinement of the result returned.
     double secondsDetect = 0, secondsRefine = 0;
 };
 

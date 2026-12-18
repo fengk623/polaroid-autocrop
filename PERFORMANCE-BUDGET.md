@@ -263,5 +263,62 @@ about 4 s in the scale search of `detectMeasured` for a file without a trusted D
 1390 × 2082 proxy is closed, filled and labelled again for every guess); `secondsDetect` in the JSON counts the
 last pass only (0.2 s). The app still develops a raw file again for every `openScan`.
 
+### 3.8 Detection passes: mask operations and repeated work (#110, U072), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, Release (`-O3`), idle. Before = e113965
+(U071), after = this commit. Wall time of `fkcli detect FILE --expected 0 --json`, best of 3. The detection JSON
+without its timings is the same before and after for every file below.
+
+| File | Passes | Before | After |
+| --- | --- | --- | --- |
+| Polaroid 600 cropped in the scanner, 1200 dpi tag, 4158 × 5055 (the #110 case: one sure print that fills the scan, then the shrunk-scan check) | 2 | 2.25 s | 1.25 s |
+| Instax Mini cropped in the scanner, 600 dpi tag, 1276 × 2031 | 2 | 0.99 s | 0.62 s |
+| Polaroid 600 cropped in the scanner, 600 dpi tag, 2079 × 2528, confidence 0.48 (nothing sure at the tag, so the full search runs) | 18 | 9.08 s | 3.27 s |
+| `corp29/scan_0001.tif`, A4 at 1200 dpi with a tag, four prints | 1 | 0.43 s | 0.39 s |
+| `corp11/scan_0020.tif`, A4 at 200 dpi with a tag, touching prints, nothing sure | 19 → 18 | 9.21 s | 4.16 s |
+| The same scan as PNG without a tag | 18 | 6.79 s | 4.62 s |
+| `c29/scan_0034.png`, A4 at 1200 dpi, 16-bit PNG without a tag (2.2 s of it is decoding) | 8 | 7.21 s | 4.86 s |
+| DSCF7431.RAF, 26 MP, no tag (4.1 s of it is developing the raw file) | 19 | 7.98 s | 5.73 s |
+
+Peak RSS is unchanged (pol1200 249 MB, c29 632 / 633 MB, RAF 549 / 550 MB). Sweeps on the same VM with the
+RelWithDebInfo build, 4 files at a time: the 273 corpus scans 3 min 08 s → 2 min 16 s, the 395 single files
+(360 single-print crops, 29 real photos, 3 RAF, 3 scanner crops) 2 min 37 s → 1 min 38 s.
+
+Where the time was (callgrind on the 600 dpi Polaroid crop, 19 passes, and stack samples): a file without a
+trusted resolution, and a tagged one whose tag finds no sure print, is detected once per resolution guess (up to
+16 guesses of 0.2–0.7 s each on a 4–5 MP proxy with the RelWithDebInfo build), then once more for the result. Each pass thresholds the proxy and runs
+8 erosions or dilations, 2 labellings and a hole fill on the mask. What changed:
+
+| Operation on a 2079 × 2528 mask (`-O3`, one call) | Before | After |
+| --- | --- | --- |
+| Erode or dilate, radius 3–26 | 22–27 ms | 3.9–4.6 ms |
+| Label components with boundary corners | 61 ms | 9.0 ms (4.4 ms without corners) |
+| Fill holes | 21 ms | 3.3 ms |
+
+- Erosion and dilation count along rows with a prefix sum and along columns with a row of running counts, so
+  every inner loop walks memory in order (the column pass stepped a whole row per pixel).
+- Labelling and hole filling work on runs of pixels in a row instead of single pixels. The numbering (by a
+  component's first pixel in reading order) and the order of the boundary corners are the earlier ones.
+- The first labelling of a pass needs labels only and no longer collects boundary corners; a component's
+  rectangle is computed once instead of twice.
+- Stage A (Lab conversion, background model, distance) does not depend on the resolution. `detectPrints`
+  computes it once; it was computed again by the measured search, by the shrunk-scan check and by the
+  sharp-print fallback.
+- When the tag finds no sure print, the measured search fell back to the very pass that had just run at the
+  tag and ran it again (2.2 s for `corp11/scan_0020.tif`); it is handed over instead.
+
+Same results: `CvMasks.*` keeps the earlier erosion, dilation, labelling and hole fill word for word and
+compares them with the new ones on 10 mask sizes × 8 kinds of mask (five deliberate errors in the new code
+each turn it red). The detection JSON without timings is identical for all 273 + 395 files. Core tests
+359/359, also under ASan + UBSan (191 s; 340 s before).
+
+`secondsDetect` now covers every pass of a `detectPrints` call. Each pass timed itself, so the JSON showed the
+last pass only: 0.2 s for the RAF above, whose detection took 3.9 s. Numbers of §3.6 and earlier are per pass.
+
+Not done: the guesses still run one after the other (each is independent of the others; running them on
+several threads would need its masks and labels once per thread, an estimated 70 MB each on a 5 MP proxy; not
+built, not measured). Stage A itself, the
+picture-area search per candidate and the split search of touching prints are as before. Windows and macOS: by
+CI only.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
