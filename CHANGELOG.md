@@ -63,6 +63,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   holds the owner's process, so a running FrameKeeper is not taken for a crash).
 - Self-test U036 A22 (#121): with macOS "Keyboard navigation" off, Tab reaching no buttons is the system's
   choice and no longer fails the check.
+- Error messages (#114): a library's message that holds "; " itself no longer shows its tail ("last read: …",
+  "expected string literal") in the UI; it goes to the log. Self-test FK-011 (#118): an untagged scan's proxy
+  for another monitor may differ from the expectation by a rounding level.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

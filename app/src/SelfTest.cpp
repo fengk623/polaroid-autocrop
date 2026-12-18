@@ -3447,7 +3447,12 @@ void SelfTest::runDisplayProfile() {
     app_->setDisplayProfileOverride(wide);
     app_->waitIdle(120000);
     QCoreApplication::processEvents();
-    const bool proxyConverted = app_->canvasScan().display == wideExpected;
+    // #118: an untagged scan is read with the assumed sRGB file of the settings, the expectation with the
+    // built-in sRGB: their conversions to another monitor may differ by a rounding level, so "converted" is
+    // "close to the wide-gamut result and farther from the sRGB one"
+    const double proxyVsWide = meanDiff(app_->canvasScan().display, wideExpected);
+    const bool proxyConverted =
+        proxyVsWide < 0.5 && proxyVsWide < meanDiff(app_->canvasScan().display, srgbExpected);
     const double agreeWide = fullVsPreview();
     const QImage thumbAfter = app_->thumbnail(QStringLiteral("scan/") + scanId);
     const double thumbVsProxy = meanDiff(thumbAfter, boxDownscale(wideExpected, 320));
@@ -3465,7 +3470,8 @@ void SelfTest::runDisplayProfile() {
           // #118/#121: every condition is printed, so a failing one can be named from the report
           QStringLiteral("Full vs Preview %1 (sRGB) / %2 (wide) levels · thumbnail vs proxy %3 · other "
                          "scan's thumbnail vs expected %4 · profile: %5 · generation advanced %6 · proxy "
-                         "converted %7 · thumbnail changed %8 · other scan %9 · other thumbnail changed %10")
+                         "converted %7 (%11 levels from expected) · thumbnail changed %8 · other scan %9 · "
+                         "other thumbnail changed %10")
               .arg(agreeSrgb, 0, 'f', 2)
               .arg(agreeWide, 0, 'f', 2)
               .arg(thumbVsProxy, 0, 'f', 2)
@@ -3475,7 +3481,8 @@ void SelfTest::runDisplayProfile() {
               .arg(proxyConverted)
               .arg(meanDiff(thumbBefore, thumbAfter), 0, 'f', 2)
               .arg(!otherId.isEmpty())
-              .arg(meanDiff(otherBefore, otherAfter), 0, 'f', 2));
+              .arg(meanDiff(otherBefore, otherAfter), 0, 'f', 2)
+              .arg(proxyVsWide, 0, 'f', 2));
     if (canvas) {
         // at 100 % on the sRGB monitor, then the window moves: the patch on screen is replaced by one made
         // for the new profile

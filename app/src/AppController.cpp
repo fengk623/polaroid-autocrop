@@ -291,19 +291,24 @@ QString errText(const fk::Error& e) {
         // #114: a library's own text (a JSON parser's or libtiff's reason) goes to the log, not the UI
         static const QRegularExpression technical(
             QStringLiteral(
-                R"(\[|exception|TIFF|parse error|syntax error|libjpeg|libpng|libwebp|LibRaw|offset|0x[0-9a-fA-F])"),
+                R"(\[|exception|TIFF|parse error|syntax error|last read|expected|libjpeg|libpng|libwebp|LibRaw|offset|0x[0-9a-fA-F])"),
             QRegularExpression::CaseInsensitiveOption);
         static const QString backup = QStringLiteral("a backup from the last save is available: ");
         QStringList shown;
+        bool inLibraryText = false; // a library's message may hold "; " itself: what follows it is its own
         for (const QString& part : QString::fromStdString(e.detail).split(QStringLiteral("; "))) {
             const QString t = QCoreApplication::translate("Errors", part.toUtf8().constData());
             if (part.startsWith(backup))
                 shown << QCoreApplication::translate("Errors", "a backup from the last save is available: %1")
                              .arg(part.mid(backup.size()));
-            else if (t != part || !technical.match(part).hasMatch())
+            else if (t != part)
                 shown << t;
-            else
+            else if (!inLibraryText && !technical.match(part).hasMatch())
+                shown << t;
+            else {
+                inLibraryText = true;
                 qWarning().noquote() << "error detail:" << QString::fromStdString(e.message) << "—" << part;
+            }
         }
         if (!shown.isEmpty())
             s += QStringLiteral(" (") + shown.join(QStringLiteral("; ")) + QStringLiteral(")");
