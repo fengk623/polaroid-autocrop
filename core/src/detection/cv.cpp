@@ -211,8 +211,13 @@ std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& 
     return comps;
 }
 
-std::vector<Vec2> convexHull(std::vector<Vec2> pts) {
-    std::sort(pts.begin(), pts.end(), [](Vec2 a, Vec2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+namespace {
+bool lessXY(Vec2 a, Vec2 b) {
+    return a.x < b.x || (a.x == b.x && a.y < b.y);
+}
+
+/// Monotone chain over points already in (x, y) order.
+std::vector<Vec2> hullOfSorted(std::vector<Vec2> pts) {
     pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
     if (pts.size() < 3) return pts;
     std::vector<Vec2> h(2 * pts.size());
@@ -229,6 +234,20 @@ std::vector<Vec2> convexHull(std::vector<Vec2> pts) {
     }
     h.resize(k - 1);
     return h;
+}
+} // namespace
+
+std::vector<Vec2> convexHull(std::vector<Vec2> pts) {
+    std::sort(pts.begin(), pts.end(), lessXY);
+    return hullOfSorted(std::move(pts));
+}
+
+std::vector<Vec2> convexHullSorted(std::vector<Vec2> pts) {
+    return hullOfSorted(std::move(pts));
+}
+
+bool hullOrderLess(Vec2 a, Vec2 b) {
+    return lessXY(a, b);
 }
 
 Quad RotRect::quad() const {

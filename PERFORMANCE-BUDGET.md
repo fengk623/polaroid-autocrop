@@ -206,5 +206,35 @@ export at full resolution) is 584 MB, the RSS peak 970 MB — fine on 8 GB machi
 Cancelling is prompt and clean. After closing, the memory is free inside the allocator (54 MB in use), not
 leaked. Not measured: macOS / Windows, GPU renderer, the owner's own 679 MB scans.
 
+### 3.6 Stage A split search on touching prints (#104, U068), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, RelWithDebInfo. Before = 5bbbe17, after = this
+commit. Times are `secondsDetect` of `fkcli detect FILE --json`, best of 3 single runs for the single scans.
+
+Slow scan (prints touching into one blob of 49 224 boundary corners; 200 dpi A4, 1701 × 2339):
+`fkfixture --out a.tif --seed 1763135225 --dpi 200 --bits 8 --channels 3 --compression lzw --predictor 0
+--layout single-strip --icc none --count 4 --types instax_wide --frames aged --content normal,dark,bright
+--features none --background 0.08 --bg-gradient 0.04 --noise 0.006 --scan-mm 216x297 --tilt-max 5
+--quarter-turns any`
+
+| Input | Before | After |
+| --- | --- | --- |
+| The slow scan above | 35.4 s | 3.0 s |
+| Touching prints (`fkfixture --touching`, 200–500 dpi; the slowest of 30, 5 prints at 500 dpi) | 6.2 s | 1.8 s |
+| 273 scans, 4 at a time, summed (see below) | 312.7 s | 147.2 s |
+| Slowest of the 273 | 42.7 s | 3.5 s |
+| Ordinary scans (4 separate prints, 300–1200 dpi; 4 checked singly) | 0.31–0.78 s | 0.30–0.76 s |
+
+The 273 scans: three `fkfixture` corpora of 40 (seeds 5, 11, 29; 200–1200 dpi, 8-bit) as tagged TIFF and as
+untagged PNG, 30 touching-print scans, 3 single scans. The detection JSON without its timings is byte-identical
+before and after for all 273 (SHA-256 of the canonical JSON per file). The search tries the same cuts and gets
+the same rectangles: the refinement keeps the hull of the points that no refined cut can move to the other
+side and re-sorts only the points near the cut; the coarse search sorts its sampled points once.
+
+Reading: the worst case was the refinement, which built two convex hulls of all boundary points for each of up
+to 4 × 7 × (2·step/0.5 + 1) cuts, at each of up to 3 levels. What is left of the 3.0 s is the coarse search
+(2 axes × 13 angles × up to 113 positions, ≤ 1200 points each) and the type choice per part. Guard:
+ctest `detect_split_blob_time` (the slow scan, 3 prints, stage A ≤ 10 s). Not measured: macOS, Windows, real
+scans of touching prints.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
