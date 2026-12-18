@@ -609,6 +609,36 @@ TEST(Detection, SinglePrintWithoutResolutionGetsTheCardItFitsBest) {
         }
 }
 
+// #131: the endings of the measured search. A guess whose picture area was found where its film type has it
+// goes before one whose picture area was only placed from the layout, even when the card's shape alone fits
+// the other type better; between guesses of the same kind the earlier stays unless the later fits clearly
+// better, and another type within 0.03 is reported as uncertain.
+TEST(Detection, AFoundPictureAreaOutweighsACardShapeAlone) {
+    using fk::detail::TypeEnding;
+    bool uncertain = false;
+    // Windows: Scott's Instax Square 0109 with a 5 % dark margin, no tag
+    std::vector<TypeEnding> e = {{0.0063, 236, 0.8, true, true, "polaroid_600"},
+                                 {0.0449, 292, 0.8, false, false, "instax_square"}};
+    EXPECT_EQ(fk::detail::pickTypeEnding(e, uncertain).type, "instax_square");
+    EXPECT_TRUE(uncertain);
+    // synthetic Instax Square with a coloured frame and an 8 % margin
+    e = {{0.0261, 297, 0.8, true, true, "polaroid_600"}, {0.0240, 371, 0.8, false, false, "instax_square"}};
+    EXPECT_EQ(fk::detail::pickTypeEnding(e, uncertain).type, "instax_square");
+    EXPECT_TRUE(uncertain);
+    // both picture areas found: the clearly better fit wins and is certain
+    e = {{0.0727, 297, 0.8, false, false, "polaroid_600"}, {0.0100, 371, 0.8, false, false, "instax_square"}};
+    EXPECT_EQ(fk::detail::pickTypeEnding(e, uncertain).type, "instax_square");
+    EXPECT_FALSE(uncertain);
+    // a found picture area that fits badly does not count as found
+    e = {{0.0100, 332, 0.8, true, false, "polaroid_600"}, {0.0900, 407, 0.8, false, false, "instax_square"}};
+    EXPECT_EQ(fk::detail::pickTypeEnding(e, uncertain).type, "polaroid_600");
+    EXPECT_FALSE(uncertain);
+    // neither picture area found: the earlier stays within 0.01
+    e = {{0.0199, 332, 0.8, true, true, "polaroid_600"}, {0.0126, 407, 0.8, true, false, "instax_square"}};
+    EXPECT_EQ(fk::detail::pickTypeEnding(e, uncertain).type, "polaroid_600");
+    EXPECT_TRUE(uncertain);
+}
+
 // Perf audit #4 (U038a): the proxy and stage B decode row ranges in parallel with one reader each; the
 // detection must be the same, value for value, as the serial pass.
 TEST(Detection, ParallelDecodingGivesIdenticalDetection) {

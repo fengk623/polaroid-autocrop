@@ -47,6 +47,19 @@ struct SplitCut {
 };
 std::vector<SplitCut> splitCoarseCutsForTest(const std::vector<Vec2>& pts, double mmpp, bool reference);
 
+/// #127/#131: one single-print guess of the measured search that would have ended it. `fit` is how far the
+/// print's card and found picture area are from its film type's (0 = exact); `partLike` says the picture
+/// area was placed from the type's layout, not found, so its fit rests on the card's shape alone.
+struct TypeEnding {
+    double fit = 1, dpi = 0, score = 0;
+    bool partLike = false, weak = false;
+    std::string type;
+};
+/// The ending the search keeps: among the ones whose picture area was found and that fit within 0.08 (all
+/// endings if there is none), the one that fits its type best; an earlier one stays unless a later fits
+/// clearly (0.01) better. `uncertain` is set when another film type fits within 0.03. `endings` is not empty.
+const TypeEnding& pickTypeEnding(const std::vector<TypeEnding>& endings, bool& uncertain);
+
 /// U075: how many resolution guesses of the measured search run at the same time: min(3, hardware threads −
 /// 1), at least 1; or the count forced by setDetectThreads (benchmarks and tests; 0 = automatic). The result
 /// of detectPrints does not depend on it (Detection.GuessesOnSeveralThreadsGiveTheSameResult).

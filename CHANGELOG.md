@@ -93,6 +93,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   A resolution tag near one of the candidates decides between them (a Polaroid scanned at 1200 dpi is not an
   Instax Square at 1538); when two film types fit about equally, the print is marked "check" with the reason
   "another film type fits almost as well" instead of being reported with full confidence (#127).
+- Detection (#131): an Instax Square shown with a dark margin and no resolution tag is no longer boxed as
+  the whole file: a film type whose picture area was found where the type has it now goes before one that
+  only matches the card's shape (Scott's 0109 at 2, 5 and 8 % margins; marked "check" while Polaroid 600 fits
+  the card's shape almost as well).
 - Detection (#130): a picture of one print with a small margin whose file tags a resolution 4-5 % too high is
   no longer cut into two Instax Mini: in a card-sized scan the print itself may still correct the scale; only
   a smaller part of the picture may not (#98).

@@ -2103,11 +2103,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     // shape better (Instax Square 72 x 86 and Polaroid 88 x 107): such a guess does not end the search while
     // a card-size guess of another film type is still to come; the one whose print fits its type best wins,
     // the table's order breaks only a tie
-    struct Ending {
-        double fit, dpi, score;
-        bool partLike, weak;
-        std::string type;
-    };
+    using Ending = detail::TypeEnding;
     std::vector<Ending> endings;
     const auto typeFit = [](const DetectedItem& it) {
         const FilmType* t = findFilmType(it.filmTypeId);
@@ -2228,15 +2224,8 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                                              [&](const Ending& e) { return !nearTag(e); }),
                               endings.end());
         }
-        // the best fit (the guesses run after the first ending do not count otherwise); an earlier guess
-        // stays unless a later one fits clearly better
-        const Ending* pick = &endings.front();
-        for (const Ending& e : endings)
-            if (e.fit < pick->fit - 0.01) pick = &e;
-        // another film type fits nearly as well: say so instead of claiming certainty
-        typeUncertain = std::any_of(endings.begin(), endings.end(), [&](const Ending& e) {
-            return e.type != pick->type && e.fit < pick->fit + 0.03;
-        });
+        // the best fit (the guesses run after the first ending do not count otherwise)
+        const Ending* pick = &detail::pickTypeEnding(endings, typeUncertain);
         bestScore = pick->score;
         bestDpi = pick->dpi;
         bestPartLike = pick->partLike;
@@ -2769,3 +2758,28 @@ Template makeTemplate(const std::vector<DetectedItem>& items, SizeI scanSize, do
 }
 
 } // namespace fk
+
+namespace fk::detail {
+const TypeEnding& pickTypeEnding(const std::vector<TypeEnding>& endings, bool& uncertain) {
+    // #131 (Windows, Scott's Instax Square 0109 with a 5 or 8 % dark margin): at the Polaroid guess the
+    // picture area was not found, and the card's shape alone fitted Polaroid (0.006) better than card and
+    // found picture area fitted Instax Square (0.045). The Polaroid guess stayed, and as a print that may be
+    // part of the picture it gave way to "the print fills the scan" (the whole file). A guess whose picture
+    // area was found where its film type has it confirms the type; one whose picture area was only placed
+    // does not, so a found one that fits within 0.08 goes first.
+    const auto found = [](const TypeEnding& e) { return !e.partLike && e.fit <= 0.08; };
+    const bool anyFound = std::any_of(endings.begin(), endings.end(), found);
+    const TypeEnding* pick = nullptr;
+    for (const TypeEnding& e : endings) {
+        if (anyFound && !found(e)) continue;
+        // an earlier guess stays unless a later one fits clearly better
+        if (!pick || e.fit < pick->fit - 0.01) pick = &e;
+    }
+    // another film type fits nearly as well, by its card's shape alone or with its picture area: say so
+    // instead of claiming certainty
+    uncertain = std::any_of(endings.begin(), endings.end(), [&](const TypeEnding& e) {
+        return e.type != pick->type && e.fit < pick->fit + 0.03;
+    });
+    return *pick;
+}
+} // namespace fk::detail
