@@ -500,6 +500,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
             }
             std::vector<Vec2> pts, fitPts;
             std::vector<double> alongs;
+            std::vector<bool> toBorder; // the profile saw paper up to the scan border
             for (const auto& h : hits) {
                 if (std::isnan(h.tau)) continue;
                 double d2 = 0;
@@ -511,6 +512,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                 const Vec2 p = l.base + l.n * h.tau;
                 pts.push_back(p);
                 alongs.push_back(l.along);
+                toBorder.push_back(h.atBorder);
                 const double along = l.along * len;
                 if (along > cornerZone && along < len - cornerZone && !h.atBorder) fitPts.push_back(p);
             }
@@ -536,9 +538,16 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                 outward[k] = -signedDistance(L, pts[k]);
             double shift = 0;
             const double outlierGate = 4.0 * sig + 2.0;
+            // #131 (Windows, an Instax Mini with a 2 % dark margin): a few profiles cut by the scan border
+            // reached the picture before the paper's edge and saw "paper up to the border"; they pushed the
+            // measured side 18 px out to the border. Where most of the side's profiles found its edge inside
+            // the scan, such a profile is no evidence of paper beyond it.
+            const auto nBorder = static_cast<size_t>(std::count(toBorder.begin(), toBorder.end(), true));
+            const bool borderFew = 4 * nBorder <= pts.size();
             for (size_t k = 0; k < pts.size(); ++k) {
                 double o = outward[k];
                 if (o <= shift) continue;
+                if (toBorder[k] && borderFew && o - (-med) > outlierGate) continue;
                 if (o - (-med) > outlierGate) {
                     // corner zones: profiles there cross the neighbouring side's shadow band or the rounded
                     // corner, and the corner itself is contained by the two side lines — an outlier there is

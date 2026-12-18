@@ -102,6 +102,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection (#131): one print shown with a wide even margin (5-8 %) whose frame is only a little darker than
   the margin, such as a white card on white, is found inside the margin instead of being taken as the whole
   file; its box is marked "check" (low frame contrast).
+- Refinement (#131): a few edge profiles cut by the scan border that end on printed lettering ("INSTAX") no
+  longer push a side out to the border; an Instax Mini with a 2 % margin was boxed 18 px too high.
 - Detection (#130): a picture of one print with a small margin whose file tags a resolution 4-5 % too high is
   no longer cut into two Instax Mini: in a card-sized scan the print itself may still correct the scale; only
   a smaller part of the picture may not (#98).

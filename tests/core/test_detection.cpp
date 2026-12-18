@@ -753,6 +753,32 @@ TEST(Detection, SinglePrintInAWideWhiteMarginIsFoundInsideIt) {
     }
 }
 
+// #131 (Windows: an Instax Mini with a 2 % dark margin, no tag): the profiles across the top side are cut by
+// the scan border; a few of them end on the printed lettering and see "paper up to the border".
+// They must not push the measured side out to the border.
+TEST(Detection, AFewProfilesCutByTheBorderDoNotPushASideOut) {
+    TempDir dir;
+    Scene s;
+    Card a; // Instax Mini with film edge print ("INSTAX", "FUJIFILM") along the top
+    a.darkImage = true;
+    a.labels = {{0.5, 1.5, 14, 2.5}, {40, 1.5, 13.5, 2.5}};
+    const double margin = 0.02;
+    s.wMm = a.w * (1 + 2 * margin);
+    s.hMm = a.h + 2 * margin * a.w;
+    s.dpi = 1400.0 / s.hMm * 25.4;
+    a.cx = s.wMm / 2 * pxPerMm(s);
+    a.cy = s.hMm / 2 * pxPerMm(s);
+    s.cards = {a};
+    const auto p = writeScene(dir, s, "one.tif", 72);
+    const auto d = detect(p, 0);
+    ASSERT_EQ(d.res.items.size(), 1u);
+    const double pad = margin * a.w * pxPerMm(s);
+    for (const Vec2& q : d.res.items[0].outer.quad.p) {
+        EXPECT_GT(q.y, pad - 4.0);
+        EXPECT_GT(q.x, pad - 4.0);
+    }
+}
+
 // #131: the endings of the measured search. A guess whose picture area was found where its film type has it
 // goes before one whose picture area was only placed from the layout, even when the card's shape alone fits
 // the other type better; between guesses of the same kind the earlier stays unless the later fits clearly
