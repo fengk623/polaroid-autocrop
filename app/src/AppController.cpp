@@ -5240,22 +5240,31 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
         Lane::exportJob, tr("Exporting %n full print(s)", nullptr, static_cast<int>(work.size())),
         [work, outcomes, dir, projectId](JobContext& ctx) {
             ScanGuard guard;
+            // U076: the last print's source stays open while the next print of the same scan opens, so it
+            // takes the decoded pixels (a camera raw file is developed once, not once per print); released
+            // before another scan opens, so memory is never higher than before
+            std::shared_ptr<fk::TiffSource> kept;
+            std::string keptPath;
             for (size_t i = 0; i < work.size(); ++i) {
                 if (ctx.cancel.cancelled()) return;
                 const auto& w = work[i];
                 ExportOutcome o;
                 o.itemId = w.item.itemId;
+                if (keptPath != w.scan.path) kept.reset();
                 if (QString e = guard.verify(w.scan, ctx.cancel); !e.isEmpty()) {
                     o.error = e;
                     outcomes->push_back(o);
                     continue;
                 }
-                auto s = fk::openScan(fk::pathFromUtf8(w.scan.path));
-                if (!s) {
-                    o.error = errText(s.error());
+                auto opened = fk::openScan(fk::pathFromUtf8(w.scan.path));
+                if (!opened) {
+                    o.error = errText(opened.error());
                     outcomes->push_back(o);
                     continue;
                 }
+                std::shared_ptr<fk::TiffSource> s = std::move(*opened);
+                kept = s;
+                keptPath = w.scan.path;
                 fk::ExportRequest req = w.req;
                 int version = 1;
                 req.output = fk::nextFreeVersionPath(fk::pathFromUtf8(dir),
@@ -5263,7 +5272,7 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                                                      fk::fileExtension(req.write.format), &version);
                 req.ids = fk::XmpIds{projectId,     w.scan.scanId, w.item.itemId, "",
                                      fk::newUuid(), version,       w.item.label,  "real_scan"};
-                auto rep = fk::exportRegion(**s, req, ctx.cancel, [&](double f, std::string_view) {
+                auto rep = fk::exportRegion(*s, req, ctx.cancel, [&](double f, std::string_view) {
                     ctx.progress((static_cast<double>(i) + f) / static_cast<double>(work.size()),
                                  QString::fromStdString(w.item.label));
                 });
@@ -5986,6 +5995,9 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
          iccStore](JobContext& ctx) {
             const bool synthetic = st.value("finalMode").toString() == QLatin1String("synthetic");
             ScanGuard guard;
+            // U076: as in the full-print export, one development of a camera raw file for all its prints
+            std::shared_ptr<fk::TiffSource> kept;
+            std::string keptPath;
             for (size_t i = 0; i < work.size(); ++i) {
                 if (ctx.cancel.cancelled()) return;
                 const auto& w = work[i];
@@ -5995,15 +6007,19 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     o.error = toQ(w.item.label) + QStringLiteral(": ") + e;
                     outcomes->push_back(o);
                 };
+                if (keptPath != w.scan.path) kept.reset();
                 if (QString e = guard.verify(w.scan, ctx.cancel); !e.isEmpty()) {
                     fail(e);
                     continue;
                 }
-                auto src = fk::openScan(fk::pathFromUtf8(w.scan.path));
-                if (!src) {
-                    fail(errText(src.error()));
+                auto opened = fk::openScan(fk::pathFromUtf8(w.scan.path));
+                if (!opened) {
+                    fail(errText(opened.error()));
                     continue;
                 }
+                std::shared_ptr<fk::TiffSource> src = std::move(*opened);
+                kept = src;
+                keptPath = w.scan.path;
                 const auto& sc = w.record;
                 if (!sc) {
                     fail(errText(sc.error()));
@@ -6043,8 +6059,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     req.editSize = sc->exportSize;
                     req.editExact = !sc->geometry.resampled;
                     req.edited = &*edited;
-                    auto prof =
-                        fk::gradedProfile(ei, w.ev.relinkTransform, *sc, (*src)->info().icc, iccStore);
+                    auto prof = fk::gradedProfile(ei, w.ev.relinkTransform, *sc, src->info().icc, iccStore);
                     if (!prof) {
                         fail(errText(prof.error()));
                         continue;
@@ -6071,7 +6086,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                                                          ext, &version);
                     req.ids = fk::XmpIds{projectId,     w.scan.scanId, w.item.itemId, w.ev.editVersionId,
                                          fk::newUuid(), version,       w.item.label,  "real_scan"};
-                    auto rep = fk::compositeItem(**src, req, ctx.cancel, [&](double f, std::string_view) {
+                    auto rep = fk::compositeItem(*src, req, ctx.cancel, [&](double f, std::string_view) {
                         ctx.progress((static_cast<double>(i) + f) / static_cast<double>(work.size()),
                                      QString::fromStdString(w.item.label));
                     });
@@ -6104,7 +6119,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     spec.ratioH = st.value("frameRatioH").toDouble();
                     spec.minMargin = st.value("frameMinMargin").toDouble();
                     if (st.value("frameColorSource").toString() == QLatin1String("scanned")) {
-                        if (auto c = fk::sampleFrameColor(**src, w.item.outer, w.item.inner)) spec.color = *c;
+                        if (auto c = fk::sampleFrameColor(*src, w.item.outer, w.item.inner)) spec.color = *c;
                     } else {
                         const QColor c = parseColor(st.value("frameColor").toString());
                         spec.color = {static_cast<uint16_t>(c.red() * 257),
@@ -6113,8 +6128,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     }
                     // audit H5: the graded pixels are in the profile confirmed at relink (as the real-frame
                     // path reads them), never in a missing embedded one; "none" = the scan's own space
-                    auto prof =
-                        fk::gradedProfile(ei, w.ev.relinkTransform, *sc, (*src)->info().icc, iccStore);
+                    auto prof = fk::gradedProfile(ei, w.ev.relinkTransform, *sc, src->info().icc, iccStore);
                     if (!prof) {
                         fail(errText(prof.error()));
                         continue;
@@ -6145,7 +6159,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     const auto out = fk::nextFreeVersionPath(
                         fk::pathFromUtf8(dir), stemOf(w.scan.path) + "_" + w.item.label + "_FRAMED", ext,
                         &version);
-                    wo.icc = prof->empty() ? (*src)->info().icc : *prof;
+                    wo.icc = prof->empty() ? src->info().icc : *prof;
                     wo.dpiX = ei.dpiX;
                     wo.dpiY = ei.dpiY;
                     wo.xmp =
