@@ -29,6 +29,7 @@
 #include <QKeySequence>
 #include <QLocale>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTransform>
@@ -285,11 +286,28 @@ QString errText(const fk::Error& e) {
     QString s = QCoreApplication::translate("Errors", e.message.c_str());
     // a confirmation's detail tells programmers which flag to set ("set allowDepthReduction …"): not for the
     // user (FK-009); other details (file, libtiff's reason) stay
-    if (!e.detail.empty() && e.code != fk::Errc::needs_confirmation)
-        // a fixed detail of the core ("writing the lock failed") is translated like the message (audit L6)
-        s += QStringLiteral(" (") + QCoreApplication::translate("Errors", e.detail.c_str()) +
-             QStringLiteral(")");
-    else if (!e.detail.empty())
+    if (!e.detail.empty() && e.code != fk::Errc::needs_confirmation) {
+        // a fixed detail of the core ("writing the lock failed") is translated like the message (audit L6);
+        // #114: a library's own text (a JSON parser's or libtiff's reason) goes to the log, not the UI
+        static const QRegularExpression technical(
+            QStringLiteral(
+                R"(\[|exception|TIFF|parse error|syntax error|libjpeg|libpng|libwebp|LibRaw|offset|0x[0-9a-fA-F])"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QString backup = QStringLiteral("a backup from the last save is available: ");
+        QStringList shown;
+        for (const QString& part : QString::fromStdString(e.detail).split(QStringLiteral("; "))) {
+            const QString t = QCoreApplication::translate("Errors", part.toUtf8().constData());
+            if (part.startsWith(backup))
+                shown << QCoreApplication::translate("Errors", "a backup from the last save is available: %1")
+                             .arg(part.mid(backup.size()));
+            else if (t != part || !technical.match(part).hasMatch())
+                shown << t;
+            else
+                qWarning().noquote() << "error detail:" << QString::fromStdString(e.message) << "—" << part;
+        }
+        if (!shown.isEmpty())
+            s += QStringLiteral(" (") + shown.join(QStringLiteral("; ")) + QStringLiteral(")");
+    } else if (!e.detail.empty())
         qInfo().noquote() << "confirmation needed:" << QString::fromStdString(e.message) << "—"
                           << QString::fromStdString(e.detail);
     return s;

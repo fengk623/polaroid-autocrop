@@ -903,6 +903,7 @@
   "Zoom": "ズーム",
   "Zoom In": "ズームイン",
   "Zoom Out": "ズームアウト",
+  "a backup from the last save is available: %1": "前回保存時のバックアップがあります：%1",
   "accept lower bit depth": "低いビット深度を受け入れる",
   "accepted automatically": "自動承認",
   "after restart": "再起動後に反映",

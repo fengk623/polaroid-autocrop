@@ -903,6 +903,7 @@
   "Zoom": "縮放",
   "Zoom In": "放大",
   "Zoom Out": "縮小",
+  "a backup from the last save is available: %1": "可以使用上次儲存時的備份：%1",
   "accept lower bit depth": "接受較低的位元深度",
   "accepted automatically": "自動通過",
   "after restart": "重新啟動後生效",

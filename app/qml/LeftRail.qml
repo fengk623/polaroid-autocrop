@@ -52,7 +52,8 @@ Rectangle {
                         spacing: Theme.spacingSm
                         Text {
                             objectName: "projectName"
-                            Layout.maximumWidth: implicitWidth
+                            // #120: a fractional text width rounded down by the layout cut "Untitled" to "Untitl…"
+                            Layout.maximumWidth: Math.ceil(implicitWidth) + 1
                             Layout.fillWidth: true
                             text: App.projectName + (App.readOnly ? "  " + qsTr("(read-only)") : "")
                             font.pixelSize: Theme.fontBody

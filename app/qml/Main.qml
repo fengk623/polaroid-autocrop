@@ -925,7 +925,8 @@ ApplicationWindow {
                         text: qsTr("%1 · %2").arg(modelData.name).arg(modelData.savedAt)
                               + (modelData.projectPath ? " · " + modelData.projectPath : " · " + qsTr("never saved"))
                     }
-                    FkButton { text: qsTr("Discard"); onClicked: { App.discardSnapshot(modelData.file); recoveryDialog.snaps = App.recoverySnapshots(); if (!recoveryDialog.snaps.length) recoveryDialog.close() } }
+                    // #117: the list is read before it is replaced: replacing it destroys this button mid-handler
+                    FkButton { text: qsTr("Discard"); onClicked: { App.discardSnapshot(modelData.file); const left = App.recoverySnapshots(); if (!left.length) recoveryDialog.close(); recoveryDialog.snaps = left } }
                     FkButton { primary: true; text: qsTr("Recover"); onClicked: { recoveryDialog.close(); win.replaceProject("recover", modelData.file) } }
                 }
             }

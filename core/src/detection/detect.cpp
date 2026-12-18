@@ -1802,7 +1802,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         r->items.size() == 1 && std::find(r->items[0].reasons.begin(), r->items[0].reasons.end(),
                                           "print_fills_scan") != r->items[0].reasons.end();
     if (dpiTagTrusted(info) && (surePrints(*r) == 0 || onlyWholeScan)) {
-        Result<DetectionResult> m = makeError(Errc::not_found, "no measured result");
+        Result<DetectionResult> m = makeError(Errc::not_found, "No prints found");
         if (surePrints(*r) == 0) {
             m = detectMeasured(src, proxy, params, cancel, {});
         } else {

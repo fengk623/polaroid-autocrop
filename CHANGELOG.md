@@ -46,6 +46,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   scale when the tag gives nothing sure, or only "the whole scan is one print" (then one quick A4/Letter guess).
 - Detection (#122): the #98 guard applies to a tagged DPI only, so a single print with a thin margin is no longer
   split into two Instax Mini.
+- Recovery dialog closes when its last entry is discarded (#117). Error messages keep a library's own text
+  (JSON parser, libtiff) out of the UI and in the log; the backup hint is translated (#114). The project name
+  is no longer cut to "Untitl…" at 150 % (#120).
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own
