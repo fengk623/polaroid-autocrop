@@ -15,6 +15,15 @@ see immediately what each file is (size, depth, ICC, DPI, compression) without t
   same three ways in, recognised by content (`openScan`), decoded whole into memory (counted in the cache
   budget). Phone and flatbed "scans" of patterned-border prints are often JPEG. Graded files (`_EDIT_`,
   `_FINAL_`) in a folder are still not taken as scans.
+- U067 (owner's choice, 2026-12-18: "common formats + linear DNG"): WebP (still, 8-bit, ICC and XMP read through
+  libwebp's demuxer), HEIC/HEIF through the system decoder (macOS ImageIO; Windows WIC with Microsoft's HEIF and
+  HEVC extensions, else a message naming them; other systems: a clear refusal; no HEVC decoder is shipped) and
+  Linear DNG (main image also from a SubIFD behind a preview; BlackLevel/WhiteLevel applied; ColorMatrix1 and
+  AsShotNeutral become a linear camera profile, Bradford-adapted so the neutral is D50 white). Camera raw
+  (mosaic/CFA) DNG, linearization tables and black level patterns are refused with an explanation. Graded files
+  still never read a DNG (relinking keeps its explanation).
+- Owner, 2026-12-18: a scan where detection found no print shows a yellow warning triangle with "!" on its
+  thumbnail in the scan list ("No prints found" / 未识别到相纸 on hover) instead of a toast.
 - Rejected with a clear message: palette, CIELab, 32-bit float, 1-bit, CMYK, multi-page TIFF beyond page 1
   (page 1 is used; user is told).
 - Integrity check at import: header and IFD readable, strip/tile offsets inside the file, byte counts
@@ -23,7 +32,7 @@ see immediately what each file is (size, depth, ICC, DPI, compression) without t
 - Relocation: if a referenced scan is missing, the user picks a folder; files are matched by name + fingerprint.
 
 ## Non-goals
-Scanner control; RAW camera files; PDF.
+Scanner control; camera raw (mosaic) files; PDF.
 
 ## Acceptance
 - A1 Importing 8/16-bit RGB and grey TIFFs with each compression above succeeds and shows correct size/depth/ICC/DPI/compression. (`test_tiff_io`)
@@ -33,3 +42,4 @@ Scanner control; RAW camera files; PDF.
 - A5 Unsupported photometrics give an explicit error code, never a crash. (`test_tiff_io (TiffRead.UnsupportedAndMissing)`)
 - A6 Paths with Chinese, Japanese, spaces and emoji work on Windows (wide-char API) and macOS. (`test_tiff_io` TiffRead.UnicodePaths)
 - A7 (U067) JPEG and PNG scans named in Chinese, Japanese, Traditional Chinese, English and with emoji open by content, any extension case; Import Scans, a drop and Import Folder take them with no error and detection finds as many prints as in the same scan as TIFF. (`OpenScan.PngAndJpegScansWithUnicodeNames`; self-test "F01 U067 …")
+- A8 (U067) WebP scans with an ICC profile and XMP open losslessly (`OpenScan.WebpScanWithProfileAndUnicodeName`); HEIC goes through the system decoder or is refused with a reason, never a crash (`OpenScan.HeicGoesThroughTheSystemDecoder`); Linear DNG scans open with levels applied and a camera profile, the app's own Linear DNG round-trips exactly, camera raw DNG is refused (`DngScan.*`); a scan with no print shows the warning triangle (self-test "U067 no prints …").

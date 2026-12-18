@@ -28,6 +28,9 @@ struct TiffOpenOptions {
     uint64_t cacheBudgetBytes = 128ull << 20; ///< decoded strip/tile LRU budget
     /// Strips whose decoded size exceeds this are read with the sequential scanline cursor (ADR-0002).
     uint64_t maxCachedStripBytes = 64ull << 20;
+    /// U067: read a Linear DNG (its main image, black/white levels applied, ColorMatrix1 and AsShotNeutral
+    /// turned into a linear ICC profile). Off for graded files, where a DNG is refused with an explanation.
+    bool readLinearDng = false;
 };
 
 enum class TiffAccessPath : int { tiles = 0, strips = 1, scanlines = 2 };

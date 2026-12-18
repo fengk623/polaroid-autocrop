@@ -193,6 +193,12 @@ Result<Profile> Profile::linearized(const Profile& p) {
     if (!p.isRgb()) return makeError(Errc::color_profile, "Linearization needs an RGB profile");
     std::array<double, 9> m{};
     if (!p.colorants(m)) return makeError(Errc::color_profile, "Profile is not a matrix-shaper RGB profile");
+    return linearFromColorants(m, "Linear " + p.description());
+}
+
+Result<Profile> Profile::linearFromColorants(const std::array<double, 9>& m, const std::string& description) {
+    for (double v : m)
+        if (!std::isfinite(v)) return makeError(Errc::color_profile, "Profile colorants are not finite");
     cmsHPROFILE h = cmsCreateProfilePlaceholder(nullptr);
     cmsSetProfileVersion(h, 4.3);
     cmsSetDeviceClass(h, cmsSigDisplayClass);
@@ -209,7 +215,7 @@ Result<Profile> Profile::linearized(const Profile& p) {
     cmsWriteTag(h, cmsSigBlueTRCTag, lin);
     cmsFreeToneCurve(lin);
     cmsMLU* mlu = cmsMLUalloc(nullptr, 1);
-    cmsMLUsetASCII(mlu, "en", "US", ("Linear " + p.description()).c_str());
+    cmsMLUsetASCII(mlu, "en", "US", description.c_str());
     cmsWriteTag(h, cmsSigProfileDescriptionTag, mlu);
     cmsMLUfree(mlu);
     return wrap(h);

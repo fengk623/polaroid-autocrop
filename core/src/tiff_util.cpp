@@ -44,7 +44,8 @@ std::string lastTiffError() {
     return g_lastError;
 }
 
-Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info, RawTiffLayout& raw) {
+Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info, RawTiffLayout& raw,
+                    bool allowLinearRaw) {
     uint32_t w = 0, h = 0;
     uint16_t spp = 1, bps = 1, photo = 0, planar = PLANARCONFIG_CONTIG, comp = COMPRESSION_NONE,
              fmt = SAMPLEFORMAT_UINT;
@@ -94,10 +95,23 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
     case PHOTOMETRIC_ITULAB:
         return makeError(Errc::unsupported_format, "Lab TIFFs are not supported");
     case 34892: // LinearRaw: a Linear DNG (FK-012, docs/v1/FORMAT-MATRIX.md §2)
+        if (allowLinearRaw) {
+            info.photometric = Photometric::rgb;
+            raw.linearRaw = true;
+            if (spp != 3)
+                return makeError(Errc::unsupported_format, "Only 3-color Linear DNG files are supported",
+                                 "samples per pixel: " + std::to_string(spp));
+            break;
+        }
         return makeError(Errc::unsupported_format,
                          "Linear DNG is not read back; export a 16-bit TIFF, or a JPEG or PNG, from the "
                          "editor and use that",
                          "PhotometricInterpretation 34892, LinearRaw");
+    case 32803: // CFA: a camera raw (mosaic) DNG
+        return makeError(Errc::unsupported_format,
+                         "Camera raw DNG files are not supported yet. Convert it to a Linear DNG or a 16-bit "
+                         "TIFF first.",
+                         "PhotometricInterpretation 32803, CFA");
     default:
         return makeError(Errc::unsupported_format, "Unsupported TIFF photometric interpretation",
                          "PhotometricInterpretation " + std::to_string(photo));
@@ -185,8 +199,12 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
     info.orientation = orient;
     std::error_code ec;
     info.fileSize = std::filesystem::file_size(path, ec);
-    info.pageCount = static_cast<int>(TIFFNumberOfDirectories(t));
-    TIFFSetDirectory(t, 0);
+    if (raw.linearRaw) {
+        info.pageCount = 1; // a DNG's other IFDs are previews; counting them would leave its SubIFD
+    } else {
+        info.pageCount = static_cast<int>(TIFFNumberOfDirectories(t));
+        TIFFSetDirectory(t, 0);
+    }
     info.format = FileFormat::tiff;
     return {};
 }

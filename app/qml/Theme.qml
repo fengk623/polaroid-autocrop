@@ -79,6 +79,10 @@ QtObject {
     readonly property int focusRingOffset: 1
     readonly property color error: dark ? "#FF8E80" : "#B3261E"
     readonly property color warning: dark ? "#F2C744" : "#7F5C00"
+    // owner 2026-12-18: the "no prints found" triangle on a scan thumbnail, the same in both appearances
+    readonly property color warningBadgeFill: "#F2C744"
+    readonly property color warningBadgeEdge: "#7F5C00"
+    readonly property color warningBadgeMark: "#1A1A1A"
 
     // §4.2 rating and labels (label hues kept apart from the overlay colours below)
     readonly property color ratingStarFilled: dark ? "#D6D6D6" : "#3A3A3A"

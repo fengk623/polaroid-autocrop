@@ -15,11 +15,12 @@ package that lacks a file listed here.
 | libpng | 1.6.59 | PNG Reference Library License v2 | `libpng-LICENSE.txt` |
 | libjpeg-turbo | 3.2.1 | IJG, BSD-3-Clause, zlib | `libjpeg-turbo-LICENSE.md`, `libjpeg-turbo-README.ijg.txt` |
 | zlib | 1.3.1 | zlib | `zlib-LICENSE.txt` |
+| libwebp | 1.6.0 | BSD-3-Clause (+ Google patent grant) | `libwebp-COPYING.txt`, `libwebp-PATENTS.txt` |
 | nlohmann/json | 3.12.0 | MIT | `nlohmann-json-LICENSE.MIT.txt` |
 | Qt | 6.8.3 | LGPL-3.0-only | `Qt-LGPL-3.0-only.txt`, `Qt-GPL-3.0-only.txt` (the LGPL is a set of additional permissions on top of the GPL) |
 | Components inside Qt | (per component) | (per component) | `Qt-third-party.md` |
 
-The texts of the six libraries are copied unchanged from their sources at the pinned versions of
+The texts of the seven libraries are copied unchanged from their sources at the pinned versions of
 `cmake/deps/CMakeLists.txt`; `Qt-third-party.md` is generated from Qt's attribution files by
 `tools/release/qt-attributions.py`. Update them together with a version change (`tools/check-licenses.py`
 compares the versions).

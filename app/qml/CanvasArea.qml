@@ -190,7 +190,7 @@ Item {
             Layout.maximumWidth: 420
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: qsTr("TIFF, JPEG or PNG, 8 or 16 bit, any resolution. Each print is found with its real frame; the scan file is never changed. Tip: scan dark frames on a light backing.")
+            text: qsTr("TIFF, JPEG, PNG, WebP, HEIC or DNG, 8 or 16 bit, any resolution. Each print is found with its real frame; the scan file is never changed. Tip: scan dark frames on a light backing.")
             font.pixelSize: Theme.fontBody
             color: Theme.textPrimary
             opacity: 0.85

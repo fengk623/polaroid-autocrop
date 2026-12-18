@@ -32,7 +32,7 @@ for name in sorted(set(re.findall(r"`([\w.+-]+\.(?:txt|md))`", table))):
         bad.append(f"licenses/{name} listed in licenses/README.md but missing")
 rows = {m.group(1).strip().lower(): m.group(2).strip() for m in re.finditer(r"^\| ([^|]+) \| ([^|]+) \|", table, re.M)}
 for tag_name, comp in (("ZLIB", "zlib"), ("LIBPNG", "libpng"), ("LIBJPEG", "libjpeg-turbo"), ("LIBTIFF", "libtiff"),
-                       ("LCMS2", "littlecms 2"), ("JSON", "nlohmann/json")):
+                       ("LCMS2", "littlecms 2"), ("JSON", "nlohmann/json"), ("LIBWEBP", "libwebp")):
     m = re.search(rf'set\(FK_{tag_name}_TAG\s+"v?(?:lcms)?([\d.]+)"\)', deps)
     if m and rows.get(comp) != m.group(1).strip("."):
         bad.append(f"licenses/README.md: {comp} {rows.get(comp)!r}, cmake/deps builds {m.group(1)!r}")

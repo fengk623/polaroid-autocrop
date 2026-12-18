@@ -25,6 +25,10 @@ class Profile {
     static Profile gray22();
     /// Same primaries/white as `p` with a linear (γ 1.0) TRC; RGB matrix-shaper profiles only.
     static Result<Profile> linearized(const Profile& p);
+    /// Matrix-shaper RGB profile with a linear TRC, D50 white, from colourant XYZ columns (row-major 3×3:
+    /// XYZ = M · rgb). Used for Linear DNG scans (U067).
+    static Result<Profile> linearFromColorants(const std::array<double, 9>& xyzColumns,
+                                               const std::string& description);
 
     const std::vector<uint8_t>& icc() const { return impl_->bytes; }
     const std::string& description() const { return impl_->description; }

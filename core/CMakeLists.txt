@@ -20,6 +20,7 @@ set(FK_CORE_SOURCES
   src/tiff_source.cpp
   src/tiff_sink.cpp
   src/image_file.cpp
+  src/platform_decode.cpp
   src/detection/cv.cpp
   src/detection/proxy.cpp
   src/detection/film_types.cpp
@@ -46,5 +47,12 @@ target_include_directories(fkcore PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(fkcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fkcore PUBLIC Threads::Threads PRIVATE TIFF::tiff PNG::PNG JPEG::JPEG ZLIB::ZLIB
+  WebP::webp WebP::webpdemux
   lcms2::lcms2 nlohmann_json::nlohmann_json)
+if(APPLE)
+  # U067: HEIC through ImageIO
+  target_link_libraries(fkcore PRIVATE "-framework ImageIO" "-framework CoreGraphics" "-framework CoreFoundation")
+elseif(WIN32)
+  target_link_libraries(fkcore PRIVATE windowscodecs ole32)
+endif()
 fk_set_warnings(fkcore)

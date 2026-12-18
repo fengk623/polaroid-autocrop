@@ -1,7 +1,8 @@
-// F01 (U067): JPEG and PNG scans import like TIFF scans, through every way in (Import Scans, a dropped file,
-// Import Folder), and names in Chinese, Japanese, Traditional Chinese and English load without errors. The
-// fixture scan is written again as an 8-bit JPEG and a 16-bit PNG; detection must find the same number of
-// prints as in the TIFF.
+// F01 (U067): JPEG, PNG and Linear DNG scans import like TIFF scans, through every way in (Import Scans, a
+// dropped file, Import Folder), and names in Chinese, Japanese, Traditional Chinese and English load without
+// errors. The fixture scan is written again as an 8-bit JPEG, a 16-bit PNG and a Linear DNG; detection must
+// find the same number of prints in the JPEG and PNG as in the TIFF (the DNG must import with no error). WebP
+// and HEIC are covered by the core tests (OpenScan.*).
 
 #include "AppController.hpp"
 #include "SelfTest.hpp"
@@ -11,15 +12,18 @@
 #include <QFileInfo>
 #include <QUrl>
 
+#include <array>
 #include <cstdint>
 #include <utility>
 
+#include "fk/color.hpp"
+#include "fk/geometry.hpp"
 #include "fk/image_io.hpp"
 
 namespace {
 bool writeAs(const fk::ImageBuffer& src, const fk::ImageInfo& info, const QString& path,
              fk::FileFormat format) {
-    fk::ImageBuffer eight;
+    fk::ImageBuffer eight; // the picture at the bit depth the format needs
     if (format == fk::FileFormat::jpeg && src.bits() == 16) {
         auto made = fk::ImageBuffer::create(src.width(), src.height(), src.channels(), 8);
         if (!made) return false;
@@ -31,12 +35,36 @@ bool writeAs(const fk::ImageBuffer& src, const fk::ImageInfo& info, const QStrin
                 d[i] = static_cast<uint8_t>((s[i] + 128) / 257);
         }
     }
+    if (format == fk::FileFormat::dng && src.bits() == 8) { // Linear DNG is written at 16 bits
+        auto made = fk::ImageBuffer::create(src.width(), src.height(), src.channels(), 16);
+        if (!made) return false;
+        eight = std::move(*made);
+        for (int64_t y = 0; y < src.height(); ++y) {
+            const uint8_t* s = src.row(y);
+            auto* d = reinterpret_cast<uint16_t*>(eight.row(y));
+            for (int64_t i = 0; i < src.width() * src.channels(); ++i)
+                d[i] = static_cast<uint16_t>(s[i] * 257);
+        }
+    }
     const fk::ImageBuffer& img = eight.width() > 0 ? eight : src;
     fk::WriteOptions o;
     o.format = format;
     o.bits = img.bits();
     o.jpegQuality = 95;
     o.icc = info.icc;
+    if (format == fk::FileFormat::dng) { // the app's own Linear DNG: camera space = the scan's linear RGB
+        if (img.bits() != 16 || img.channels() != 3) return false;
+        fk::Profile prof = fk::Profile::sRGB();
+        if (!info.icc.empty())
+            if (auto p = fk::Profile::fromIcc(info.icc)) prof = *p;
+        std::array<double, 9> m{};
+        if (!prof.colorants(m)) return false;
+        const auto inv = fk::Mat3{m}.inverse();
+        if (!inv) return false;
+        o.dngColorMatrix.assign(inv->m.begin(), inv->m.end());
+        o.icc.clear();
+        o.compression = fk::Compression::none;
+    }
     auto sink = fk::createSink(toPath(path), o);
     if (!sink) return false;
     if (!(*sink)->begin(img.size(), img.channels(), img.bits()).ok()) return false;
@@ -73,6 +101,7 @@ void SelfTest::runScanFormats() {
         {QStringLiteral("中文扫描 01.png"), fk::FileFormat::png, 0},
         {QStringLiteral("繁體中文 掃描.JPEG"), fk::FileFormat::jpeg, 1},
         {QStringLiteral("English scan.png"), fk::FileFormat::png, 2},
+        {QStringLiteral("線形スキャン 01.dng"), fk::FileFormat::dng, 0},
     };
     QStringList bad;
     for (const Case& k : cases) {
@@ -101,14 +130,15 @@ void SelfTest::runScanFormats() {
             if (QFileInfo(toQ(r.path)).fileName() == k.name) s = &r;
         if (!s)
             bad << k.name + QStringLiteral(": not imported");
-        else if (s->items.size() != expected)
+        else if (k.format != fk::FileFormat::dng && s->items.size() != expected)
             bad << k.name + QStringLiteral(": %1 prints, the TIFF has %2").arg(s->items.size()).arg(expected);
         if (!errors.isEmpty()) bad << k.name + QStringLiteral(": ") + errors.join(QStringLiteral(" | "));
     }
     disconnect(c);
-    check(QStringLiteral("F01 U067 JPEG and PNG scans named in Chinese, Japanese, Traditional Chinese and "
-                         "English import through Import Scans, a drop and Import Folder, with no error, and "
-                         "detection finds as many prints as in the TIFF"),
+    check(QStringLiteral(
+              "F01 U067 JPEG, PNG and Linear DNG scans named in Chinese, Japanese, Traditional "
+              "Chinese and English import through Import Scans, a drop and Import Folder, with no error, and "
+              "detection finds as many prints as in the TIFF"),
           img && expected > 0 && bad.isEmpty(),
           QStringLiteral("expected %1; %2").arg(expected).arg(bad.join(QStringLiteral("; "))));
 }

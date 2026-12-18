@@ -16,6 +16,8 @@ FrameKeeper itself is GPL-3.0-only (`LICENSE`, ADR-0011). Every component below 
 | libpng | 1.6.59 | PNG Reference Library License v2 | static | PNG I/O | keep notice |
 | libjpeg-turbo | 3.2.1 | IJG + BSD-3-Clause + zlib | static | JPEG I/O (libtiff JPEG codec, JPEG export) | notice; IJG acknowledgement "this software is based in part on the work of the Independent JPEG Group" |
 | zlib | 1.3.1 | zlib | static | Deflate | notice |
+| libwebp | 1.6.0 | BSD-3-Clause + Google patent grant (`licenses/libwebp-PATENTS.txt`) | static | WebP scans (read only, U067) | keep notice |
+| System image decoders (macOS ImageIO, Windows Imaging Component + Microsoft's HEIF/HEVC extensions) | the OS's | part of the OS / installed by the user | dynamic (OS) | HEIC scans (U067); no HEVC decoder is shipped | none (not distributed) |
 | nlohmann/json | 3.12.0 | MIT | header-only | JSON | notice |
 | Qt 6 (Core, Gui, Qml, Quick, QuickControls2, QuickShapes, QuickDialogs2, QuickTemplates2) | 6.8.3 | LGPL-3.0 | dynamic | desktop UI | ship LGPL text + Qt source link; allow relinking (frameworks/DLLs replaceable) |
 | Components inside Qt (FreeType, HarfBuzz, PCRE2, libpng, zlib, double-conversion, …) | per component | per component (`licenses/Qt-third-party.md`) | inside the Qt libraries | Qt | keep their notices (generated from Qt's attribution files) |

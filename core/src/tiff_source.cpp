@@ -1,5 +1,6 @@
 // TIFF reading (RFC-0003, ADR-0002): tiles / small strips / forward scanline cursor.
 #include "fk/color.hpp"
+#include "fk/geometry.hpp"
 #include "fk/hash.hpp"
 #include "fk/image_io.hpp"
 #include "fk/util.hpp"
@@ -9,8 +10,10 @@
 #include <tiffio.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 namespace fk {
 
@@ -90,6 +93,129 @@ MetadataSet readMetadata(TIFF* t, const std::filesystem::path& path) {
     return m;
 }
 
+// ---- Linear DNG (U067) ----------------------------------------------------------------------------------
+
+/// A DNG whose first IFD is a preview keeps its main image in a SubIFD (NewSubFileType 0). Selects it;
+/// `offset` stays 0 when the first IFD is the image.
+Status selectDngMainImage(TIFF* t, uint64_t& offset) {
+    offset = 0;
+    uint32_t nst = 0;
+    TIFFGetFieldDefaulted(t, TIFFTAG_SUBFILETYPE, &nst);
+    if ((nst & FILETYPE_REDUCEDIMAGE) == 0) return {};
+    uint16_t n = 0;
+    uint64_t* offs = nullptr;
+    if (!TIFFGetField(t, TIFFTAG_SUBIFD, &n, &offs) || n == 0 || !offs)
+        return makeError(Errc::unsupported_format, "This DNG holds only a preview, not the full image");
+    const std::vector<uint64_t> list(offs, offs + n);
+    for (uint64_t off : list) {
+        if (!TIFFSetSubDirectory(t, off)) continue;
+        uint32_t sub = 1;
+        TIFFGetFieldDefaulted(t, TIFFTAG_SUBFILETYPE, &sub);
+        if (sub == 0) {
+            offset = off;
+            return {};
+        }
+    }
+    return makeError(Errc::unsupported_format, "This DNG holds only a preview, not the full image");
+}
+
+struct DngColorTags {
+    bool isDng = false;
+    std::vector<double> colorMatrix; ///< ColorMatrix1, XYZ → camera, row-major
+    std::vector<double> neutral;     ///< AsShotNeutral
+};
+
+DngColorTags readDngColorTags(TIFF* t) {
+    DngColorTags d;
+    uint8_t* ver = nullptr;
+    d.isDng = TIFFGetField(t, TIFFTAG_DNGVERSION, &ver) != 0;
+    uint16_t n = 0;
+    float* f = nullptr;
+    if (TIFFGetField(t, TIFFTAG_COLORMATRIX1, &n, &f) && f) d.colorMatrix.assign(f, f + n);
+    f = nullptr;
+    if (TIFFGetField(t, TIFFTAG_ASSHOTNEUTRAL, &n, &f) && f) d.neutral.assign(f, f + n);
+    return d;
+}
+
+/// Camera RGB → XYZ (D50) colourants: inverse(ColorMatrix1), adapted (Bradford) so that the as-shot neutral
+/// becomes D50 white with Y = 1.
+Result<Profile> dngCameraProfile(const DngColorTags& d) {
+    if (d.colorMatrix.size() != 9)
+        return makeError(Errc::unsupported_format, "This Linear DNG has no color matrix",
+                         "ColorMatrix1 with " + std::to_string(d.colorMatrix.size()) + " values");
+    Mat3 cm;
+    for (int i = 0; i < 9; ++i)
+        cm.m[static_cast<size_t>(i)] = d.colorMatrix[static_cast<size_t>(i)];
+    const auto camToXyz = cm.inverse();
+    if (!camToXyz) return makeError(Errc::unsupported_format, "This Linear DNG's color matrix is singular");
+    std::array<double, 3> neutral{1, 1, 1};
+    if (d.neutral.size() == 3)
+        for (size_t i = 0; i < 3; ++i)
+            if (d.neutral[i] > 0) neutral[i] = d.neutral[i];
+    auto apply = [](const Mat3& m, const std::array<double, 3>& v) {
+        return std::array<double, 3>{m.m[0] * v[0] + m.m[1] * v[1] + m.m[2] * v[2],
+                                     m.m[3] * v[0] + m.m[4] * v[1] + m.m[5] * v[2],
+                                     m.m[6] * v[0] + m.m[7] * v[1] + m.m[8] * v[2]};
+    };
+    const std::array<double, 3> w = apply(*camToXyz, neutral);
+    if (!(w[1] > 0))
+        return makeError(Errc::unsupported_format, "This Linear DNG's white balance is unusable");
+    const Mat3 bradford{{0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296}};
+    const auto bradfordInv = bradford.inverse();
+    const std::array<double, 3> d50{0.9642, 1.0, 0.8249};
+    const std::array<double, 3> src = apply(bradford, {w[0] / w[1], 1.0, w[2] / w[1]});
+    const std::array<double, 3> dst = apply(bradford, d50);
+    Mat3 gain{{dst[0] / src[0], 0, 0, 0, dst[1] / src[1], 0, 0, 0, dst[2] / src[2]}};
+    Mat3 c = *bradfordInv * gain * bradford * *camToXyz;
+    std::array<double, 9> cols{};
+    for (size_t i = 0; i < 9; ++i)
+        cols[i] = c.m[i] / w[1];
+    return Profile::linearFromColorants(cols, "Linear DNG camera RGB");
+}
+
+/// BlackLevel / WhiteLevel of the main image, per sample (3). Patterns and linearization tables are refused.
+Status readDngLevels(TIFF* t, int bits, std::array<double, 3>& black, std::array<double, 3>& white) {
+    const double full = bits == 16 ? 65535.0 : 255.0;
+    black = {0, 0, 0};
+    white = {full, full, full};
+    uint16_t n = 0;
+    uint16_t* u16 = nullptr;
+    if (TIFFGetField(t, TIFFTAG_LINEARIZATIONTABLE, &n, &u16))
+        return makeError(Errc::unsupported_format,
+                         "Linear DNG files with a linearization table are not supported");
+    uint16_t* dim = nullptr;
+    if (TIFFGetField(t, TIFFTAG_BLACKLEVELREPEATDIM, &dim) && dim && (dim[0] > 1 || dim[1] > 1))
+        return makeError(Errc::unsupported_format,
+                         "Linear DNG files with a black level pattern are not supported");
+    float* f = nullptr;
+    if (TIFFGetField(t, TIFFTAG_BLACKLEVELDELTAH, &n, &f) ||
+        TIFFGetField(t, TIFFTAG_BLACKLEVELDELTAV, &n, &f))
+        return makeError(Errc::unsupported_format,
+                         "Linear DNG files with black level changes across the image are not supported");
+    f = nullptr;
+    if (TIFFGetField(t, TIFFTAG_BLACKLEVEL, &n, &f) && f) {
+        if (n == 1)
+            black = {f[0], f[0], f[0]};
+        else if (n == 3)
+            black = {f[0], f[1], f[2]};
+        else
+            return makeError(Errc::unsupported_format, "Unsupported Linear DNG black level",
+                             std::to_string(n) + " values");
+    }
+    uint32_t* wl = nullptr;
+    if (TIFFGetField(t, TIFFTAG_WHITELEVEL, &n, &wl) && wl) {
+        if (n == 1)
+            white = {double(wl[0]), double(wl[0]), double(wl[0])};
+        else if (n == 3)
+            white = {double(wl[0]), double(wl[1]), double(wl[2])};
+    }
+    for (size_t c = 0; c < 3; ++c)
+        if (!(white[c] > black[c]) || white[c] > full)
+            return makeError(Errc::unsupported_format,
+                             "This Linear DNG's black and white levels are unusable");
+    return {};
+}
+
 class TiffSourceImpl final : public TiffSource {
   public:
     ~TiffSourceImpl() override {
@@ -110,8 +236,28 @@ class TiffSourceImpl final : public TiffSource {
                 return makeError(Errc::not_found, "File not found", pathToUtf8(path));
             return makeError(Errc::unsupported_format, "Not a readable TIFF file", detail::lastTiffError());
         }
-        FK_TRY(detail::readTiffInfo(tif_, path, info_, raw_));
-        if (withMetadata) meta_ = readMetadata(tif_, path);
+        readLinearDng_ = opt.readLinearDng;
+        DngColorTags dng;
+        if (opt.readLinearDng) {
+            dng = readDngColorTags(tif_); // IFD 0 holds the color tags
+            if (dng.isDng) {
+                if (withMetadata) meta_ = readMetadata(tif_, path);
+                FK_TRY(selectDngMainImage(tif_, subIfd_));
+            }
+        }
+        FK_TRY(detail::readTiffInfo(tif_, path, info_, raw_, opt.readLinearDng));
+        if (withMetadata && !dng.isDng) meta_ = readMetadata(tif_, path);
+        if (raw_.linearRaw) {
+            auto prof = dngCameraProfile(dng);
+            if (!prof) return prof.error();
+            info_.icc = prof->icc();
+            info_.iccDescription = prof->description();
+            info_.format = FileFormat::dng;
+            FK_TRY(readDngLevels(tif_, info_.bitsPerSample, black_, white_));
+            const double full = info_.bitsPerSample == 16 ? 65535.0 : 255.0;
+            for (size_t c = 0; c < 3; ++c)
+                if (black_[c] != 0 || white_[c] != full) rescale_ = true;
+        }
         TIFFGetFieldDefaulted(tif_, TIFFTAG_COMPRESSION, &compression_);
         if (raw_.ycbcrJpeg) TIFFSetField(tif_, TIFFTAG_JPEGCOLORMODE, JPEGCOLORMODE_RGB);
 
@@ -135,6 +281,8 @@ class TiffSourceImpl final : public TiffSource {
             for (int p = 1; p < planes; ++p) {
                 planeHandles_[p] = detail::tiffOpenPath(path, "rm");
                 if (!planeHandles_[p]) return makeError(Errc::io_open, "Cannot reopen TIFF for plane access");
+                if (subIfd_ && !TIFFSetSubDirectory(planeHandles_[p], subIfd_))
+                    return makeError(Errc::io_open, "Cannot reopen the DNG's main image");
             }
             const tmsize_t sl = TIFFScanlineSize(tif_);
             auto lb = AccountedBuffer::allocate(MemCategory::decode_cache, static_cast<size_t>(sl) * planes);
@@ -175,6 +323,7 @@ class TiffSourceImpl final : public TiffSource {
         }
         if (!st) return st;
         if (raw_.minIsWhite) invertGray(rows, width, dst, stride);
+        if (rescale_) applyLevels(rows, width, dst, stride);
         return {};
     }
 
@@ -197,6 +346,7 @@ class TiffSourceImpl final : public TiffSource {
             rowOfChunks = static_cast<uint64_t>(TIFFStripSize(tif_)) * planes;
         }
         TiffOpenOptions o;
+        o.readLinearDng = readLinearDng_;
         o.cacheBudgetBytes = std::min<uint64_t>(budget_, std::max<uint64_t>(16ull << 20, 2 * rowOfChunks));
         for (int i = 0; i < extra; ++i) {
             auto s = std::make_unique<TiffSourceImpl>();
@@ -208,6 +358,31 @@ class TiffSourceImpl final : public TiffSource {
     }
 
   private:
+    /// Linear DNG: (v − black) · full / (white − black), per sample, clamped.
+    void applyLevels(int64_t rows, int64_t width, uint8_t* dst, size_t stride) const {
+        const bool b16 = info_.bitsPerSample == 16;
+        const double full = b16 ? 65535.0 : 255.0;
+        std::array<double, 3> k{};
+        for (size_t c = 0; c < 3; ++c)
+            k[c] = full / (white_[c] - black_[c]);
+        for (int64_t y = 0; y < rows; ++y) {
+            uint8_t* row = dst + static_cast<size_t>(y) * stride;
+            for (int64_t x = 0; x < width; ++x)
+                for (size_t c = 0; c < 3; ++c) {
+                    const size_t i = static_cast<size_t>(x) * 3 + c;
+                    if (b16) {
+                        uint16_t v;
+                        std::memcpy(&v, row + i * 2, 2);
+                        v = static_cast<uint16_t>(std::clamp((v - black_[c]) * k[c] + 0.5, 0.0, full));
+                        std::memcpy(row + i * 2, &v, 2);
+                    } else {
+                        row[i] =
+                            static_cast<uint8_t>(std::clamp((row[i] - black_[c]) * k[c] + 0.5, 0.0, full));
+                    }
+                }
+        }
+    }
+
     /// Size, layout and the raw bytes of the first and last data blocks ("" if they cannot be read).
     std::string layoutSignature(TIFF* t) const {
         if (!t) return {};
@@ -430,6 +605,9 @@ class TiffSourceImpl final : public TiffSource {
     uint64_t budget_ = 0, used_ = 0, tick_ = 0, requestId_ = 0;
     uint64_t decodes_ = 0, restarts_ = 0;
     uint16_t compression_ = COMPRESSION_NONE;
+    bool readLinearDng_ = false, rescale_ = false;
+    uint64_t subIfd_ = 0; ///< the DNG main image's SubIFD (0 = first IFD)
+    std::array<double, 3> black_{0, 0, 0}, white_{0, 0, 0};
 };
 
 } // namespace

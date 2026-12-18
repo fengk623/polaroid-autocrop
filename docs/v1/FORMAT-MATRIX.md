@@ -23,6 +23,7 @@
 | PNG 8/16-bit | libpng | — | 已实现 |
 | JPEG 8-bit | libjpeg-turbo | 低于扫描位深，需确认“接受较低位深” | 已实现 |
 | DNG（LinearRaw，包括本软件导出的） | **不读**：TiffSource 拒绝 PhotometricInterpretation 34892，并说明改用 16 位 TIFF、JPG 或 PNG（U026；措辞按所有者 2026-11-12 的要求） | 回导文件过滤不列 .dng；拖入的 .dng 进入回导并显示同样说明，不会被当作扫描件导入 | **不支持**（所有者 2026-11-12 确认）；不改扩展名伪装 |
+| 扫描件导入（U067，所有者 2026-12-18 选择"常用格式 + 线性 DNG"） | `openScan`：TIFF 流式；PNG/JPEG/WebP 整张解码；HEIC 用系统解码器（macOS ImageIO、Windows WIC + 微软 HEIF/HEVC 扩展）；线性 DNG 经 TiffSource（SubIFD 主图、黑白电平、ColorMatrix1 + AsShotNeutral → 线性相机配置文件） | 调色文件回导仍不读 DNG；相机 RAW（CFA）DNG、线性化表、黑电平图案明确拒绝；Linux 不读 HEIC | 已实现（`DngScan.*`、`OpenScan.*`） |
 | 相机 RAW / Capture One 会话 / Lightroom 目录 | 不读 | 需求文档明确不在本轮范围 | 不支持（范围外） |
 | 拖入窗口的 TIFF | 名称不含 `_edit_v` 的 TIFF 被当作**扫描件导入**，其余图像进入回导 | 改过名的调色 TIFF 拖入时会被导入为新扫描件（源码观察，Main.qml DropArea） | 已实现（行为待 U004 评审） |
 

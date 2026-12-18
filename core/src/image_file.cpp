@@ -13,8 +13,12 @@
 #pragma warning(disable : 4611 4324)
 #endif
 
+#include "platform_decode.hpp"
+
 #include <jpeglib.h>
 #include <png.h>
+#include <webp/decode.h>
+#include <webp/demux.h>
 
 #include <algorithm>
 #include <bit>
@@ -436,16 +440,27 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
     return buf;
 }
 
+} // namespace
+Result<ImageBuffer> readWebp(const std::filesystem::path& path, ImageInfo* infoOut, MetadataSet* metaOut);
+Result<ImageBuffer> readHeic(const std::filesystem::path& path, ImageInfo* infoOut, MetadataSet* metaOut);
+namespace {
+
 FileFormat sniff(const std::filesystem::path& path) {
     std::FILE* f = openFile(path, "rb");
-    uint8_t h[8] = {0};
+    uint8_t h[16] = {0};
     if (f) {
-        const size_t n = std::fread(h, 1, 8, f);
+        const size_t n = std::fread(h, 1, sizeof(h), f);
         (void)n;
         std::fclose(f);
     }
     if (h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return FileFormat::png;
     if (h[0] == 0xFF && h[1] == 0xD8) return FileFormat::jpeg;
+    if (std::memcmp(h, "RIFF", 4) == 0 && std::memcmp(h + 8, "WEBP", 4) == 0) return FileFormat::webp;
+    if (std::memcmp(h + 4, "ftyp", 4) == 0) {
+        static const char* const brands[] = {"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"};
+        for (const char* b : brands)
+            if (std::memcmp(h + 8, b, 4) == 0) return FileFormat::heic;
+    }
     return FileFormat::tiff;
 }
 
@@ -507,10 +522,17 @@ Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, 
     if (!std::filesystem::exists(path, ec))
         return makeError(Errc::not_found, "File not found", pathToUtf8(path));
     const FileFormat f = sniff(path);
-    if (f != FileFormat::png && f != FileFormat::jpeg) return openTiff(path, opt);
+    if (f == FileFormat::tiff || f == FileFormat::dng) {
+        TiffOpenOptions o = opt;
+        o.readLinearDng = true;
+        return openTiff(path, o);
+    }
     ImageInfo info;
     MetadataSet meta;
-    auto b = f == FileFormat::png ? readPng(path, &info, &meta) : readJpeg(path, &info, &meta);
+    auto b = f == FileFormat::png    ? readPng(path, &info, &meta)
+             : f == FileFormat::jpeg ? readJpeg(path, &info, &meta)
+             : f == FileFormat::webp ? readWebp(path, &info, &meta)
+                                     : readHeic(path, &info, &meta);
     if (!b) return b.error();
     info.width = b->width();
     info.height = b->height();
@@ -523,9 +545,18 @@ Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, 
 Result<std::string> readXmpPacket(const std::filesystem::path& path) {
     const FileFormat f = sniff(path);
     if (f == FileFormat::tiff || f == FileFormat::dng) {
-        auto src = openTiff(path, {});
+        TiffOpenOptions o;
+        o.readLinearDng = true; // a graded Linear DNG carries our XMP too
+        auto src = openTiff(path, o);
         if (!src) return src.error();
         return (*src)->metadata().sourceXmp;
+    }
+    if (f == FileFormat::heic) return std::string{}; // scans only: never a graded file of ours
+    if (f == FileFormat::webp) {
+        MetadataSet meta;
+        auto b = readWebp(path, nullptr, &meta);
+        if (!b) return b.error();
+        return meta.sourceXmp;
     }
     std::FILE* fp = openFile(path, "rb");
     if (!fp) return makeError(Errc::io_open, "Cannot open file", pathToUtf8(path));
@@ -588,6 +619,81 @@ std::unique_ptr<ImageSource> makeBufferSource(const ImageBuffer& buf, ImageInfo 
     return std::make_unique<BufferSource>(buf, std::move(info));
 }
 
+/// U067: a still WebP, decoded whole to 8-bit RGB(A), with its ICCP and XMP chunks.
+Result<ImageBuffer> readWebp(const std::filesystem::path& path, ImageInfo* infoOut, MetadataSet* metaOut) {
+    std::FILE* f = openFile(path, "rb");
+    if (!f) return makeError(Errc::io_open, "Cannot open file", pathToUtf8(path));
+    std::vector<uint8_t> data;
+    uint8_t chunk[1 << 16];
+    for (size_t n; (n = std::fread(chunk, 1, sizeof(chunk), f)) > 0;)
+        data.insert(data.end(), chunk, chunk + n);
+    std::fclose(f);
+    WebPBitstreamFeatures feat{};
+    if (WebPGetFeatures(data.data(), data.size(), &feat) != VP8_STATUS_OK)
+        return makeError(Errc::damaged_file, "WebP cannot be decoded", pathToUtf8(path));
+    if (feat.has_animation)
+        return makeError(Errc::unsupported_format, "Animated WebP files are not supported");
+    ImageInfo ii;
+    MetadataSet meta;
+    const WebPData wd{data.data(), data.size()};
+    if (WebPDemuxer* dmx = WebPDemux(&wd)) {
+        WebPChunkIterator it{};
+        if (WebPDemuxGetChunk(dmx, "ICCP", 1, &it)) {
+            ii.icc.assign(it.chunk.bytes, it.chunk.bytes + it.chunk.size);
+            WebPDemuxReleaseChunkIterator(&it);
+        }
+        if (WebPDemuxGetChunk(dmx, "XMP ", 1, &it)) {
+            meta.sourceXmp.assign(reinterpret_cast<const char*>(it.chunk.bytes), it.chunk.size);
+            WebPDemuxReleaseChunkIterator(&it);
+        }
+        WebPDemuxDelete(dmx);
+    }
+    const int ch = feat.has_alpha ? 4 : 3;
+    auto b = ImageBuffer::create(feat.width, feat.height, ch, 8);
+    if (!b) return b.error();
+    const size_t bytes = b->rowBytes() * static_cast<size_t>(feat.height);
+    const uint8_t* ok =
+        ch == 4
+            ? WebPDecodeRGBAInto(data.data(), data.size(), b->data(), bytes, static_cast<int>(b->rowBytes()))
+            : WebPDecodeRGBInto(data.data(), data.size(), b->data(), bytes, static_cast<int>(b->rowBytes()));
+    if (!ok) return makeError(Errc::damaged_file, "WebP cannot be decoded", pathToUtf8(path));
+    ii.width = feat.width;
+    ii.height = feat.height;
+    ii.channels = ch;
+    ii.hasAlpha = ch == 4;
+    ii.bitsPerSample = 8;
+    ii.photometric = Photometric::rgb;
+    ii.format = FileFormat::webp;
+    ii.compression = Compression::none;
+    ii.iccDescription = iccDescription(ii.icc);
+    std::error_code ec;
+    ii.fileSize = std::filesystem::file_size(path, ec);
+    if (infoOut) *infoOut = ii;
+    if (metaOut) *metaOut = meta;
+    return std::move(b.value());
+}
+
+/// U067: HEIC/HEIF through the system's decoder (macOS ImageIO, Windows WIC).
+Result<ImageBuffer> readHeic(const std::filesystem::path& path, ImageInfo* infoOut, MetadataSet* metaOut) {
+    ImageInfo ii;
+    auto b = detail::decodeWithSystem(path, ii);
+    if (!b) return b.error();
+    ii.width = b->width();
+    ii.height = b->height();
+    ii.channels = b->channels();
+    ii.hasAlpha = b->channels() == 4;
+    ii.bitsPerSample = b->bits();
+    ii.photometric = Photometric::rgb;
+    ii.format = FileFormat::heic;
+    ii.compression = Compression::none;
+    ii.iccDescription = iccDescription(ii.icc);
+    std::error_code ec;
+    ii.fileSize = std::filesystem::file_size(path, ec);
+    if (infoOut) *infoOut = ii;
+    if (metaOut) *metaOut = MetadataSet{};
+    return b;
+}
+
 Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* info, MetadataSet* meta) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec))
@@ -597,6 +703,10 @@ Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* 
         return readPng(path, info, meta);
     case FileFormat::jpeg:
         return readJpeg(path, info, meta);
+    case FileFormat::webp:
+        return readWebp(path, info, meta);
+    case FileFormat::heic:
+        return readHeic(path, info, meta);
     default:
         break;
     }
@@ -644,6 +754,9 @@ Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& final
         return std::unique_ptr<ImageSink>(std::make_unique<PngSink>(finalPath, opt));
     case FileFormat::jpeg:
         return std::unique_ptr<ImageSink>(std::make_unique<JpegSink>(finalPath, opt));
+    case FileFormat::webp:
+    case FileFormat::heic:
+        break; // read only
     }
     return makeError(Errc::invalid_argument, "Unknown output format");
 }

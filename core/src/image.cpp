@@ -30,6 +30,10 @@ const char* fileFormatName(FileFormat f) {
         return "jpeg";
     case FileFormat::dng:
         return "dng";
+    case FileFormat::webp:
+        return "webp";
+    case FileFormat::heic:
+        return "heic";
     }
     return "tiff";
 }

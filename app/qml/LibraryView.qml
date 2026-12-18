@@ -520,7 +520,7 @@ Rectangle {
                        : reason === "folder" ? qsTr("No scans in this folder")
                        : reason === "noPrints" ? qsTr("No prints found yet")
                        : qsTr("Nothing to show")
-                text: reason === "library" ? qsTr("Import scans, or drop TIFF, JPEG or PNG files here.")
+                text: reason === "library" ? qsTr("Import scans, or drop TIFF, JPEG, PNG, WebP, HEIC or DNG files here.")
                       : reason === "filter" ? qsTr("%n item(s) hidden by the filter.", "", view.scansList ? view.v.scans : view.v.prints)
                       : reason === "scan" ? qsTr("Detect its prints in Edit Photos, or show every print.")
                       : reason === "folder" ? qsTr("The scans of this library are in other folders.")

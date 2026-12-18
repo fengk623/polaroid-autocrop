@@ -3,9 +3,15 @@
 
 #include "fk/color.hpp"
 #include "fk/image_io.hpp"
+#include "fk/util.hpp"
 #include "support/test_support.hpp"
 
+#include <webp/encode.h>
+#include <webp/mux.h>
+
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 
 using namespace fk;
 using fk::test::TempDir;
@@ -103,7 +109,7 @@ TEST(OpenScan, PngAndJpegScansWithUnicodeNames) {
                           {"emoji 📷 scan.png", FileFormat::png, &img},
                           {"English scan.PNG", FileFormat::png, &img}};
     for (const Case& c : cases) {
-        const auto p = dir / std::filesystem::u8path(c.name);
+        const auto p = dir / fk::pathFromUtf8(c.name);
         WriteOptions o;
         o.format = c.format;
         o.bits = c.image->bits();
@@ -121,16 +127,84 @@ TEST(OpenScan, PngAndJpegScansWithUnicodeNames) {
         EXPECT_GT((*src)->cachedBytes(), 0u);
         std::vector<uint8_t> row(static_cast<size_t>(10) * ii.bytesPerPixel() * 2);
         ASSERT_TRUE((*src)->readRows(20, 2, 30, 10, row.data(), 10 * ii.bytesPerPixel()).ok());
-        if (c.format == FileFormat::png) // lossless: exactly the pixels written
+        if (c.format == FileFormat::png) { // lossless: exactly the pixels written
             for (int y = 0; y < 2; ++y)
                 EXPECT_EQ(0, std::memcmp(row.data() + y * 10 * ii.bytesPerPixel(),
                                          c.image->row(20 + y) + 30 * ii.bytesPerPixel(),
                                          10 * ii.bytesPerPixel()))
                     << c.name;
+        }
         EXPECT_FALSE((*src)->readRows(47, 2, 0, 64, row.data(), 64 * ii.bytesPerPixel()).ok());
     }
     // a TIFF still opens through the streaming reader; a missing file is not_found
-    auto missing = openScan(dir / std::filesystem::u8path("不存在.jpg"));
+    auto missing = openScan(dir / fk::pathFromUtf8("不存在.jpg"));
     ASSERT_FALSE(missing.ok());
     EXPECT_EQ(missing.error().code, Errc::not_found);
+}
+
+// U067: a still WebP scan (lossless, with an ICC profile and XMP), names in any language; HEIC goes through
+// the system decoder (macOS, Windows) or is refused with an explanation (other systems)
+TEST(OpenScan, WebpScanWithProfileAndUnicodeName) {
+    TempDir dir;
+    const auto img = fk::test::makePatternImage(64, 48, 3, 8, 5);
+    uint8_t* enc = nullptr;
+    const size_t n = WebPEncodeLosslessRGB(img.data(), 64, 48, static_cast<int>(img.rowBytes()), &enc);
+    ASSERT_GT(n, 0u);
+    WebPMux* mux = WebPMuxNew();
+    const WebPData bits{enc, n};
+    ASSERT_EQ(WebPMuxSetImage(mux, &bits, 1), WEBP_MUX_OK);
+    const auto icc = Profile::sRGB().icc();
+    const WebPData iccData{icc.data(), icc.size()};
+    ASSERT_EQ(WebPMuxSetChunk(mux, "ICCP", &iccData, 1), WEBP_MUX_OK);
+    const std::string xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'/>";
+    const WebPData xmpData{reinterpret_cast<const uint8_t*>(xmp.data()), xmp.size()};
+    ASSERT_EQ(WebPMuxSetChunk(mux, "XMP ", &xmpData, 1), WEBP_MUX_OK);
+    WebPData out{};
+    ASSERT_EQ(WebPMuxAssemble(mux, &out), WEBP_MUX_OK);
+    WebPMuxDelete(mux);
+    WebPFree(enc);
+    for (const char* name : {"夏の写真.webp", "中文扫描.WEBP"}) {
+        const auto p = dir / fk::pathFromUtf8(name);
+        {
+            std::ofstream f(p, std::ios::binary);
+            f.write(reinterpret_cast<const char*>(out.bytes), static_cast<std::streamsize>(out.size));
+        }
+        auto src = openScan(p);
+        ASSERT_TRUE(src.ok()) << name << ": " << src.error().message;
+        const ImageInfo& ii = (*src)->info();
+        EXPECT_EQ(ii.width, 64);
+        EXPECT_EQ(ii.height, 48);
+        EXPECT_EQ(ii.channels, 3);
+        EXPECT_EQ(ii.format, FileFormat::webp);
+        EXPECT_EQ(ii.icc, icc);
+        EXPECT_EQ((*src)->metadata().sourceXmp, xmp);
+        std::vector<uint8_t> rows(img.rowBytes() * 48);
+        ASSERT_TRUE((*src)->readRows(0, 48, 0, 64, rows.data(), img.rowBytes()).ok());
+        EXPECT_EQ(0, std::memcmp(rows.data(), img.data(), rows.size())) << name; // lossless
+        auto x = readXmpPacket(p);
+        ASSERT_TRUE(x.ok());
+        EXPECT_EQ(*x, xmp);
+    }
+    WebPDataClear(&out);
+}
+
+TEST(OpenScan, HeicGoesThroughTheSystemDecoder) {
+    TempDir dir;
+    // a minimal ISO-BMFF header with the "heic" brand: recognised as HEIC, then decoded by the system
+    const unsigned char ftyp[] = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c',
+                                  0, 0, 0, 0,  'm', 'i', 'f', '1', 'h', 'e', 'i', 'c'};
+    const auto p = dir / fk::pathFromUtf8("日本語の写真.heic");
+    {
+        std::ofstream f(p, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(ftyp), sizeof(ftyp));
+    }
+    auto src = openScan(p);
+    ASSERT_FALSE(src.ok()); // a header without an image never opens, and never crashes
+#if defined(__APPLE__) || defined(_WIN32)
+    EXPECT_TRUE(src.error().code == Errc::damaged_file || src.error().code == Errc::capability)
+        << src.error().message;
+#else
+    EXPECT_EQ(src.error().code, Errc::unsupported_format);
+    EXPECT_NE(src.error().message.find("HEIC"), std::string::npos);
+#endif
 }

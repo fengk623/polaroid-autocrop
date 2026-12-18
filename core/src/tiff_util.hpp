@@ -24,9 +24,12 @@ struct RawTiffLayout {
     int spp = 0;
     bool minIsWhite = false;
     bool ycbcrJpeg = false;
+    bool linearRaw = false; ///< Linear DNG (PhotometricInterpretation 34892), read as camera RGB (U067)
 };
 
 /// Validates the current directory and fills ImageInfo. Errc::unsupported_format with a reason.
-Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info, RawTiffLayout& raw);
+/// `allowLinearRaw`: a Linear DNG is read (scans, U067); otherwise it is refused with an explanation.
+Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info, RawTiffLayout& raw,
+                    bool allowLinearRaw = false);
 
 } // namespace fk::detail

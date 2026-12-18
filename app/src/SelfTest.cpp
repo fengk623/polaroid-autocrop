@@ -1630,6 +1630,26 @@ void SelfTest::runCountSetting() {
           s0.value("itemCount").toInt() == 0 && hasWarning(s0, QStringLiteral("no_prints_found")) &&
               !hasWarning(s0, QStringLiteral("count_mismatch")),
           scanText(s0));
+    {
+        // owner 2026-12-18: the scan with no print carries a yellow warning triangle on its list thumbnail
+        // ("No prints found" on hover); the scan with a print does not
+        for (int i = 0; i < 20; ++i)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        int shown = 0;
+        QString tip;
+        findItemIf([&](QQuickItem* i) {
+            if (i->objectName() == QLatin1String("noPrintsBadge") && i->isVisible()) {
+                ++shown;
+                tip = i->property("tipText").toString();
+            }
+            return false;
+        });
+        check(QStringLiteral(
+                  "U067 no prints: one warning triangle in the scan list (the blank scan), hover text "
+                  "\"No prints found\""),
+              shown == 1 && tip == QStringLiteral("No prints found"),
+              QStringLiteral("shown %1, tip \"%2\"").arg(shown).arg(tip));
+    }
     check(QStringLiteral("UX-01 blank scan: number shows 0 found"),
           !spin->isEnabled() && spin->property("value").toInt() == 0, uiText());
 

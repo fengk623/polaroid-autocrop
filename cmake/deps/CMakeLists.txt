@@ -25,6 +25,7 @@ set(FK_LIBJPEG_TAG     "3.2.1")
 set(FK_LIBTIFF_TAG     "v4.7.2")
 set(FK_LCMS2_TAG       "lcms2.19.1")
 set(FK_JSON_TAG        "v3.12.0")
+set(FK_LIBWEBP_TAG     "v1.6.0")
 set(FK_GTEST_TAG       "v1.17.0")
 
 set(FK_LIBTIFF_REPO "https://github.com/libsdl-org/libtiff.git" CACHE STRING
@@ -118,6 +119,19 @@ ExternalProject_Add(lcms2
   # CMake build that compiles exactly the library sources.
   PATCH_COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/lcms2/CMakeLists.txt <SOURCE_DIR>/CMakeLists.txt
   CMAKE_ARGS ${_common_args}
+)
+
+# U067: WebP scans (decode, with the ICC and XMP chunks through the demuxer). BSD-3-Clause.
+ExternalProject_Add(libwebp
+  LIST_SEPARATOR |
+  GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+  GIT_TAG ${FK_LIBWEBP_TAG}
+  GIT_SHALLOW ON
+  UPDATE_DISCONNECTED ON
+  CMAKE_ARGS ${_common_args} -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF
+             -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF
+             -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF
+             -DWEBP_BUILD_LIBWEBPMUX=ON -DWEBP_USE_THREAD=ON
 )
 
 ExternalProject_Add(nlohmann_json

@@ -260,6 +260,9 @@ const char* const kInternalErrors[] = {
     "Signature has the wrong length",
     "Invalid signature encoding",
     "Profile colorants are singular",
+    "Profile colorants are not finite",
+    "Cannot reopen the DNG's main image",
+    "Windows Imaging Component is not available",
     "Profile is not a matrix-shaper RGB profile",
     "TIFF without PhotometricInterpretation is not supported",
     "Unsupported TIFF photometric interpretation",
@@ -2620,7 +2623,7 @@ namespace {
 /// U067: a scan file by its name (TIFF, JPEG, PNG; any case)
 bool hasScanExtension(const QString& file) {
     const QString l = file.toLower();
-    for (const char* e : {".tif", ".tiff", ".jpg", ".jpeg", ".png"})
+    for (const char* e : {".tif", ".tiff", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".dng"})
         if (l.endsWith(QLatin1String(e))) return true;
     return false;
 }
@@ -3090,8 +3093,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
                        .arg(s->items.size())
                        .arg(q.section(QLatin1Char(' '), 1).toInt()),
                    QStringLiteral("warning"));
-        else if (q == QLatin1String("no_prints_found"))
-            notify(tr("%1: no prints found.").arg(name), QStringLiteral("warning"));
+        // no_prints_found: no toast (owner, 2026-12-18): the scan's thumbnail carries a warning triangle
     }
 }
 
@@ -5647,8 +5649,8 @@ void AppController::dropFiles(const QVariantList& urls) {
                 file); // FK-001: QML asks about unsaved changes first (UX-05: also a library)
             return;
         }
-        // U067: a TIFF, JPEG or PNG is a graded file when it carries our IDs or an export name, else a scan;
-        // other files (DNG …) go to relinking, which explains what it cannot read
+        // U067: a scan-format file is a graded file when it carries our IDs or an export name, else a
+        // scan; other files go to relinking, which explains what it cannot read
         const bool isGraded = !hasScanExtension(lower) || isGradedImage(file);
         (isGraded ? graded : scans) << u;
     }
