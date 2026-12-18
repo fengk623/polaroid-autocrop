@@ -34,8 +34,10 @@
 #include <QKeySequence>
 #include <QLineF>
 #include <QMetaProperty>
+#include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlListReference>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
@@ -6468,6 +6470,33 @@ int SelfTest::runTextLayout() {
                                 .arg(part ? part->implicitWidth() : 0.0, 0, 'f', 0)
                                 .arg(texts.join(QStringLiteral(", ")));
                 }
+            }
+            // what holds it wide: the deepest items past the edge with their layout minimum (FK-009, ja on
+            // Windows: a 254 px rail whose sections were laid out 256 px wide)
+            {
+                std::vector<std::pair<int, QString>> held;
+                for (QQuickItem* d : order) {
+                    if (!rail->isAncestorOf(d) || !shown(d) || rect(d).right() <= rr.right() + 1) continue;
+                    int depth = 0;
+                    for (QQuickItem* up = d; up && up != rail; up = up->parentItem())
+                        ++depth;
+                    const QQmlProperty minP(d, QStringLiteral("Layout.minimumWidth"), qmlContext(d));
+                    const QString heldText = d->property("text").toString().left(24);
+                    held.emplace_back(
+                        depth,
+                        QStringLiteral("%1%2 w %3 min %4 impl %5")
+                            .arg(QString::fromLatin1(d->metaObject()->className()),
+                                 heldText.isEmpty() ? QString() : QStringLiteral(" \"%1\"").arg(heldText))
+                            .arg(d->width(), 0, 'f', 0)
+                            .arg(minP.isValid() ? minP.read().toDouble() : -1.0, 0, 'f', 0)
+                            .arg(d->implicitWidth(), 0, 'f', 0));
+                }
+                std::sort(held.begin(), held.end(),
+                          [](const auto& x, const auto& y) { return x.first > y.first; });
+                QStringList deep;
+                for (size_t hk = 0; hk < held.size() && hk < 8; ++hk)
+                    deep << QStringLiteral("d%1 %2").arg(held[hk].first).arg(held[hk].second);
+                rows << QStringLiteral("deepest past the edge: ") + deep.join(QStringLiteral(", "));
             }
             problems.insert(QStringLiteral("wider than the rail · %1 (%2 px) · %3%4 · %5")
                                 .arg(QString::fromLatin1(railName))
