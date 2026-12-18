@@ -52,6 +52,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.EdgeLinesAreTheOnesOfTheSampleGrid` keeps the earlier code (a grid of all samples) as the oracle
   and requires `detail::edgeLines` to return the same numbers bit for bit, at 12 angles, inside and partly
   outside the image, on all four sides.
+- The Lab conversion of the proxy (tone values looked up, bands on the detection threads, U082):
+  `Detection.LabOfTheProxyIsTheOneOfEachPixel` keeps the earlier formulas as the oracle and requires
+  `detail::toLab` to return the same values bit for bit, for proxies of few and of all different values, an
+  sRGB and a linear source, sizes around a band's, on 1 to 8 threads.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

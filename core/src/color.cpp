@@ -540,9 +540,8 @@ double deltaE2000(const float* x, const float* y) {
                      Rt * (dC / Sc) * (dH / Sh));
 }
 
-void srgbToLab(const float* rgb, float* lab) {
-    auto lin = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
-    const float r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]);
+void linearSrgbToLab(const float* linear, float* lab) {
+    const float r = linear[0], g = linear[1], b = linear[2];
     const float X = (0.4124f * r + 0.3576f * g + 0.1805f * b) / 0.95047f;
     const float Y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
     const float Z = (0.0193f * r + 0.1192f * g + 0.9505f * b) / 1.08883f;
@@ -551,6 +550,11 @@ void srgbToLab(const float* rgb, float* lab) {
     lab[0] = 116.0f * fy - 16.0f;
     lab[1] = 500.0f * (fx - fy);
     lab[2] = 200.0f * (fy - fz);
+}
+
+void srgbToLab(const float* rgb, float* lab) {
+    const float linear[3] = {srgbToLinear(rgb[0]), srgbToLinear(rgb[1]), srgbToLinear(rgb[2])};
+    linearSrgbToLab(linear, lab);
 }
 
 } // namespace fk

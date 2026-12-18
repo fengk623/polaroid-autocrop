@@ -668,5 +668,74 @@ Left for a phone photo after this: `sideProfiles` is still about a quarter of th
 sample: a bilinear sample of three channels and two colour differences), then the Lab conversion of the
 proxy (a cube root or a power per value), component labelling and the JPEG decoder.
 
+### 3.17 Lab conversion of the proxy: tone values looked up, bands on the detection threads (U082), cloud Linux VM
+Machine as in §3.7. Before = 01e11ee, after = this commit on it. `detail::toLab` turns the proxy into the
+Lab image every later step of detection measures colour differences in. It took 0.32 s for the 5.1 MP proxy
+of a phone photo, more than a quarter of the 1.13 s that file's detection takes after §3.16: a power function for
+each of the three values of a pixel (the sRGB tone curve; two for a linear source) and three cube roots,
+61 ns a pixel on one thread.
+
+Two changes, neither of which changes a value. The proxy of an 8-bit source holds few different values: 911
+in the 15.4 million of `polaroid_19.jpg`, 236 in `corp11/scan_0020.tif`. `toLab` keeps the linear light of
+the values seen last in 2048 slots (a slot holds a value's bits and its result) and computes a value only
+when its slot does not hold it. And the pixels are converted in bands of 65,536 on the detection threads
+(up to three, §3.11): `toLab` runs before the resolution guesses start, when those threads are idle. The
+cube roots stay as they are.
+
+| `detail::toLab`, Release, best of 5 calls | Values, different | Before | After, three threads | After, one thread |
+| --- | --- | --- | --- | --- |
+| `polaroid_19.jpg` (2048 × 2504) | 15.4 M, 911 | 0.32 s | 0.090 s | 0.23 s |
+| `polaroid_51.tif` (2049 × 2510) | 15.4 M, 843 | 0.32 s | 0.091 s | 0.23 s |
+| `corp11/scan_0020.tif` (1701 × 2339) | 11.9 M, 236 | 0.15 s | 0.045 s | 0.094 s |
+| `corp29/scan_0034.tif` (2041 × 2807, half of it dark) | 17.2 M, 5746 | 0.16 s | 0.066 s | 0.14 s |
+| `base16_P02_FULL_v001.dng` (linear, 1295 × 1040) | 4.0 M, 15,133 | 0.072 s | 0.020 s | 0.050 s |
+| `own_linear.dng` (linear, 1061 × 1283) | 4.1 M, 33,072 | 0.11 s | 0.042 s | 0.12 s (0.110 → 0.125, 0.109 → 0.121) |
+| `DSCF7431.RAF` (1390 × 2082) | 8.7 M, 570,843 | 0.15 s | 0.062 s | 0.16 s (0.151 → 0.158, 0.147 → 0.159) |
+
+The last two rows are the cost of a lookup that finds nothing: in a raw file almost every value is new
+(92 to 99 % of the values of a band in two RAF files, 62 to 87 % in `own_linear.dng`; 0 to 25 % in the
+8-bit files and the scans, 7 to 69 % with a median of 8 % in the other DNG), and on one thread, which is
+what a PC with one or two processor threads gets, the conversion of such a file is 4 to 13 % slower, 0.01 s.
+Synthetic proxies of 5.1 MP with random values: all different 0.33 → 0.35 s on one thread, 0.13 s on three;
+1021 values in random order 0.33 → 0.34 s and 0.13 s. A switch to the earlier loop where most values of a
+stretch are new was tried and left out: with a threshold low enough to help the linear DNG it slowed the
+8-bit files down (every band starts with empty slots; the phone photo on one thread 0.23 → 0.24 and
+0.27 s), and it is a second path for 0.01 s.
+
+| `fkcli detect --expected 0`, Release, detection time, best of 5 | Before | After |
+| --- | --- | --- |
+| `polaroid_19.jpg` (phone photo, 1 print) | 1.13 s (one thread: 1.64 s) | 0.86 s (1.52 s) |
+| `polaroid_13.jpg` | 1.13 s (1.69 s) | 0.91 s (1.55 s) |
+| `corp11/scan_0020.tif` (untagged, 3 prints) | 1.87 s (2.32 s) | 1.75 s (2.23 s) |
+| `32840025.jpg` (film photo, no print) | 1.08 s | 1.01 s |
+| `instax_wide_white_q0_p2_1800.jpg` (a crop tagged 72 dpi) | 0.38 s (0.56 s) | 0.32 s (0.52 s) |
+| `polaroid_51.tif` (one print, tagged 1200 dpi) | 0.72 s | 0.48 s |
+| `corp29/scan_0034.tif`, `corp8/scan_0001.tif` (tagged: one pass) | 0.40 s, 0.21 s | 0.30 s, 0.14 s |
+| `DSCF7431.RAF` (decoding included: 4.7 s) | 0.75 s (1.06 s) | 0.68 s (1.05 s) |
+| `own_linear.dng` | 0.23 s (0.24 s) | 0.16 s (0.25 s) |
+| 395 single files, two at a time, sum of the detection times (back to back, twice) | 139.7 s, 138.6 s | 119.0 s, 118.7 s (−15 %, −14 %) |
+
+Peak RSS unchanged (within 4 MB for every file above): the slots are 16 kB a thread.
+
+Same results: the detection JSON without timings is identical for 395 single files, 273 corpus scans, the
+105 real files and the 1440 tagged copies of single-print crops. New
+`Detection.LabOfTheProxyIsTheOneOfEachPixel` keeps the earlier formulas, pixel after pixel, as the oracle
+and requires every value of `toLab` to be equal bit for bit: 48 proxies (1021 values as a 2 × 2 average of
+8-bit data gives, all different values, dark values around the tone curve's knee, a few values with 0, −0,
+1, the knee and its neighbours; each as an sRGB and as a linear source; sizes from 1 pixel to several bands,
+with one band exactly and one band and a pixel), each on 1, 2, 3 and 8 threads. Fourteen deliberate errors
+in the new code: thirteen turn it red; the fourteenth compares a slot's value without its lowest 4 bits,
+and two values that differ only there never share a slot (checked: the slot numbers of such a pair always
+differ). `test_detection` 38/38 under ASan + UBSan, the new test and the two of §3.11 under TSan; core tests
+382/382, also with `-DFK_WERROR=ON` Release.
+
+Not measured: Windows and macOS. A value's result comes from the same expressions as before (`srgbToLab` is
+now `linearSrgbToLab` after three `srgbToLinear`, which `color.hpp` defines inline), so whatever the
+platform's power function returns for a value is what the lookup returns for it.
+
+Left for a phone photo after this: `sideProfiles` (0.37 s of thread time, §3.16), the cube roots of this
+conversion (0.09 s on three threads), component labelling, the JPEG decoder, and the rest of stage A (the
+distance of every pixel from the background model), which runs on one thread and is not timed yet.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

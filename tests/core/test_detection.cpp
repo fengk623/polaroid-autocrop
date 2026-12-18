@@ -2,6 +2,7 @@
 // (not the fkfixture generator) so that the oracle does not share code with the corpus tool.
 #include <gtest/gtest.h>
 
+#include "fk/color.hpp"
 #include "fk/detection.hpp"
 #include "fk/image_io.hpp"
 #include "support/test_support.hpp"
@@ -16,8 +17,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <optional>
+#include <string>
 
 using namespace fk;
 using fk::test::TempDir;
@@ -595,6 +598,116 @@ TEST(Detection, EdgeLinesAreTheOnesOfTheSampleGrid) {
         EXPECT_EQ(got.grad, want.grad) << "side " << side;
         EXPECT_EQ(got.frac.size(), 3u);
     }
+}
+
+// U082: toLab keeps the linear light of the proxy values seen last and converts bands of pixels on the
+// detection threads. Every pixel's Lab is the one of the earlier code, which converted pixel after pixel with
+// the formulas below: equal bit for bit, for proxies of few values and of all different values, on both
+// sides of the tone curve's knee, for a linear source, for sizes around a band's, on 1 to 8 threads.
+TEST(Detection, LabOfTheProxyIsTheOneOfEachPixel) {
+    const auto earlier = [](const Proxy& p) {
+        std::vector<float> out(p.rgb.size());
+        for (size_t i = 0; i < p.rgb.size(); i += 3) {
+            float e[3] = {p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]};
+            if (p.linearSource) {
+                for (float& c : e)
+                    c = detail::encodeSrgb(c);
+            }
+            auto lin = [](float c) {
+                return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+            };
+            const float r = lin(e[0]), g = lin(e[1]), b = lin(e[2]);
+            const float X = (0.4124f * r + 0.3576f * g + 0.1805f * b) / 0.95047f;
+            const float Y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            const float Z = (0.0193f * r + 0.1192f * g + 0.9505f * b) / 1.08883f;
+            auto f = [](float t) { return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.0f / 116.0f; };
+            const float fx = f(X), fy = f(Y), fz = f(Z);
+            out[i] = 116.0f * fy - 16.0f;
+            out[i + 1] = 500.0f * (fx - fy);
+            out[i + 2] = 200.0f * (fy - fz);
+        }
+        return out;
+    };
+    uint32_t seed = 82;
+    const auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return seed >> 8; // 24 bits
+    };
+    const float knee = 0.04045f;
+    const std::vector<float> special = {0.0f,
+                                        -0.0f,
+                                        1.0f,
+                                        knee,
+                                        std::nextafter(knee, 0.0f),
+                                        std::nextafter(knee, 1.0f),
+                                        0.0031308f,
+                                        std::nextafter(0.0031308f, 1.0f),
+                                        1e-30f,
+                                        std::numeric_limits<float>::denorm_min(),
+                                        std::nextafter(1.0f, 0.0f),
+                                        1.5f,
+                                        -0.25f};
+    // kinds of values: 0 = the 1021 a proxy of an 8-bit source averaged over 2 × 2 holds, 1 = all different,
+    // 2 = dark (below the knee and around it), 3 = a few values and the special ones
+    const auto make = [&](int64_t w, int64_t h, int kind, bool linear) {
+        Proxy p;
+        p.width = w;
+        p.height = h;
+        p.linearSource = linear;
+        p.rgb.resize(static_cast<size_t>(w * h) * 3);
+        for (float& c : p.rgb) {
+            const uint32_t r = rnd();
+            if (kind == 0) {
+                c = static_cast<float>(r % 1021) / 1020.0f;
+            } else if (kind == 1) {
+                c = static_cast<float>(r) / 16777216.0f;
+            } else if (kind == 2) {
+                c = static_cast<float>(r % 4096) / 50000.0f;
+            } else {
+                c = r % 3 == 0 ? special[(r / 3) % special.size()] : static_cast<float>(r % 7) / 6.0f;
+            }
+        }
+        return p;
+    };
+    struct Size {
+        int64_t w, h;
+    };
+    // a band is 65536 pixels: none full, exactly one, one and a pixel, several with a last one not full
+    const std::vector<Size> sizes = {{1, 1}, {7, 1}, {1, 7}, {256, 256}, {65537, 1}, {517, 301}};
+    int proxies = 0;
+    for (const Size& s : sizes)
+        for (int kind = 0; kind < 4; ++kind)
+            for (const bool linear : {false, true}) {
+                const Proxy p = make(s.w, s.h, kind, linear);
+                const std::vector<float> want = earlier(p);
+                for (const int threads : {1, 2, 3, 8}) {
+                    detail::setDetectThreads(threads);
+                    const detail::LabImage lab = detail::toLab(p);
+                    const std::string at = std::to_string(s.w) + " x " + std::to_string(s.h) + ", kind " +
+                                           std::to_string(kind) + (linear ? ", linear" : "") + ", " +
+                                           std::to_string(threads) + " threads";
+                    EXPECT_EQ(lab.w, s.w) << at;
+                    EXPECT_EQ(lab.h, s.h) << at;
+                    ASSERT_EQ(lab.v.size(), want.size()) << at;
+                    size_t different = 0, first = 0;
+                    for (size_t i = 0; i < want.size(); ++i)
+                        if (std::memcmp(&lab.v[i], &want[i], sizeof(float)) != 0 && different++ == 0)
+                            first = i;
+                    EXPECT_EQ(different, 0u) << at << ": first at value " << first << " (" << p.rgb[first]
+                                             << "), " << lab.v[first] << " for " << want[first];
+                }
+                detail::setDetectThreads(0);
+                ++proxies;
+            }
+    EXPECT_EQ(proxies, 48);
+    // the conversion itself is the one the rest of the code uses
+    const float grey[3] = {0.5f, 0.5f, 0.5f};
+    float a[3], b[3];
+    srgbToLab(grey, a);
+    const float linearGrey[3] = {srgbToLinear(0.5f), srgbToLinear(0.5f), srgbToLinear(0.5f)};
+    linearSrgbToLab(linearGrey, b);
+    EXPECT_EQ(std::memcmp(a, b, sizeof a), 0);
+    EXPECT_NEAR(a[0], 53.39, 0.01); // L* of sRGB mid grey
 }
 
 // #129: on a print turned about 45 degrees, the corner a quad lists first (the one nearest the scan's origin)

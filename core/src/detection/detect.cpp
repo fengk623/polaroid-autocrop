@@ -4,7 +4,9 @@
 #include "fk/color.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -15,19 +17,57 @@
 namespace fk {
 namespace detail {
 
+namespace {
+/// U082: the linear light of a proxy value, kept for the values seen last. A proxy of an 8-bit source holds
+/// about a thousand different values in millions of places (911 in the 15.4 million of a 12 MP phone photo),
+/// and the power function of each was a third of toLab's time (PERFORMANCE-BUDGET.md §3.17). A slot holds
+/// one value's bits and its result, so a value that was not seen, or whose slot another value took, is
+/// computed as before: the result for a value is the one of `compute` in every case.
+class LinearOfProxyValue {
+  public:
+    explicit LinearOfProxyValue(bool linearSource) : linearSource_(linearSource) {
+        const Slot zero{0u, compute(0.0f)}; // every slot starts as the entry of +0.0f, whose bits are 0
+        for (Slot& s : slots_)
+            s = zero;
+    }
+    float operator()(float c) {
+        const uint32_t bits = std::bit_cast<uint32_t>(c);
+        Slot& s = slots_[(bits * 2654435761u) >> (32 - kSlotBits)];
+        if (s.bits != bits) s = Slot{bits, compute(c)};
+        return s.linear;
+    }
+
+  private:
+    float compute(float c) const { return srgbToLinear(linearSource_ ? encodeSrgb(c) : c); }
+    struct Slot {
+        uint32_t bits;
+        float linear;
+    };
+    static constexpr int kSlotBits = 11; // 2048 slots, 16 kB: stays in the first-level cache
+    std::array<Slot, size_t{1} << kSlotBits> slots_;
+    bool linearSource_;
+};
+} // namespace
+
 LabImage toLab(const Proxy& p) {
     LabImage lab;
     lab.w = p.width;
     lab.h = p.height;
     lab.v.resize(p.rgb.size());
-    for (size_t i = 0; i < p.rgb.size(); i += 3) {
-        if (p.linearSource) {
-            const float e[3] = {encodeSrgb(p.rgb[i]), encodeSrgb(p.rgb[i + 1]), encodeSrgb(p.rgb[i + 2])};
-            srgbToLab(e, &lab.v[i]);
-        } else {
-            srgbToLab(&p.rgb[i], &lab.v[i]);
-        }
-    }
+    // U082: a pixel's Lab depends on that pixel only, so the bands are converted on the detection threads;
+    // toLab runs before the resolution guesses start, when those threads have nothing to do
+    const int64_t pixels = static_cast<int64_t>(p.rgb.size() / 3);
+    const int64_t kBand = 1 << 16;
+    parallelFor((pixels + kBand - 1) / kBand,
+                [&](int64_t band) {
+                    LinearOfProxyValue linear(p.linearSource);
+                    const size_t end = static_cast<size_t>(std::min(pixels, (band + 1) * kBand)) * 3;
+                    for (size_t i = static_cast<size_t>(band * kBand) * 3; i < end; i += 3) {
+                        const float l[3] = {linear(p.rgb[i]), linear(p.rgb[i + 1]), linear(p.rgb[i + 2])};
+                        linearSrgbToLab(l, &lab.v[i]);
+                    }
+                },
+                detectThreads());
     return lab;
 }
 
