@@ -155,7 +155,7 @@ Result<Fingerprint> fingerprintFile(const std::filesystem::path& p, bool full, c
     // A-P-R6: a short read (an I/O error, a file shorter than its size) is an error, never the hash of a part
     auto readError = [&] {
         std::fclose(f);
-        return makeError(Errc::io_read, "Read error while hashing file", pathToUtf8(p));
+        return makeError(Errc::io_read, "Cannot read the file.", pathToUtf8(p));
     };
     const size_t head = static_cast<size_t>(std::min<uint64_t>(buf.size(), fp.size));
     size_t n = std::fread(buf.data(), 1, buf.size(), f);
