@@ -4,6 +4,7 @@
 #include "fk/common.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -102,6 +103,12 @@ std::string sha256Hex(const void* data, size_t n);
 
 /// sRGB-encoded [0,1] → approximate CIELAB (D65), used only for detection distances.
 void srgbToLab(const float* rgb, float* lab);
+/// The two steps of srgbToLab, for a caller that keeps the first one's results (U082): one sRGB-encoded
+/// value → linear light, and three linear values → CIELAB. srgbToLab is the second after three of the first.
+inline float srgbToLinear(float c) {
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+void linearSrgbToLab(const float* linear, float* lab);
 /// CIEDE2000 colour difference of two CIELAB colours (Sharma, Wu, Dalal 2005). UX-08 edge measurements.
 double deltaE2000(const float* lab1, const float* lab2);
 
