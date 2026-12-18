@@ -41,6 +41,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - Real scans: optional via `FK_PRIVATE_SCANS_DIR`, read-only; tests that need them are labelled `private`
   and never run in CI.
 - Tests copy any input they might touch into `fk::test::TempDir`; settings live in a temp `FK_SETTINGS_DIR`.
+- Manual detection sweeps (not in CI; `tools/qa/`, Pillow needed for the two generators):
+  `single-print-crops.py` makes 360 pictures of one print cropped to its card (72-dpi JPEG, untagged PNG, four
+  crop margins); `scaled-copies.py` makes 72-dpi scaled copies of real pictures; `detect-report.py` runs
+  `fkcli detect` on many files, counts the right ones against an index and lists what differs from an earlier
+  report (same results before and after a change). Used for #104, #105, #107, #108.
 
 ## 4. Detection thresholds (CTest `eval_corpus`, label `eval`; seed-1 corpus of 12 scans, RFC-0016)
 | Metric | Threshold | Measured (24-scan corpus, 2026-10-28) |
