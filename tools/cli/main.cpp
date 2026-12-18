@@ -36,7 +36,7 @@ int usage() {
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
            "memory)\n"
-        << "  fkcli bench sha|proxy|detect|region|straighten|display <file> [--repeat N]   (timings + "
+        << "  fkcli bench sha|proxy|reopen|detect|region|straighten|display <file> [--repeat N]   (timings + "
            "digests)\n"
         << "  fkcli bench diff <a> <b>   (max sample difference of two images)\n";
     return 2;

@@ -4,6 +4,7 @@
 #include "cli_common.hpp"
 
 #include "color_internal.hpp"
+#include "decoded_share.hpp"
 #include "fk/color.hpp"
 #include "fk/detection.hpp"
 #include "fk/export.hpp"
@@ -77,6 +78,10 @@ int benchSha(const Args& a) {
 int benchProxy(const Args& a) {
     auto src = fk::openScan(fk::pathFromUtf8(a.positional.at(1)));
     if (!src) return benchFail(src.error());
+    const std::string accessPath = fk::tiffAccessPathName((*src)->accessPath());
+    // closed before the timing: a second source of an open PNG, JPEG or raw file takes its pixels (U076),
+    // and this benchmark times the decode
+    src->reset();
     fk::CancelToken c;
     fk::Proxy p;
     const double s = bestOf(static_cast<int>(a.num("repeat", 3)), [&] {
@@ -85,12 +90,51 @@ int benchProxy(const Args& a) {
         if (r) p = std::move(*r);
     });
     std::cout << json{{"bench", "proxy"},
-                      {"accessPath", fk::tiffAccessPathName((*src)->accessPath())},
+                      {"accessPath", accessPath},
                       {"proxy", {p.width, p.height, p.scale}},
                       {"seconds", s},
                       {"proxySha256", fk::sha256Hex(p.rgb.data(), p.rgb.size() * sizeof(float))},
                       {"memory",
                        {{"accountedPeakMB", fk::currentMemoryStats().accountedPeakBytes / 1048576.0}}},
+                      {"machine", machine()}}
+                     .dump(2)
+              << "\n";
+    return 0;
+}
+
+/// U076: the time to open a scan, to open it again while the first source is open, and again after both
+/// are closed; and how many decodes that took.
+int benchReopen(const Args& a) {
+    const auto path = fk::pathFromUtf8(a.positional.at(1));
+    const auto timed = [&](std::unique_ptr<fk::TiffSource>& out) {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto s = fk::openScan(path);
+        if (s) out = std::move(*s);
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+    const auto before = fk::detail::decodedShareStats();
+    std::unique_ptr<fk::TiffSource> first, second, third;
+    const double tFirst = timed(first);
+    if (!first) return benchFail(fk::openScan(path).error());
+    const uint64_t heldOne = fk::BufferAccounting::instance().current();
+    const double tSecond = timed(second);
+    const uint64_t heldTwo = fk::BufferAccounting::instance().current();
+    first.reset();
+    second.reset();
+    const uint64_t heldNone = fk::BufferAccounting::instance().current();
+    const double tThird = timed(third);
+    const auto after = fk::detail::decodedShareStats();
+    std::cout << json{{"bench", "reopen"},
+                      {"firstOpenSeconds", tFirst},
+                      {"secondOpenWhileOpenSeconds", tSecond},
+                      {"openAfterCloseSeconds", tThird},
+                      {"decodes", after.decodes - before.decodes},
+                      {"shared", after.shared - before.shared},
+                      {"accountedMB",
+                       {{"oneSource", heldOne / 1048576.0},
+                        {"twoSources", heldTwo / 1048576.0},
+                        {"closed", heldNone / 1048576.0}}},
+                      {"memory", {{"peakRssMB", fk::currentMemoryStats().peakResidentBytes / 1048576.0}}},
                       {"machine", machine()}}
                      .dump(2)
               << "\n";
@@ -165,6 +209,7 @@ int benchRegion(const Args& a) {
     auto info = fk::openScan(path);
     if (!info) return benchFail(info.error());
     const fk::SizeI size{(*info)->info().width, (*info)->info().height};
+    info->reset(); // closed before the timing, as in benchProxy (U076)
     json rows = json::array();
     double total = 0;
     for (const auto& it : det->items) {
@@ -336,10 +381,10 @@ int benchDisplay(const Args& a) {
 
 int cmdBench(const Args& a) {
     if (a.positional.size() < 2) {
-        std::cerr
-            << "fkcli bench sha|proxy|detect|region|straighten|display <file> [--repeat N] [--threads N]\n"
-               "      [--sha portable|x86-sha-ni|armv8-sha2] [--reference-color]\n"
-               "fkcli bench diff <a> <b>\n";
+        std::cerr << "fkcli bench sha|proxy|reopen|detect|region|straighten|display <file> [--repeat N] "
+                     "[--threads N]\n"
+                     "      [--sha portable|x86-sha-ni|armv8-sha2] [--reference-color]\n"
+                     "fkcli bench diff <a> <b>\n";
         return 2;
     }
     const std::string what = a.positional[0];
@@ -353,6 +398,7 @@ int cmdBench(const Args& a) {
     if (a.has("reference-color")) fk::detail::setTransformOptimisation(false);
     if (what == "sha") return benchSha(a);
     if (what == "proxy") return benchProxy(a);
+    if (what == "reopen") return benchReopen(a);
     if (what == "detect") return benchDetect(a);
     if (what == "region") return benchRegion(a);
     if (what == "straighten") return benchStraighten(a);

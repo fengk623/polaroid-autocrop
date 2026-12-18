@@ -21,6 +21,7 @@ set(FK_CORE_SOURCES
   src/tiff_sink.cpp
   src/image_file.cpp
   src/image_raw.cpp
+  src/decoded_share.cpp
   src/platform_decode.cpp
   src/detection/cv.cpp
   src/detection/proxy.cpp

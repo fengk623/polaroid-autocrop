@@ -448,5 +448,46 @@ Not gained: sweeps that already run one file per core are 3–4 % slower (4 `fkc
 1 min 30 s → 1 min 34 s for the 395 files, 2 min 10 s → 2 min 15 s for the 273), from the passes that are
 made and dropped. The app detects one file at a time, so it has the gain of the table. Windows and macOS: by CI only.
 
+### 3.12 Whole-file formats: one decoded copy for the sources open at the same time (U076), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, Release (`-O3`). `fkcli bench reopen FILE`:
+the time of `openScan`, of a second `openScan` while the first source is open, and of one more after both are
+closed; accounted buffer bytes with one and with two sources open. Before this commit every open decoded, so
+the last column is also the time and the memory of a second source before.
+
+| File | First open | Second open while the first is open | Open after both are closed | Accounted, one / two sources |
+| --- | --- | --- | --- | --- |
+| `DSCF7431.RAF`, 26 MP camera raw | 3.96 s | 0.0001 s | 3.93 s | 149 / 149 MB (before, a copy each: 149 / 298) |
+| `c29/scan_0034.png`, 143 MP 8-bit PNG | 2.18 s | 0.0001 s | 2.18 s | 410 / 410 MB (before, a copy each: 410 / 820) |
+| `polaroid_19.jpg`, 20 MP JPEG | 0.24 s | 0.0001 s | 0.24 s | 59 / 59 MB (before, a copy each: 59 / 118) |
+| `polaroid_51.tif` (TIFF: read in bands, not part of this) | 0.00 s | 0.00 s | 0.00 s | 0 / 0 |
+
+The change: camera raw, PNG, JPEG, WebP and HEIC are decoded whole by `openScan`. The app opens a scan anew for
+every job (a snap to an edge, the composite preview, each print of a full-print or final export, a new
+detection, the 100 % view), so a camera raw scan was developed again each time, and each job held its own copy
+of the pixels beside the one of the view. Now `openScan` asks `detail::sharedDecodedScan` (`decoded_share.hpp`):
+when a source of the same file is alive and the file is still the one it decoded (size, modification time,
+SHA-256 of the first 64 KiB), the new source takes its pixels; opens that arrive during a decode wait for it
+instead of decoding too. Nothing is kept beyond the last source, so memory never exceeds what it was, and it is
+lower whenever two sources overlap. `fkcli detect` opens once: its time and peak RSS are unchanged (RAF 5.18 s
+and 549 MB, PNG 4.1 s and 745 MB, JPEG 2.0 s and 369 MB before and after).
+
+Same results: `DecodedShare.*` (5 tests): the second source reads the same rows and metadata, with Chinese
+and Japanese file names; accounted bytes stay at one copy and return to the start when the last source closes;
+the next open decodes again; a replaced file is decoded again while the old source keeps what it read; size,
+time and first bytes each tell a changed file; six opens at the same time decode once; a failing or throwing
+decode is not shared and leaves no caller waiting. Eight deliberate errors (stamp ignored or one of its three
+parts dropped, pixels kept after the last source, no waiting for a decode in progress, a failed decode keeping
+its claim, waiters not woken) each turn a test red or stop it at its time limit. Detection JSON identical for
+the 395 single files. Core tests 371/371; `io` label 122/122 under ASan + UBSan; the 17 threaded tests under
+ThreadSanitizer (CI's list now includes `DecodedShare.*`); `-DFK_WERROR=ON` Release clean.
+
+Not measured: the app itself (no Qt on this machine); the numbers are those of the core call the app makes.
+Not done here (app code): the gain needs two sources that overlap. By the app's code that is the case while
+the scan is shown at 100 % (the view keeps its source). A job that opens the same scan for one print after the other
+(full-print export, final export) still decodes per print when the view's source is gone; holding the
+previous print's source until the next one is open makes those share as well. Not told apart: a file
+rewritten with the same size, the same modification time and other bytes only beyond its first 64 KiB.
+Windows and macOS: by CI only.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

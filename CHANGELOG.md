@@ -35,6 +35,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   more processor threads the search for the resolution of a file without a usable tag runs on up to three of
   them (a phone photo of one print: 3.1 s → 2.1 s, with about 100 MB more memory during the search). The boxes
   are the same as before.
+- Camera raw, PNG, JPEG, WebP and HEIC scans: a job that opens a scan which is open already (snapping an
+  edge, the composite preview, a new detection or an export while the scan is shown at 100 %) takes the
+  decoded picture that is in memory instead of decoding the file again (a 26 MP camera raw file: 4 s each
+  time) and holding a second copy.
 - Camera raw (#124): files open about three times faster on a four-core PC (a 26 MP Fujifilm RAF: 12 s → 4 s),
   with the same pixels: LibRaw now uses all cores on Windows and Linux. macOS is unchanged.
 - Detection (#98): a print cropped in the scanner whose scan has exactly one card's size at its tagged DPI keeps
