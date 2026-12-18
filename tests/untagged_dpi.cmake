@@ -1,6 +1,8 @@
 # #99 (backend test, 2026-12-18): the 4-print A4 fixture without a resolution tag, or tagged 72 dpi, gives the
 # same 4 prints as with its true 300 dpi tag. Before the fix the guess "the whole scan is one print" won.
-foreach(tag 300 72 0)
+# #110 (Mac test, 2026-12-18): a scan made smaller in an editor that kept its 800 dpi scanner tag; with the tag
+# nothing of a film type was found. Expected: the measured 300 dpi and the 4 prints.
+foreach(tag 300 72 0 800)
   set(scan "${WORK}/a4-tag${tag}.tif")
   execute_process(COMMAND "${FKFIXTURE}" --out "${scan}" --dpi 300 --dpi-tag ${tag} --count 4 --bits 8 --seed 3
                   RESULT_VARIABLE rc OUTPUT_QUIET)

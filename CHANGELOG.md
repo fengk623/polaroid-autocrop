@@ -42,6 +42,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection (#115): a photo of one print (camera or phone re-photograph on a desk, laptop or cloth) is found by
   its bright frame when the background is neither plain nor blurred; between two film types of the same card
   shape (Instax Square and Polaroid 600) the one whose picture area is found wins. `fkcli detect --dpi D`.
+- Detection (#110): a scan made smaller in an editor that kept its scanner's DPI tag is read at its measured
+  scale when the tag gives nothing sure, or only "the whole scan is one print" (then one quick A4/Letter guess).
+- Detection (#122): the #98 guard applies to a tagged DPI only, so a single print with a thin margin is no longer
+  split into two Instax Mini.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

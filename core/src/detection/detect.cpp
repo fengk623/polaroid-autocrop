@@ -1790,6 +1790,61 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress)
                                  : detectMeasured(src, proxy, params, cancel, progress);
     if (!r) return r;
+    // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
+    // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
+    // a card's size at the old tag), the measured scale is tried as for an untrusted tag.
+    auto surePrints = [](const DetectionResult& d) {
+        return std::count_if(d.items.begin(), d.items.end(), [](const DetectedItem& it) {
+            return !it.filmTypeId.empty() && it.confidence >= 0.5;
+        });
+    };
+    const bool onlyWholeScan =
+        r->items.size() == 1 && std::find(r->items[0].reasons.begin(), r->items[0].reasons.end(),
+                                          "print_fills_scan") != r->items[0].reasons.end();
+    if (dpiTagTrusted(info) && (surePrints(*r) == 0 || onlyWholeScan)) {
+        Result<DetectionResult> m = makeError(Errc::not_found, "no measured result");
+        if (surePrints(*r) == 0) {
+            m = detectMeasured(src, proxy, params, cancel, {});
+        } else {
+            // a sure whole-scan print: only a shrunk flatbed scan (A4, US Letter) can be read otherwise; two
+            // quick guesses instead of the full search, which would make every scanner-cropped print slow
+            const double longPx = static_cast<double>(std::max(info.width, info.height));
+            const StageA pre = stageA(proxy);
+            double bestDpi = 0;
+            for (double mm : {290.0}) { // A4 and US Letter both within the ±6 % the card sizes then correct
+                DetectParams p = params;
+                p.dpiOverride = longPx * 25.4 / mm;
+                p.refine = false; // the count decides; the winner is refined below
+                auto g = detectWithDpi(src, proxy, p, cancel, {}, &pre);
+                if (!g && g.error().code == Errc::cancelled) return g;
+                if (g && surePrints(*g) > surePrints(*r) && (!m || surePrints(*g) > surePrints(*m))) {
+                    bestDpi = p.dpiOverride;
+                    m = std::move(g);
+                }
+            }
+            if (bestDpi > 0 && params.refine) {
+                DetectParams p = params;
+                p.dpiOverride = bestDpi;
+                m = detectWithDpi(src, proxy, p, cancel, {}, &pre);
+            }
+        }
+        if (!m && m.error().code == Errc::cancelled) return m;
+        // only a clean reading replaces the tag's: every print of a film type and sure, and no fewer than
+        // the tag found (low-visibility or touching prints at the true scale must keep their flags)
+        if (m && !m->items.empty() && surePrints(*m) == static_cast<std::ptrdiff_t>(m->items.size()) &&
+            m->items.size() >= r->items.size() && surePrints(*m) > surePrints(*r)) {
+            dropUnsizedThings(*m);
+            auto& w = m->warnings;
+            w.erase(std::remove_if(w.begin(), w.end(),
+                                   [](const std::string& x) { return x.rfind("dpi_", 0) == 0; }),
+                    w.end());
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX,
+                          m->dpiUsed);
+            w.push_back(buf);
+            r = std::move(m);
+        }
+    }
     if (!dpiTagTrusted(info)) dropUnsizedThings(*r);
     // #97: also when the only thing found is a weak guess (the whole image, or a print cut by its edge)
     const bool weakOnly =
@@ -2031,7 +2086,10 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         // #98: a scan that is itself the size of one card at its tagged DPI is a print cropped in the
         // scanner; the tag is right, and a component inside it (the dark part of the picture) must not
         // rescale it
+        // (#122: only for a tagged DPI; the measured guesses start from "the scan is one card" by
+        // construction)
         const bool scanSizedAsCard =
+            params.dpiOverride <= 0 &&
             scanIsOneCard(static_cast<double>(lab.w) * mmpp, static_cast<double>(lab.h) * mmpp);
         if (tol.mm < 4.0 && !scanSizedAsCard) {
             std::vector<double> ratios;
