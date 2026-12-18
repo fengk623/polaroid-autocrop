@@ -6,6 +6,7 @@
 #include "fk/export.hpp"
 #include "fk/hash.hpp"
 #include "fk/metadata.hpp"
+#include "sink_base.hpp"
 #include "support/test_support.hpp"
 
 #include <tiffio.h>
@@ -302,6 +303,133 @@ TEST(Export, PngSixteenBitExactAndXmp) {
 // them cost 10 s per 60 MB print. The writer asks zlib for its run-length strategy (as fast as storing, and
 // the files of real prints came out 0-9 % smaller). zlib records the choice in the stream header: the level
 // hint of the first IDAT chunk is 0 ("fastest") for this strategy and was 2 for the default search.
+namespace {
+/// 16-bit RGB rows of `w` x `h` made by `value(x, y, c)`.
+template <class F> ImageBuffer sixteenBit(int64_t w, int64_t h, int channels, F&& value) {
+    ImageBuffer img = std::move(ImageBuffer::create(w, h, channels, 16).value());
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x)
+            for (int c = 0; c < channels; ++c) {
+                const uint16_t v = static_cast<uint16_t>(std::clamp<int64_t>(value(x, y, c), 0, 65535));
+                std::memcpy(img.row(y) + (static_cast<size_t>(x) * channels + c) * 2, &v, 2);
+            }
+    return img;
+}
+/// deterministic noise in [0, n)
+struct Noise {
+    uint32_t s = 2024;
+    int64_t operator()(int64_t n) {
+        s = s * 1664525u + 1013904223u;
+        return static_cast<int64_t>((s >> 8) % static_cast<uint32_t>(n));
+    }
+};
+/// a photograph-like 8-bit value: slow waves and a little noise
+int64_t eightBitPicture(int64_t x, int64_t y, int c, Noise& noise) {
+    return std::clamp<int64_t>(
+        std::llround(128 + 60 * std::sin(x / 37.0 + c) + 40 * std::cos(y / 23.0 - c)) + noise(7) - 3, 0, 255);
+}
+bool told(const ImageBuffer& img, int64_t rows) {
+    return fk::detail::sixteenBitRowsHoldEightBitData(img.data(), rows, img.rowBytes(), img.width(),
+                                                      img.channels());
+}
+} // namespace
+
+// U077: what the PNG writer takes for 8-bit data in a 16-bit file, from one row and from many.
+TEST(Export, SixteenBitRowsOfEightBitDataAreTold) {
+    for (const int64_t rows : {int64_t{1}, int64_t{64}}) {
+        Noise n;
+        // 8-bit data times 257
+        EXPECT_TRUE(told(
+            sixteenBit(900, 64, 3, [&](auto x, auto y, int c) { return eightBitPicture(x, y, c, n) * 257; }),
+            rows));
+        // 8-bit data through a tone curve
+        EXPECT_TRUE(told(sixteenBit(900, 64, 3,
+                                    [&](auto x, auto y, int c) {
+                                        return std::llround(
+                                            65535 * std::pow(eightBitPicture(x, y, c, n) / 255.0, 1.1));
+                                    }),
+                         rows));
+        // the white border of such a scan: a few levels
+        EXPECT_TRUE(told(sixteenBit(900, 64, 3, [&](auto, auto, int) { return (243 + n(4)) * 257; }), rows));
+        // with a flat alpha channel
+        EXPECT_TRUE(told(sixteenBit(900, 64, 4,
+                                    [&](auto x, auto y, int c) {
+                                        return c == 3 ? 65535 : eightBitPicture(x, y, c, n) * 257;
+                                    }),
+                         rows));
+        // real 16-bit data: sensor noise of some hundred levels
+        EXPECT_FALSE(told(sixteenBit(900, 64, 3,
+                                     [&](auto x, auto y, int c) {
+                                         return eightBitPicture(x, y, c, n) * 257 + n(401) - 200;
+                                     }),
+                          rows));
+        // real 16-bit data of a clean border: neighbouring values
+        EXPECT_FALSE(told(sixteenBit(900, 64, 3, [&](auto, auto, int) { return 62000 + n(41); }), rows));
+        // 12 bits padded to 16: steps of 16
+        EXPECT_FALSE(told(sixteenBit(900, 64, 3,
+                                     [&](auto x, auto y, int c) {
+                                         return ((eightBitPicture(x, y, c, n) * 257 + n(401) - 200) >> 4)
+                                                << 4;
+                                     }),
+                          rows));
+        // one channel of real 16-bit data is enough
+        EXPECT_FALSE(told(sixteenBit(900, 64, 3,
+                                     [&](auto x, auto y, int c) {
+                                         return eightBitPicture(x, y, c, n) * 257 +
+                                                (c == 1 ? n(401) - 200 : 0);
+                                     }),
+                          rows));
+        // 9 bits padded to 16: wide steps, but more than 256 values
+        EXPECT_FALSE(told(sixteenBit(900, 64, 3, [&](auto x, auto, int) { return (x % 512) << 7; }), rows));
+        // flat: nothing can be told
+        EXPECT_FALSE(told(sixteenBit(900, 64, 3, [&](auto, auto, int) { return 65535; }), rows));
+    }
+}
+
+// U077: a 16-bit PNG of 8-bit data is written with zlib's fastest level instead of the run-length strategy
+// and is smaller for it. The same picture under one first row of real 16-bit data is written with
+// run-length (the writer decides at its first rows): that file is the larger one.
+TEST(Export, SixteenBitPngOfEightBitDataIsSmallerThanWithRunLengthAndReadsBackExactly) {
+    TempDir dir;
+    Noise n;
+    const ImageBuffer picture =
+        sixteenBit(700, 500, 3, [&](auto x, auto y, int c) { return eightBitPicture(x, y, c, n) * 257; });
+    ImageBuffer underNoise = sixteenBit(700, 500, 3, [](auto, auto, int) { return 0; });
+    std::memcpy(underNoise.data(), picture.data(), picture.byteSize());
+    for (int64_t x = 0; x < 700 * 3; ++x) {
+        const uint16_t v = static_cast<uint16_t>(30000 + n(401));
+        std::memcpy(underNoise.row(0) + static_cast<size_t>(x) * 2, &v, 2);
+    }
+    const auto write = [&](const ImageBuffer& img, const char* name, int64_t band) {
+        WriteOptions o;
+        o.format = FileFormat::png;
+        o.bits = 16;
+        const auto p = dir / name;
+        auto sink = createSink(p, o);
+        EXPECT_TRUE(sink.ok());
+        EXPECT_TRUE((*sink)->begin(img.size(), img.channels(), img.bits()).ok());
+        for (int64_t y = 0; y < img.height(); y += band)
+            EXPECT_TRUE(
+                (*sink)->writeRows(img.row(y), std::min(band, img.height() - y), img.rowBytes()).ok());
+        EXPECT_TRUE((*sink)->finish().ok());
+        auto back = readImageFile(p);
+        EXPECT_TRUE(back.ok());
+        if (back.ok()) {
+            EXPECT_EQ(back->bits(), 16);
+            EXPECT_EQ(back->byteSize(), img.byteSize());
+            EXPECT_EQ(std::memcmp(back->data(), img.data(), img.byteSize()), 0) << name;
+        }
+        return std::filesystem::file_size(p);
+    };
+    // row by row, as the export writes, and in bands
+    const auto byRow = write(picture, "rows.png", 1);
+    const auto byBand = write(picture, "bands.png", 128);
+    const auto runLength = write(underNoise, "noise-first.png", 1);
+    EXPECT_EQ(byRow, byBand);
+    EXPECT_LT(static_cast<double>(byRow), 0.93 * static_cast<double>(runLength))
+        << byRow << " bytes against " << runLength << " with run-length";
+}
+
 TEST(Export, PngIsWrittenWithTheRunLengthStrategyAndReadsBackExactly) {
     TempDir dir;
     for (int bits : {8, 16}) {

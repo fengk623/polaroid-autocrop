@@ -489,5 +489,48 @@ previous print's source until the next one is open makes those share as well. No
 rewritten with the same size, the same modification time and other bytes only beyond its first 64 KiB.
 Windows and macOS: by CI only.
 
+### 3.13 PNG export of 16-bit files that hold 8-bit data (U077), cloud Linux VM
+Reported by the Mac round (#124 comment of 2026-12-18): since U073 the 16-bit PNG exports of one of the
+owner's scans are 25 % larger (44 → 55 MB), where §3.9 had measured 0–9 % smaller on five other exports.
+
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, Release (`-O3`). One real print
+(`polaroid_51.tif`, 4097 × 5019, 8 bit) turned into three 16-bit scans: every value times 257, every value
+through a tone curve (power 1.1, 256 different 16-bit values), and with ±200 levels of noise added (real
+16-bit data). `fkcli export FILE --what print --format png --bits 16`, whole command, one run; file size of
+the one print. "zlib search" = before U073 (strategy `Z_FILTERED`, level 6), "run-length" = U073–U076.
+
+| Scan | zlib search | run-length | this commit |
+| --- | --- | --- | --- |
+| 8-bit data × 257 | 25.9 MB, 12.3 s | 35.8 MB (+38 %), 4.2 s | 31.2 MB (+20 %), 4.0 s |
+| 8-bit data through a tone curve | 51.6 MB, 15.6 s | 63.2 MB (+22 %), 5.3 s | 55.5 MB (+8 %), 5.4 s |
+| real 16-bit data | not run | 95.8 MB, 5.1 s | 95.8 MB, 5.0 s |
+
+Cause: a 16-bit file whose samples take at most 256 values repeats byte pairs after PNG's row filters. zlib's
+search for repeats uses them; its run-length strategy (repeats of one byte only) and plain Huffman coding do
+not. Real 16-bit data has no such repeats: on 2400 × 2400 crops with noise, with 10, 12 or 14 bits padded or
+bit-replicated to 16, and smoothed, run-length is within 1.3 % of the full search (encoder alone, libpng
+1.6 with the project's zlib: 26.90 / 26.90, 21.10 / 21.12, 24.97 / 24.96, 17.22 / 17.42, 17.34 / 17.55 MB).
+
+The change: zlib's fastest level (level 1, default strategy) writes the 8-bit kind as fast as run-length
+(encoder alone 0.45 s against 0.44 s and 0.64 s against 0.54 s for 34.6 MB) and 10–13 % smaller; on real
+16-bit data it would be 3 % larger and half as fast, so that stays on run-length. The PNG writer tells the
+kind from the first rows it is given, before any is compressed (`detail::sixteenBitRowsHoldEightBitData`):
+every channel has at most 256 different values and nine in ten of the steps between neighbouring values are
+128 or more; flat channels are left out, and rows that are flat in every channel count as real 16-bit. A
+wrong call costs size or time, never pixels: both settings write the same pixels (0 of 61.7 M samples differ
+between the files of the builds before and after, all three scans).
+
+Levels 2–4 would come nearer to the old size (level 4: 7.84 MB for the 10.04 MB run-length crop, 7.22 MB
+with the full search) at 0.5–0.6 of the speed; not taken: speed ranks above size (owner, 2026-12-18).
+
+Tests: `Export.SixteenBitRowsOfEightBitDataAreTold` (times 257, tone curve, a border of four levels, with a
+flat alpha channel: yes; noise, a clean border of neighbouring values, 12 and 9 bits padded, one real channel,
+flat: no; from one row and from 64) and
+`Export.SixteenBitPngOfEightBitDataIsSmallerThanWithRunLengthAndReadsBackExactly` (red before: 873 376 bytes
+against 875 492 for the same picture forced to run-length; exact read-back; the same file row by row and in
+bands). Six deliberate errors each turn one of them red. Core tests 373/373; `export` and `io` labels 143/143
+under ASan + UBSan; `-DFK_WERROR=ON` Release clean. Not measured: the owner's scan itself (it is on the Mac
+only); whether it is of this kind is the next Mac round's check. 8-bit PNG is unchanged.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

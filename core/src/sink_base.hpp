@@ -33,4 +33,12 @@ class SinkBase : public ImageSink {
     bool begun_ = false, done_ = false;
 };
 
+/// U077: true when 16-bit rows (native byte order, `channels` samples per pixel) hold data of at most
+/// about 8 bits per sample: every channel shows at most 256 different values, and at least nine in ten of
+/// the steps between neighbouring values are 128 or more (8-bit data times 257, or 8-bit data through a
+/// tone curve). False for real 16-bit data, for 10 to 14 bits padded to 16, and when every channel is flat
+/// (one value: nothing can be told). The PNG writer chooses its Deflate settings by it.
+bool sixteenBitRowsHoldEightBitData(const uint8_t* rows, int64_t n, size_t stride, int64_t width,
+                                    int channels);
+
 } // namespace fk::detail
