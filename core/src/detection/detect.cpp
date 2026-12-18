@@ -1460,8 +1460,11 @@ double probeScore(const DetectionResult& r) {
 } // namespace
 
 namespace {
+/// `pre` is stage A of this proxy. `tagPass`, when given, is the result of the pass at the file's own tag
+/// with the same parameters: the search falls back to that pass and takes it instead of running it again.
 Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                       const CancelToken& cancel, const ProgressFn& progress);
+                                       const CancelToken& cancel, const ProgressFn& progress,
+                                       const StageA& pre, const DetectionResult* tagPass);
 
 /// #96 (real decoys, testdata/real-2026-12): without a trusted resolution, a thing of no film type and of no
 /// print's size whose edge is weak or does not fit a card's outline is not a print (phone and film photos of
@@ -1758,10 +1761,11 @@ bool hasTypedPrint(const DetectionResult& r) {
 }
 
 /// #97: when nothing of a film type was found, look for one sharp print on a blurred background.
+/// `sa` is stage A of this proxy; it receives the found print's mask, so it is of no use to other passes
+/// after.
 std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const Proxy& proxy,
                                                          const DetectParams& params,
-                                                         const CancelToken& cancel) {
-    StageA sa = stageA(proxy);
+                                                         const CancelToken& cancel, StageA& sa) {
     if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
     auto card = findSharpCard(sa.lab, proxy.scale);
     if (!card) card = findBrightCard(sa.lab, proxy.scale); // #115: a re-photographed print
@@ -1803,12 +1807,19 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
 }
 } // namespace
 
-Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                     const CancelToken& cancel, const ProgressFn& progress) {
+namespace {
+Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                        const CancelToken& cancel, const ProgressFn& progress) {
     const ImageInfo& info = src.info();
     if (params.dpiOverride > 0 || params.tmpl) return detectWithDpi(src, proxy, params, cancel, progress);
-    auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress)
-                                 : detectMeasured(src, proxy, params, cancel, progress);
+    // too small for any pass: the one pass says so
+    if (proxy.width < 16 || proxy.height < 16) return detectWithDpi(src, proxy, params, cancel, progress);
+    // U072: stage A does not depend on the resolution; it is computed once for the pass at the tag, the
+    // measured search, the shrunk-scan check and the sharp-print fallback (it was computed for each of them)
+    StageA pre = stageA(proxy);
+    if (cancel.cancelled()) return cancelledError();
+    auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
+                                 : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
     // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
     // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
@@ -1824,12 +1835,12 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     if (dpiTagTrusted(info) && (surePrints(*r) == 0 || onlyWholeScan)) {
         Result<DetectionResult> m = makeError(Errc::not_found, "No prints found");
         if (surePrints(*r) == 0) {
-            m = detectMeasured(src, proxy, params, cancel, {});
+            // U072: `r` is the pass the search falls back to; it is handed over instead of being run again
+            m = detectMeasured(src, proxy, params, cancel, {}, pre, &*r);
         } else {
             // a sure whole-scan print: only a shrunk flatbed scan (A4, US Letter) can be read otherwise; two
             // quick guesses instead of the full search, which would make every scanner-cropped print slow
             const double longPx = static_cast<double>(std::max(info.width, info.height));
-            const StageA pre = stageA(proxy);
             double bestDpi = 0;
             for (double mm : {290.0}) { // A4 and US Letter both within the ±6 % the card sizes then correct
                 DetectParams p = params;
@@ -1872,15 +1883,27 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             return !it.filmTypeId.empty() && it.confidence >= 0.5;
         });
     if (weakOnly)
-        if (auto s = sharpCardFallback(src, proxy, params, cancel);
+        if (auto s = sharpCardFallback(src, proxy, params, cancel, pre);
             s && (!*s || probeScore(**s) > probeScore(*r)))
             return std::move(*s);
+    return r;
+}
+} // namespace
+
+Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                     const CancelToken& cancel, const ProgressFn& progress) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = detectEveryPass(src, proxy, params, cancel, progress);
+    // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
+    // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
+    if (r) r->secondsDetect = std::max(r->secondsDetect, elapsed(t0) - r->secondsRefine);
     return r;
 }
 
 namespace {
 Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                       const CancelToken& cancel, const ProgressFn& progress) {
+                                       const CancelToken& cancel, const ProgressFn& progress,
+                                       const StageA& pre, const DetectionResult* tagPass) {
     const ImageInfo& info = src.info();
     // #95: measure the resolution from the prints. Stage A at scan sizes from a small print's card to an A3
     // flatbed (steps of 11 %, within the ±6 % that the card-size measurement then corrects); the guess whose
@@ -1910,7 +1933,6 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     }
     sizes.insert(sizes.begin(), first.begin(), first.end());
     std::vector<double> tried;
-    const StageA pre = stageA(proxy);
     double bestDpi = 0, bestScore = 0;
     bool bestPartLike = false; // a single print that may be part of the picture (#108)
     bool bestWeak = false;
@@ -1969,7 +1991,12 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
         bestDpi = fillsDpi;
         bestWeak = false;
     }
-    if (bestScore < 0.3) return detectWithDpi(src, proxy, params, cancel, progress, &pre);
+    // the pass without a guess: at the A4 estimate, or at the file's tag
+    const auto plainPass = [&](const ProgressFn& pf) -> Result<DetectionResult> {
+        if (tagPass) return *tagPass;
+        return detectWithDpi(src, proxy, params, cancel, pf, &pre);
+    };
+    if (bestScore < 0.3) return plainPass(progress);
     DetectParams p = params;
     p.dpiOverride = bestDpi;
     auto r = detectWithDpi(src, proxy, p, cancel, progress, &pre);
@@ -1979,7 +2006,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
         // only the full pass splits, seed-11 scans 20/24/32). The full pass at the A4 estimate decides: the
         // one whose prints fit film types better wins; on a tie the measured guess stays (phone photos
         // without prints).
-        auto a4 = detectWithDpi(src, proxy, params, cancel, {}, &pre);
+        auto a4 = plainPass({});
         if (!a4 && a4.error().code == Errc::cancelled) return a4.error();
         if (a4 && probeScore(*a4) > probeScore(*r) + 1e-9) return a4;
     }
@@ -2084,7 +2111,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         cv::openMask(mask, std::max(rOpen, static_cast<int>(std::lround(1.0 / mmpp))));
         {
             std::vector<int32_t> wl;
-            const auto wc = cv::connectedComponents(mask, wl);
+            const auto wc = cv::connectedComponents(mask, wl, false); // labels only
             std::vector<uint8_t> keep(wc.size() + 1, 0);
             for (size_t i = 0; i < mask.v.size(); ++i)
                 if (strong.v[i] && wl[i] > 0) keep[wl[i]] = 1;
@@ -2111,11 +2138,18 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         const bool scanSizedAsCard =
             params.dpiOverride <= 0 &&
             scanIsOneCard(static_cast<double>(lab.w) * mmpp, static_cast<double>(lab.h) * mmpp);
+        // U072: a component's rectangle is needed by the resolution measurement and again by the candidates
+        std::vector<std::optional<cv::RotRect>> rectOfComp(comps.size());
+        const auto compRect = [&](const cv::Component& comp) -> const cv::RotRect& {
+            auto& slot = rectOfComp[static_cast<size_t>(&comp - comps.data())];
+            if (!slot) slot = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
+            return *slot;
+        };
         if (tol.mm < 4.0 && !scanSizedAsCard) {
             std::vector<double> ratios;
             for (const auto& comp : comps) {
                 if (comp.area < minArea) continue;
-                const cv::RotRect r = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
+                const cv::RotRect r = compRect(comp);
                 const double a = std::min(r.w, r.h) * mmpp, b = std::max(r.w, r.h) * mmpp;
                 double best = 0, bestDev = 1;
                 for (const FilmType& t : builtinFilmTypes()) {
@@ -2154,8 +2188,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 if (comp.area >= missArea) leftovers.push_back(comp);
                 continue;
             }
-            const auto hull = cv::convexHull(comp.boundaryCorners);
-            cv::RotRect r = cv::minAreaRect(hull);
+            cv::RotRect r = compRect(comp);
             Candidate c;
             c.rect = r;
             c.rectangularity = comp.area / std::max(1.0, r.area());

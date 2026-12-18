@@ -41,6 +41,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - Generated fixtures: `fkfixture` writes into a per-test temp dir; seeds fixed in tests; nothing generated is committed.
 - Real scans: optional via `FK_PRIVATE_SCANS_DIR`, read-only; tests that need them are labelled `private`
   and never run in CI.
+- Mask operations of detection: `CvMasks.*` keeps the code before U072 (erosion, dilation, component
+  labelling, hole filling) as the oracle and requires the faster code to return the same bits, the same
+  numbering and the same boundary corners. A change to these operations must keep this test or replace the
+  oracle on purpose, with a detection sweep (`tools/qa/detect-report.py`) showing what moved.
 - Damaged files: `TiffMalformed.*` (TIFF) and `ImageMalformed.*` (PNG, JPEG, WebP, Linear DNG, and a mosaic DNG
   read by LibRaw) cut a small valid file at about 60 offsets, damage random bytes of it with a fixed seed and
   put absurd sizes into its header. Each case must end as a picture or an error with a message, without a

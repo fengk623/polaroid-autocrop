@@ -57,8 +57,10 @@ struct Component {
     int64_t x0 = 0, y0 = 0, x1 = 0, y1 = 0; ///< inclusive bounds
     std::vector<Vec2> boundaryCorners;      ///< corners of boundary pixels (proxy coords)
 };
-/// 8-connected components of non-zero pixels. `labels` receives a label per pixel (0 = background).
-std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels);
+/// 8-connected components of non-zero pixels, numbered by their first pixel in reading order. `labels`
+/// receives a label per pixel (0 = background). Without `withBoundary` the boundary corners stay empty.
+std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels,
+                                           bool withBoundary = true);
 
 std::vector<Vec2> convexHull(std::vector<Vec2> pts);
 /// The same hull for points already sorted with hullOrderLess (no sort; #104: the split search sorts once).
