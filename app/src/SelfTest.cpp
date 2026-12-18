@@ -6740,7 +6740,7 @@ int SelfTest::runTextLayout() {
     window_->resize(1100, 640);
     // the rails come back from folded and the window shrinks: let every layout take its new width before the
     // dialog states are judged (Windows CI judged a 254 px left rail with its sections still at 256 px)
-    settleFor(400);
+    waitFor([] { return false; }, 400);
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("light")}) {
         app_->setSetting(QStringLiteral("theme"), theme);
         for (const char* open : {"showSettings", "showAbout"}) {
