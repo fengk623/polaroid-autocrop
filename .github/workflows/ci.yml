@@ -188,6 +188,26 @@ jobs:
         run: |
           set -o pipefail
           tools/run-tests.sh build/san -j 4 2>&1 | tee build/san/test.log
+      # U075: the tests that run several threads (decode workers, parallelFor, the resolution guesses of the
+      # detection) under ThreadSanitizer: a data race ends the test with exit code 66. Camera raw is left
+      # out: LibRaw's OpenMP runtime is not built for this tool and reports races that are not there.
+      - name: Configure and build (threaded tests, ThreadSanitizer)
+        run: |
+          # GCC 13's runtime does not start with 32 bits of address randomisation (newer kernels' default)
+          sudo sysctl -w vm.mmap_rnd_bits=28 || true
+          cmake -S . -B build/tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFK_BUILD_APP=OFF \
+            -DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread \
+            -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_PREFIX_PATH="$PWD/build/deps-install"
+          cmake --build build/tsan --target test_detection test_perf_paths test_robustness
+      - name: Threaded tests under TSan
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          set -o pipefail
+          ctest --test-dir build/tsan --output-on-failure --timeout 1200 -j 2 \
+            -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding' \
+            2>&1 | tee build/tsan/test.log
+          grep -q "tests passed, 0 tests failed out of 1[0-9]" build/tsan/test.log
       - name: Test failures as annotations
         if: failure()
         run: |

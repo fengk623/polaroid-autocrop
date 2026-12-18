@@ -2,6 +2,7 @@
 // tests, detection evaluation and measurements.
 #include "cli_common.hpp"
 
+#include "detection/detect_internal.hpp"
 #include "fk/composite.hpp"
 #include "fk/detection.hpp"
 #include "fk/export.hpp"
@@ -26,7 +27,7 @@ int usage() {
         << "  fkcli info <scan.tif>\n"
         << "  fkcli integrity <scan.tif>\n"
         << "  fkcli detect <scan.tif> [--expected N] [--dpi D] [--no-refine] [--json out.json] [--overlay "
-           "out.png]\n"
+           "out.png] [--detect-threads N]\n"
         << "  fkcli eval <corpus-dir> [--json report.json] [--enforce] [--overlays dir] [--limit N]\n"
         << "  fkcli realeval <gt.json>... --scans DIR [--json report.json] [--enforce]\n"
         << "  fkcli maskeval <scan.tif>... [--json report.json]   (composite mask at the image-area edge)\n"
@@ -113,6 +114,8 @@ int cmdIntegrity(const Args& a) {
 }
 
 int cmdDetect(const Args& a) {
+    // --detect-threads N: resolution guesses run at the same time (U075); 1 = one after the other
+    if (a.has("detect-threads")) fk::detail::setDetectThreads(static_cast<int>(a.num("detect-threads", 0)));
     const auto t0 = std::chrono::steady_clock::now();
     auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), !a.has("no-refine"),
                            a.num("dpi", 0));

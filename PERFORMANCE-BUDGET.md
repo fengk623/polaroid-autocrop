@@ -399,5 +399,54 @@ search with large components.
 Not done: the refinement stage and the recursion still copy and sort all points of a part per call (about
 4 G of the remaining 9 G instructions). Windows and macOS: by CI only.
 
+### 3.11 Resolution search: several guesses at the same time (U075), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, Release (`-O3`). Before = 7290fdc (U074), after
+= this commit with its automatic setting (3 guesses at the same time on this machine). Wall time and peak RSS
+of `fkcli detect FILE --expected 0 --json`, best of 3 (RSS: the highest of the 3). The detection JSON without
+its timings is the same before and after for every file.
+
+| File | Wall before | Wall after | Peak RSS before | Peak RSS after |
+| --- | --- | --- | --- | --- |
+| `polaroid_19.jpg`, phone photo of one print, 72 dpi tag, 7.4 MP proxy | 3.13 s | 2.12 s | 259 MB | 368 MB |
+| `polaroid_13.jpg`, the same kind | 3.12 s | 2.06 s | 265 MB | 365 MB |
+| `corp11/scan_0020.tif`, touching prints, the tag finds nothing certain | 2.91 s | 2.37 s | 177 MB | 270 MB |
+| `c11c/scan_0020.png`, the same scan without a tag | 3.44 s | 2.92 s | 168 MB | 250 MB |
+| `c29/scan_0034.png`, 1200 dpi A4 PNG without a tag, 6.4 MP proxy (2.8 s of it is the PNG decode and the proxy) | 4.60 s | 4.14 s | 632 MB | 745 MB |
+| `32840025.jpg`, film photo without prints | 1.61 s | 1.38 s | 109 MB | 135 MB |
+| `DSCF7431.RAF`, 26 MP camera raw (4 s of it is opening the file) | 5.67 s | 5.20 s | 549 MB | 549 MB |
+| `pol1200.tif`, trusted tag: no search | 1.14 s | 1.10 s | 248 MB | 248 MB |
+
+By the number of guesses at the same time (`--detect-threads N`, same build): `polaroid_19.jpg` 2.93 / 2.25 /
+2.17 / 2.03 s and 259 / 324 / 369 / 422 MB at 1 / 2 / 3 / 4; `c29/scan_0034.png` 4.68 / 4.34 / 4.26 / 4.17 s
+and 632 / 714 / 745 / 822 MB. One more guess at the same time costs 31–82 MB on these 6.4 and 7.4 MP proxies
+(its masks, labels and outlines; 54 and 63 MB on average, 7–10 bytes per proxy pixel); the fourth saved 2–7 % more on this
+4-vCPU machine. The automatic setting is therefore min(3, hardware threads − 1), at least 1: 110 MB over the
+search on one thread in these measurements, and by the same rate about 160 MB for the largest proxy
+(3000 × 3000, not measured). A machine with more cores was not measured.
+
+The change: a file without a trusted resolution tag (and a tagged one whose tag finds no certain print) is
+detected at up to 16 guessed scan sizes, then once more at the best. A guess's pass reads the proxy and the
+shared stage A and writes only its own result, so the guesses run in batches of up to 3, one per thread
+(`detail::inOrderAtOnce` over `detail::parallelFor`). Their results are taken in the order of the guesses, and
+the guess that ends the search ends it as before; passes already made beyond it are dropped (processor time,
+not waiting time). The final pass, the refinement and everything after are as before.
+
+Same results: `Detection.GuessBatchesAreTakenInOrderAndEndWhereTheLoopEnds` checks the batching for every
+count of guesses up to 18, 0–6 at the same time and every guess that ends the search (taken in order, once,
+none beyond the end, none made beyond the batch); four deliberate errors in it each turn it red.
+`Detection.GuessesOnSeveralThreadsGiveTheSameResult` compares every field of the result on 1 thread with 2, 3
+and 4 threads for four scenes. Detection JSON identical for the 273 corpus scans and the 395 single files
+(the real results depend little on the order: with the results of a batch taken in reverse, 2 of the 395
+files change, which is why the batching has its own test). Data races: the tests that run several threads
+(`ParallelDecode.*`, `ParallelFor.*`, the two above, `Detection.ParallelDecodingGivesIdenticalDetection`) pass
+under ThreadSanitizer, as do four real files through `fkcli` at 4 threads; a deliberate race (the guesses
+sharing one parameter block) gives the same boxes on the test scenes and is caught only by ThreadSanitizer, so
+CI's job "Core sanitizers" now runs these tests under it. Core tests 364/364; the 34 detection tests also
+under ASan + UBSan.
+
+Not gained: sweeps that already run one file per core are 3–4 % slower (4 `fkcli` at a time, RelWithDebInfo:
+1 min 30 s → 1 min 34 s for the 395 files, 2 min 10 s → 2 min 15 s for the 273), from the passes that are
+made and dropped. The app detects one file at a time, so it has the gain of the table. Windows and macOS: by CI only.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

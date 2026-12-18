@@ -3,9 +3,13 @@
 
 #include "cv.hpp"
 #include "fk/detection.hpp"
+#include "pixel_ops.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace fk::detail {
@@ -42,6 +46,32 @@ struct SplitCut {
     double other = 0;
 };
 std::vector<SplitCut> splitCoarseCutsForTest(const std::vector<Vec2>& pts, double mmpp, bool reference);
+
+/// U075: how many resolution guesses of the measured search run at the same time: min(3, hardware threads −
+/// 1), at least 1; or the count forced by setDetectThreads (benchmarks and tests; 0 = automatic). The result
+/// of detectPrints does not depend on it (Detection.GuessesOnSeveralThreadsGiveTheSameResult).
+int detectThreads();
+void setDetectThreads(int n);
+
+/// U075: the loop `for (i = 0; i < n; ++i) if (take(i, make(i))) break;` with up to `atOnce` calls of make
+/// running at the same time. take runs on the calling thread, in the order of i, and its `true` ends the
+/// loop as in the plain one: no later result is taken, the ones already made beyond it are dropped. So for a
+/// make(i) that depends on i only, the outcome does not depend on `atOnce`
+/// (Detection.GuessBatchesAreTakenInOrderAndEndWhereTheLoopEnds).
+template <class Make, class Take> void inOrderAtOnce(size_t n, size_t atOnce, Make&& make, Take&& take) {
+    using Made = std::invoke_result_t<Make&, size_t>;
+    for (size_t next = 0; next < n;) {
+        const size_t m = std::min(std::max<size_t>(1, atOnce), n - next);
+        std::vector<std::optional<Made>> made(m);
+        parallelFor(
+            static_cast<int64_t>(m),
+            [&](int64_t k) { made[static_cast<size_t>(k)].emplace(make(next + static_cast<size_t>(k))); },
+            static_cast<int64_t>(m));
+        for (size_t k = 0; k < m; ++k)
+            if (take(next + k, std::move(*made[k]))) return;
+        next += m;
+    }
+}
 
 struct RefineStats {
     double validFraction = 0; ///< fraction of outer profile lines with a detectable edge
