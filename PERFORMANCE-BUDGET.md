@@ -320,5 +320,43 @@ built, not measured). Stage A itself, the
 picture-area search per candidate and the split search of touching prints are as before. Windows and macOS: by
 CI only.
 
+### 3.9 PNG export: Deflate strategy (U073), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, Release (`-O3`). Before = 6fcff73 (U072), after
+= this commit. Wall time of `fkcli export FILE --expected 0 --format png` (open, detect, export every print),
+one run each.
+
+| Source | Prints written | Before | After | PNG bytes before → after |
+| --- | --- | --- | --- | --- |
+| `corp29/scan_0034.tif`, A4 at 1200 dpi, 8-bit | 4 (42–48 MB of pixels each) | 40.6 s | 5.7 s | 72.0 → 68.9 MB |
+| `polaroid_51.tif`, real scan, 8-bit | 1 (41 MB) | 9.5 s | 2.5 s | 14.1 → 12.8 MB |
+| `polaroid_13.jpg`, real scan, 8-bit | 1 (41 MB) | 11.5 s | 4.1 s | 16.9 → 16.0 MB |
+| DSCF7431.RAF, `--bits 16` | 1 (52 MB) | 8.5 s | 7.3 s | 43.0 → 43.0 MB |
+| `corp29/scan_0001.tif`, A4 at 300 dpi, `--bits 16` | 4 (3–6 MB) | 1.9 s | 0.9 s | 12.2 → 12.2 MB |
+
+The same exports as TIFF and JPEG take 4.5 s and 6.5 s for the first row: PNG was 9 times slower than TIFF.
+All 11 files decode to the same samples before and after (`fkcli bench diff`: 0 differing samples; ImageMagick
+and Pillow read the new files).
+
+Cause: libpng's default asks zlib to search for repeated byte strings (`Z_FILTERED`, level 6). After PNG's row
+filters a scan or photograph has short runs and noise, no long repeats, and the search runs at 5 MB/s. With
+zlib's run-length strategy (`Z_RLE`) the same rows are written at 60 MB/s. libpng and zlib alone, one print of
+each kind, all row filters (libpng's choice per row, as before):
+
+| Print | `Z_FILTERED` level 6 (before) | Level 4 | Level 1 | `Z_RLE` (after) | `Z_HUFFMAN_ONLY` |
+| --- | --- | --- | --- | --- | --- |
+| Real scan, 4097 × 5019, 8-bit | 11.7 s, 21.3 MB | 3.0 s, 20.9 MB | 1.2 s, 24.7 MB | 1.0 s, 19.3 MB | 0.9 s, 18.7 MB |
+| Real scan from a JPEG, 4092 × 4972, 8-bit | 11.7 s, 24.2 MB | 3.2 s, 23.7 MB | 1.2 s, 28.2 MB | 1.0 s, 22.7 MB | 0.9 s, 22.5 MB |
+| Camera raw print, 2936 × 2939, 16-bit | 2.4 s, 43.0 MB | 2.3 s, 43.0 MB | 1.6 s, 43.7 MB | 0.9 s, 43.0 MB | 0.8 s, 43.0 MB |
+| White canvas 6000 × 4500 with two photos (as a contact sheet) | 5.0 s, 11.7 MB | 1.8 s, 11.5 MB | | 0.7 s, 10.7 MB | 0.9 s, 17.2 MB |
+| One flat colour, 3000 × 3000 | 0.15 s, 0.03 MB | | | 0.12 s, 0.03 MB | 0.22 s, 3.4 MB |
+
+`Z_RLE` is the one that is never larger on what the app writes; Huffman only cannot shrink flat areas. Where
+`Z_RLE` loses: regular patterns such as an ordered dither (1023 × 1243: 0.09 MB before, 0.47 MB after), which
+prints and scans do not contain. Guard: `Export.PngIsWrittenWithTheRunLengthStrategyAndReadsBackExactly` (the
+zlib stream's level hint is 0 with this strategy and was 2; the 8- and 16-bit files read back exactly).
+
+Not measured: Windows and macOS (same libpng and zlib sources, CI only). Not changed: TIFF (LZW / Deflate
+with predictor) and JPEG encoding, and the full-file read-back that verifies every export.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
