@@ -6,6 +6,7 @@
 // briefly on a new print), the edge chevrons and the image surround.
 #include "AppController.hpp"
 #include "SelfTest.hpp"
+#include "Translator.hpp"
 #include "util.hpp"
 
 #include "fk/image.hpp"
@@ -18,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImage>
+#include <QLocale>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -267,7 +269,10 @@ void SelfTest::checkDetectionWarningText() {
                               QStringLiteral("no_prints_found"),
                               QStringLiteral("dpi_unknown"),
                               QStringLiteral("too_many_candidates")};
-    const bool zh = app_->settings().value("language").toString() == QLatin1String("zh_CN");
+    // F18: the language this run uses (zh_CN, zh_TW, ja: no Latin words but the unit)
+    const QString lang = JsonTranslator::resolveLanguage(app_->settings().value("language").toString(),
+                                                         QLocale::system().uiLanguages());
+    const bool zh = lang != QLatin1String("en");
     QStringList bad, seen;
     for (const QString& w : samples) {
         QVariant out;
@@ -284,22 +289,26 @@ void SelfTest::checkDetectionWarningText() {
             t.remove(QStringLiteral("dpi")).contains(QRegularExpression(QStringLiteral("[A-Za-z]{2,}"))))
             bad << QStringLiteral("'%1' → '%2'").arg(w, out.toString());
     }
-    check(QStringLiteral("ST-M12 detection warnings read in the UI language, details included (%1)")
-              .arg(zh ? QStringLiteral("zh_CN") : QStringLiteral("en")),
-          bad.isEmpty(), bad.isEmpty() ? seen.join(QStringLiteral(" | ")) : bad.join(QStringLiteral("; ")));
+    check(
+        QStringLiteral("ST-M12 detection warnings read in the UI language, details included (%1)").arg(lang),
+        bad.isEmpty(), bad.isEmpty() ? seen.join(QStringLiteral(" | ")) : bad.join(QStringLiteral("; ")));
 }
 
 void SelfTest::checkFileMenuWording(bool library, const QString& where) {
-    const bool zh = app_->settings().value("language").toString() == QLatin1String("zh_CN");
+    const QString lang = JsonTranslator::resolveLanguage(app_->settings().value("language").toString(),
+                                                         QLocale::system().uiLanguages());
+    const bool zh = lang == QLatin1String("zh_CN");
+    // F18: other languages expect their own table's wording of the same source
+    auto tr = [](const char* source) { return QCoreApplication::translate("AppMenuBar", source); };
     struct Want {
         const char* name;
         QString library, project;
     };
-    const std::vector<Want> wants{
-        {"menuClose", zh ? QStringLiteral("关闭图库") : QStringLiteral("Close Library"),
-         zh ? QStringLiteral("关闭工程") : QStringLiteral("Close Project")},
-        {"menuSaveAs", zh ? QStringLiteral("将图库另存为工程…") : QStringLiteral("Save Library as Project…"),
-         zh ? QStringLiteral("另存为…") : QStringLiteral("Save As…")}};
+    const std::vector<Want> wants{{"menuClose", zh ? QStringLiteral("关闭图库") : tr("Close Library"),
+                                   zh ? QStringLiteral("关闭工程") : tr("Close Project")},
+                                  {"menuSaveAs",
+                                   zh ? QStringLiteral("将图库另存为工程…") : tr("Save Library as Project…"),
+                                   zh ? QStringLiteral("另存为…") : tr("Save As…")}};
     QStringList bad, seen;
     for (const auto& w : wants) {
         const QString got = menuEntryText(QLatin1String(w.name));
@@ -308,8 +317,7 @@ void SelfTest::checkFileMenuWording(bool library, const QString& where) {
         if (got != want)
             bad << QStringLiteral("%1 '%2', expected '%3'").arg(QLatin1String(w.name), got, want);
     }
-    check(QStringLiteral("ST-M11 the File menu names the open document (%1, %2)")
-              .arg(where, zh ? QStringLiteral("zh_CN") : QStringLiteral("en")),
+    check(QStringLiteral("ST-M11 the File menu names the open document (%1, %2)").arg(where, lang),
           bad.isEmpty(), bad.isEmpty() ? seen.join(QStringLiteral(", ")) : bad.join(QStringLiteral("; ")));
 }
 
