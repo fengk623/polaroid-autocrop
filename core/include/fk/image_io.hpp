@@ -50,7 +50,8 @@ Result<std::unique_ptr<TiffSource>> openTiff(const std::filesystem::path& path,
 
 /// F01 (U067): opens a scan by its content — TIFF streamed (openTiff); PNG and JPEG decoded whole into memory
 /// behind the same interface (cachedBytes() counts the decoded picture). Unicode paths on every OS.
-Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, const TiffOpenOptions& opt = {});
+Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path,
+                                             const TiffOpenOptions& opt = {});
 
 struct IntegrityReport {
     bool ok = true;

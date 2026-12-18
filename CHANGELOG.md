@@ -11,6 +11,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Color (F12): a working color space in Settings (Follow the scan, sRGB, Display P3, Adobe RGB, ProPhoto RGB);
   exports are converted to it once, when written. Scans without a profile are read as sRGB by default (shown as
   assumed, changeable in Settings and per scan).
+- Import (F01): JPEG and PNG scans are accepted by Import Scans, drag and drop and Import Folder, with file
+  names in any language.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

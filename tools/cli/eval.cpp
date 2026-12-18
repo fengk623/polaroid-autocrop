@@ -145,7 +145,7 @@ int cmdEval(const std::vector<std::string>& argv) {
         json gtj;
         gf >> gtj;
         const auto gt = loadGt(gtj);
-        auto src = fk::openTiff(sp);
+        auto src = fk::openScan(sp);
         if (!src) {
             std::cerr << "cannot open " << sp << ": " << src.error().message << "\n";
             return 1;

@@ -75,12 +75,12 @@ int benchSha(const Args& a) {
 }
 
 int benchProxy(const Args& a) {
-    auto src = fk::openTiff(fk::pathFromUtf8(a.positional.at(1)));
+    auto src = fk::openScan(fk::pathFromUtf8(a.positional.at(1)));
     if (!src) return benchFail(src.error());
     fk::CancelToken c;
     fk::Proxy p;
     const double s = bestOf(static_cast<int>(a.num("repeat", 3)), [&] {
-        auto src2 = fk::openTiff(fk::pathFromUtf8(a.positional.at(1)));
+        auto src2 = fk::openScan(fk::pathFromUtf8(a.positional.at(1)));
         auto r = fk::buildProxy(**src2, 3000, c, {});
         if (r) p = std::move(*r);
     });
@@ -105,13 +105,13 @@ int benchDetect(const Args& a) {
     const int repeat = static_cast<int>(a.num("repeat", 1));
     fk::Proxy proxy;
     const double tProxy = bestOf(repeat, [&] {
-        auto s = fk::openTiff(path);
+        auto s = fk::openScan(path);
         auto r = fk::buildProxy(**s, 3000, c, {});
         if (r) proxy = std::move(*r);
     });
     auto run = [&](bool refine, fk::DetectionResult& out) {
         return bestOf(repeat, [&] {
-            auto s = fk::openTiff(path);
+            auto s = fk::openScan(path);
             fk::DetectParams params;
             params.expectedCount = expected;
             params.refine = refine;
@@ -147,7 +147,7 @@ int benchDetect(const Args& a) {
 }
 
 fk::Result<fk::DetectionResult> detectOnce(const std::filesystem::path& path, int expected) {
-    auto s = fk::openTiff(path);
+    auto s = fk::openScan(path);
     if (!s) return s.error();
     fk::CancelToken c;
     auto p = fk::buildProxy(**s, 3000, c, {});
@@ -162,7 +162,7 @@ int benchRegion(const Args& a) {
     const auto path = fk::pathFromUtf8(a.positional.at(1));
     auto det = detectOnce(path, static_cast<int>(a.num("expected", 4)));
     if (!det) return benchFail(det.error());
-    auto info = fk::openTiff(path);
+    auto info = fk::openScan(path);
     if (!info) return benchFail(info.error());
     const fk::SizeI size{(*info)->info().width, (*info)->info().height};
     json rows = json::array();
@@ -171,7 +171,7 @@ int benchRegion(const Args& a) {
         const fk::RectI r = fk::boundingRect(it.outer, size);
         std::string digest;
         const double s = bestOf(static_cast<int>(a.num("repeat", 2)), [&] {
-            auto src = fk::openTiff(path);
+            auto src = fk::openScan(path);
             fk::AccountedBuffer buf;
             fk::CancelToken c;
             auto st = fk::detail::loadRegion(**src, r, buf, c, {}, 0, 1);
@@ -191,7 +191,7 @@ int benchStraighten(const Args& a) {
     const auto path = fk::pathFromUtf8(a.positional.at(1));
     auto det = detectOnce(path, static_cast<int>(a.num("expected", 4)));
     if (!det) return benchFail(det.error());
-    auto src = fk::openTiff(path);
+    auto src = fk::openScan(path);
     if (!src) return benchFail(src.error());
     const auto dir = fk::pathFromUtf8(a.get("out-dir", "."));
     std::filesystem::create_directories(dir);
@@ -284,7 +284,7 @@ int benchDiff(const Args& a) {
 /// (Adobe RGB stands in for a wide-gamut monitor), plus the proxy (float) → 8-bit.
 int benchDisplay(const Args& a) {
     const auto path = fk::pathFromUtf8(a.positional.at(1));
-    auto src = fk::openTiff(path);
+    auto src = fk::openScan(path);
     if (!src) return benchFail(src.error());
     const fk::ImageInfo& info = (*src)->info();
     if (info.channels != 3) return benchFail(fk::makeError(fk::Errc::invalid_argument, "RGB scan needed"));

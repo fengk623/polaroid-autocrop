@@ -504,7 +504,8 @@ class DecodedScanSource final : public TiffSource {
 
 Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, const TiffOpenOptions& opt) {
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return makeError(Errc::not_found, "File not found", pathToUtf8(path));
+    if (!std::filesystem::exists(path, ec))
+        return makeError(Errc::not_found, "File not found", pathToUtf8(path));
     const FileFormat f = sniff(path);
     if (f != FileFormat::png && f != FileFormat::jpeg) return openTiff(path, opt);
     ImageInfo info;

@@ -61,7 +61,7 @@ struct Detected {
 
 fk::Result<Detected> openAndDetect(const std::string& path, int expected, bool refine) {
     Detected d;
-    auto s = fk::openTiff(fk::pathFromUtf8(path));
+    auto s = fk::openScan(fk::pathFromUtf8(path));
     if (!s) return s.error();
     d.src = std::move(*s);
     fk::CancelToken c;
@@ -91,7 +91,7 @@ int fail(const fk::Error& e) {
 }
 
 int cmdInfo(const Args& a) {
-    auto s = fk::openTiff(fk::pathFromUtf8(a.positional.at(0)));
+    auto s = fk::openScan(fk::pathFromUtf8(a.positional.at(0)));
     if (!s) return fail(s.error());
     json j = infoToJson((*s)->info());
     j["accessPath"] = fk::tiffAccessPathName((*s)->accessPath());

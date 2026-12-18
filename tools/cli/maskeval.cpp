@@ -171,7 +171,7 @@ int cmdMaskEval(const std::vector<std::string>& args) {
                 gtInners.push_back(quad(p.at("inner")));
             }
         }
-        auto src = fk::openTiff(fk::pathFromUtf8(path));
+        auto src = fk::openScan(fk::pathFromUtf8(path));
         if (!src) {
             std::cerr << path << ": " << src.error().message << "\n";
             return 1;

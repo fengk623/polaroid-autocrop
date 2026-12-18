@@ -11,6 +11,10 @@ see immediately what each file is (size, depth, ICC, DPI, compression) without t
 - Supported: TIFF / BigTIFF; 8- or 16-bit unsigned; RGB, RGBA (alpha preserved, ignored for detection),
   grey (MinIsBlack, MinIsWhite); uncompressed, LZW, Deflate/ZIP (incl. predictor 2), PackBits, JPEG-in-TIFF;
   strips or tiles; contiguous or separate planes; with or without ICC.
+- U067 (owner, 2026-12-18): JPEG (.jpg, .jpeg) and PNG (8/16-bit, grey/RGB/RGBA) scans are accepted by the
+  same three ways in, recognised by content (`openScan`), decoded whole into memory (counted in the cache
+  budget). Phone and flatbed "scans" of patterned-border prints are often JPEG. Graded files (`_EDIT_`,
+  `_FINAL_`) in a folder are still not taken as scans.
 - Rejected with a clear message: palette, CIELab, 32-bit float, 1-bit, CMYK, multi-page TIFF beyond page 1
   (page 1 is used; user is told).
 - Integrity check at import: header and IFD readable, strip/tile offsets inside the file, byte counts
@@ -28,3 +32,4 @@ Scanner control; RAW camera files; PDF.
 - A4 Source file SHA-256 is identical before and after import, detection, export, composite and project save. (`Export.SourceFileUntouched`, `Composite.NeverOverwritesAndSourceUntouched`; project save and detection read only — a single end-to-end hash test over every step is not built)
 - A5 Unsupported photometrics give an explicit error code, never a crash. (`test_tiff_io (TiffRead.UnsupportedAndMissing)`)
 - A6 Paths with Chinese, Japanese, spaces and emoji work on Windows (wide-char API) and macOS. (`test_tiff_io` TiffRead.UnicodePaths)
+- A7 (U067) JPEG and PNG scans named in Chinese, Japanese, Traditional Chinese, English and with emoji open by content, any extension case; Import Scans, a drop and Import Folder take them with no error and detection finds as many prints as in the same scan as TIFF. (`OpenScan.PngAndJpegScansWithUnicodeNames`; self-test "F01 U067 …")

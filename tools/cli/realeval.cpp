@@ -157,7 +157,7 @@ int cmdRealEval(const std::vector<std::string>& args) {
                       << "\n";
             return 1;
         }
-        auto src = fk::openTiff(it->second);
+        auto src = fk::openScan(it->second);
         if (!src) return 1;
         fk::CancelToken cancel;
         auto proxy = fk::buildProxy(**src, 3000, cancel, {});

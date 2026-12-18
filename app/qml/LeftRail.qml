@@ -85,7 +85,7 @@ Rectangle {
                         visible: App.scans.count === 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("Drop TIFF scans here or use File ▸ Import Scans… (%1). Scans are never modified.").arg(cmd.mod + "I")
+                        text: qsTr("Drop TIFF, JPEG or PNG scans here or use File ▸ Import Scans… (%1). Scans are never modified.").arg(cmd.mod + "I")
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textTertiary
                     }

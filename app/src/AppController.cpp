@@ -2443,7 +2443,7 @@ QVariantMap AppController::libraryInfo(const QString& id) {
     ScanRuntime& r = rt_[s->scanId];
     // the scan's tags are read from its header only (no pixels) when the scan has not been shown yet
     if (!r.metaKnown && !s->missing) {
-        if (auto src = fk::openTiff(toPath(toQ(s->path)))) {
+        if (auto src = fk::openScan(toPath(toQ(s->path)))) {
             r.meta = (*src)->metadata();
             r.metaKnown = true;
             if (isLibrary() && s->library.capturedAt.empty() && !r.meta.dateTimeOriginal.empty())
@@ -2616,6 +2616,24 @@ void AppController::importScans(const QVariantList& urls) {
     if (curScan_.empty()) selectScan(toQ(first));
 }
 
+namespace {
+/// U067: a scan file by its name (TIFF, JPEG, PNG; any case)
+bool hasScanExtension(const QString& file) {
+    const QString l = file.toLower();
+    for (const char* e : {".tif", ".tiff", ".jpg", ".jpeg", ".png"})
+        if (l.endsWith(QLatin1String(e))) return true;
+    return false;
+}
+
+/// A graded file rather than a scan: it carries our IDs or an export name (`…_EDIT_v001`, `…_P01_EDIT-x`)
+bool isGradedImage(const QString& file) {
+    if (fk::parseEditFileName(fk::pathToUtf8(fk::pathFromUtf8(toStd(file)).stem()))) return true;
+    if (auto xmp = fk::readXmpPacket(fk::pathFromUtf8(toStd(file))); xmp && !xmp->empty())
+        return !fk::parseXmpIds(*xmp).itemId.empty();
+    return false;
+}
+} // namespace
+
 void AppController::importFolder(const QVariant& url) {
     const QString dir = localPath(url);
     if (!QFileInfo(dir).isDir()) { // ST-U049-4: gone (moved, renamed, an unplugged drive) — not "no scans"
@@ -2624,17 +2642,17 @@ void AppController::importFolder(const QVariant& url) {
         return;
     }
     QVariantList files;
-    QDirIterator it(dir,
-                    {QStringLiteral("*.tif"), QStringLiteral("*.tiff"), QStringLiteral("*.TIF"),
-                     QStringLiteral("*.TIFF")},
-                    QDir::Files);
+    // U067: TIFF, JPEG and PNG scans; exports of FrameKeeper in the same folder are not scans
+    QDirIterator it(dir, QDir::Files);
     QStringList list;
-    while (it.hasNext())
-        list << it.next();
+    while (it.hasNext()) {
+        const QString f = it.next();
+        if (hasScanExtension(f) && !isGradedImage(f)) list << f;
+    }
     list.sort();
     for (const auto& f : list)
         files << f;
-    if (files.isEmpty()) notify(tr("No TIFF scans in %1.").arg(dir), QStringLiteral("warning"));
+    if (files.isEmpty()) notify(tr("No scans in %1.").arg(dir), QStringLiteral("warning"));
     importScans(files);
 }
 
@@ -2848,7 +2866,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                     return;
                 }
             }
-            auto src = fk::openTiff(fk::pathFromUtf8(path));
+            auto src = fk::openScan(fk::pathFromUtf8(path));
             if (!src) {
                 res->error = errText(src.error());
                 return;
@@ -3210,7 +3228,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 if (known.fullSha256.empty())
                     if (auto fh = fk::sha256File(fk::pathFromUtf8(path), &ctx.cancel)) res->fullSha256 = *fh;
             }
-            auto src = fk::openTiff(fk::pathFromUtf8(path));
+            auto src = fk::openScan(fk::pathFromUtf8(path));
             if (!src) {
                 res->error = errText(src.error());
                 return;
@@ -3787,7 +3805,7 @@ void AppController::snapOuter(const QString& itemId) {
     jobs_->start(
         Lane::io, tr("Snapping edges"),
         [seed, path, dpi, out](JobContext& ctx) {
-            auto src = fk::openTiff(fk::pathFromUtf8(path));
+            auto src = fk::openScan(fk::pathFromUtf8(path));
             if (!src) return;
             auto r = fk::snapToEdges(**src, seed, dpi, ctx.cancel);
             if (r) *out = *r;
@@ -4327,7 +4345,7 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
             if (!*srcHolder) {
                 fk::TiffOpenOptions o;
                 o.cacheBudgetBytes = decodeBudget;
-                auto src = fk::openTiff(fk::pathFromUtf8(path), o);
+                auto src = fk::openScan(fk::pathFromUtf8(path), o);
                 if (!src) return;
                 *srcHolder = std::shared_ptr<fk::TiffSource>(std::move(*src));
             }
@@ -4491,7 +4509,7 @@ void AppController::requestCompositePreview(const QString& itemId) {
             const bool full = fullTest;
             std::unique_ptr<fk::TiffSource> scanSource;
             if (!in || full) {
-                auto src = fk::openTiff(scanFile);
+                auto src = fk::openScan(scanFile);
                 if (!src) {
                     *err = errText(src.error());
                     return;
@@ -5047,7 +5065,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     continue;
                 }
                 if (openPath != w.scan.path) {
-                    auto s = fk::openTiff(fk::pathFromUtf8(w.scan.path));
+                    auto s = fk::openScan(fk::pathFromUtf8(w.scan.path));
                     if (!s) {
                         o.error = errText(s.error());
                         outcomes->push_back(o);
@@ -5187,7 +5205,7 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                     outcomes->push_back(o);
                     continue;
                 }
-                auto s = fk::openTiff(fk::pathFromUtf8(w.scan.path));
+                auto s = fk::openScan(fk::pathFromUtf8(w.scan.path));
                 if (!s) {
                     o.error = errText(s.error());
                     outcomes->push_back(o);
@@ -5350,7 +5368,7 @@ void AppController::relinkFiles(const QVariantList& urls, const QString& targetI
                     if (s.scanId == scanId) {
                         auto f = scanIccCache.find(s.path);
                         if (f == scanIccCache.end()) {
-                            auto src = fk::openTiff(fk::pathFromUtf8(s.path));
+                            auto src = fk::openScan(fk::pathFromUtf8(s.path));
                             f = scanIccCache
                                     .emplace(s.path, src ? (*src)->info().icc : std::vector<uint8_t>{})
                                     .first;
@@ -5372,7 +5390,7 @@ void AppController::relinkFiles(const QVariantList& urls, const QString& targetI
             int targetScale = proxyScale;
             if (tItem && targetPreview.isNull() && rereadScan &&
                 ScanGuard().verify(*rereadScan, ctx.cancel).isEmpty())
-                if (auto src = fk::openTiff(fk::pathFromUtf8(rereadScan->path)))
+                if (auto src = fk::openScan(fk::pathFromUtf8(rereadScan->path)))
                     if (auto proxy =
                             fk::buildProxy(**src, 3000, ctx.cancel, [](double, std::string_view) {})) {
                         DisplayConverter conv;
@@ -5629,14 +5647,9 @@ void AppController::dropFiles(const QVariantList& urls) {
                 file); // FK-001: QML asks about unsaved changes first (UX-05: also a library)
             return;
         }
-        bool isGraded = !(lower.endsWith(QLatin1String(".tif")) || lower.endsWith(QLatin1String(".tiff")));
-        if (!isGraded) {
-            // a TIFF is a graded file when it carries our IDs or an export name; anything else is a scan
-            if (fk::parseEditFileName(fk::pathToUtf8(fk::pathFromUtf8(toStd(file)).stem())))
-                isGraded = true;
-            else if (auto xmp = fk::readXmpPacket(fk::pathFromUtf8(toStd(file))); xmp && !xmp->empty())
-                isGraded = !fk::parseXmpIds(*xmp).itemId.empty();
-        }
+        // U067: a TIFF, JPEG or PNG is a graded file when it carries our IDs or an export name, else a scan;
+        // other files (DNG …) go to relinking, which explains what it cannot read
+        const bool isGraded = !hasScanExtension(lower) || isGradedImage(file);
         (isGraded ? graded : scans) << u;
     }
     if (!scans.isEmpty()) importScans(scans);
@@ -5941,7 +5954,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     fail(e);
                     continue;
                 }
-                auto src = fk::openTiff(fk::pathFromUtf8(w.scan.path));
+                auto src = fk::openScan(fk::pathFromUtf8(w.scan.path));
                 if (!src) {
                     fail(errText(src.error()));
                     continue;

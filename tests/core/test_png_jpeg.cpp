@@ -124,7 +124,8 @@ TEST(OpenScan, PngAndJpegScansWithUnicodeNames) {
         if (c.format == FileFormat::png) // lossless: exactly the pixels written
             for (int y = 0; y < 2; ++y)
                 EXPECT_EQ(0, std::memcmp(row.data() + y * 10 * ii.bytesPerPixel(),
-                                         c.image->row(20 + y) + 30 * ii.bytesPerPixel(), 10 * ii.bytesPerPixel()))
+                                         c.image->row(20 + y) + 30 * ii.bytesPerPixel(),
+                                         10 * ii.bytesPerPixel()))
                     << c.name;
         EXPECT_FALSE((*src)->readRows(47, 2, 0, 64, row.data(), 64 * ii.bytesPerPixel()).ok());
     }
