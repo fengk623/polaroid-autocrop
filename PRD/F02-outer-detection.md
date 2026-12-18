@@ -25,7 +25,9 @@ ageing, stains, handwriting, paper edge — never just the picture.
 
 - #99 (backend test, 2026-12-18): "the whole scan is one print" (`print_fills_scan`) is what every card-sized guess
   falls back to, so it counts for nothing in the scale probe and never ends the search early: an A4 scan of several
-  prints is no longer read as one print at 2.7× the resolution.
+  prints is no longer read as one print at 2.7× the resolution. When the best guess rests only on prints in which
+  no picture area was found (`inner_prior_fallback`), the full pass at the A4 estimate is run too and the result
+  whose prints fit film types better wins (a tie keeps the measured guess).
 - #96 (Windows test, 2026-12-18): a candidate whose edge has no contrast at full resolution (`low_contrast`) and in
   which no picture area was found (`inner_prior_fallback`) is dropped: it is an object of a card's size, not a print.
   A print with an invisible frame keeps its box because its picture area is found (`frame_not_visible`).
@@ -42,7 +44,7 @@ ageing, stains, handwriting, paper edge — never just the picture.
 - A3 Count accuracy ≥ 99 % on the corpus; every miscount is flagged in warnings.
 - A4 Black-frame-on-black fixture yields confidence < 0.6 and the rescan advice.
 - A6 (#95) The same pixels give the same boxes with a true, a 72 dpi and no resolution tag. (`Detection.UntrustedDpiTagGivesTheSameBoxes`)
-- A8 (#99) The 4-print A4 fixture gives the same 4 prints at 300 dpi with a 300, a 72 or no resolution tag. (`detect_untagged_a4`)
+- A8 (#99) The 4-print A4 fixture gives the same 4 prints at 300 dpi with a 300, a 72 or no resolution tag. (`detect_untagged_a4`, which also covers two touching Polaroids without a tag)
 - A7 (#96) A phone photo of a table with print-sized objects but no print gives no prints and `no_prints_found`, with or without a resolution tag. (`Detection.PhonePhotoWithoutPrintsGetsNoPrints`)
 - A5 Detection of a 1600 DPI A4 16-bit scan runs with peak memory < 1 GB. (`PERFORMANCE-BUDGET.md`)
 - A6 Real Epson V750 scans: pending human verification (`docs/HUMAN-VERIFICATION.md`).

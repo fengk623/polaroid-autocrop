@@ -188,7 +188,8 @@ void jpegErrorExit(j_common_ptr c) {
 }
 void jpegOutputMessage(j_common_ptr) {}
 /// #100: libjpeg reports a cut-off or damaged file as a warning and decodes the rest as grey. Those warnings
-/// are kept; harmless ones (extra bytes between markers, odd JFIF versions) are not.
+/// are kept; harmless ones (extra bytes between markers, odd JFIF versions, odd SOS parameters that some
+/// phone cameras write and libjpeg decodes in full, #103) are not.
 void jpegEmitMessage(j_common_ptr c, int level) {
     auto* e = reinterpret_cast<JpegErr*>(c->err);
     if (level >= 0) return; // trace messages
@@ -198,8 +199,6 @@ void jpegEmitMessage(j_common_ptr c, int level) {
     case JWRN_HIT_MARKER:
     case JWRN_HUFF_BAD_CODE:
     case JWRN_MUST_RESYNC:
-    case JWRN_NOT_SEQUENTIAL:
-    case JWRN_BOGUS_PROGRESSION:
         if (!e->damage[0]) (*c->err->format_message)(c, e->damage);
         break;
     default:

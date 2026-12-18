@@ -1189,6 +1189,22 @@ bool dpiTagTrusted(const ImageInfo& info) {
     return info.dpiX >= 150 && longMm <= 450;
 }
 
+/// A guess backed only by prints in which no picture area was found
+bool weakEvidence(const DetectionResult& r) {
+    bool any = false;
+    for (const auto& it : r.items) {
+        const auto has = [&](const char* x) {
+            return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+        };
+        if (it.filmTypeId.empty() || has("frame_not_visible") || has("size_implausible") ||
+            has("print_fills_scan"))
+            continue;
+        if (!has("inner_prior_fallback")) return false;
+        any = true;
+    }
+    return any;
+}
+
 /// Evidence that a resolution guess is right: the summed confidence of prints whose frame was found and whose
 /// size fits a film type.
 double probeScore(const DetectionResult& r) {
@@ -1241,6 +1257,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     std::vector<double> tried;
     const StageA pre = stageA(proxy);
     double bestDpi = 0, bestScore = 0;
+    bool bestWeak = false;
     for (double mm : sizes) {
         if (std::any_of(tried.begin(), tried.end(), [&](double t) { return std::abs(t / mm - 1.0) < 0.03; }))
             continue;
@@ -1255,17 +1272,27 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (sc > bestScore + 1e-9) {
             bestScore = sc;
             bestDpi = r->dpiUsed;
+            bestWeak = weakEvidence(*r);
         }
         const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
             return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") != it.reasons.end();
         });
         if (!fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size())) break;
     }
-    if (bestScore < 0.3) return detectWithDpi(src, proxy, params, cancel, progress);
+    if (bestScore < 0.3) return detectWithDpi(src, proxy, params, cancel, progress, &pre);
     DetectParams p = params;
     p.dpiOverride = bestDpi;
     auto r = detectWithDpi(src, proxy, p, cancel, progress, &pre);
     if (!r) return r;
+    if (bestWeak) {
+        // #99 follow-up: the guess rests only on prints without a found picture area (touching prints that
+        // only the full pass splits, seed-11 scans 20/24/32). The full pass at the A4 estimate decides: the
+        // one whose prints fit film types better wins; on a tie the measured guess stays (phone photos
+        // without prints).
+        auto a4 = detectWithDpi(src, proxy, params, cancel, {}, &pre);
+        if (!a4 && a4.error().code == Errc::cancelled) return a4.error();
+        if (a4 && probeScore(*a4) > probeScore(*r) + 1e-9) return a4;
+    }
     auto& w = r->warnings;
     w.erase(std::remove_if(
                 w.begin(), w.end(),

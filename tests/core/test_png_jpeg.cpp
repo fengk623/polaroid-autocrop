@@ -306,6 +306,28 @@ TEST(Jpeg, CutOffFileIsRefusedAsDamaged) {
     }
 }
 
+// #103 (backend test, 2026-12-18): odd SOS parameters for a sequential JPEG (Se = 0, written by some phone
+// cameras) are a warning only: libjpeg decodes the whole picture, so the file opens.
+TEST(Jpeg, OddSosParametersStillOpen) {
+    TempDir dir;
+    WriteOptions o;
+    o.format = FileFormat::jpeg;
+    o.bits = 8;
+    o.jpegQuality = 95;
+    ASSERT_TRUE(writeImage(dir / "ok.jpg", gradient(320, 200), o).ok());
+    std::string b = readBytes(dir / "ok.jpg");
+    const size_t sos = b.find("\xFF\xDA");
+    ASSERT_NE(sos, std::string::npos);
+    const size_t n = static_cast<unsigned char>(b[sos + 4]); // components in the scan
+    const size_t se = sos + 5 + 2 * n + 1;                   // after Ss
+    ASSERT_EQ(static_cast<unsigned char>(b[se]), 63u);
+    b[se] = 0;
+    writeBytes(dir / "se0.jpg", b);
+    auto r = readImageFile(dir / "se0.jpg");
+    ASSERT_TRUE(r.ok()) << r.error().message << " — " << r.error().detail;
+    EXPECT_EQ(r->width(), 320);
+}
+
 // #101 (backend test, 2026-12-18): a JPEG is shown the way EXIF Orientation says (as in every viewer), and a
 // resolution that is only in EXIF is read.
 TEST(Jpeg, ExifOrientationAndResolutionAreApplied) {
