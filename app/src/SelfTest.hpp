@@ -269,6 +269,7 @@ class SelfTest : public QObject {
     void runImportScanUrls(QQmlEngine* engine, const QString& base); // W-M2 (#68)
     void runReviewMarks();                                           // W-12 (#70)
     void runShortcutKeyNames();                                      // W-8 (#78)
+    void runLanguageTables(); ///< F18: every UI language's table, the system language mapping
     /// U057 (SelfTestWinAcceptanceUi.cpp): the Windows acceptance findings W-2, W-4–W-7, W-9, W-10, W-13
     /// (#73–#81).
     void runWinAcceptance();

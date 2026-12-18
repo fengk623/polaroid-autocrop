@@ -3,6 +3,13 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-18: U065 F18 UI languages on `unit/U065-language` (from `unit/U030-polish`): Settings ▸ Language offers
+  System / 简体中文 / 繁體中文 / English / 日本語 (after restart); first-draft zh_TW and ja tables (1012 entries each,
+  to be reworded by the user-friendly pass); per-language CJK UI fonts; check-i18n covers all tables and
+  placeholders; CI text scenario adds zh_TW and ja. Next: F12 working colour space (owner's decision pending),
+  JPEG scans and patterned-border prints (owner's friend's samples).
+- Correction 2026-12-18: v1.0.0-rc.1 was never published — `main` has VERSION 1.0.0-rc.1, but the release workflow's
+  publish run was not made, so there is no tag or GitHub release. The latest published release is v0.6.0-alpha.1.
 - 2026-12-16: F17 pro polish integrated on `unit/U030-polish` (draft PR #42 → main) as 1.0.0-rc.2: units U030–U048,
   PRs #36–#61. Local: core 310/310, self-test 520/520, text scenario in zh_CN 1×/2× and en 1.5×. Next: CI on #42, the
   owner merges #42, the release workflow makes the test packages, then the owner's acceptance on his machines.

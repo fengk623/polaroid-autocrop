@@ -36,7 +36,7 @@ jobs:
         run: python3 tools/check-no-network.py
       - name: clang-format
         run: tools/check-format.sh
-      - name: Every UI string translated (zh_CN)
+      - name: Every UI string translated (zh_CN, zh_TW, ja)
         run: python3 tools/check-i18n.py
       - name: App icons complete, no sun (UX-11)
         run: python3 tools/check-icons.py
@@ -253,8 +253,9 @@ jobs:
           fi
           grep -q "self-test FAILED" build/failprobe.log || { echo "::error title=W-1 self-test exit code::--scenario failprobe did not say FAILED"; tail -5 build/failprobe.log; exit 1; }
           echo "W-1: --scenario failprobe exits non-zero and says FAILED"
-          # FK-009 (U024): text and layout checks also in Chinese and at 1.5× / 2× (English 1× ran above)
-          for v in "zh_CN 1" "zh_CN 2" "en 1.5"; do
+          # FK-009 (U024): text and layout checks also in Chinese and at 1.5× / 2× (English 1× ran above);
+          # F18: Traditional Chinese and Japanese at 1×
+          for v in "zh_CN 1" "zh_CN 2" "en 1.5" "zh_TW 1" "ja 1"; do
             set -- $v
             d="$PWD/build/text-$1-$2"; mkdir -p "$d/settings"
             printf '[app]\nlanguage=%s\n' "$1" > "$d/settings/settings.ini"

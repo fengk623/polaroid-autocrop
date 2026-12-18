@@ -5061,6 +5061,17 @@ void SelfTest::runFreezeRegression() {
         QQuickItem* defaultCount = findItem(QStringLiteral("defaultAutoCount"));
         check(QStringLiteral("FREEZE H01 Ctrl+, opens Settings (appearance, language, default print count)"),
               settingsOpen && defaultCount && defaultCount->isVisible());
+        // F18 A3: System, 简体中文, 繁體中文, English, 日本語
+        QQuickItem* languageCombo = findItem(QStringLiteral("languageSetting"));
+        const QVariantList languages =
+            languageCombo ? plainVariant(languageCombo->property("model")).toList() : QVariantList{};
+        QStringList values;
+        for (const QVariant& v : languages)
+            values << plainVariant(v).toMap().value(QStringLiteral("value")).toString();
+        check(QStringLiteral("F18 A3 Settings offers System, 简体中文, 繁體中文, English and 日本語"),
+              values == QStringList{QStringLiteral("system"), QStringLiteral("zh_CN"),
+                                    QStringLiteral("zh_TW"), QStringLiteral("en"), QStringLiteral("ja")},
+              values.join(QStringLiteral(", ")));
         QMetaObject::invokeMethod(window_, "closeDialogs");
         waitFor([] { return false; }, 600);
     }

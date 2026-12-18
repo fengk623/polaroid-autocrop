@@ -39,4 +39,58 @@ QString JsonTranslator::translate(const char* context, const char* sourceText, c
     return out;
 }
 
+QStringList JsonTranslator::supportedLanguages() {
+    return {QStringLiteral("en"), QStringLiteral("zh_CN"), QStringLiteral("zh_TW"), QStringLiteral("ja")};
+}
+
+QString JsonTranslator::languageForLocale(const QLocale& locale) {
+    if (locale.language() == QLocale::Japanese) return QStringLiteral("ja");
+    if (locale.language() == QLocale::Chinese) {
+        const bool traditional =
+            locale.script() == QLocale::TraditionalChineseScript || locale.territory() == QLocale::Taiwan ||
+            locale.territory() == QLocale::HongKong || locale.territory() == QLocale::Macao;
+        return traditional ? QStringLiteral("zh_TW") : QStringLiteral("zh_CN");
+    }
+    return QStringLiteral("en");
+}
+
+QString JsonTranslator::resolveLanguage(const QString& setting, const QStringList& systemUiLanguages) {
+    if (supportedLanguages().contains(setting)) return setting;
+    // "zh-Hant-TW", "zh-Hans-CN", "ja-JP", "en-US": the first entry is the user's UI language
+    return languageForLocale(QLocale(systemUiLanguages.value(0, QStringLiteral("en"))));
+}
+
+QString JsonTranslator::tablePath(const QString& language) {
+    if (language == QLatin1String("en") || !supportedLanguages().contains(language)) return {};
+    return QStringLiteral(":/qt/qml/FrameKeeper/i18n/%1.json").arg(language);
+}
+
+QStringList JsonTranslator::fontFamilies(const QString& language, const QString& platformFamily) {
+    QStringList cjk;
+#if defined(Q_OS_WIN)
+    if (language == QLatin1String("ja"))
+        cjk = {QStringLiteral("Yu Gothic UI"), QStringLiteral("Meiryo UI"), QStringLiteral("Meiryo")};
+    else if (language == QLatin1String("zh_TW"))
+        cjk = {QStringLiteral("Microsoft JhengHei UI"), QStringLiteral("Microsoft JhengHei")};
+    cjk << QStringLiteral("Microsoft YaHei UI") << QStringLiteral("Microsoft YaHei");
+#elif defined(Q_OS_MACOS)
+    if (language == QLatin1String("ja"))
+        cjk = {QStringLiteral("Hiragino Sans")};
+    else if (language == QLatin1String("zh_TW"))
+        cjk = {QStringLiteral("PingFang TC")};
+    cjk << QStringLiteral("PingFang SC");
+#else
+    if (language == QLatin1String("ja"))
+        cjk = {QStringLiteral("Noto Sans CJK JP")};
+    else if (language == QLatin1String("zh_TW"))
+        cjk = {QStringLiteral("Noto Sans CJK TC")};
+    cjk << QStringLiteral("Noto Sans CJK SC");
+#endif
+    QStringList out;
+    if (!platformFamily.isEmpty()) out << platformFamily;
+    for (const QString& f : cjk)
+        if (!out.contains(f)) out << f;
+    return out;
+}
+
 } // namespace fkapp

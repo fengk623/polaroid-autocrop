@@ -99,6 +99,58 @@ void SelfTest::runShortcutKeyNames() {
           loaded && leaked.isEmpty() && shownOk,
           QStringLiteral("Ctrl+Return shown as \"%1\"%2")
               .arg(shown, leaked.isEmpty() ? QString() : "; " + leaked.join(", ")));
+    runLanguageTables();
+}
+
+void SelfTest::runLanguageTables() {
+    // F18 A1: each table is in the build, loads and translates; Qt's key names keep their own wording
+    QStringList bad;
+    const QList<QPair<QString, QString>> settingsWord = {{QStringLiteral("zh_CN"), QStringLiteral("设置")},
+                                                         {QStringLiteral("zh_TW"), QStringLiteral("設定")},
+                                                         {QStringLiteral("ja"), QStringLiteral("設定")}};
+    for (const auto& [lang, word] : settingsWord) {
+        JsonTranslator t;
+        const QString path = JsonTranslator::tablePath(lang);
+        if (path.isEmpty() || !t.loadJson(path)) {
+            bad << lang + QStringLiteral(": table not loaded");
+            continue;
+        }
+        if (t.translate("SettingsDialog", "Settings") != word)
+            bad << QStringLiteral("%1: Settings → \"%2\"")
+                       .arg(lang, t.translate("SettingsDialog", "Settings"));
+        if (lang != QLatin1String("zh_CN") && t.translate("QShortcut", "Return") != QLatin1String("Return"))
+            bad << QStringLiteral("%1: Return → \"%2\"").arg(lang, t.translate("QShortcut", "Return"));
+    }
+    if (!JsonTranslator::tablePath(QStringLiteral("en")).isEmpty()) bad << QStringLiteral("en has a table");
+    check(QStringLiteral("F18 A1 the zh_CN, zh_TW and ja tables load and translate; English uses the source"),
+          bad.isEmpty(), bad.join(QStringLiteral("; ")));
+
+    // F18 A2: "system" follows the first UI language; a chosen language wins
+    struct Case {
+        const char* setting;
+        const char* ui;
+        const char* expected;
+    };
+    const Case cases[] = {{"system", "zh-Hans-CN", "zh_CN"},
+                          {"system", "zh-Hant-TW", "zh_TW"},
+                          {"system", "zh-HK", "zh_TW"},
+                          {"system", "zh-CN", "zh_CN"},
+                          {"system", "ja-JP", "ja"},
+                          {"system", "de-DE", "en"},
+                          {"", "ja-JP", "ja"},
+                          {"en", "zh-Hans-CN", "en"},
+                          {"ja", "en-US", "ja"},
+                          {"zh_TW", "zh-Hans-CN", "zh_TW"}};
+    QStringList wrong;
+    for (const Case& c : cases) {
+        const QString got =
+            JsonTranslator::resolveLanguage(QString::fromLatin1(c.setting), {QString::fromLatin1(c.ui)});
+        if (got != QLatin1String(c.expected))
+            wrong << QStringLiteral("%1/%2 → %3").arg(QLatin1String(c.setting), QLatin1String(c.ui), got);
+    }
+    check(QStringLiteral("F18 A2 the language setting: System follows the first UI language (zh-Hant, "
+                         "HK → 繁體中文; ja → 日本語; others → English); a chosen language wins"),
+          wrong.isEmpty(), wrong.join(QStringLiteral("; ")));
 }
 
 } // namespace fkapp

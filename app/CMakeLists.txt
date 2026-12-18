@@ -26,6 +26,8 @@ qt_add_qml_module(FrameKeeper
   RESOURCES
     resources/icon.png
     i18n/zh_CN.json
+    i18n/zh_TW.json
+    i18n/ja.json
 )
 
 target_include_directories(FrameKeeper PRIVATE src)

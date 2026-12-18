@@ -30,7 +30,11 @@ FkDialog {
         FieldRow {
             label: qsTr("Language"); labelWidth: 110
             FkCombo {
-                model: [{ text: qsTr("System"), value: "system" }, { text: "English", value: "en" }, { text: "简体中文", value: "zh_CN" }]
+                objectName: "languageSetting"
+                // F18: each language in its own name, so it can be found whatever the current language is
+                model: [{ text: qsTr("System"), value: "system" }, { text: "简体中文", value: "zh_CN" },
+                        { text: "繁體中文", value: "zh_TW" }, { text: "English", value: "en" },
+                        { text: "日本語", value: "ja" }]
                 value: App.settings.language
                 onPicked: (v) => App.setSetting("language", v)
             }

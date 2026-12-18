@@ -116,16 +116,21 @@ int main(int argc, char* argv[]) {
 
     fkapp::AppController controller;
 
-    // language: setting, else the system locale
+    // F18 language: the setting (en, zh_CN, zh_TW, ja), else the system's first UI language
     fkapp::JsonTranslator translator;
-    QString lang = controller.settings().value(QStringLiteral("language")).toString();
-    if (lang == QLatin1String("system") || lang.isEmpty())
-        lang = QLocale::system().name().startsWith(QLatin1String("zh")) ? QStringLiteral("zh_CN")
-                                                                        : QStringLiteral("en");
-    if (lang == QLatin1String("zh_CN") &&
-        translator.loadJson(QStringLiteral(":/qt/qml/FrameKeeper/i18n/zh_CN.json"))) {
+    const QString lang = fkapp::JsonTranslator::resolveLanguage(
+        controller.settings().value(QStringLiteral("language")).toString(), QLocale::system().uiLanguages());
+    const QString table = fkapp::JsonTranslator::tablePath(lang);
+    if (!table.isEmpty() && translator.loadJson(table)) {
         QCoreApplication::installTranslator(&translator);
         controller.newProject(); // the empty project was named before the translator existed
+    }
+    // CJK glyph forms of the UI language (骨 / 直 differ between ja, zh_TW and zh_CN). Number and date
+    // formats keep following the system. The offscreen self-test on Windows sets its own families above.
+    if (!(selfTest && !live)) {
+        QFont f = QGuiApplication::font();
+        f.setFamilies(fkapp::JsonTranslator::fontFamilies(lang, f.family()));
+        QGuiApplication::setFont(f);
     }
 
     qmlRegisterSingletonInstance("FrameKeeper.Core", 1, 0, "App", &controller);

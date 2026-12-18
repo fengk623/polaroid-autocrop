@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Checks that every user-visible string has a Simplified Chinese translation (app/i18n/zh_CN.json).
+"""Checks that every user-visible string has a translation in every UI language (F18):
+app/i18n/zh_CN.json (Simplified Chinese), zh_TW.json (Traditional Chinese), ja.json (Japanese).
+Each translation keeps the placeholders of its source (%1…%9, %n, the same number of times), and every
+context-specific entry of zh_CN.json (QShortcut, HomePage, …) exists in the other tables too.
 
 Sources: qsTr("…") in app/qml, tr("…") in app/src, and core error messages (makeError(Errc::…, "…"))
 which the app shows through QCoreApplication::translate("Errors", …).
@@ -14,7 +17,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TABLE = ROOT / "app" / "i18n" / "zh_CN.json"
+I18N = ROOT / "app" / "i18n"
+LANGUAGES = ("zh_CN", "zh_TW", "ja")  # en is the source; keep in step with JsonTranslator::supportedLanguages
+PLACEHOLDER = re.compile(r"%(?:[1-9]|n)")
 STR = r'"((?:[^"\\]|\\.)*)"'
 # adjacent C++ string literals ("a" "b") are one string to tr(): capture the whole run
 STRS = r'((?:"(?:[^"\\]|\\.)*"\s*)+)'
@@ -76,6 +81,33 @@ def detection_codes_unhandled() -> list[str]:
     return missing
 
 
+def placeholders(text: str) -> list[str]:
+    return sorted(PLACEHOLDER.findall(text))
+
+
+def check_table(lang: str, strings: list[str], reference: dict) -> list[str]:
+    path = I18N / f"{lang}.json"
+    table = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    flat = table.setdefault("*", {})
+    missing = [s for s in strings if not flat.get(s)]
+    if "--update" in sys.argv:
+        for s in missing:
+            flat.setdefault(s, "")
+        path.write_text(json.dumps(table, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    problems = [f"no translation: {s}" for s in missing]
+    for ctx, entries in reference.items():
+        if ctx == "*":
+            continue
+        for key in entries:
+            if not table.get(ctx, {}).get(key):
+                problems.append(f"no translation in context {ctx}: {key}")
+    for ctx, entries in table.items():
+        for key, value in entries.items():
+            if value and placeholders(key) != placeholders(value):
+                problems.append(f"placeholders differ ({ctx}): {key!r} → {value!r}")
+    return problems
+
+
 def main() -> int:
     unhandled = detection_codes_unhandled()
     if unhandled:
@@ -84,20 +116,18 @@ def main() -> int:
             print("  -", s)
         return 1
     strings = collect()
-    table = json.loads(TABLE.read_text(encoding="utf-8")) if TABLE.exists() else {}
-    flat = table.setdefault("*", {})
-    missing = [s for s in strings if not flat.get(s)]
-    if "--update" in sys.argv:
-        for s in missing:
-            flat.setdefault(s, "")
-        TABLE.write_text(json.dumps(table, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    if missing:
-        print(f"check-i18n: {len(missing)} of {len(strings)} strings lack a zh_CN translation:")
-        for s in missing[:200]:
-            print("  -", s)
-        return 1
-    print(f"check-i18n: {len(strings)} strings translated")
-    return 0
+    reference = json.loads((I18N / "zh_CN.json").read_text(encoding="utf-8"))
+    failed = False
+    for lang in LANGUAGES:
+        problems = check_table(lang, strings, reference)
+        if problems:
+            failed = True
+            print(f"check-i18n: {lang}: {len(problems)} problems ({len(strings)} strings):")
+            for s in problems[:200]:
+                print("  -", s)
+        else:
+            print(f"check-i18n: {lang}: {len(strings)} strings translated")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

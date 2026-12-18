@@ -3,6 +3,11 @@
 All notable changes. Versions follow `VERSION`; release notes with measurements and known limits live in
 `docs/release-notes/`.
 
+## Unreleased
+- Languages (F18): Settings ▸ Language now offers 繁體中文 and 日本語 besides 简体中文 and English; System follows
+  the system's first UI language (Traditional Chinese and Hong Kong / Taiwan → 繁體中文). The UI font uses the
+  chosen language's CJK face. First-draft translations.
+
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch
   and one activity indicator always on screen; collapsible rail sections (solo, expand all, remembered);
