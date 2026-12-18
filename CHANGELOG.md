@@ -22,6 +22,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
 - Detection (#99): a scan of several prints without a resolution tag (WebP, PNG, phone exports) or tagged 72 dpi
   is no longer read as one print that fills the scan.
+- Detection (#104): a scan whose prints touch each other is detected in about 3 s instead of up to 40 s; the
+  results are the same.
 - Detection (#96): photos without prints (a table, a book, a screen) no longer get fake low-confidence prints, so
   they show the "No prints found" triangle.
 - A scan with no print found shows a yellow warning triangle on its thumbnail ("No prints found" on hover)

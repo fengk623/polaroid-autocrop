@@ -713,16 +713,38 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
         }
         return part;
     };
+    // #104: the coarse search looks at every `stride`-th point. Those points are put in hull order once, so
+    // each candidate cut's two parts are already sorted (same point sets as before, no sort per cut).
+    std::vector<size_t> coarse;
+    for (size_t i = 0; i < pts.size(); i += stride)
+        coarse.push_back(i);
+    std::sort(coarse.begin(), coarse.end(),
+              [&](size_t a, size_t b) { return cv::hullOrderLess(pts[a], pts[b]); });
+    auto partitionCoarse = [&](int axis, double x, double phiDeg) {
+        lo.clear();
+        hi.clear();
+        const double c = std::cos(phiDeg * kPi / 180), s = std::sin(phiDeg * kPi / 180);
+        for (size_t i : coarse) {
+            const double a = axis == 0 ? local[i].x - x : local[i].y - x;
+            const double b = axis == 0 ? local[i].y - r.h / 2 : local[i].x - r.w / 2;
+            const double d = a * c + b * s;
+            if (std::abs(d) < band) continue;
+            (d < 0 ? lo : hi).push_back(pts[i]);
+        }
+    };
+    auto rectOfSorted = [](const std::vector<Vec2>& sorted) {
+        return cv::minAreaRect(cv::convexHullSorted(sorted));
+    };
     std::vector<Cut> cuts;
     for (int axis = 0; axis < 2; ++axis) {
         const double L = axis == 0 ? r.w : r.h;
         const double step = std::max(1.0, L / 160);
         for (double phi = -6; phi <= 6.01; phi += 1.0)
             for (double x = 0.15 * L; x <= 0.85 * L; x += step) {
-                partition(axis, x, phi, stride);
+                partitionCoarse(axis, x, phi);
                 if (lo.size() < 8 || hi.size() < 8) continue;
-                const double ea = cardExcessMm(rectOfPoints(lo), mmpp, tol),
-                             eb = cardExcessMm(rectOfPoints(hi), mmpp, tol);
+                const double ea = cardExcessMm(rectOfSorted(lo), mmpp, tol),
+                             eb = cardExcessMm(rectOfSorted(hi), mmpp, tol);
                 if (std::min(ea, eb) > 0) continue;
                 const double key = std::max(ea, eb) <= 0 ? std::max(ea, eb) - 100 : std::min(ea, eb);
                 cuts.push_back({key, axis, x, phi});
@@ -742,10 +764,53 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
         const double L = c.axis == 0 ? r.w : r.h;
         const double step = std::max(1.0, L / 160);
         double bestLocal = std::numeric_limits<double>::max();
+        // #104: the refinement moves the cut by at most ±step and ±0.75°. A point further from the first cut
+        // than that movement (plus the seam band) is on the same side for every refined cut, so only the hull
+        // of those points is kept; the points near the cut are sorted into the parts per cut. The hull of a
+        // part is the hull of (hull of its fixed points + its points near the cut): the same rectangles as
+        // from all points (pixel corners are integers, so the hull is exact), found from a few hundred points
+        // instead of all of them.
+        const double c0 = std::cos(cuts[k].phi * kPi / 180), s0 = std::sin(cuts[k].phi * kPi / 180);
+        const double dxMax = step + 1e-6, dphiMax = (0.76 + 1e-6) * kPi / 180;
+        std::vector<Vec2> fixedLo, fixedHi;
+        std::vector<size_t> nearCut;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const double a0 = c.axis == 0 ? local[i].x - cuts[k].x : local[i].y - cuts[k].x;
+            const double b = c.axis == 0 ? local[i].y - r.h / 2 : local[i].x - r.w / 2;
+            const double d0 = a0 * c0 + b * s0;
+            // |d − d0| ≤ |dx| + |dphi| · distance from the cut's pivot, over the whole refinement range
+            const double reach = dxMax + std::hypot(std::abs(a0) + dxMax, b) * dphiMax + 1e-6;
+            if (d0 + reach < -band)
+                fixedLo.push_back(pts[i]);
+            else if (d0 - reach > band)
+                fixedHi.push_back(pts[i]);
+            else
+                nearCut.push_back(i);
+        }
+        const size_t nFixedLo = fixedLo.size(), nFixedHi = fixedHi.size();
+        const std::vector<Vec2> hullLo = cv::convexHull(std::move(fixedLo)),
+                                hullHi = cv::convexHull(std::move(fixedHi));
         for (double dphi = -0.75; dphi <= 0.76; dphi += 0.25)
             for (double dx = -step; dx <= step + 1e-9; dx += 0.5) {
-                partition(c.axis, cuts[k].x + dx, cuts[k].phi + dphi, 1);
-                if (lo.size() < 8 || hi.size() < 8) continue;
+                const double x = cuts[k].x + dx, phiDeg = cuts[k].phi + dphi;
+                const double cc = std::cos(phiDeg * kPi / 180), ss = std::sin(phiDeg * kPi / 180);
+                lo = hullLo;
+                hi = hullHi;
+                size_t nLo = nFixedLo, nHi = nFixedHi; // sizes of the whole parts, as partition() gives
+                for (size_t i : nearCut) {
+                    const double a = c.axis == 0 ? local[i].x - x : local[i].y - x;
+                    const double b = c.axis == 0 ? local[i].y - r.h / 2 : local[i].x - r.w / 2;
+                    const double d = a * cc + b * ss;
+                    if (std::abs(d) < band) continue;
+                    if (d < 0) {
+                        lo.push_back(pts[i]);
+                        ++nLo;
+                    } else {
+                        hi.push_back(pts[i]);
+                        ++nHi;
+                    }
+                }
+                if (nLo < 8 || nHi < 8) continue;
                 const double e = std::max(cardExcessMm(rectOfPoints(lo), mmpp, tol),
                                           cardExcessMm(rectOfPoints(hi), mmpp, tol));
                 if (e < bestLocal) {

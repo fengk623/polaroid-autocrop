@@ -61,6 +61,10 @@ struct Component {
 std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels);
 
 std::vector<Vec2> convexHull(std::vector<Vec2> pts);
+/// The same hull for points already sorted with hullOrderLess (no sort; #104: the split search sorts once).
+std::vector<Vec2> convexHullSorted(std::vector<Vec2> pts);
+/// The order convexHull sorts in: by x, then y.
+bool hullOrderLess(Vec2 a, Vec2 b);
 
 struct RotRect {
     Vec2 c{};

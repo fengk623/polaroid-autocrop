@@ -69,6 +69,19 @@ if(FK_BUILD_TOOLS)
     COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
       -DWORK=${CMAKE_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/untagged_dpi.cmake)
   set_tests_properties(detect_untagged_a4 PROPERTIES TIMEOUT 300)
+  # #104: the split search of a merged blob stays within a time budget (was 37 s; 3 s after the fix). Debug and
+  # sanitizer builds run it about 8 times slower (24 s with ASan + UBSan), so they get a wider budget that the
+  # old code still misses by far.
+  if("${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" MATCHES "-fsanitize|/fsanitize")
+    set(FK_SPLIT_BLOB_BUDGET 90)
+  else()
+    set(FK_SPLIT_BLOB_BUDGET $<IF:$<CONFIG:Debug>,90,10>)
+  endif()
+  add_test(NAME detect_split_blob_time
+    COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
+      -DWORK=${CMAKE_BINARY_DIR} -DMAX_SECONDS=${FK_SPLIT_BLOB_BUDGET}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/split_blob_time.cmake)
+  set_tests_properties(detect_split_blob_time PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
   # Real-scan GT evaluation tool on generated scans (UX-02, U012; docs/v1/REAL-SCAN-GT.md)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
