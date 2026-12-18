@@ -3830,14 +3830,15 @@ void AppController::snapOuter(const QString& itemId) {
     seed.cornerRadiusPx = it->cornerRadiusPx;
     const std::string path = s->path, id = it->itemId;
     const double dpi = s->dpiUsed > 0 ? s->dpiUsed : 600;
+    const std::optional<fk::Shape> detected = it->detectedOuter; // #119: a side with no edge goes back out
     auto out = std::make_shared<std::optional<fk::DetectedItem>>();
     const JobSnapshot snap = snapshotFor(s->scanId, id);
     jobs_->start(
         Lane::io, tr("Snapping edges"),
-        [seed, path, dpi, out](JobContext& ctx) {
+        [seed, path, dpi, out, detected](JobContext& ctx) {
             auto src = fk::openScan(fk::pathFromUtf8(path));
             if (!src) return;
-            auto r = fk::snapToEdges(**src, seed, dpi, ctx.cancel);
+            auto r = fk::snapToEdges(**src, seed, dpi, ctx.cancel, detected ? &*detected : nullptr);
             if (r) *out = *r;
         },
         [this, out, id, snap](const JobOutcome& o) -> JobDone {

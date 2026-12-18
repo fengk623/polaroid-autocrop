@@ -387,6 +387,19 @@ TEST(Detection, SnapToEdgesLeavesAnUnmeasuredSideInPlace) {
                              snapped->outer.quad.p[k].y - empty.outer.quad.p[k].y),
                   0.5)
             << "corner " << k;
+    // a corner pulled 8 px inward with nothing to measure: the detected side, further out, is where it goes
+    DetectedItem pulled = empty;
+    const Vec2 centre = centroid(empty.outer);
+    Vec2& p0 = pulled.outer.quad.p[0];
+    const Vec2 inward = centre - p0;
+    p0 = p0 + inward * (8.0 * std::sqrt(2.0) / std::hypot(inward.x, inward.y));
+    auto back = snapToEdges(*d.src, pulled, d.res.dpiUsed, c, &empty.outer);
+    ASSERT_TRUE(back.ok());
+    for (size_t k = 0; k < 4; ++k)
+        EXPECT_LE(std::hypot(back->outer.quad.p[k].x - empty.outer.quad.p[k].x,
+                             back->outer.quad.p[k].y - empty.outer.quad.p[k].y),
+                  0.5)
+            << "pulled, corner " << k;
 }
 
 // #127 (and its mirror #107): one print with a little background in a file without a usable resolution is

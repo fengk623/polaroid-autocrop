@@ -97,9 +97,12 @@ struct DetectionResult {
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                      const CancelToken& cancel, const ProgressFn& progress);
 
-/// Re-runs stage B for user-adjusted boundaries ("snap to edge").
+/// Re-runs stage B for user-adjusted boundaries ("snap to edge"). `detectedOuter`: the outline detection
+/// found, if known; each side starts from whichever of the seed's and the detected side lies further out, so
+/// a side pulled into the paper that has no edge to measure goes back out rather than cutting the print
+/// (#119).
 Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, double dpi,
-                                 const CancelToken& cancel);
+                                 const CancelToken& cancel, const Shape* detectedOuter = nullptr);
 
 /// Confidence classes used by UI and export gating.
 enum class ConfidenceClass : int { high = 0, medium = 1, low = 2 };

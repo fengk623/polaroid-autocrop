@@ -661,8 +661,35 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
 namespace fk {
 
 Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, double dpi,
-                                 const CancelToken& cancel) {
+                                 const CancelToken& cancel, const Shape* detectedOuter) {
     std::vector<DetectedItem> items{seed};
+    if (detectedOuter && detectedOuter->kind == ShapeKind::quad && seed.outer.kind == ShapeKind::quad) {
+        // per side, the outer of the seed's and the detected side (outward = away from the seed's centre)
+        const Vec2 c = centroid(seed.outer);
+        std::array<Line, 4> sides;
+        for (size_t s = 0; s < 4; ++s) {
+            const auto lineOf = [&](const Shape& q) {
+                const Vec2 a = q.quad.p[s], b = q.quad.p[(s + 1) % 4];
+                return Line{a, normalized(b - a)};
+            };
+            const Line mine = lineOf(seed.outer), found = lineOf(*detectedOuter);
+            const double dm = std::abs(signedDistance(mine, c)), df = std::abs(signedDistance(found, c));
+            sides[s] = df > dm ? found : mine;
+        }
+        std::array<Vec2, 4> corners;
+        bool ok = true;
+        for (size_t s = 0; s < 4 && ok; ++s) {
+            auto p = intersect(sides[(s + 3) % 4], sides[s]);
+            if (p)
+                corners[s] = *p;
+            else
+                ok = false;
+        }
+        if (ok) {
+            Shape start = Shape::fromQuad(normalizeQuad(corners));
+            if (isValid(start)) items[0].outer = start;
+        }
+    }
     std::vector<detail::RefineStats> st;
     const int scale = std::max(1, static_cast<int>(std::round(dpi / 300.0)));
     // #119/#121: one pass searches a window around where the side starts; a side pulled far inside the paper
