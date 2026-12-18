@@ -19,7 +19,7 @@ Rectangle {
         qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left"), qsTr("Shape"), qsTr("Print upright"), qsTr("Outward"),
         qsTr("Format"), qsTr("Bit depth"), qsTr("Compression"), qsTr("Quality"), qsTr("Geometry"), qsTr("Folder"),
         qsTr("Profile"), qsTr("Preset"), qsTr("Edge"), qsTr("Feather"), qsTr("Inset"), qsTr("Mode"), qsTr("Unit"),
-        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Color")]
+        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Color"), qsTr("Read colors as")]
     readonly property int widestLabel: {
         let m = 0
         for (const t of labelTexts) m = Math.max(m, labelMetrics.advanceWidth(t))

@@ -1649,7 +1649,7 @@ void SelfTest::runCountSetting() {
         check(QStringLiteral(
                   "U067 no prints: one warning triangle in the scan list (the blank scan), hover text "
                   "\"No prints found\""),
-              shown == 1 && tip == QStringLiteral("No prints found"),
+              shown == 1 && tip == QCoreApplication::translate("NoPrintsBadge", "No prints found"),
               QStringLiteral("shown %1, tip \"%2\"").arg(shown).arg(tip));
     }
     check(QStringLiteral("UX-01 blank scan: number shows 0 found"),
