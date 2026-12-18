@@ -21,6 +21,7 @@
 #include <png.h>
 #include <webp/decode.h>
 #include <webp/demux.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <bit>
@@ -109,6 +110,10 @@ class PngSink final : public detail::SinkBase {
         png_set_benign_errors(png_, 1);
         png_init_io(png_, f_);
         png_set_compression_level(png_, opt_.pngCompressionLevel);
+        // U073: scans and photographs after PNG's row filters hold short runs and no long repeats. zlib's
+        // default search for repeats ran at 5 MB/s on real 8-bit prints (12 s for a 61 MB print); its
+        // run-length strategy writes them at 60 MB/s and 0-9 % smaller (PERFORMANCE-BUDGET.md §3.9).
+        png_set_compression_strategy(png_, Z_RLE);
         const int ct = channels == 1   ? PNG_COLOR_TYPE_GRAY
                        : channels == 2 ? PNG_COLOR_TYPE_GRAY_ALPHA
                        : channels == 3 ? PNG_COLOR_TYPE_RGB

@@ -298,6 +298,61 @@ TEST(Export, PngSixteenBitExactAndXmp) {
     EXPECT_EQ(0, std::memcmp(b->row(0), s->img.row(5) + 5 * 6, 100 * 6));
 }
 
+// U073: photographs filtered by PNG's row filters have no long repeats for Deflate to find; searching for
+// them cost 10 s per 60 MB print. The writer asks zlib for its run-length strategy (as fast as storing, and
+// the files of real prints came out 0-9 % smaller). zlib records the choice in the stream header: the level
+// hint of the first IDAT chunk is 0 ("fastest") for this strategy and was 2 for the default search.
+TEST(Export, PngIsWrittenWithTheRunLengthStrategyAndReadsBackExactly) {
+    TempDir dir;
+    for (int bits : {8, 16}) {
+        const auto img = fk::test::makePatternImage(257, 131, 3, bits, 73);
+        WriteOptions o;
+        o.format = FileFormat::png;
+        o.bits = bits;
+        const auto p = dir / (bits == 8 ? "a8.png" : "a16.png");
+        {
+            auto sink = createSink(p, o);
+            ASSERT_TRUE(sink.ok()) << sink.error().message;
+            ASSERT_TRUE((*sink)->begin(img.size(), img.channels(), img.bits()).ok());
+            ASSERT_TRUE((*sink)->writeRows(img.data(), img.height(), img.rowBytes()).ok());
+            const Status st = (*sink)->finish();
+            ASSERT_TRUE(st.ok()) << st.error().message;
+        }
+        std::vector<uint8_t> bytes;
+        {
+            std::ifstream f(p, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        // chunks after the 8-byte signature: length (4, big-endian), type (4), data, CRC (4)
+        size_t at = 8;
+        const uint8_t* idat = nullptr;
+        while (at + 12 <= bytes.size()) {
+            const size_t len = (static_cast<size_t>(bytes[at]) << 24) |
+                               (static_cast<size_t>(bytes[at + 1]) << 16) |
+                               (static_cast<size_t>(bytes[at + 2]) << 8) | bytes[at + 3];
+            if (std::memcmp(bytes.data() + at + 4, "IDAT", 4) == 0) {
+                ASSERT_GE(len, 2u);
+                idat = bytes.data() + at + 8;
+                break;
+            }
+            at += 12 + len;
+        }
+        ASSERT_NE(idat, nullptr) << bits;
+        EXPECT_EQ(idat[0] & 0x0f, 8) << "Deflate";
+        EXPECT_EQ((idat[0] * 256 + idat[1]) % 31, 0) << "zlib header check";
+        EXPECT_EQ(idat[1] >> 6, 0) << bits << "-bit: level hint of the zlib stream (0 = run-length strategy)";
+        auto back = readImageFile(p);
+        ASSERT_TRUE(back.ok()) << back.error().message;
+        ASSERT_EQ(back->bits(), bits);
+        ASSERT_EQ(back->width(), img.width());
+        ASSERT_EQ(back->height(), img.height());
+        for (int64_t y = 0; y < img.height(); ++y)
+            ASSERT_EQ(
+                0, std::memcmp(back->row(y), img.row(y), static_cast<size_t>(img.width()) * 3 * (bits / 8)))
+                << bits << "-bit row " << y;
+    }
+}
+
 TEST(Export, LinearDngStructure) {
     auto s = makeScan(3, 16);
     auto src = openTiff(s->path);
