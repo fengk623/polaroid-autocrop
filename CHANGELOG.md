@@ -19,6 +19,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - JPEG scans (#100, #101): a cut-off or damaged JPEG is refused instead of opening with a grey part; EXIF
   Orientation is applied (phone photos stand the right way up) and an EXIF-only resolution is read. Phone
   JPEGs with odd but harmless scan headers still open (#103).
+- Damaged files (#123): a JPEG or PNG whose header claims a size the file cannot hold is refused at once, and a
+  cut-off JPEG is refused at the first missing data. Before, a 3 kB JPEG with a damaged size field took 17 s
+  and 10 GB of memory to refuse.
 - A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
 - Import: camera raw files (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus/OM, Phase One IIQ
   and mosaic DNG) open as scans through LibRaw 0.22.3 (LGPL-2.1, static; licence texts in `licenses/`),

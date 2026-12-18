@@ -64,6 +64,18 @@ uint64_t estimateOutputBytes(SizeI size, int channels, int bits, const WriteOpti
 // ================================ PNG ======================================================
 namespace {
 
+/// ST-U046-2, #123: a damaged header (e.g. 60000 x 60000 px over a few kB) must not size the buffer. No
+/// compression these files use shrinks pixels by more than ~1400:1 (Deflate's limit is ~1032:1 for TIFF and
+/// PNG, a Huffman-coded JPEG needs a bit per 8 x 8 block), so pixels beyond 4096 x the file's size (+ 64 MB)
+/// cannot be in the file. `rowBytes` is a row as the file stores it (a 1-bit PNG row, not its 8-bit
+/// expansion).
+bool pixelsFitFile(const std::filesystem::path& path, uint64_t rowBytes, uint64_t height) {
+    std::error_code ec;
+    const uint64_t fileBytes = std::filesystem::file_size(path, ec);
+    const long double need = static_cast<long double>(rowBytes) * static_cast<long double>(height);
+    return ec || need <= static_cast<long double>(fileBytes) * 4096.0L + 64.0L * 1024 * 1024;
+}
+
 struct PngErr {
     jmp_buf jb;
     char msg[256] = {0};
@@ -200,7 +212,9 @@ void jpegEmitMessage(j_common_ptr c, int level) {
     case JWRN_HUFF_BAD_CODE:
     case JWRN_MUST_RESYNC:
         if (!e->damage[0]) (*c->err->format_message)(c, e->damage);
-        break;
+        // #123: the file is refused whatever follows, so decoding stops here. Carrying on fills the rest of
+        // the picture with grey: with a damaged size in the header that was 10 GB and 17 s for a 3 kB file
+        longjmp(e->jb, 1);
     default:
         break;
     }
@@ -424,6 +438,7 @@ Result<ImageBuffer> readPng(const std::filesystem::path& path, ImageInfo* infoOu
     png_uint_32 w = 0, h = 0;
     int depth = 0, ct = 0;
     png_get_IHDR(png, info, &w, &h, &depth, &ct, nullptr, nullptr, nullptr);
+    const uint64_t storedRowBytes = png_get_rowbytes(png, info); // before the expansions below
     if (ct == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
     if (ct == PNG_COLOR_TYPE_GRAY && depth < 8) png_set_expand_gray_1_2_4_to_8(png);
     if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
@@ -432,6 +447,13 @@ Result<ImageBuffer> readPng(const std::filesystem::path& path, ImageInfo* infoOu
     png_read_update_info(png, info);
     const int channels = png_get_channels(png, info);
     const int bits = png_get_bit_depth(png, info) == 16 ? 16 : 8;
+    if (!pixelsFitFile(path, storedRowBytes, h)) { // #123
+        png_destroy_read_struct(&png, &info, nullptr);
+        std::fclose(f);
+        return makeError(Errc::damaged_file,
+                         "The image size in the PNG header does not fit the file (the file is damaged)",
+                         pathToUtf8(path));
+    }
     auto b = ImageBuffer::create(w, h, channels, bits);
     if (!b) {
         png_destroy_read_struct(&png, &info, nullptr);
@@ -496,6 +518,8 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
     if (setjmp(err.jb)) {
         jpeg_destroy_decompress(&d);
         std::fclose(f);
+        if (err.damage[0]) // #100: a cut-off or damaged file is refused, never shown with a grey part
+            return makeError(Errc::damaged_file, "The JPEG file is cut off or damaged", err.damage);
         return makeError(Errc::damaged_file, "JPEG cannot be decoded", err.msg);
     }
     jpeg_create_decompress(&d);
@@ -536,6 +560,16 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
         ii.dpiX = exif.dpiX;
         ii.dpiY = exif.dpiY;
     }
+    // #123: before jpeg_start_decompress, which sizes and clears a progressive file's coefficient arrays.
+    // An arithmetic-coded file has no such limit (rare, and never written by scanners)
+    if (!d.arith_code &&
+        !pixelsFitFile(path, static_cast<uint64_t>(d.image_width) * d.num_components, d.image_height)) {
+        jpeg_destroy_decompress(&d);
+        std::fclose(f);
+        return makeError(Errc::damaged_file,
+                         "The image size in the JPEG header does not fit the file (the file is damaged)",
+                         pathToUtf8(path));
+    }
     jpeg_start_decompress(&d);
     auto b = ImageBuffer::create(d.output_width, d.output_height, d.output_components, 8);
     if (!b) {
@@ -554,8 +588,6 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
     ii.channels = d.output_components;
     jpeg_destroy_decompress(&d);
     std::fclose(f);
-    if (err.damage[0]) // #100: a cut-off or damaged file is refused, never shown with a grey part
-        return makeError(Errc::damaged_file, "The JPEG file is cut off or damaged", err.damage);
     if (exif.orientation != 1) { // #101
         auto turned = applyOrientation(buf, exif.orientation);
         if (!turned) return turned.error();
@@ -904,13 +936,8 @@ Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* 
     if (!src && isMosaicDngError(src.error())) return readCameraRaw(path, info, meta);
     if (!src) return src.error();
     const ImageInfo& ii = (*src)->info();
-    // ST-U046-2: a damaged header (e.g. 65535 x 65535 px over a few kB) must not size the buffer. No
-    // compression TIFF uses shrinks pixels by more than ~1000:1 (Deflate's limit is ~1032:1), so pixels
-    // beyond 4096 x the file's size (+ 64 MB) cannot be in the file.
-    const uint64_t fileBytes = std::filesystem::file_size(path, ec);
-    const long double need = static_cast<long double>(ii.width) * static_cast<long double>(ii.height) *
-                             ii.channels * ((ii.bitsPerSample + 7) / 8);
-    if (!ec && need > static_cast<long double>(fileBytes) * 4096.0L + 64.0L * 1024 * 1024)
+    // ST-U046-2: a damaged header (e.g. 65535 x 65535 px over a few kB) must not size the buffer
+    if (!pixelsFitFile(path, ii.rowBytes(), static_cast<uint64_t>(ii.height)))
         return makeError(Errc::damaged_file,
                          "The image size in the TIFF header does not fit the file (the file is damaged)",
                          pathToUtf8(path));

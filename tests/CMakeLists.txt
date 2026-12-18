@@ -21,6 +21,8 @@ fk_add_gtest(test_tiff_malformed io core/test_tiff_malformed.cpp)
 fk_add_gtest(test_png_jpeg io core/test_png_jpeg.cpp)
 target_link_libraries(test_png_jpeg PRIVATE WebP::webp WebP::libwebpmux)
 fk_add_gtest(test_dng_scan io core/test_dng_scan.cpp)
+fk_add_gtest(test_image_malformed io core/test_image_malformed.cpp)
+target_link_libraries(test_image_malformed PRIVATE WebP::webp WebP::libwebpmux)
 fk_add_gtest(test_color color core/test_color.cpp)
 fk_add_gtest(test_metadata metadata core/test_metadata.cpp)
 fk_add_gtest(test_memory core core/test_memory.cpp)
@@ -77,7 +79,7 @@ if(FK_BUILD_TOOLS)
   # #104: the split search of a merged blob stays within a time budget (was 37 s; 3 s after the fix). Debug and
   # sanitizer builds run it about 8 times slower (24 s with ASan + UBSan), so they get a wider budget that the
   # old code still misses by far.
-  if("${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" MATCHES "-fsanitize|/fsanitize")
+  if(FK_SANITIZE OR "${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" MATCHES "-fsanitize|/fsanitize")
     set(FK_SPLIT_BLOB_BUDGET 90)
   else()
     set(FK_SPLIT_BLOB_BUDGET $<IF:$<CONFIG:Debug>,90,10>)

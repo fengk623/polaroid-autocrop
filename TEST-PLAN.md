@@ -4,6 +4,7 @@
 | Layer | Tool | Location | Runs in |
 | --- | --- | --- | --- |
 | Unit (core) | GoogleTest | `tests/core/` | every CI job (Linux, macOS, Windows) |
+| Sanitizers | the core tests built with `-DFK_SANITIZE=ON` (AddressSanitizer + UndefinedBehaviorSanitizer, GCC or Clang): a read or write outside a buffer, a use after free or undefined arithmetic fails the test that hits it; the damaged-file tests try 1500 damaged copies per sample there (`FK_MALFORMED_TRIALS`) instead of 120 | `.github/workflows/ci.yml`, job `sanitizers` | every CI run (Linux) |
 | Contract | GoogleTest: compile-time API signatures and enum values, stable names (`ApiContract.*`); JSON via the `Project.*` / `ExportRecords.*` round trips | `tests/core/test_api_contract.cpp` (U027) | every CI job |
 | Claims | `tools/check-claims.py`: tests, files, CI jobs and API names the specifications mention exist (or are marked planned) | — | CI docs job |
 | C ABI | C11 test | not built (the C ABI is planned, ADR-0007) | every CI job |
@@ -40,6 +41,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - Generated fixtures: `fkfixture` writes into a per-test temp dir; seeds fixed in tests; nothing generated is committed.
 - Real scans: optional via `FK_PRIVATE_SCANS_DIR`, read-only; tests that need them are labelled `private`
   and never run in CI.
+- Damaged files: `TiffMalformed.*` (TIFF) and `ImageMalformed.*` (PNG, JPEG, WebP, Linear DNG, and a mosaic DNG
+  read by LibRaw) cut a small valid file at about 60 offsets, damage random bytes of it with a fixed seed and
+  put absurd sizes into its header. Each case must end as a picture or an error with a message, without a
+  crash and without reserving memory the file cannot fill (#123). The tests write their samples; no damaged
+  file is committed.
 - Tests copy any input they might touch into `fk::test::TempDir`; settings live in a temp `FK_SETTINGS_DIR`.
 - Manual detection sweeps (not in CI; `tools/qa/`, Pillow needed for the two generators):
   `single-print-crops.py` makes 360 pictures of one print cropped to its card (72-dpi JPEG, untagged PNG, four
