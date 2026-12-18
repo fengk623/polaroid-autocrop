@@ -2203,11 +2203,12 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                                                           x == "refine_residual" || x == "touches_scan_edge";
                                                }),
                                    weakEvidence(*r), it.filmTypeId});
-                // another film type's card-size guess still to come: try it before ending
+                // another film type's card-size guess still to come: try it before ending (compared with the
+                // types found, not the guesses': with an 8 % margin a Polaroid guess can find an Instax
+                // Square)
                 for (size_t j = i + 1; j < nFirst; ++j)
                     if (std::none_of(endings.begin(), endings.end(),
-                                     [&](const Ending& e) { return e.type == planType[j]; }) &&
-                        planType[j] != planType[i])
+                                     [&](const Ending& e) { return e.type == planType[j]; }))
                         return false;
                 return true;
             }
