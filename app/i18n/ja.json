@@ -775,6 +775,8 @@
   "The graded file's color profile cannot be read; relink it and choose how to interpret its colors": "補正済みファイルのカラープロファイルを読み取れません。再リンクし直して、色の解釈方法を選択してください",
   "The graded file's color profile changed since it was relinked. Relink it again to confirm how to read its colors.": "補正済みファイルのカラープロファイルが再リンク後に変更されました。再リンクし直して、色の解釈方法を確認してください。",
   "The graded image replaces only the image area; every frame pixel comes from the original scan.": "補正済み画像で置き換えるのは画像部分のみです。フレームのピクセルはすべて元のスキャン画像のものです。",
+  "The image size in the JPEG header does not fit the file (the file is damaged)": "JPEG ヘッダーの画像サイズがファイルと一致しません（ファイルが破損しています）",
+  "The image size in the PNG header does not fit the file (the file is damaged)": "PNG ヘッダーの画像サイズがファイルと一致しません（ファイルが破損しています）",
   "The image size in the TIFF header does not fit the file (the file is damaged)": "TIFF ヘッダーの画像サイズがファイルと一致しません（ファイルが破損しています）",
   "The library file is damaged": "ライブラリファイルが破損しています",
   "The library folder cannot be written": "ライブラリフォルダに書き込めません",
