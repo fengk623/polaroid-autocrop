@@ -6602,7 +6602,8 @@ int SelfTest::runTextLayout() {
             });
         check(QStringLiteral(
                   "A-Q-C4 the scan list's menu says Show in Finder / Show in Explorer, as everywhere"),
-              revealText.startsWith(QLatin1String("Show")) || revealText.startsWith(QStringLiteral("在")),
+              revealText == QCoreApplication::translate("LeftRail", "Show in Finder") ||
+                  revealText == QCoreApplication::translate("LeftRail", "Show in Explorer"),
               revealText.isEmpty() ? QStringLiteral("no such menu item") : revealText);
         // L12: icons are drawn anti-aliased (curve renderer; the software scene graph uses its own)
         int shapes = 0, smooth = 0;
