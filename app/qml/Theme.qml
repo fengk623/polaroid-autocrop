@@ -30,6 +30,14 @@ QtObject {
         { text: qsTr("Medium Gray (default)"), value: "medium" },
         { text: qsTr("Middle Gray (18 %)"), value: "middle" },
         { text: qsTr("Light Gray"), value: "light" }]
+    // F12 (U066): names of the working color spaces and of how untagged scans are read
+    function workingSpaceName(id) {
+        return id === "srgb" ? "sRGB" : id === "display_p3" ? "Display P3" : id === "adobe_rgb" ? "Adobe RGB (1998)"
+             : id === "prophoto" ? "ProPhoto RGB" : qsTr("follow the scan")
+    }
+    function readAsName(id) {
+        return id === "none" ? qsTr("no profile") : workingSpaceName(id || "srgb")
+    }
     function surroundColor(key) {
         const i = surroundKeys.indexOf(key)
         return i < 0 || surroundKeys[i] === "medium" ? surfaceCanvas : surfaceCanvasChoices[i]

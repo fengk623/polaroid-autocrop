@@ -73,6 +73,28 @@ TEST(Project, SaveLoadRoundTripIsLossless) {
     EXPECT_EQ(q->scans[0].items[0].composite.strokes.size(), 1u);
 }
 
+// F12 (U066): a scan's own choice of how to read untagged colors is kept; absent = the app's default
+TEST(Project, ColorReadAsRoundTripsAndIsAbsentByDefault) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    ASSERT_TRUE(p.scans[0].colorReadAs.empty());
+    const auto plain = dir / "plain.fkproj";
+    ASSERT_TRUE(saveProject(p, plain).ok());
+    {
+        std::ifstream in(plain, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(text.find("colorReadAs"), std::string::npos); // older versions see nothing new
+    }
+    p.scans[0].colorReadAs = "adobe_rgb";
+    const auto file = dir / "c.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    EXPECT_EQ(q->scans[0].colorReadAs, "adobe_rgb");
+    EXPECT_TRUE(q->scans[0].unknownJson.empty() ||
+                q->scans[0].unknownJson.find("colorReadAs") == std::string::npos);
+}
+
 // U040 ST-U040-1: the detected boundaries are kept with the project (Reset to Detected after reopening)
 TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
     TempDir dir;

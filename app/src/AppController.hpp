@@ -283,6 +283,9 @@ class AppController : public QObject {
     /// UX-04: turns the whole scan's view by `delta` quarter turns (clockwise positive). Every print follows;
     /// no boundary, file or export record changes; one undo step for the whole scan.
     Q_INVOKABLE void rotateScan(const QString& scanId, int delta);
+    /// F12 (U066): how an untagged scan's colors are read: "srgb", "display_p3", "adobe_rgb", "prophoto",
+    /// "none", or "" for the app's default ("untaggedAs" setting).
+    Q_INVOKABLE void setScanColorReadAs(const QString& scanId, const QString& id);
     /// UX-08: the print's mask. A mode comes with its natural-blend preset (mm when the DPI is reliable); the
     /// width keeps the choice's unit. Undoable, saved per print; the preview and the final output use it.
     Q_INVOKABLE void setItemMaskMode(const QString& itemId, const QString& mode);
@@ -622,6 +625,7 @@ class AppController : public QObject {
     /// (manual order, edit time and count) is left as it is now.
     void applyLibraryStep(const LibraryStep& step, bool forward);
     void afterScanRotation(const std::string& scanId);
+    void refreshScanColors(const std::string& onlyScan); ///< F12: untagged scans read again ("" = all)
     std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected_; ///< itemId → detected outer/inner
     std::map<std::string, QImage> compositePreviews_;
     // ---- memory budget (FK-005, RFC-0014 §Memory budget) ----

@@ -6,7 +6,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 ## Unreleased
 - Languages (F18): Settings ▸ Language now offers 繁體中文 and 日本語 besides 简体中文 and English; System follows
   the system's first UI language (Traditional Chinese and Hong Kong / Taiwan → 繁體中文). The UI font uses the
-  chosen language's CJK face. First-draft translations.
+  chosen language's CJK face. Wording pass of all four languages (US English spelling, no internal errors in
+  the UI, reworded Chinese and Japanese).
+- Color (F12): a working color space in Settings (Follow the scan, sRGB, Display P3, Adobe RGB, ProPhoto RGB);
+  exports are converted to it once, when written. Scans without a profile are read as sRGB by default (shown as
+  assumed, changeable in Settings and per scan).
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

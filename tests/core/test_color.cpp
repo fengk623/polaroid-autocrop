@@ -39,6 +39,33 @@ TEST(Color, KnownValuesSrgbToAdobe) {
     EXPECT_GE(out[5], 254);
 }
 
+// F12 (U066): Display P3 — sRGB red is about (0.9175, 0.2003, 0.1386) in Display P3; white stays white
+TEST(Color, KnownValuesSrgbToDisplayP3) {
+    auto t = Transform::create(Profile::sRGB(), {3, 16, false}, Profile::displayP3(), {3, 16, false});
+    ASSERT_TRUE(t.ok());
+    const uint16_t in[6] = {65535, 0, 0, 65535, 65535, 65535};
+    uint16_t out[6] = {0};
+    t->apply(in, out, 2);
+    EXPECT_NEAR(out[0] / 65535.0, 0.9175, 0.004);
+    EXPECT_NEAR(out[1] / 65535.0, 0.2003, 0.004);
+    EXPECT_NEAR(out[2] / 65535.0, 0.1386, 0.004);
+    for (int i = 3; i < 6; ++i)
+        EXPECT_GE(out[i], 65500);
+    EXPECT_TRUE(Profile::displayP3().isRgb());
+    EXPECT_NE(Profile::displayP3().description().find("Display P3"), std::string::npos);
+}
+
+TEST(Color, StandardProfileIds) {
+    ASSERT_TRUE(standardProfile("srgb").has_value());
+    EXPECT_EQ(standardProfile("srgb")->icc(), Profile::sRGB().icc());
+    EXPECT_EQ(standardProfile("display_p3")->icc(), Profile::displayP3().icc());
+    EXPECT_EQ(standardProfile("adobe_rgb")->icc(), Profile::adobeRGB1998().icc());
+    EXPECT_EQ(standardProfile("prophoto")->icc(), Profile::proPhoto().icc());
+    EXPECT_FALSE(standardProfile("source").has_value());
+    EXPECT_FALSE(standardProfile("none").has_value());
+    EXPECT_FALSE(standardProfile("").has_value());
+}
+
 TEST(Color, IdentityTransformIsExactAt16Bit) {
     auto t =
         Transform::create(Profile::adobeRGB1998(), {3, 16, false}, Profile::adobeRGB1998(), {3, 16, false});

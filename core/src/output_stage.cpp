@@ -122,11 +122,14 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
         w_.dpiY = in.dpiY * p.dpiScale;
     }
     std::optional<Transform> xf;
+    // F12: an untagged scan is read with the profile the user gave it (or the default); a tagged one with
+    // its own
+    const std::vector<uint8_t>& srcIcc = in.icc.empty() ? p.color.sourceIcc : in.icc;
     if (p.write.format == FileFormat::dng) {
-        if (in.icc.empty())
+        if (srcIcc.empty())
             return makeError(Errc::color_profile,
                              "Linear DNG export needs a scan with an ICC profile (assign one first)");
-        auto sp = Profile::fromIcc(in.icc);
+        auto sp = Profile::fromIcc(srcIcc);
         if (!sp) return sp.error();
         auto lin = Profile::linearized(*sp);
         if (!lin) return lin.error();
@@ -144,7 +147,7 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
     } else {
         switch (p.color.kind) {
         case ColorPolicy::keep:
-            w_.icc = in.icc;
+            w_.icc = srcIcc; // an untagged scan's assumed profile is assigned to the output (F12)
             break;
         case ColorPolicy::untagged:
             w_.icc.clear();
@@ -153,10 +156,10 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
             w_.icc = p.color.icc;
             break;
         case ColorPolicy::convert: {
-            if (in.icc.empty())
+            if (srcIcc.empty())
                 return makeError(Errc::color_profile,
                                  "The scan has no ICC profile; assign one before converting");
-            auto sp = Profile::fromIcc(in.icc);
+            auto sp = Profile::fromIcc(srcIcc);
             if (!sp) return sp.error();
             auto dp = Profile::fromIcc(p.color.icc);
             if (!dp) return dp.error();

@@ -93,6 +93,12 @@ is automatic. Earlier versions ignore both keys (and drop them on save): they sh
 scan's DPI when compositing, or `px`). `null` or absent (older projects; their `maskMode`/`featherPx`/
 `preserveEdgePx` placeholders are ignored as before) = the print composites with the project's output settings
 (`settings.outputs` maskMode / featherPx / preserveEdgePx, px), as it did. Earlier versions ignore the key.
+`colorReadAs` on a scan (since U066, F12): how this scan's colors are read when the file has no profile —
+"srgb", "display_p3", "adobe_rgb", "prophoto" or "none"; written only when chosen (absent = the app's "untaggedAs"
+setting, default sRGB). Earlier versions keep it as an unknown key. `settings.colorPolicy` (U066) is "working"
+(follow the working color space, the new default), "keep_scan", "convert_srgb", "convert_p3", "convert_adobe",
+"convert_prophoto" or "untagged"; "keep" of earlier projects is read as "working" (the same result while the working
+space is Follow the scan). Earlier versions read the new values as "keep".
 `view.rotation` (since 0.7.0-alpha.4, UX-04, RFC-0011 §Whole-scan rotation): the whole-scan view, quarter turns
 clockwise 0–3 (other integers are taken modulo 4, anything else = 0). Display only: every boundary stays in the scan
 file's coordinates and the scan file is never rewritten; exports use it only when uprights are off

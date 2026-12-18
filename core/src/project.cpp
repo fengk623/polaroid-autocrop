@@ -569,6 +569,7 @@ json scanJson(const ScanRecord& s) {
              {"view", {{"rotation", s.rotation}}},
              {"items", items}};
     if (!s.library.empty()) out["library"] = libraryMetaJson(s.library);
+    if (!s.colorReadAs.empty()) out["colorReadAs"] = s.colorReadAs; // F12, U066
     mergeUnknown(out, s.unknownJson);
     return out;
 }
@@ -606,6 +607,8 @@ ScanRecord scanFrom(const json& j) {
     for (const auto& it : j.value("items", json::array()))
         s.items.push_back(itemFrom(it));
     if (j.contains("library")) s.library = libraryMetaFrom(j["library"]);
+    if (j.contains("colorReadAs") && j["colorReadAs"].is_string())
+        s.colorReadAs = j["colorReadAs"].get<std::string>();
     s.unknownJson = unknownOf(j, scanJson(s));
     return s;
 }

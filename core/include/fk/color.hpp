@@ -6,7 +6,9 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fk {
@@ -18,6 +20,8 @@ class Profile {
     static Profile sRGB();
     static Profile adobeRGB1998();
     static Profile proPhoto();
+    /// Display P3 (DCI-P3 primaries, D65 white, sRGB tone curve), F12 working space.
+    static Profile displayP3();
     static Profile gray22();
     /// Same primaries/white as `p` with a linear (γ 1.0) TRC; RGB matrix-shaper profiles only.
     static Result<Profile> linearized(const Profile& p);
@@ -81,6 +85,10 @@ class Transform {
     };
     std::shared_ptr<Impl> impl_;
 };
+
+/// F12 working / assumed colour spaces by id: "srgb", "display_p3", "adobe_rgb", "prophoto"; empty for any
+/// other id (e.g. "source", "none").
+std::optional<Profile> standardProfile(std::string_view id);
 
 /// Description of an ICC blob ("" if unreadable).
 std::string iccDescription(const std::vector<uint8_t>& icc);

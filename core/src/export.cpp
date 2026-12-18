@@ -138,7 +138,10 @@ Result<ExportPlan> planExport(const ImageInfo& in, const ExportRequest& req) {
         (req.mode == GeometryMode::pixel_crop && plan.geometry.upright == 0) ? band : region + band;
     switch (req.color.kind) {
     case ColorPolicy::keep:
-        plan.iccDescription = in.iccDescription;
+        // F12: an untagged scan's assumed profile is what the output will carry
+        plan.iccDescription = in.icc.empty() && in.iccDescription.empty() && !req.color.sourceIcc.empty()
+                                  ? iccDescription(req.color.sourceIcc)
+                                  : in.iccDescription;
         break;
     case ColorPolicy::untagged:
         break;

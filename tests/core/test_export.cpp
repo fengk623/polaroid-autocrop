@@ -178,6 +178,71 @@ TEST(Export, IccPoliciesKeepAssignConvertUntagged) {
     }
 }
 
+// F12 (U066): an untagged scan is read with the profile the user gave it (ColorPolicy::sourceIcc)
+TEST(Export, UntaggedScanUsesAssumedProfile) {
+    auto s = makeScan(3, 16, COMPRESSION_LZW, 800, {});
+    auto src = openTiff(s->path);
+    ASSERT_TRUE(src.ok());
+    ASSERT_TRUE((*src)->info().icc.empty());
+    const auto srgb = Profile::sRGB().icc();
+    const auto adobe = Profile::adobeRGB1998().icc();
+    {
+        // keep: the assumed profile is assigned to the output, numbers unchanged
+        auto req = cropRequest(s->dir / "keep.tif", 0, 0, 32, 32);
+        req.color.sourceIcc = srgb;
+        auto plan = planExport((*src)->info(), req);
+        ASSERT_TRUE(plan.ok());
+        EXPECT_EQ(plan->iccDescription, iccDescription(srgb));
+        auto rep = exportRegion(**src, req, {}, {});
+        ASSERT_TRUE(rep.ok()) << rep.error().message;
+        EXPECT_TRUE(rep->frameBitExact);
+        ImageInfo ii;
+        auto b = readImageFile(s->dir / "keep.tif", &ii);
+        ASSERT_TRUE(b.ok());
+        EXPECT_EQ(ii.icc, srgb);
+        EXPECT_EQ(0, std::memcmp(b->row(0), s->img.row(0), 32 * 6));
+    }
+    {
+        // convert: from the assumed profile, once
+        auto req = cropRequest(s->dir / "conv.tif", 0, 0, 32, 32);
+        req.color.kind = ColorPolicy::convert;
+        req.color.icc = adobe;
+        req.color.sourceIcc = srgb;
+        auto rep = exportRegion(**src, req, {}, {});
+        ASSERT_TRUE(rep.ok()) << rep.error().message;
+        ImageInfo ii;
+        auto b = readImageFile(s->dir / "conv.tif", &ii);
+        ASSERT_TRUE(b.ok());
+        EXPECT_EQ(ii.icc, adobe);
+        EXPECT_NE(0, std::memcmp(b->row(0), s->img.row(0), 32 * 6));
+    }
+    {
+        // no assumed profile: converting still needs one; keep stays untagged (as before)
+        auto req = cropRequest(s->dir / "conv2.tif", 0, 0, 32, 32);
+        req.color.kind = ColorPolicy::convert;
+        req.color.icc = adobe;
+        auto rep = exportRegion(**src, req, {}, {});
+        ASSERT_FALSE(rep.ok());
+        EXPECT_EQ(rep.error().code, Errc::color_profile);
+        ASSERT_TRUE(exportRegion(**src, cropRequest(s->dir / "keep2.tif", 0, 0, 32, 32), {}, {}).ok());
+        ImageInfo ii;
+        ASSERT_TRUE(readImageFile(s->dir / "keep2.tif", &ii).ok());
+        EXPECT_TRUE(ii.icc.empty());
+    }
+    {
+        // a tagged scan ignores sourceIcc
+        auto t = makeScan(3, 16);
+        auto tsrc = openTiff(t->path);
+        ASSERT_TRUE(tsrc.ok());
+        auto req = cropRequest(t->dir / "tagged.tif", 0, 0, 32, 32);
+        req.color.sourceIcc = srgb;
+        ASSERT_TRUE(exportRegion(**tsrc, req, {}, {}).ok());
+        ImageInfo ii;
+        ASSERT_TRUE(readImageFile(t->dir / "tagged.tif", &ii).ok());
+        EXPECT_EQ(ii.icc, adobe);
+    }
+}
+
 TEST(Export, DpiPreservedAndScaledForStandardSize) {
     auto s = makeScan(3, 16, COMPRESSION_LZW, 1200);
     auto src = openTiff(s->path);

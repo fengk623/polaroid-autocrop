@@ -21,6 +21,10 @@ const char* exportTargetName(ExportTarget t);
 struct ColorPolicy {
     enum Kind : int { keep = 0, convert = 1, assign = 2, untagged = 3 } kind = keep;
     std::vector<uint8_t> icc; ///< target (convert) or assigned (assign) profile
+    /// F12: the profile an untagged source is read with (the user's default or the scan's own choice);
+    /// ignored when the source has a profile. With `keep` it is written into the output (an assignment,
+    /// shown to the user beforehand), with `convert` it is the conversion's source. Empty = none.
+    std::vector<uint8_t> sourceIcc;
     Intent intent = Intent::relative_colorimetric;
     bool bpc = true;
 };

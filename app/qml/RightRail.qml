@@ -370,11 +370,16 @@ Rectangle {
                             label: qsTr("Profile"); labelWidth: rail.lw
                             FkCombo {
                                 Layout.fillWidth: true
-                                model: [{ text: qsTr("Keep scan profile"), value: "keep" },
+                                objectName: "exportColorPolicy"
+                                // F12 (U066): the working color space by default; any export can differ
+                                model: [{ text: qsTr("Working color space (%1)").arg(Theme.workingSpaceName(App.settings.workingSpace)), value: "working" },
+                                        { text: qsTr("Keep scan profile"), value: "keep_scan" },
                                         { text: qsTr("Convert to sRGB"), value: "convert_srgb" },
+                                        { text: qsTr("Convert to Display P3"), value: "convert_p3" },
                                         { text: qsTr("Convert to Adobe RGB"), value: "convert_adobe" },
+                                        { text: qsTr("Convert to ProPhoto RGB"), value: "convert_prophoto" },
                                         { text: qsTr("Untagged (no profile)"), value: "untagged" }]
-                                value: App.settings.colorPolicy
+                                value: App.settings.colorPolicy === "keep" ? "working" : App.settings.colorPolicy
                                 onPicked: (v) => App.setSetting("colorPolicy", v)
                             }
                         }
@@ -384,6 +389,23 @@ Rectangle {
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textTertiary
                             text: qsTr("Scan profile: %1. Converting happens once, relative colorimetric with black point compensation.").arg(App.currentScan.icc || "")
+                        }
+                        // F12 (U066): a scan without a profile: how its colors are read (this scan only)
+                        FieldRow {
+                            visible: App.currentScan.untagged === true
+                            label: qsTr("Read colors as"); labelWidth: rail.lw
+                            FkCombo {
+                                objectName: "scanColorReadAs"
+                                Layout.fillWidth: true
+                                model: [{ text: qsTr("Default (%1)").arg(Theme.readAsName(App.settings.untaggedAs)), value: "" },
+                                        { text: "sRGB", value: "srgb" },
+                                        { text: "Display P3", value: "display_p3" },
+                                        { text: "Adobe RGB (1998)", value: "adobe_rgb" },
+                                        { text: "ProPhoto RGB", value: "prophoto" },
+                                        { text: qsTr("No profile"), value: "none" }]
+                                value: App.currentScan.colorReadAs || ""
+                                onPicked: (v) => App.setScanColorReadAs(App.currentScan.id, v)
+                            }
                         }
                     }
                     Section {

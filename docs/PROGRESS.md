@@ -3,6 +3,12 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-18: U066 F12 working color space on `unit/U066-colorspace` (on U065): Settings ▸ Working color space
+  (Follow the scan / sRGB / Display P3 / Adobe RGB / ProPhoto RGB) converts every export once at write; Settings ▸
+  No profile: read as (default sRGB) with a per-scan choice in the right rail; export plan warnings (smaller space,
+  8-bit ProPhoto). Core: Profile::displayP3, standardProfile, ColorPolicy::sourceIcc, ScanRecord::colorReadAs.
+  Local core ctest green (Linux); app gate = CI. Next: more scan formats (owner's choice pending), patterned-border
+  prints.
 - 2026-12-18: U065 F18 UI languages on `unit/U065-language` (from `unit/U030-polish`): Settings ▸ Language offers
   System / 简体中文 / 繁體中文 / English / 日本語 (after restart); first-draft zh_TW and ja tables (1012 entries each,
   to be reworded by the user-friendly pass); per-language CJK UI fonts; check-i18n covers all tables and

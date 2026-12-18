@@ -158,18 +158,90 @@ fk::PrivacyPreset privacyOf(const QString& p) {
     return fk::PrivacyPreset::keep_all_safe;
 }
 
-fk::ColorPolicy colorPolicyOf(const QString& c) {
+// F12 (U066): the export color choice. "working" (default) follows the working color space setting
+// ("source" = keep the scan's space); "keep_scan" (and "keep" of earlier projects) keeps it; "convert_<id>"
+// converts once at write; "untagged" writes no profile. An untagged scan is read with its assumed profile.
+QString convertTargetOf(const QString& policy, const QVariantMap& st) {
+    if (policy == QLatin1String("working")) return st.value("workingSpace").toString();
+    if (policy == QLatin1String("convert_srgb")) return QStringLiteral("srgb");
+    if (policy == QLatin1String("convert_p3")) return QStringLiteral("display_p3");
+    if (policy == QLatin1String("convert_adobe")) return QStringLiteral("adobe_rgb");
+    if (policy == QLatin1String("convert_prophoto")) return QStringLiteral("prophoto");
+    return {};
+}
+
+std::vector<uint8_t> standardIcc(const QString& id) {
+    auto p = fk::standardProfile(id.toStdString());
+    return p ? p->icc() : std::vector<uint8_t>{};
+}
+
+/// How the scan's colors are read when it has no profile: its own choice, else the app's default.
+QString readAsIdOf(const fk::ScanRecord& sc, const QVariantMap& st) {
+    return sc.colorReadAs.empty() ? st.value("untaggedAs").toString() : toQ(sc.colorReadAs);
+}
+
+/// Whether the scan has no usable profile of its own (known after it was read once).
+bool scanUntagged(const fk::ScanRecord& sc) {
+    return sc.iccSha256.empty() && sc.info.iccDescription.empty();
+}
+
+/// The profile an untagged RGB scan is read with (empty: it has its own, is grayscale, or "none").
+std::vector<uint8_t> assumedIccOf(const fk::ScanRecord& sc, const QVariantMap& st) {
+    if (!scanUntagged(sc)) return {};
+    if (sc.info.channels > 0 && sc.info.channels < 3) return {};
+    return standardIcc(readAsIdOf(sc, st));
+}
+
+/// The file's info with the assumed profile where it has none (display conversions).
+fk::ImageInfo withAssumedIcc(fk::ImageInfo info, const std::vector<uint8_t>& icc) {
+    if (info.icc.empty() && info.channels >= 3 && !icc.empty()) info.icc = icc;
+    return info;
+}
+
+fk::ColorPolicy exportColorPolicy(const QVariantMap& st, const fk::ScanRecord& sc) {
+    const QString c = st.value("colorPolicy").toString();
     fk::ColorPolicy p;
-    if (c == QLatin1String("convert_srgb")) {
-        p.kind = fk::ColorPolicy::convert;
-        p.icc = fk::Profile::sRGB().icc();
-    } else if (c == QLatin1String("convert_adobe")) {
-        p.kind = fk::ColorPolicy::convert;
-        p.icc = fk::Profile::adobeRGB1998().icc();
-    } else if (c == QLatin1String("untagged")) {
+    p.sourceIcc = assumedIccOf(sc, st);
+    if (c == QLatin1String("untagged")) {
         p.kind = fk::ColorPolicy::untagged;
+        return p;
     }
+    const std::vector<uint8_t> target = standardIcc(convertTargetOf(c, st));
+    if (target.empty()) return p; // keep
+    // already in that space (its own profile or the assumed one is that profile): nothing to convert
+    const std::string targetSha = fk::sha256Hex(target.data(), target.size());
+    if (targetSha == sc.iccSha256 || (!p.sourceIcc.empty() && p.sourceIcc == target)) return p;
+    p.kind = fk::ColorPolicy::convert;
+    p.icc = target;
     return p;
+}
+
+/// The name of a standard space (product names, not translated); "" for others.
+QString standardSpaceName(const QString& id) {
+    if (id == QLatin1String("srgb")) return QStringLiteral("sRGB");
+    if (id == QLatin1String("display_p3")) return QStringLiteral("Display P3");
+    if (id == QLatin1String("adobe_rgb")) return QStringLiteral("Adobe RGB (1998)");
+    if (id == QLatin1String("prophoto")) return QStringLiteral("ProPhoto RGB");
+    return {};
+}
+
+/// Rough gamut order of the standard spaces (sRGB < Display P3 ≈ Adobe RGB < ProPhoto); 0 = unknown.
+int gamutRank(const QString& id) {
+    if (id == QLatin1String("srgb")) return 1;
+    if (id == QLatin1String("display_p3") || id == QLatin1String("adobe_rgb")) return 2;
+    if (id == QLatin1String("prophoto")) return 3;
+    return 0;
+}
+
+/// The standard space a profile's description names ("" if none matches).
+QString standardIdOfDescription(const std::string& d) {
+    const QString s = QString::fromStdString(d).toLower();
+    if (s.contains(QLatin1String("prophoto")) || s.contains(QLatin1String("romm")))
+        return QStringLiteral("prophoto");
+    if (s.contains(QLatin1String("adobe rgb"))) return QStringLiteral("adobe_rgb");
+    if (s.contains(QLatin1String("p3"))) return QStringLiteral("display_p3");
+    if (s.contains(QLatin1String("srgb"))) return QStringLiteral("srgb");
+    return {};
 }
 
 // Core messages that only a programmer can act on (U065, wording pass 2026-12-18): the UI shows one
@@ -417,7 +489,9 @@ const QVariantMap& settingDefaults() {
         // UX-02/D4: "image only" is straightened by default — labelled as resampled
         {"geometryMode", "straighten"},
         {"applyUpright", true},
-        {"colorPolicy", "keep"},
+        {"colorPolicy", "working"},
+        {"workingSpace", "source"}, // F12 (U066): follow the scan's own space
+        {"untaggedAs", "srgb"},     // F12 (U066): how a scan without a profile is read
         {"privacy", "keep_all_safe"},
         {"jpegQuality", 95},
         {"writeSidecar", false}, // portable .fk.json beside exports (UX-07: optional)
@@ -580,6 +654,7 @@ void AppController::setSetting(const QString& key, const QVariant& value) {
         previewGen_.clear();
     }
     qs_->setValue(QStringLiteral("app/") + key, value);
+    if (key == QLatin1String("untaggedAs")) refreshScanColors({}); // F12 (U066)
     // project-level settings travel with the project (docs/project-format.md); a read-only project keeps
     // its own (F17 M6): the value applies to this session only
     fk::ProjectSettings ps = project_.settings;
@@ -876,7 +951,8 @@ void AppController::adoptProject(fk::Project p, const QString& path, bool readOn
     settings_["exportFormat"] = toQ(ps.exportFormat);
     settings_["exportBits"] = ps.exportBits;
     settings_["exportCompression"] = toQ(ps.exportCompression);
-    settings_["colorPolicy"] = toQ(ps.colorPolicy);
+    // F12 (U066): "keep" was the default before the working color space existed and meant the same thing
+    settings_["colorPolicy"] = ps.colorPolicy == "keep" ? QStringLiteral("working") : toQ(ps.colorPolicy);
     settings_["privacy"] = toQ(ps.privacy);
     // FK-008: the project's output parameters (projects of earlier versions keep the current ones)
     if (!ps.outputJson.empty()) {
@@ -2750,9 +2826,17 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     const bool failFingerprint = failFingerprintForTest_;
     QObject* uiThread = this;
     const int priority = scanId == curScan_ ? 1 : 0;
+    // F12 (U066): how the scan's colors are read if the file has no profile
+    const std::vector<uint8_t> assumed = [&] {
+        const fk::ScanRecord* sr = findScan(scanId);
+        return sr && !(sr->info.channels > 0 && sr->info.channels < 3)
+                   ? standardIcc(readAsIdOf(*sr, settings_))
+                   : std::vector<uint8_t>{};
+    }();
     detectJobs_[scanId] = jobs_->start(
         Lane::detect, title,
-        [res, path, expected, safety, tmpl, known, showProxy, failFingerprint, uiThread](JobContext& ctx) {
+        [res, path, expected, safety, tmpl, known, showProxy, failFingerprint, uiThread,
+         assumed](JobContext& ctx) {
             // FK-007: a scan detected before must still be the same file (its exports refer to it)
             if (!known.quickSha256.empty()) {
                 const fk::IdentityCheck c =
@@ -2796,7 +2880,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             }
             {
                 DisplayConverter conv;
-                if (conv.init(res->info)) {
+                if (conv.init(withAssumedIcc(res->info, assumed))) {
                     res->display = conv.convertProxy(*proxy);
                     res->displayProfile = conv.profileId();
                 }
@@ -3106,10 +3190,11 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
     const fk::Fingerprint known = s->fingerprint;
     auto res = std::make_shared<DetectResult>();
     const JobSnapshot snap = snapshotFor(scanId, {});
+    const std::vector<uint8_t> assumed = standardIcc(readAsIdOf(*s, settings_)); // F12 (U066)
     auto self = std::make_shared<int>(0);
     *self = jobs_->start(
         Lane::detect, tr("Opening %1").arg(QFileInfo(toQ(path)).fileName()),
-        [res, path, known](JobContext& ctx) {
+        [res, path, known, assumed](JobContext& ctx) {
             // FK-007: verify the file against its fingerprint (streamed, off the UI thread) before showing it
             if (!known.quickSha256.empty()) {
                 const fk::IdentityCheck c =
@@ -3139,7 +3224,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 return;
             }
             DisplayConverter conv;
-            if (conv.init(res->info)) {
+            if (conv.init(withAssumedIcc(res->info, assumed))) {
                 res->display = conv.convertProxy(*proxy);
                 res->displayProfile = conv.profileId();
             }
@@ -3532,6 +3617,36 @@ void AppController::rotateScan(const QString& scanId, int delta) {
     u.redo.clear();
     fk::rotateScanView(*s, delta);
     afterScanRotation(id);
+}
+
+void AppController::setScanColorReadAs(const QString& scanId, const QString& id) {
+    // F12 (U066): how this untagged scan's colors are read ("" = the app's default)
+    if (!canEdit()) return;
+    fk::ScanRecord* s = findScan(toStd(scanId));
+    if (!s || !scanUntagged(*s) || toQ(s->colorReadAs) == id) return;
+    s->colorReadAs = toStd(id);
+    touch(false);
+    refreshScanColors(toStd(scanId));
+}
+
+void AppController::refreshScanColors(const std::string& onlyScan) {
+    // the pictures of untagged scans are converted again with the new reading (canvas, thumbnails)
+    for (const auto& sc : project_.scans) {
+        if ((!onlyScan.empty() && sc.scanId != onlyScan) || !scanUntagged(sc)) continue;
+        auto f = rt_.find(sc.scanId);
+        if (f == rt_.end()) continue;
+        ScanRuntime& r = f->second;
+        cache_.erase("display:" + sc.scanId);
+        r.itemThumbs.clear();
+        if (r.state == QLatin1String("ready"))
+            loadPreview(sc.scanId, sc.scanId == curScan_ ? 1 : 0, sc.scanId == curScan_);
+    }
+    for (const auto& [id, img] : compositePreviews_)
+        cache_.erase("composite:" + id);
+    compositePreviews_.clear();
+    previewGen_.clear();
+    rebuildModels();
+    if (!curScan_.empty()) Q_EMIT scanImageChanged(toQ(curScan_));
 }
 
 void AppController::afterScanRotation(const std::string& scanId) {
@@ -4046,6 +4161,12 @@ QVariantMap AppController::currentScan() const {
     m["bits"] = s->info.bitsPerSample;
     m["channels"] = s->info.channels;
     m["icc"] = s->info.iccDescription.empty() ? tr("Untagged") : toQ(s->info.iccDescription);
+    // F12 (U066): an untagged RGB scan is read with an assumed profile, shown as such and changeable
+    m["untagged"] = scanUntagged(*s) && !(s->info.channels > 0 && s->info.channels < 3);
+    if (m["untagged"].toBool() && !standardSpaceName(readAsIdOf(*s, settings_)).isEmpty())
+        m["icc"] = tr("Read as %1 (assumed)").arg(standardSpaceName(readAsIdOf(*s, settings_)));
+    m["colorReadAs"] = toQ(s->colorReadAs);
+    m["colorReadAsUsed"] = readAsIdOf(*s, settings_);
     m["dpi"] = s->info.dpiX;
     m["dpiUsed"] = s->dpiUsed;
     m["expectedCount"] = s->expectedCount;
@@ -4191,6 +4312,7 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
     auto cached = std::make_shared<uint64_t>(0);
     auto profileUsed = std::make_shared<QString>();
     const std::string scanId = curScan_;
+    const std::vector<uint8_t> assumed = standardIcc(readAsIdOf(*s, settings_)); // F12 (U066)
     // FK-005: one scan's decoded strips take at most a quarter of the cache budget
     const uint64_t decodeBudget = std::min<uint64_t>(96 * kMB, cache_.budget() / 4);
     // audit-perf #3: the view moved on — the request it replaces stops (queued: at once; running: at its next
@@ -4212,7 +4334,7 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
             fk::TiffSource& src = **srcHolder;
             const fk::ImageInfo& info = src.info();
             DisplayConverter conv;
-            if (!conv.init(info)) return;
+            if (!conv.init(withAssumedIcc(info, assumed))) return;
             *profileUsed = conv.profileId();
             const int64_t x0 = std::clamp<int64_t>(static_cast<int64_t>(std::floor(r.left())), 0, info.width);
             const int64_t y0 = std::clamp<int64_t>(static_cast<int64_t>(std::floor(r.top())), 0, info.height);
@@ -4390,7 +4512,8 @@ void AppController::requestCompositePreview(const QString& itemId) {
             req.scanToEdit = sc->geometry.scanToOut;
             req.editSize = sc->exportSize;
             req.editExact = !sc->geometry.resampled;
-            req.mask = maskParamsOf(itemCopy, scanCopy, st); // the same as the final output (UX-08)
+            req.mask = maskParamsOf(itemCopy, scanCopy, st);  // the same as the final output (UX-08)
+            req.color.sourceIcc = assumedIccOf(scanCopy, st); // F12: an untagged scan's assumed space
             *maskUsed = req.mask;
             req.strokes = itemCopy.composite.strokes;
             std::shared_ptr<CompositeInputs> made;
@@ -4482,7 +4605,7 @@ void AppController::requestCompositePreview(const QString& itemId) {
             info.bitsPerSample = buf->bits();
             info.photometric = info.channels >= 3 ? fk::Photometric::rgb : fk::Photometric::min_is_black;
             DisplayConverter conv;
-            if (!conv.init(info)) return;
+            if (!conv.init(withAssumedIcc(info, assumedIccOf(scanCopy, st)))) return;
             *previewProfile = conv.profileId();
             QImage img(static_cast<int>(buf->width()), static_cast<int>(buf->height()), QImage::Format_RGB32);
             for (int64_t y = 0; y < buf->height(); ++y)
@@ -4766,6 +4889,17 @@ QVariantMap AppController::outputPlan(const fk::ItemRecord& it, bool fullPrint) 
         reasons << reasonText(r);
     for (const auto& n : p->notes)
         notes << noteText(n);
+    // F12 (U066): the two warnings of a conversion
+    const fk::ExportRequest req = baseExportRequest(it, fullPrint, true);
+    if (req.color.kind == fk::ColorPolicy::convert) {
+        const QString target = convertTargetOf(settings_.value("colorPolicy").toString(), settings_);
+        const QString from =
+            scanUntagged(*s) ? readAsIdOf(*s, settings_) : standardIdOfDescription(s->info.iccDescription);
+        if (gamutRank(target) > 0 && gamutRank(from) > gamutRank(target))
+            notes << tr("Converting to a smaller color space: colors outside it are pulled in.");
+        if (target == QLatin1String("prophoto") && p->outBits == 8)
+            notes << tr("8-bit ProPhoto RGB can show banding in smooth gradients. Use 16 bits if you can.");
+    }
     const bool straight = p->geometry.mode != fk::GeometryMode::pixel_crop;
     return {{"width", static_cast<qlonglong>(p->geometry.outSize.w)},
             {"height", static_cast<qlonglong>(p->geometry.outSize.h)},
@@ -4802,7 +4936,7 @@ fk::ExportRequest AppController::baseExportRequest(const fk::ItemRecord& it, boo
     r.write.bits = settings_.value("exportBits").toInt();
     r.write.compression = compressionOf(settings_.value("exportCompression").toString());
     r.write.jpegQuality = settings_.value("jpegQuality").toInt();
-    r.color = colorPolicyOf(settings_.value("colorPolicy").toString());
+    r.color = sc ? exportColorPolicy(settings_, *sc) : fk::ColorPolicy{};
     r.privacy = privacyOf(settings_.value("privacy").toString());
     r.reviewed = true;                           // confirmed in prepareExport
     r.allowDepthReduction = allowDepthReduction; // FK-010: only with the user's explicit consent
@@ -5204,9 +5338,11 @@ void AppController::relinkFiles(const QVariantList& urls, const QString& targetI
     auto aligned = std::make_shared<std::map<QString, fk::Sidecar>>();
     auto profiles = std::make_shared<std::map<std::string, std::vector<uint8_t>>>();
     const JobSnapshot snap = snapshotFor({}, {});
+    const QVariantMap st = settings_; // F12 (U066): how an untagged scan's colors are read
     jobs_->start(
         Lane::exportJob, tr("Checking %n graded file(s)", nullptr, static_cast<int>(files.size())),
-        [files, projCopy, target, preview, proxyScale, rereadScan, rows, aligned, profiles](JobContext& ctx) {
+        [files, projCopy, target, preview, proxyScale, rereadScan, rows, aligned, profiles,
+         st](JobContext& ctx) {
             std::map<std::string, std::vector<uint8_t>> scanIccCache; // scan path → its embedded profile
             auto scanIccOf = [&](const std::string& scanId) -> const std::vector<uint8_t>& {
                 static const std::vector<uint8_t> none;
@@ -5240,7 +5376,7 @@ void AppController::relinkFiles(const QVariantList& urls, const QString& targetI
                     if (auto proxy =
                             fk::buildProxy(**src, 3000, ctx.cancel, [](double, std::string_view) {})) {
                         DisplayConverter conv;
-                        if (conv.init((*src)->info())) {
+                        if (conv.init(withAssumedIcc((*src)->info(), assumedIccOf(*rereadScan, st)))) {
                             targetPreview = conv.convertProxy(*proxy);
                             targetScale = proxy->scale;
                         }
@@ -5862,6 +5998,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                         continue;
                     }
                     req.mask = maskParamsOf(w.item, w.scan, st); // the same as the preview (UX-08)
+                    req.color = exportColorPolicy(st, w.scan);   // F12 (U066): the working color space
                     o.mask = req.mask;
                     req.strokes = w.item.composite.strokes;
                     req.outputMode = st.value("geometryMode").toString() == QLatin1String("straighten")

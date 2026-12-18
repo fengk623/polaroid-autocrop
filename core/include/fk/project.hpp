@@ -180,6 +180,10 @@ struct ScanRecord {
     /// UX-04: whole-scan view rotation, quarter turns clockwise (0–3). Display only: every boundary stays in
     /// the scan file's coordinates, the file is never rewritten.
     int rotation = 0;
+    /// F12 (U066): how an untagged scan's colors are read, chosen for this scan: "srgb", "display_p3",
+    /// "adobe_rgb", "prophoto", "none" (no profile); "" = the app's default ("untaggedAs" setting). Ignored
+    /// for a scan with its own profile. Written as "colorReadAs" only when set.
+    std::string colorReadAs;
     double dpiUsed = 0;
     int proxyScale = 1;
     std::vector<std::string> warnings;

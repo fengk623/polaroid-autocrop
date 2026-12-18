@@ -118,7 +118,12 @@ Reason codes: `low_contrast`, `count_mismatch`, `size_implausible`, `touching_sp
 ```cpp
 enum class ExportTarget { image_area = 0, full_print = 1 };
 struct ColorPolicy { enum Kind { keep = 0, convert = 1, assign = 2, untagged = 3 } kind = keep;
-  std::vector<uint8_t> icc; int intent = 1 /*relative*/; bool bpc = true; };
+  std::vector<uint8_t> icc; int intent = 1 /*relative*/; bool bpc = true;
+  std::vector<uint8_t> sourceIcc; /* F12 U066: profile an untagged source is read with; keep writes it, convert
+                                     converts from it; ignored when the source has a profile */ };
+// F12 U066 (color.hpp): Profile::displayP3(); std::optional<Profile> standardProfile(std::string_view id) for
+// "srgb", "display_p3", "adobe_rgb", "prophoto". ScanRecord::colorReadAs (project.hpp): a scan's own reading of
+// untagged colors ("" = the app's default).
 struct ExportRequest { ExportTarget target; Shape region; Quad frame; GeometryMode mode; int upright;
   std::optional<SizeI> standardSize; WriteOptions write; ColorPolicy color; PrivacyPreset privacy;
   path output; bool reviewed = true; bool allowDepthReduction = false; XmpIds ids; };

@@ -7995,6 +7995,38 @@ int SelfTest::run() {
               app_->settings().value("geometryMode").toString() + QStringLiteral(" · ") +
                   plan.value("geometry").toString());
     }
+    // F12 (U066): the working color space decides the export's profile; Follow the scan keeps it; the export
+    // plan warns about 8-bit ProPhoto RGB
+    {
+        const QVariantMap saved = app_->settings();
+        auto planOf = [&] { return app_->currentItem().value("exportPlan").toMap(); };
+        app_->setSetting(QStringLiteral("colorPolicy"), QStringLiteral("working"));
+        app_->setSetting(QStringLiteral("workingSpace"), QStringLiteral("source"));
+        const QString keepIcc = planOf().value("icc").toString();
+        const QVariantMap scan = app_->currentScan();
+        app_->setSetting(QStringLiteral("workingSpace"), QStringLiteral("srgb"));
+        const QString srgbIcc = planOf().value("icc").toString();
+        app_->setSetting(QStringLiteral("workingSpace"), QStringLiteral("prophoto"));
+        app_->setSetting(QStringLiteral("exportBits"), 8);
+        const QVariantMap pro = planOf();
+        const QString banding = QCoreApplication::translate(
+            "AppController",
+            "8-bit ProPhoto RGB can show banding in smooth gradients. Use 16 bits if you can.");
+        const bool warned = pro.value("notes").toStringList().contains(banding);
+        app_->setSetting(QStringLiteral("workingSpace"), saved.value("workingSpace"));
+        app_->setSetting(QStringLiteral("exportBits"), saved.value("exportBits"));
+        app_->setSetting(QStringLiteral("colorPolicy"), saved.value("colorPolicy"));
+        const bool untagged = scan.value("untagged").toBool();
+        check(QStringLiteral("F12 U066 the working color space sets the export's profile (sRGB, ProPhoto RGB "
+                             "with the 8-bit banding note); Follow the scan keeps the scan's profile"),
+              srgbIcc.contains(QLatin1String("sRGB"), Qt::CaseInsensitive) &&
+                  pro.value("icc").toString().contains(QLatin1String("ProPhoto")) && warned &&
+                  (untagged ? keepIcc.contains(QLatin1String("sRGB"), Qt::CaseInsensitive)
+                            : keepIcc == scan.value("icc").toString()),
+              QStringLiteral("follow: %1 (scan %2) · sRGB: %3 · ProPhoto: %4, notes %5")
+                  .arg(keepIcc, scan.value("icc").toString(), srgbIcc, pro.value("icc").toString(),
+                       pro.value("notes").toStringList().join(QStringLiteral(" | "))));
+    }
     // the bit-exact round trip below is about the pixel crop: chosen explicitly
     app_->setSetting(QStringLiteral("geometryMode"), QStringLiteral("crop"));
     // export image areas (all prints, low-confidence ones included for the test)

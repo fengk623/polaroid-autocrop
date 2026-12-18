@@ -70,11 +70,13 @@ Result<ImageBuffer> prepareEdited(const CompositeRequest& req, const ImageInfo& 
         ImageBuffer::create(ed.width(), ed.height(), scanColor, scan.bitsPerSample, MemCategory::image);
     if (!outR) return outR.error();
     ImageBuffer out = std::move(outR.value());
-    const bool convert = !req.editedIcc.empty() && !scan.icc.empty() && req.editedIcc != scan.icc;
+    // F12: an untagged scan is in the profile the user gave it (ColorPolicy::sourceIcc)
+    const std::vector<uint8_t>& scanIcc = scan.icc.empty() ? req.color.sourceIcc : scan.icc;
+    const bool convert = !req.editedIcc.empty() && !scanIcc.empty() && req.editedIcc != scanIcc;
     if (convert) {
         auto ep = Profile::fromIcc(req.editedIcc);
         if (!ep) return ep.error();
-        auto sp = Profile::fromIcc(scan.icc);
+        auto sp = Profile::fromIcc(scanIcc);
         if (!sp) return sp.error();
         auto t =
             Transform::create(*ep, {edColor, ed.bits(), false}, *sp, {scanColor, scan.bitsPerSample, false});

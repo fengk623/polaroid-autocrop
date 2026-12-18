@@ -40,6 +40,42 @@ FkDialog {
             }
             Text { text: qsTr("after restart"); font.pixelSize: Theme.fontCaption; color: Theme.textTertiary }
         }
+        // F12 (U066): the working color space (exports) and how scans without a profile are read
+        FieldRow {
+            label: qsTr("Working color space"); labelWidth: 110
+            FkCombo {
+                objectName: "workingSpaceSetting"
+                Layout.fillWidth: true
+                model: [{ text: qsTr("Follow the scan"), value: "source" },
+                        { text: "sRGB", value: "srgb" },
+                        { text: "Display P3", value: "display_p3" },
+                        { text: "Adobe RGB (1998)", value: "adobe_rgb" },
+                        { text: "ProPhoto RGB", value: "prophoto" }]
+                value: App.settings.workingSpace || "source"
+                onPicked: (v) => App.setSetting("workingSpace", v)
+            }
+        }
+        FieldRow {
+            label: qsTr("No profile: read as"); labelWidth: 110
+            FkCombo {
+                objectName: "untaggedAsSetting"
+                Layout.fillWidth: true
+                model: [{ text: "sRGB", value: "srgb" },
+                        { text: "Display P3", value: "display_p3" },
+                        { text: "Adobe RGB (1998)", value: "adobe_rgb" },
+                        { text: "ProPhoto RGB", value: "prophoto" },
+                        { text: qsTr("No profile"), value: "none" }]
+                value: App.settings.untaggedAs || "srgb"
+                onPicked: (v) => App.setSetting("untaggedAs", v)
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            font.pixelSize: Theme.fontCaption
+            color: Theme.textTertiary
+            text: qsTr("Exports are converted to the working color space once, when the file is written. Scans are never changed. Your screen's profile is applied automatically.")
+        }
         // UX-01: the default for new scans; each scan can be changed in the left rail
         FieldRow {
             label: qsTr("Prints per scan"); labelWidth: 110

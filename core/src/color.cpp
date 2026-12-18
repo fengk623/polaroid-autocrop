@@ -130,6 +130,40 @@ Profile Profile::proPhoto() {
     return p;
 }
 
+Profile Profile::displayP3() {
+    ensureInit();
+    static Profile p = [] {
+        cmsCIExyY white{0.3127, 0.3290, 1.0};
+        cmsCIExyYTRIPLE prim{{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
+        // the sRGB tone curve (IEC 61966-2-1), as Display P3 uses
+        const cmsFloat64Number par[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
+        cmsToneCurve* c = cmsBuildParametricToneCurve(nullptr, 4, par);
+        cmsToneCurve* curves[3] = {c, c, c};
+        cmsHPROFILE h = cmsCreateRGBProfile(&white, &prim, curves);
+        cmsFreeToneCurve(c);
+        if (h) {
+            cmsMLU* mlu = cmsMLUalloc(nullptr, 1);
+            cmsMLUsetASCII(mlu, "en", "US", "Display P3 compatible (FrameKeeper)");
+            cmsWriteTag(h, cmsSigProfileDescriptionTag, mlu);
+            cmsMLUfree(mlu);
+            cmsMLU* cpr = cmsMLUalloc(nullptr, 1);
+            cmsMLUsetASCII(cpr, "en", "US", "No copyright, use freely");
+            cmsWriteTag(h, cmsSigCopyrightTag, cpr);
+            cmsMLUfree(cpr);
+        }
+        return wrap(h);
+    }();
+    return p;
+}
+
+std::optional<Profile> standardProfile(std::string_view id) {
+    if (id == "srgb") return Profile::sRGB();
+    if (id == "display_p3") return Profile::displayP3();
+    if (id == "adobe_rgb") return Profile::adobeRGB1998();
+    if (id == "prophoto") return Profile::proPhoto();
+    return std::nullopt;
+}
+
 Profile Profile::gray22() {
     ensureInit();
     static Profile p = [] {
