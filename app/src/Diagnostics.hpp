@@ -8,8 +8,11 @@
 //   last-crash.txt              written by the crash handler (signal / unhandled exception / terminate)
 #pragma once
 
+#include <QLockFile>
 #include <QObject>
 #include <QString>
+
+#include <memory>
 
 namespace fkapp {
 
@@ -32,7 +35,10 @@ class Diagnostics : public QObject {
     Q_INVOKABLE QString report(int lastLines = 200) const;
     Q_INVOKABLE void copyReport() const;
     Q_INVOKABLE void openLogFolder() const;
-    /// Marks the session as ended normally (removes session.lock); called on quit.
+    /// Starts tracking this session's end (session.lock): only a window that runs, not --version, --help, a
+    /// bad option or a second instance (#125). Reads whether the last tracked session ended abnormally.
+    void beginSession();
+    /// Marks the session as ended normally (removes session.lock); called on quit and after the self-test.
     void endSession();
     /// Writes one line to the log (thread safe).
     static void log(const QString& level, const QString& text);
@@ -48,6 +54,7 @@ class Diagnostics : public QObject {
     int freezeMs_ = 8000;
     class Watchdog;
     Watchdog* watchdog_ = nullptr;
+    std::unique_ptr<QLockFile> session_;
 };
 
 } // namespace fkapp

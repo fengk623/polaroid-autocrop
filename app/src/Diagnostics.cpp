@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QLocale>
+#include <QLockFile>
 #include <QSysInfo>
 #include <QTimer>
 #include <QUrl>
@@ -298,22 +299,7 @@ Diagnostics* Diagnostics::install(const QString& dataDir) {
         std::lock_guard<std::mutex> lock(gLogMutex);
         gLogPath = QDir(dir).filePath(QStringLiteral("framekeeper.log"));
     }
-    // the last session: a lock file left behind = it did not end normally
-    const QString lockPath = QDir(dir).filePath(QStringLiteral("session.lock"));
-    if (QFile::exists(lockPath)) {
-        d->previousAbnormal_ = true;
-        d->previousSessionInfo_ = readText(lockPath).trimmed();
-    }
     const QString version = QCoreApplication::applicationVersion();
-    {
-        QFile lock(lockPath);
-        if (lock.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
-            lock.write(QStringLiteral("started %1, pid %2, FrameKeeper %3\n")
-                           .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
-                           .arg(QCoreApplication::applicationPid())
-                           .arg(version)
-                           .toUtf8());
-    }
     // crash handler: the path and header are fixed now, so the handler only writes bytes
     const QByteArray crashPath =
         QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("last-crash.txt"))).toLocal8Bit();
@@ -331,17 +317,44 @@ Diagnostics* Diagnostics::install(const QString& dataDir) {
         QStringLiteral("Session start: FrameKeeper %1, %2 (%3), Qt %4")
             .arg(version, QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture(),
                  QString::fromLatin1(qVersion())));
-    if (d->previousAbnormal_)
-        log(QStringLiteral("warning"),
-            QStringLiteral("The previous session did not end normally (%1)").arg(d->previousSessionInfo_));
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, d, [d] { d->endSession(); });
     d->watchdog_ = new Watchdog(d);
     return d;
 }
 
+void Diagnostics::beginSession() {
+    if (session_) return;
+    // #125: a QLockFile holds the owner's pid and program name. Left behind by a process that is gone = the
+    // last session did not end normally; held by a running FrameKeeper = a second window, which neither
+    // reports an abnormal end nor takes the lock over. Never stale by age: a session may run for days.
+    const QString lockPath = QDir(logDir_).filePath(QStringLiteral("session.lock"));
+    const bool leftBehind = QFileInfo::exists(lockPath);
+    qint64 pid = 0;
+    QString host, appName;
+    const bool hasInfo = leftBehind && QLockFile(lockPath).getLockInfo(&pid, &host, &appName);
+    auto lock = std::make_unique<QLockFile>(lockPath);
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock(0)) {
+        log(QStringLiteral("info"),
+            QStringLiteral("Another FrameKeeper is running (pid %1): this session does not track its end")
+                .arg(pid));
+        return;
+    }
+    session_ = std::move(lock);
+    if (leftBehind) {
+        previousAbnormal_ = true;
+        previousSessionInfo_ = hasInfo ? QStringLiteral("pid %1 on %2").arg(pid).arg(host)
+                                       : QStringLiteral("an older lock file");
+        log(QStringLiteral("warning"),
+            QStringLiteral("The previous session did not end normally (%1)").arg(previousSessionInfo_));
+    }
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { endSession(); });
+}
+
 void Diagnostics::endSession() {
+    if (!session_) return;
     log(QStringLiteral("info"), QStringLiteral("Session end"));
-    QFile::remove(QDir(logDir_).filePath(QStringLiteral("session.lock")));
+    session_->unlock();
+    session_.reset();
 }
 
 void Diagnostics::log(const QString& level, const QString& text) {

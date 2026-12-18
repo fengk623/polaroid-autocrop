@@ -132,6 +132,9 @@ int main(int argc, char* argv[]) {
     parser.addPositionalArgument(QStringLiteral("files"),
                                  QStringLiteral("Scans (.tif) or a project (.fkproj) to open."));
     parser.process(app);
+    // #125: only now, past --version, --help and a bad option (each exits inside process()), does a session
+    // start whose end is tracked
+    fkapp::Diagnostics::instance()->beginSession();
 
     fkapp::AppController controller;
 
@@ -201,6 +204,7 @@ int main(int argc, char* argv[]) {
         const int rc = parser.isSet(scenarioOpt) ? t.runScenario(parser.value(scenarioOpt)) : t.run();
         std::fprintf(stderr, "self-test results: %s\n", qPrintable(t.summary()));
         std::fprintf(stderr, "self-test %s\n", rc == 0 ? "passed" : "FAILED");
+        fkapp::Diagnostics::instance()->endSession(); // #125: main returns without aboutToQuit
         return rc;
     }
 

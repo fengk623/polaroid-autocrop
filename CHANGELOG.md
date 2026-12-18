@@ -58,6 +58,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   (#118). Japanese: a shorter "export with real frame" button for the 280 px rail (#109).
 - Snap to edges repeats its search from its own result (at most 3 passes) until no corner moves more than half
   a pixel, so a corner pulled into the paper snaps to the same edge as the detected one (#119, #121).
+- Problem reports (#125): "the last session did not end normally" no longer follows --version, --help, a bad
+  option, a self-test or a second window; only a window that actually ran tracks its end (session.lock now
+  holds the owner's process, so a running FrameKeeper is not taken for a crash).
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own
