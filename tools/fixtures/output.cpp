@@ -121,10 +121,12 @@ bool TiffWriter::open(const std::filesystem::path& path, const Scene& sc, std::s
               TIFFSetField(tif_, TIFFTAG_PLANARCONFIG, static_cast<std::uint16_t>(PLANARCONFIG_CONTIG)) &&
               TIFFSetField(tif_, TIFFTAG_ORIENTATION, static_cast<std::uint16_t>(ORIENTATION_TOPLEFT)) &&
               TIFFSetField(tif_, TIFFTAG_COMPRESSION, compression) &&
-              TIFFSetField(tif_, TIFFTAG_XRESOLUTION, static_cast<double>(o.dpi)) &&
-              TIFFSetField(tif_, TIFFTAG_YRESOLUTION, static_cast<double>(o.dpi)) &&
-              TIFFSetField(tif_, TIFFTAG_RESOLUTIONUNIT, static_cast<std::uint16_t>(RESUNIT_INCH)) &&
               TIFFSetField(tif_, TIFFTAG_SOFTWARE, "fkfixture");
+    const int tag = o.dpiTag < 0 ? o.dpi : o.dpiTag;
+    if (ok && tag > 0)
+        ok = TIFFSetField(tif_, TIFFTAG_XRESOLUTION, static_cast<double>(tag)) &&
+             TIFFSetField(tif_, TIFFTAG_YRESOLUTION, static_cast<double>(tag)) &&
+             TIFFSetField(tif_, TIFFTAG_RESOLUTIONUNIT, static_cast<std::uint16_t>(RESUNIT_INCH));
     if (ok && o.predictor == 2)
         ok = TIFFSetField(tif_, TIFFTAG_PREDICTOR, static_cast<std::uint16_t>(PREDICTOR_HORIZONTAL));
     if (ok && o.iccSrgb) {

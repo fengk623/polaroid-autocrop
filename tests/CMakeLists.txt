@@ -64,6 +64,11 @@ if(FK_BUILD_TOOLS)
       -DREPORT=${CMAKE_BINARY_DIR}/eval-report.json
       -P ${CMAKE_CURRENT_SOURCE_DIR}/eval_corpus.cmake)
   set_tests_properties(eval_corpus PROPERTIES LABELS eval TIMEOUT 900)
+  # #99: multi-print scan without a trusted resolution tag (needs fkfixture --dpi-tag)
+  add_test(NAME detect_untagged_a4
+    COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
+      -DWORK=${CMAKE_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/untagged_dpi.cmake)
+  set_tests_properties(detect_untagged_a4 PROPERTIES TIMEOUT 300)
   # Real-scan GT evaluation tool on generated scans (UX-02, U012; docs/v1/REAL-SCAN-GT.md)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)

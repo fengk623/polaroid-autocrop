@@ -193,6 +193,7 @@ Corpus:
 
 Output options:
   --dpi N                 resolution (default 300)
+  --dpi-tag N             resolution written to the file (default: --dpi; 0 = none, as phones/WebP)
   --bits 8|16             sample depth (default 16)
   --channels 1|3          grey or RGB (default 3)
   --minisblack | --miniswhite   grey photometric (miniswhite stores inverted values)
@@ -353,6 +354,7 @@ unsigned parseFeatures(const std::string& v) {
 
 void validate(const Options& o) {
     if (o.dpi < 50 || o.dpi > 4800) throw UsageError{"--dpi must be 50..4800"};
+    if (o.dpiTag > 4800) throw UsageError{"--dpi-tag must be 0..4800"};
     if (o.bits != 8 && o.bits != 16) throw UsageError{"--bits must be 8 or 16"};
     if (o.channels != 1 && o.channels != 3) throw UsageError{"--channels must be 1 or 3"};
     if (o.minIsWhite && o.channels != 1) throw UsageError{"--miniswhite requires --channels 1"};
@@ -392,6 +394,7 @@ std::string fmtNum(double v) {
 std::vector<std::string> optionsToArgs(const Options& o) {
     std::vector<std::string> a = {"--seed", std::to_string(o.seed), "--dpi",      std::to_string(o.dpi),
                                   "--bits", std::to_string(o.bits), "--channels", std::to_string(o.channels)};
+    if (o.dpiTag >= 0) a.insert(a.end(), {"--dpi-tag", std::to_string(o.dpiTag)});
     if (o.channels == 1) a.push_back(o.minIsWhite ? "--miniswhite" : "--minisblack");
     a.insert(a.end(), {"--compression", compressionName(o.compression), "--predictor",
                        std::to_string(o.predictor), "--layout", layoutName(o.layout), "--rows-per-strip",
@@ -568,6 +571,8 @@ int run(int argc, char** argv) {
             paths.preview = pathFromUtf8(val());
         } else if (k == "--dpi") {
             o.dpi = static_cast<int>(toInt(k, val()));
+        } else if (k == "--dpi-tag") {
+            o.dpiTag = static_cast<int>(toInt(k, val()));
         } else if (k == "--bits") {
             o.bits = static_cast<int>(toInt(k, val()));
         } else if (k == "--channels") {

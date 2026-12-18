@@ -64,6 +64,7 @@ const char* photometricName(Photometric p);
 struct Options {
     std::uint64_t seed = 1;
     int dpi = 300;
+    int dpiTag = -1; ///< resolution written to the file: -1 = dpi, 0 = no tag (#99: phones, WebP, PNG)
     int bits = 16;
     int channels = 3;
     Compression compression = Compression::Lzw;

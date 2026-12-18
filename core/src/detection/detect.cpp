@@ -1198,6 +1198,8 @@ double probeScore(const DetectionResult& r) {
             return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
         };
         if (it.filmTypeId.empty() || has("frame_not_visible") || has("size_implausible")) continue;
+        // #99: "the whole scan is one print" is the fallback of every card-sized guess, not evidence for it
+        if (has("print_fills_scan")) continue;
         s += it.confidence;
     }
     return s;
@@ -1254,7 +1256,10 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             bestScore = sc;
             bestDpi = r->dpiUsed;
         }
-        if (sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size())) break;
+        const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+            return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") != it.reasons.end();
+        });
+        if (!fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size())) break;
     }
     if (bestScore < 0.3) return detectWithDpi(src, proxy, params, cancel, progress);
     DetectParams p = params;

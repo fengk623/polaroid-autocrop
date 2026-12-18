@@ -1,0 +1,23 @@
+# #99 (backend test, 2026-12-18): the 4-print A4 fixture without a resolution tag, or tagged 72 dpi, gives the
+# same 4 prints as with its true 300 dpi tag. Before the fix the guess "the whole scan is one print" won.
+foreach(tag 300 72 0)
+  set(scan "${WORK}/a4-tag${tag}.tif")
+  execute_process(COMMAND "${FKFIXTURE}" --out "${scan}" --dpi 300 --dpi-tag ${tag} --count 4 --bits 8 --seed 3
+                  RESULT_VARIABLE rc OUTPUT_QUIET)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "fkfixture failed (${rc})")
+  endif()
+  execute_process(COMMAND "${FKCLI}" detect "${scan}" OUTPUT_VARIABLE out RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "fkcli detect failed (${rc})")
+  endif()
+  string(JSON n LENGTH "${out}" items)
+  string(JSON dpi GET "${out}" dpiUsed)
+  if(NOT n EQUAL 4)
+    message(FATAL_ERROR "tag ${tag}: ${n} prints (expected 4), dpi used ${dpi}")
+  endif()
+  if(dpi LESS 294 OR dpi GREATER 306)
+    message(FATAL_ERROR "tag ${tag}: dpi used ${dpi} (expected 300 ±2 %)")
+  endif()
+  message(STATUS "tag ${tag}: 4 prints, dpi used ${dpi}")
+endforeach()
