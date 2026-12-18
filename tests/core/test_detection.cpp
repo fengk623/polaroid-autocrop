@@ -548,6 +548,34 @@ TEST(Detection, SnapOnAPrintTurnedHalfwayMatchesSidesNotCornerNumbers) {
     }
 }
 
+// #130: one print with a small margin in a file whose tag is 4-5 % too high: the print measures exactly one
+// card at the tag, but the scale is still corrected from the print (the #98 guard only stops a smaller part
+// of the picture from rescaling a card-sized scan), so it is not cut into two Instax Mini
+TEST(Detection, CardSizedScanWithATagTooHighIsOnePrint) {
+    for (double factor : {1.04, 1.05}) {
+        TempDir dir;
+        Scene s;
+        Card a;
+        a.w = 88;
+        a.h = 107;
+        a.ix = 4.5;
+        a.iy = 6;
+        a.iw = 79;
+        a.ih = 79;
+        const double margin = 0.02;
+        s.wMm = a.w * (1 + 2 * margin);
+        s.hMm = a.h * (1 + 2 * margin);
+        s.dpi = 1000.0 / s.hMm * 25.4;
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "one.tif", s.dpi * factor);
+        const auto d = detect(p, 0);
+        ASSERT_EQ(d.res.items.size(), 1u) << "tag x" << factor;
+        EXPECT_EQ(d.res.items[0].filmTypeId, "polaroid_600") << "tag x" << factor;
+    }
+}
+
 // #127 (and its mirror #107): one print with a little background in a file without a usable resolution is
 // typed by how well it fits a card, not by which card size is tried first. Instax Square (72 x 86, picture
 // 62) and Polaroid 600 (88 x 107, picture 79) have nearly the same shape.

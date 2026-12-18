@@ -2407,12 +2407,18 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             if (!slot) slot = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
             return *slot;
         };
-        if (tol.mm < 4.0 && !scanSizedAsCard) {
+        // #130: in a scan that is one card's size, a component that is itself nearly the whole scan is the
+        // print (a small margin and a tag a few % too high cancel out): it may still correct the scale; a
+        // smaller one (the picture's dark part, #98) may not
+        const double scanShortMm = static_cast<double>(std::min(lab.w, lab.h)) * mmpp,
+                     scanLongMm = static_cast<double>(std::max(lab.w, lab.h)) * mmpp;
+        if (tol.mm < 4.0) {
             std::vector<double> ratios;
             for (const auto& comp : comps) {
                 if (comp.area < minArea) continue;
                 const cv::RotRect r = compRect(comp);
                 const double a = std::min(r.w, r.h) * mmpp, b = std::max(r.w, r.h) * mmpp;
+                if (scanSizedAsCard && (a < 0.85 * scanShortMm || b < 0.85 * scanLongMm)) continue;
                 double best = 0, bestDev = 1;
                 for (const FilmType& t : builtinFilmTypes()) {
                     const double ta = std::min(t.widthMm, t.heightMm), tb = std::max(t.widthMm, t.heightMm);
