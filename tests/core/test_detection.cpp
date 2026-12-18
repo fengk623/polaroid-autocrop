@@ -493,6 +493,110 @@ TEST(Detection, SnapOfABoxMovedOntoAnotherPrintFindsThatPrint) {
             << "corner " << k;
 }
 
+// U081: the lines the search for the picture's edges reads along a side are the ones of the earlier code,
+// which kept a grid of all samples and took the sine and cosine of the rectangle's angle for every one:
+// equal bit for bit, for rectangles at any angle (the walk is along or across the lines, whichever follows
+// the image rows), partly outside the image, and on all four sides.
+TEST(Detection, EdgeLinesAreTheOnesOfTheSampleGrid) {
+    detail::LabImage lab;
+    lab.w = 300;
+    lab.h = 220;
+    lab.v.resize(static_cast<size_t>(lab.w * lab.h) * 3);
+    uint32_t seed = 81;
+    const auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.f;
+    };
+    for (int64_t y = 0; y < lab.h; ++y)
+        for (int64_t x = 0; x < lab.w; ++x) {
+            float* v = lab.v.data() + static_cast<size_t>(y * lab.w + x) * 3;
+            const bool picture = x > 70 && x < 230 && y > 50 && y < 170;
+            v[0] = (picture ? 35.f : 90.f) + 8.f * rnd() + 0.05f * static_cast<float>(x);
+            v[1] = 20.f * rnd() - 10.f;
+            v[2] = (picture ? 25.f : 3.f) + 6.f * rnd();
+        }
+    const auto earlier = [&](const cv::RotRect& r, int side, double a0, int nAlong, double band0, int nDepth,
+                             const float F[3], float t) {
+        const auto localToProxy = [&](double s, double tt) {
+            const Vec2 u{std::cos(r.angle), std::sin(r.angle)}, v{-std::sin(r.angle), std::cos(r.angle)};
+            return r.c + u * (s - r.w / 2) + v * (tt - r.h / 2);
+        };
+        const auto pointAt = [&](double along, double depth) {
+            switch (side) {
+            case 0:
+                return localToProxy(along, depth);
+            case 1:
+                return localToProxy(r.w - depth, along);
+            case 2:
+                return localToProxy(along, r.h - depth);
+            default:
+                return localToProxy(depth, along);
+            }
+        };
+        std::vector<float> grid(static_cast<size_t>(nAlong) * (nDepth + 2) * 3);
+        for (int di = -1; di <= nDepth; ++di)
+            for (int ai = 0; ai < nAlong; ++ai)
+                detail::sampleLab(lab, pointAt(a0 + ai, band0 + di), &grid[((di + 1) * nAlong + ai) * 3]);
+        const auto at = [&](int di, int ai) { return &grid[((di + 1) * nAlong + ai) * 3]; };
+        detail::EdgeLines out;
+        for (int di = 0; di < nDepth; ++di) {
+            int k = 0;
+            double g = 0;
+            for (int ai = 0; ai < nAlong; ++ai) {
+                if (detail::deltaE(at(di, ai), F) > t) ++k;
+                g += detail::deltaE(at(di + 1, ai), at(di - 1, ai));
+            }
+            out.frac.push_back(static_cast<double>(k) / nAlong);
+            out.grad.push_back(g / nAlong);
+        }
+        return out;
+    };
+    const float F[3] = {96.f, 0.f, 6.f};
+    int cases = 0, acrossRows = 0;
+    for (double deg : {0.0, 2.5, -7.0, 44.0, 45.0, 46.0, 88.5, 90.0, 133.0, 180.0, 268.0, -30.0})
+        for (const Vec2 centre : {Vec2{150, 110}, Vec2{40, 30}, Vec2{280, 200}}) // the last two reach outside
+            for (int side = 0; side < 4; ++side) {
+                cv::RotRect r;
+                r.c = centre;
+                r.w = 200;
+                r.h = 150;
+                r.angle = deg * kPi / 180;
+                const double len = side == 0 || side == 2 ? r.w : r.h;
+                const double a0 = 0.2 * len, band0 = 2.37;
+                const int nAlong = static_cast<int>(0.6 * len);
+                const int nDepth = static_cast<int>(0.47 * (side == 0 || side == 2 ? r.h : r.w) - band0);
+                const detail::EdgeLines want = earlier(r, side, a0, nAlong, band0, nDepth, F, 12.f);
+                const detail::EdgeLines got =
+                    detail::edgeLines(lab, r, side, a0, nAlong, band0, nDepth, F, 12.f);
+                ++cases;
+                const bool sideAlongX =
+                    (side == 0 || side == 2) == (std::abs(std::cos(r.angle)) >= std::abs(std::sin(r.angle)));
+                if (!sideAlongX) ++acrossRows;
+                EXPECT_EQ(got.frac, want.frac) << deg << " degrees, side " << side;
+                EXPECT_EQ(got.grad, want.grad) << deg << " degrees, side " << side;
+                // the lines are not flat: the picture's edge is in reach from the middle rectangle
+                if (centre.x == 150 && deg == 0.0) {
+                    EXPECT_GT(*std::max_element(want.frac.begin(), want.frac.end()), 0.9) << "side " << side;
+                }
+            }
+    EXPECT_EQ(cases, 144);
+    EXPECT_GT(acrossRows, 50); // both walks are used
+    EXPECT_LT(acrossRows, 94);
+    // the smallest sizes: one sample a line, three lines
+    cv::RotRect r;
+    r.c = {150, 110};
+    r.w = 200;
+    r.h = 150;
+    r.angle = 0.3;
+    for (int side = 0; side < 4; ++side) {
+        const detail::EdgeLines want = earlier(r, side, 20.0, 1, 1.0, 3, F, 12.f);
+        const detail::EdgeLines got = detail::edgeLines(lab, r, side, 20.0, 1, 1.0, 3, F, 12.f);
+        EXPECT_EQ(got.frac, want.frac) << "side " << side;
+        EXPECT_EQ(got.grad, want.grad) << "side " << side;
+        EXPECT_EQ(got.frac.size(), 3u);
+    }
+}
+
 // #129: on a print turned about 45 degrees, the corner a quad lists first (the one nearest the scan's origin)
 // is another one after a small move. The sides of the user's box, of the detected outline and of the two
 // searches are matched as sides of the print all the same: a pulled side or corner comes back to the edge.

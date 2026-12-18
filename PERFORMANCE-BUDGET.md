@@ -614,5 +614,59 @@ tests when forced. `CvMasks.*` and `Detection.*` 35/35 under ASan + UBSan; core 
 Left in the search after this (same profile): `detectWithDpi` itself 7.5 %, `sampleLab` 7.0 %,
 `connectedComponents` 6.5 %, clearing new buffers 4.6 %.
 
+### 3.16 The lines read along a print's sides, each sample once and in memory order (U081), cloud Linux VM
+Machine as in §3.7. Before = 3c7a587, after = this commit on it. A profile of a phone photo of one print
+(`polaroid_19.jpg`, one thread, callgrind, RelWithDebInfo, 28.0 G instructions): 23.5 % in `sideProfiles`,
+the search for the picture's edges inside a print, then the Lab conversion of the proxy 13.4 %, component
+labelling 11.9 %, JPEG decoding 10.8 %. Timed in a Release build (a temporary counter around the function):
+
+| `sideProfiles`, Release | calls, samples | Before | After |
+| --- | --- | --- | --- |
+| `polaroid_19.jpg` (detection 2.05 s on one thread) | 4, 22.6 M | 0.77 s (34 ns a sample) | 0.37 s (16 ns) |
+| `corp11/scan_0020.tif` (2.46 s) | 7, 20.9 M | 0.52 s | 0.33 s |
+| `polaroid_600_colour_q0_p5_1000.jpg` (a crop, 0.21 s) | 5, 4.1 M | 0.091 s | 0.062 s |
+| `corp8/scan_0001.tif` (tagged, 0.22 s) | 4, 1.2 M | 0.039 s | 0.020 s |
+
+From each side the function reads lines of samples up to 47 % deep into the print, so every print is
+sampled about twice over, and a print that fills the proxy means 5.6 M bilinear samples a call. Before, each
+sample took the sine and cosine of the rectangle's angle again, all samples of a side went into a grid (17 MB
+a side for such a print, cleared first), and for the left and right sides the grid was filled against the
+image rows: each sample a whole image row (about 30 kB) further on in the Lab image. Now `detail::edgeLines` (`detect.cpp`) takes sine and cosine
+once (`RectToProxy`, also used by the four other loops that sample inside a rectangle), keeps three lines
+(or one line across) instead of the grid, and walks the samples along the image rows whichever side it is:
+along the lines for two sides, across them for the other two, adding up per depth. Every depth gets the
+same numbers added in the same order as before.
+
+| `fkcli detect --expected 0`, Release, best of 3, wall | Before | After |
+| --- | --- | --- |
+| `polaroid_19.jpg` (phone photo, 1 print) | 1.54 s (one thread: 2.27 s) | 1.18 s (1.72 s) |
+| `polaroid_13.jpg` | 1.55 s (2.07 s) | 1.24 s (1.64 s) |
+| `corp11/scan_0020.tif` (untagged, 3 prints) | 2.05 s (2.46 s) | 1.87 s (2.32 s) |
+| `32840025.jpg` (film photo, no print) | 1.13 s | 1.09 s |
+| `instax_wide_white_q0_p2_1800.jpg` (a crop tagged 72 dpi) | 0.46 s (0.71 s) | 0.37 s (0.54 s) |
+| `polaroid_51.tif` (one print, tagged 1200 dpi) | 0.87 s | 0.71 s |
+| `corp29/scan_0034.tif`, `corp8/scan_0001.tif` (tagged: one pass) | 0.49 s, 0.22 s | 0.39 s, 0.20 s |
+| 395 single files, two at a time, sum of the detection times (back to back) | 179.6 s | 148.7 s (−17 %) |
+
+Peak RSS: 369 → 337 MB and 366 → 334 MB for the two phone photos, 266 → 245 MB for `scan_0020.tif`,
+162 → 148 MB for the crop; unchanged (within 2 MB) for the others.
+
+Same results: the detection JSON without timings is identical for 395 single files, 273 corpus scans, the
+105 real files and 1440 tagged copies of single-print crops (the set of #130). New
+`Detection.EdgeLinesAreTheOnesOfTheSampleGrid` keeps the earlier code (grid, sine and cosine for every
+sample) as the oracle: 12 angles including 44°, 45°, 46° and the quarter turns, rectangles inside the image
+and reaching outside it, all four sides, and the smallest sizes; `frac` and `grad` must be equal bit for
+bit. Fourteen deliberate errors in the new code: twelve turn it red; the other two only choose the other
+walk, which gives the same lines (that is the design; the test also requires that both walks are used).
+`test_detection` 36/36 under ASan + UBSan; core tests 380/380, also with `-DFK_WERROR=ON` Release.
+
+Not measured: Windows and macOS. On arm64 the compilers may fuse a multiplication and an addition into one
+instruction; the expressions are the ones of the earlier code (the same operators on the same values), so
+the same fusions apply, but only the CI's detection tests check it there.
+
+Left for a phone photo after this: `sideProfiles` is still about a quarter of the thread time (16 ns a
+sample: a bilinear sample of three channels and two colour differences), then the Lab conversion of the
+proxy (a cube root or a power per value), component labelling and the JPEG decoder.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
