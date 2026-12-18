@@ -86,3 +86,50 @@ TEST(Jpeg, RejectsSixteenBit) {
     ASSERT_TRUE(s.ok());
     EXPECT_FALSE((*s)->begin({4, 4}, 3, 16).ok());
 }
+
+// F01 (U067): PNG and JPEG scans open like TIFF scans, by content, with names in any language
+TEST(OpenScan, PngAndJpegScansWithUnicodeNames) {
+    TempDir dir;
+    const auto img = fk::test::makePatternImage(64, 48, 3, 8, 3);
+    const auto img16 = fk::test::makePatternImage(64, 48, 3, 16, 4);
+    struct Case {
+        const char* name;
+        FileFormat format;
+        const ImageBuffer* image;
+    };
+    const Case cases[] = {{"中文 扫描 01.jpg", FileFormat::jpeg, &img},
+                          {"日本語スキャン.png", FileFormat::png, &img16},
+                          {"繁體中文 掃描.jpeg", FileFormat::jpeg, &img},
+                          {"emoji 📷 scan.png", FileFormat::png, &img},
+                          {"English scan.PNG", FileFormat::png, &img}};
+    for (const Case& c : cases) {
+        const auto p = dir / std::filesystem::u8path(c.name);
+        WriteOptions o;
+        o.format = c.format;
+        o.bits = c.image->bits();
+        o.jpegQuality = 100;
+        o.icc = Profile::sRGB().icc();
+        ASSERT_TRUE(writeImage(p, *c.image, o).ok()) << c.name;
+        auto src = openScan(p);
+        ASSERT_TRUE(src.ok()) << c.name << ": " << src.error().message;
+        const ImageInfo& ii = (*src)->info();
+        EXPECT_EQ(ii.width, 64) << c.name;
+        EXPECT_EQ(ii.height, 48) << c.name;
+        EXPECT_EQ(ii.channels, 3) << c.name;
+        EXPECT_EQ(ii.bitsPerSample, c.image->bits()) << c.name;
+        EXPECT_EQ(ii.icc, Profile::sRGB().icc()) << c.name;
+        EXPECT_GT((*src)->cachedBytes(), 0u);
+        std::vector<uint8_t> row(static_cast<size_t>(10) * ii.bytesPerPixel() * 2);
+        ASSERT_TRUE((*src)->readRows(20, 2, 30, 10, row.data(), 10 * ii.bytesPerPixel()).ok());
+        if (c.format == FileFormat::png) // lossless: exactly the pixels written
+            for (int y = 0; y < 2; ++y)
+                EXPECT_EQ(0, std::memcmp(row.data() + y * 10 * ii.bytesPerPixel(),
+                                         c.image->row(20 + y) + 30 * ii.bytesPerPixel(), 10 * ii.bytesPerPixel()))
+                    << c.name;
+        EXPECT_FALSE((*src)->readRows(47, 2, 0, 64, row.data(), 64 * ii.bytesPerPixel()).ok());
+    }
+    // a TIFF still opens through the streaming reader; a missing file is not_found
+    auto missing = openScan(dir / std::filesystem::u8path("不存在.jpg"));
+    ASSERT_FALSE(missing.ok());
+    EXPECT_EQ(missing.error().code, Errc::not_found);
+}

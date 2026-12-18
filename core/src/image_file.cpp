@@ -471,7 +471,53 @@ class BufferSource final : public ImageSource {
     MetadataSet meta_;
 };
 
+/// A PNG or JPEG scan, decoded once, served like a TIFF source (U067).
+class DecodedScanSource final : public TiffSource {
+  public:
+    DecodedScanSource(ImageBuffer b, ImageInfo i, MetadataSet m)
+        : b_(std::move(b)), info_(std::move(i)), meta_(std::move(m)) {}
+    const ImageInfo& info() const override { return info_; }
+    const MetadataSet& metadata() const override { return meta_; }
+    Status readRows(int64_t y0, int64_t rows, int64_t x0, int64_t width, uint8_t* dst,
+                    size_t stride) override {
+        if (y0 < 0 || x0 < 0 || rows < 0 || width < 0 || y0 + rows > b_.height() || x0 + width > b_.width())
+            return makeError(Errc::invalid_argument, "Row request outside the image");
+        const size_t bpp = b_.bytesPerPixel();
+        for (int64_t y = 0; y < rows; ++y)
+            std::memcpy(dst + static_cast<size_t>(y) * stride, b_.row(y0 + y) + static_cast<size_t>(x0) * bpp,
+                        static_cast<size_t>(width) * bpp);
+        return {};
+    }
+    TiffAccessPath accessPath() const override { return TiffAccessPath::strips; }
+    void setCacheBudget(uint64_t) override {}
+    uint64_t cachedBytes() const override { return static_cast<uint64_t>(b_.rowBytes()) * b_.height(); }
+    uint64_t decodeCount() const override { return 1; }
+    uint64_t restartCount() const override { return 0; }
+
+  private:
+    ImageBuffer b_;
+    ImageInfo info_;
+    MetadataSet meta_;
+};
+
 } // namespace
+
+Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, const TiffOpenOptions& opt) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return makeError(Errc::not_found, "File not found", pathToUtf8(path));
+    const FileFormat f = sniff(path);
+    if (f != FileFormat::png && f != FileFormat::jpeg) return openTiff(path, opt);
+    ImageInfo info;
+    MetadataSet meta;
+    auto b = f == FileFormat::png ? readPng(path, &info, &meta) : readJpeg(path, &info, &meta);
+    if (!b) return b.error();
+    info.width = b->width();
+    info.height = b->height();
+    info.channels = b->channels();
+    info.bitsPerSample = b->bits();
+    return std::unique_ptr<TiffSource>(
+        std::make_unique<DecodedScanSource>(std::move(b.value()), std::move(info), std::move(meta)));
+}
 
 Result<std::string> readXmpPacket(const std::filesystem::path& path) {
     const FileFormat f = sniff(path);
