@@ -331,6 +331,9 @@ void Diagnostics::beginSession() {
     qint64 pid = 0;
     QString host, appName;
     const bool hasInfo = leftBehind && QLockFile(lockPath).getLockInfo(&pid, &host, &appName);
+    // an unreadable lock (empty, or the plain text of builds before #125) has no owner to ask: it is a
+    // session that did not end, and is replaced; QLockFile would take it for a live owner forever
+    if (leftBehind && !hasInfo) QFile::remove(lockPath);
     auto lock = std::make_unique<QLockFile>(lockPath);
     lock->setStaleLockTime(0);
     if (!lock->tryLock(0)) {
