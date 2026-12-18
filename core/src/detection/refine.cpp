@@ -702,11 +702,30 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
         const Vec2 a = q.quad.p[s], b = q.quad.p[(s + 1) % 4];
         return Line{a, normalized(b - a)};
     };
+    // side s of the user's box is the detected side running the same way, whichever corner either lists first
+    Shape det = *detectedOuter;
+    {
+        size_t bestShift = 0;
+        double bestDot = -1e9;
+        for (size_t k = 0; k < 4; ++k) {
+            double dot = 0;
+            for (size_t s = 0; s < 4; ++s) {
+                const Line a = lineOf(seed.outer, s), b = lineOf(*detectedOuter, (s + k) % 4);
+                dot += a.d.x * b.d.x + a.d.y * b.d.y;
+            }
+            if (dot > bestDot) {
+                bestDot = dot;
+                bestShift = k;
+            }
+        }
+        for (size_t s = 0; s < 4; ++s)
+            det.quad.p[s] = detectedOuter->quad.p[(s + bestShift) % 4];
+    }
     const Vec2 c = centroid(seed.outer);
     std::array<Line, 4> outerStart;
     bool differs = false;
     for (size_t s = 0; s < 4; ++s) {
-        const Line m = lineOf(seed.outer, s), f = lineOf(*detectedOuter, s);
+        const Line m = lineOf(seed.outer, s), f = lineOf(det, s);
         const bool detectedOut = std::abs(signedDistance(f, c)) > std::abs(signedDistance(m, c)) + 0.5;
         outerStart[s] = detectedOut ? f : m;
         differs = differs || detectedOut;
@@ -730,7 +749,7 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     const double confirmPx = std::max(8.0, dpi / 25.4);
     std::array<Line, 4> sides;
     for (size_t s = 0; s < 4; ++s) {
-        const Line lu = lineOf(u, s), lv = lineOf(v, s), ld = lineOf(*detectedOuter, s);
+        const Line lu = lineOf(u, s), lv = lineOf(v, s), ld = lineOf(det, s);
         const Vec2 mid = (v.quad.p[s] + v.quad.p[(s + 1) % 4]) * 0.5;
         const bool confirms = std::abs(signedDistance(ld, mid)) <= confirmPx;
         if (mine->measured[s] && theirs->measured[s])
@@ -740,8 +759,12 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
             sides[s] = lu;
         else if (theirs->measured[s])
             sides[s] = confirms ? lv : lu;
-        else
-            sides[s] = outerStart[s]; // no edge anywhere: never inside the detected side (no cut)
+        else {
+            // no edge anywhere: back to the detected side if the user's lies just inside it (no cut), but a
+            // side placed by hand further in, on a print whose edge cannot be seen, stays
+            const Vec2 m = (u.quad.p[s] + u.quad.p[(s + 1) % 4]) * 0.5;
+            sides[s] = std::abs(signedDistance(ld, m)) <= 2.0 * dpi / 25.4 ? outerStart[s] : lu;
+        }
     }
     for (size_t s = 0; s < 4; ++s) {
         auto p = intersect(sides[(s + 3) % 4], sides[s]);

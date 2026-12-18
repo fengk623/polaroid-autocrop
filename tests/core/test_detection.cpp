@@ -452,13 +452,20 @@ TEST(Detection, SnapBringsASidePulledIntoThePaperBack) {
             const Vec2 step = in * (pull / std::hypot(in.x, in.y));
             seed.outer.quad.p[side] = seed.outer.quad.p[side] + step;
             seed.outer.quad.p[(side + 1) % 4] = seed.outer.quad.p[(side + 1) % 4] + step;
-            auto snapped = snapToEdges(*d.src, seed, d.res.dpiUsed, c, &ref->outer);
-            ASSERT_TRUE(snapped.ok());
+            // the detected outline as stored, and with its corners listed from the next one
+            Shape turned = ref->outer;
             for (size_t k = 0; k < 4; ++k)
-                EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - ref->outer.quad.p[k].x,
-                                     snapped->outer.quad.p[k].y - ref->outer.quad.p[k].y),
-                          3.0)
-                    << "pull " << pull << ", side " << side << ", corner " << k;
+                turned.quad.p[k] = ref->outer.quad.p[(k + 1) % 4];
+            for (const Shape* det : {&ref->outer, static_cast<const Shape*>(&turned)}) {
+                auto snapped = snapToEdges(*d.src, seed, d.res.dpiUsed, c, det);
+                ASSERT_TRUE(snapped.ok());
+                for (size_t k = 0; k < 4; ++k)
+                    EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - ref->outer.quad.p[k].x,
+                                         snapped->outer.quad.p[k].y - ref->outer.quad.p[k].y),
+                              3.0)
+                        << "pull " << pull << ", side " << side << ", corner " << k
+                        << (det == &turned ? " (corners listed from the next)" : "");
+            }
         }
 }
 
