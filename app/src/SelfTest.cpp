@@ -2225,12 +2225,25 @@ void SelfTest::runScanRotation() {
     };
     const auto start = shapes();
     std::set<int> uprights;
+    QStringList each; // #126: which print got which direction (cells: 0° top left, 90° top right, 180° bottom
+                      // left, 270° bottom right), with its film type and confidence
     if (const auto* sc = scan())
-        for (const auto& it : sc->items)
+        for (const auto& it : sc->items) {
             uprights.insert(it.upright);
+            const fk::RectI r = fk::boundingRect(it.outer);
+            each << QStringLiteral("(%1,%2) %3 upright %4 conf %5")
+                        .arg(r.x + r.w / 2)
+                        .arg(r.y + r.h / 2)
+                        .arg(QString::fromStdString(it.filmType))
+                        .arg(it.upright)
+                        .arg(it.confidence, 0, 'f', 2);
+        }
     check(QStringLiteral("UX-04 four prints found, in four orientations"),
           start.size() == 4 && uprights.size() == 4,
-          QStringLiteral("%1 prints, %2 different uprights").arg(start.size()).arg(uprights.size()));
+          QStringLiteral("%1 prints, %2 different uprights: %3")
+              .arg(start.size())
+              .arg(uprights.size())
+              .arg(each.join(QStringLiteral("; "))));
     if (start.size() != 4) {
         restoreSettings();
         return;
