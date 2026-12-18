@@ -4,6 +4,7 @@
 Annotations are readable through the checks API even where raw job logs are not; each annotation carries up to
 30 lines (multi-line via %0A), at most 10 per step. Usage: ci-annotate.py <build.log | test-report.xml>
 """
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -20,6 +21,10 @@ def emit(title, lines):
 
 
 def from_log(path):
+    if not os.path.exists(path):
+        # #106: an earlier step (e.g. the dependency build) failed; its own log is the step output
+        print(f"::notice title=No build log::{path} was not written; the failing step is an earlier one")
+        return
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     hits = []

@@ -122,17 +122,45 @@ ExternalProject_Add(lcms2
 )
 
 # U067: WebP scans (decode, with the ICC and XMP chunks through the demuxer). BSD-3-Clause.
-ExternalProject_Add(libwebp
-  LIST_SEPARATOR |
-  GIT_REPOSITORY https://github.com/webmproject/libwebp.git
-  GIT_TAG ${FK_LIBWEBP_TAG}
-  GIT_SHALLOW ON
-  UPDATE_DISCONNECTED ON
-  CMAKE_ARGS ${_common_args} -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF
-             -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF
-             -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF
-             -DWEBP_BUILD_LIBWEBPMUX=ON -DWEBP_USE_THREAD=ON
-)
+set(_webp_args -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF
+               -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF
+               -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF
+               -DWEBP_BUILD_LIBWEBPMUX=ON -DWEBP_USE_THREAD=ON)
+if(CMAKE_OSX_ARCHITECTURES AND _narch GREATER 1)
+  # #106: in a universal build every libwebp SIMD check fails (no SIMD set exists on both slices), and its
+  # cpu.cmake then adds -mno-sse2, with which the SDK's math.h does not compile for x86_64. Build each slice
+  # on its own (keeping SSE2 / NEON) and join the static libraries with lipo.
+  set(_webp_common ${_common_args})
+  list(FILTER _webp_common EXCLUDE REGEX "^-DCMAKE_(OSX_ARCHITECTURES|INSTALL_PREFIX)=")
+  set(_webp_slices "")
+  foreach(_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+    set(_slice_prefix ${CMAKE_BINARY_DIR}/webp-slices/${_arch})
+    ExternalProject_Add(libwebp_${_arch}
+      GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+      GIT_TAG ${FK_LIBWEBP_TAG}
+      GIT_SHALLOW ON
+      UPDATE_DISCONNECTED ON
+      CMAKE_ARGS ${_webp_common} -DCMAKE_INSTALL_PREFIX=${_slice_prefix} -DCMAKE_OSX_ARCHITECTURES=${_arch}
+                 ${_webp_args}
+    )
+    list(APPEND _webp_slices libwebp_${_arch})
+  endforeach()
+  list(GET CMAKE_OSX_ARCHITECTURES 0 _arch0)
+  add_custom_target(libwebp ALL
+    COMMAND ${CMAKE_COMMAND} -DPREFIX=${FK_DEPS_PREFIX} -DSLICES=${CMAKE_BINARY_DIR}/webp-slices
+            "-DARCHS=${_archs}" -DFIRST=${_arch0} -P ${CMAKE_CURRENT_SOURCE_DIR}/lipo-merge.cmake
+    DEPENDS ${_webp_slices}
+    VERBATIM)
+else()
+  ExternalProject_Add(libwebp
+    LIST_SEPARATOR |
+    GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+    GIT_TAG ${FK_LIBWEBP_TAG}
+    GIT_SHALLOW ON
+    UPDATE_DISCONNECTED ON
+    CMAKE_ARGS ${_common_args} ${_webp_args}
+  )
+endif()
 
 ExternalProject_Add(nlohmann_json
   LIST_SEPARATOR |

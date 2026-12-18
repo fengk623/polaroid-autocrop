@@ -20,6 +20,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   Orientation is applied (phone photos stand the right way up) and an EXIF-only resolution is read. Phone
   JPEGs with odd but harmless scan headers still open (#103).
 - A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
+- Release (#106): the macOS universal build compiles libwebp once per architecture and joins the slices with
+  lipo; built for both at once, libwebp turned SSE2 off and the SDK's math.h failed on x86_64.
 - Detection on real samples (#96, #99): single prints cropped to the card and tagged 72 dpi (WeChat, phone
   exports) are found again with their film type; photos without a print (trees, rooms, the sea) no longer get
   made-up low-confidence prints, so they show the "No prints found" triangle.
