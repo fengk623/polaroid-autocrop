@@ -1732,7 +1732,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     std::vector<double> tried;
     const StageA pre = stageA(proxy);
     double bestDpi = 0, bestScore = 0;
-    size_t bestCount = 0;
+    bool bestPartLike = false; // a single print that may be part of the picture (#108)
     bool bestWeak = false;
     // a scan or photo cropped to one print: the guess at which the whole scan is one print of a film type
     // whose card has the scan's shape (#99 left this no score, so 72-dpi single-print scans fell back to the
@@ -1752,7 +1752,11 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
         if (sc > bestScore + 1e-9) {
             bestScore = sc;
             bestDpi = r->dpiUsed;
-            bestCount = r->items.size();
+            bestPartLike =
+                r->items.size() == 1 &&
+                std::any_of(r->items[0].reasons.begin(), r->items[0].reasons.end(), [](const std::string& x) {
+                    return x == "inner_prior_fallback" || x == "refine_residual" || x == "touches_scan_edge";
+                });
             bestWeak = weakEvidence(*r);
         }
         const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
@@ -1779,7 +1783,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     }
     // One print filling the scan, at its card's size: also over a single weaker print inside it (#107: part
     // of the picture taken for a smaller card, 0.32–0.48, in scaled copies of Polaroid crops)
-    if (fillsDpi > 0 && (bestScore < 0.3 || (bestCount == 1 && fillsConf >= bestScore))) {
+    if (fillsDpi > 0 && (bestScore < 0.3 || (bestPartLike && fillsConf >= bestScore))) {
         bestScore = fillsConf;
         bestDpi = fillsDpi;
         bestWeak = false;

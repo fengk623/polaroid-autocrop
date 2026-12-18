@@ -22,7 +22,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
-  weaker print inside it.
+  weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own
+  outline, #108).
 - Detection (#97): prints with patterned frames shown on a blurred background (product shots, like the
   friend's samples) are found by their sharpness, outline snapped to the print's own edge rather than its drop
   shadow; round picture areas inside striped frames are found by their colour step.

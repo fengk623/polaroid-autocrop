@@ -4,6 +4,8 @@
 # none, so the scan shows the "No prints found" triangle (#96).
 # polaroid_22 (as received) and polaroid_93-1k (scaled copy) are Polaroid crops that were taken for an Instax
 # Square or for part of the picture (#107).
+# synthetic-instax-wide-margin-1k: an fkfixture print (seed 4025) with 5 % background around it, 72 dpi; the
+# card itself, not the whole picture (#108).
 # patterned-*: a friend's product shots of patterned and round-frame prints on a blurred copy of themselves
 # (no people; public with the friend's consent, 2026-12-18), tagged 132 or 72 dpi as received (#97).
 set(cases
@@ -11,6 +13,7 @@ set(cases
   "polaroid_13-2k.jpg|1"
   "polaroid_22.jpg|1|polaroid_600"
   "polaroid_93-1k.jpg|1|polaroid_600"
+  "synthetic-instax-wide-margin-1k.jpg|1|instax_wide"
   "decoy-32810014-2k.jpg|0"
   "decoy-32820016-2k.jpg|0"
   "decoy-32840024-2k.jpg|0"
