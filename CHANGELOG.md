@@ -73,6 +73,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Error messages (#114): a library's message that holds "; " itself no longer shows its tail ("last read: …",
   "expected string literal") in the UI; it goes to the log. Self-test FK-011 (#118): an untagged scan's proxy
   for another monitor may differ from the expectation by a rounding level.
+- Japanese right rail (#109): the Geometry choice "切り抜きのみ" is now "切り抜き", so the row fits the 280 px
+  rail (the shorter export button alone did not).
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

@@ -551,7 +551,7 @@
   "Palette (indexed color) TIFFs are not supported": "パレット（インデックスカラー）TIFF には対応していません",
   "Pick": "採用",
   "Picked": "採用",
-  "Pixel crop": "切り抜きのみ",
+  "Pixel crop": "切り抜き",
   "Pixel size": "ピクセルサイズ",
   "Pixels are not bit-identical: %1.": "ピクセルがビット単位で一致していません：%1。",
   "Pixels stay bit-identical to the scan.": "ピクセルはスキャン画像とビット単位で一致します。",
