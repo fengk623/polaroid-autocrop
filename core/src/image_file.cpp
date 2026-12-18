@@ -1,4 +1,5 @@
 // PNG/JPEG readers and writers, whole-file decoding, sink factory (RFC-0003).
+#include "decoded_share.hpp"
 #include "file_safety.hpp"
 #include "fk/color.hpp"
 #include "fk/image_io.hpp"
@@ -693,31 +694,47 @@ class BufferSource final : public ImageSource {
 /// A PNG or JPEG scan, decoded once, served like a TIFF source (U067).
 class DecodedScanSource final : public TiffSource {
   public:
-    DecodedScanSource(ImageBuffer b, ImageInfo i, MetadataSet m)
-        : b_(std::move(b)), info_(std::move(i)), meta_(std::move(m)) {}
-    const ImageInfo& info() const override { return info_; }
-    const MetadataSet& metadata() const override { return meta_; }
+    /// U076: the pixels may be those of another source of the same file (decoded_share.hpp); they are
+    /// never written through a source.
+    explicit DecodedScanSource(std::shared_ptr<const detail::DecodedScan> d) : d_(std::move(d)) {}
+    const ImageInfo& info() const override { return d_->info; }
+    const MetadataSet& metadata() const override { return d_->meta; }
     Status readRows(int64_t y0, int64_t rows, int64_t x0, int64_t width, uint8_t* dst,
                     size_t stride) override {
-        if (y0 < 0 || x0 < 0 || rows < 0 || width < 0 || y0 + rows > b_.height() || x0 + width > b_.width())
+        const ImageBuffer& b = d_->pixels;
+        if (y0 < 0 || x0 < 0 || rows < 0 || width < 0 || y0 + rows > b.height() || x0 + width > b.width())
             return makeError(Errc::invalid_argument, "Row request outside the image");
-        const size_t bpp = b_.bytesPerPixel();
+        const size_t bpp = b.bytesPerPixel();
         for (int64_t y = 0; y < rows; ++y)
-            std::memcpy(dst + static_cast<size_t>(y) * stride, b_.row(y0 + y) + static_cast<size_t>(x0) * bpp,
+            std::memcpy(dst + static_cast<size_t>(y) * stride, b.row(y0 + y) + static_cast<size_t>(x0) * bpp,
                         static_cast<size_t>(width) * bpp);
         return {};
     }
     TiffAccessPath accessPath() const override { return TiffAccessPath::strips; }
     void setCacheBudget(uint64_t) override {}
-    uint64_t cachedBytes() const override { return static_cast<uint64_t>(b_.rowBytes()) * b_.height(); }
+    uint64_t cachedBytes() const override {
+        return static_cast<uint64_t>(d_->pixels.rowBytes()) * d_->pixels.height();
+    }
     uint64_t decodeCount() const override { return 1; }
     uint64_t restartCount() const override { return 0; }
 
   private:
-    ImageBuffer b_;
-    ImageInfo info_;
-    MetadataSet meta_;
+    std::shared_ptr<const detail::DecodedScan> d_;
 };
+
+/// A scan of a format that is decoded whole: the pixels of a live source of the same file, or a decode.
+template <class Read>
+Result<std::unique_ptr<TiffSource>> openDecoded(const std::filesystem::path& path, Read&& read) {
+    auto d = detail::sharedDecodedScan(path, [&]() -> Result<detail::DecodedScan> {
+        detail::DecodedScan s;
+        auto b = read(&s.info, &s.meta);
+        if (!b) return b.error();
+        s.pixels = std::move(b.value());
+        return s;
+    });
+    if (!d) return d.error();
+    return std::unique_ptr<TiffSource>(std::make_unique<DecodedScanSource>(std::move(*d)));
+}
 
 } // namespace
 
@@ -726,39 +743,30 @@ Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, 
     if (!std::filesystem::exists(path, ec))
         return makeError(Errc::not_found, "File not found", pathToUtf8(path));
     const FileFormat f = sniff(path);
-    ImageInfo info;
-    MetadataSet meta;
-    if (isCameraRawExtension(path) && !isDngExtension(path) && f != FileFormat::jpeg &&
-        f != FileFormat::png) {
-        auto raw = readCameraRaw(path, &info, &meta);
-        if (!raw) return raw.error();
-        return std::unique_ptr<TiffSource>(
-            std::make_unique<DecodedScanSource>(std::move(raw.value()), std::move(info), std::move(meta)));
-    }
+    const auto raw = [&](ImageInfo* info, MetadataSet* meta) { return readCameraRaw(path, info, meta); };
+    if (isCameraRawExtension(path) && !isDngExtension(path) && f != FileFormat::jpeg && f != FileFormat::png)
+        return openDecoded(path, raw);
     if (f == FileFormat::tiff || f == FileFormat::dng) {
         if (!looksLikeTiff(path)) return notAnImage(path); // #102: not "Not a readable TIFF file"
         TiffOpenOptions o = opt;
         o.readLinearDng = true;
         auto t = openTiff(path, o);
-        if (!t && isMosaicDngError(t.error())) { // a camera's DNG: developed like any camera raw
-            auto raw = readCameraRaw(path, &info, &meta);
-            if (!raw) return raw.error();
-            return std::unique_ptr<TiffSource>(std::make_unique<DecodedScanSource>(
-                std::move(raw.value()), std::move(info), std::move(meta)));
-        }
+        // a camera's DNG: developed like any camera raw
+        if (!t && isMosaicDngError(t.error())) return openDecoded(path, raw);
         return t;
     }
-    auto b = f == FileFormat::png    ? readPng(path, &info, &meta)
-             : f == FileFormat::jpeg ? readJpeg(path, &info, &meta)
-             : f == FileFormat::webp ? readWebp(path, &info, &meta)
-                                     : readHeic(path, &info, &meta);
-    if (!b) return b.error();
-    info.width = b->width();
-    info.height = b->height();
-    info.channels = b->channels();
-    info.bitsPerSample = b->bits();
-    return std::unique_ptr<TiffSource>(
-        std::make_unique<DecodedScanSource>(std::move(b.value()), std::move(info), std::move(meta)));
+    return openDecoded(path, [&](ImageInfo* info, MetadataSet* meta) -> Result<ImageBuffer> {
+        auto b = f == FileFormat::png    ? readPng(path, info, meta)
+                 : f == FileFormat::jpeg ? readJpeg(path, info, meta)
+                 : f == FileFormat::webp ? readWebp(path, info, meta)
+                                         : readHeic(path, info, meta);
+        if (!b) return b.error();
+        info->width = b->width();
+        info->height = b->height();
+        info->channels = b->channels();
+        info->bitsPerSample = b->bits();
+        return b;
+    });
 }
 
 Result<std::string> readXmpPacket(const std::filesystem::path& path) {

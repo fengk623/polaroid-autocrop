@@ -53,10 +53,13 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.GuessesOnSeveralThreadsGiveTheSameResult` (every field equal on 1 and on 2–4 threads). A data
   race does not have to change the boxes, so CI's job "Core sanitizers" also builds the tests that run several
   threads with ThreadSanitizer and runs them (`ParallelDecode.*`, `ParallelFor.*`, `Detection.Guess*`,
-  `Detection.ParallelDecodingGivesIdenticalDetection`). Locally: configure with
+  `Detection.ParallelDecodingGivesIdenticalDetection`, `DecodedShare.*`). Locally: configure with
   `-DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread`
-  and run `ctest -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding'` (3 min).
-  New code that runs on several threads adds its test to that list.
+  and run `ctest -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding|DecodedShare\.'`
+  (3 min). New code that runs on several threads adds its test to that list.
+- Sources of one whole-file image (U076): `DecodedShare.*` — a second source of an open PNG, JPEG or camera
+  raw file takes the first one's pixels (same rows, one copy accounted, nothing kept after the last source), a
+  changed file is decoded again, opens at the same time decode once, a failed decode is not shared.
 - Damaged files: `TiffMalformed.*` (TIFF) and `ImageMalformed.*` (PNG, JPEG, WebP, Linear DNG, and a mosaic DNG
   read by LibRaw) cut a small valid file at about 60 offsets, damage random bytes of it with a fixed seed and
   put absurd sizes into its header. Each case must end as a picture or an error with a message, without a
