@@ -71,6 +71,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   a pixel, so a corner pulled into the paper snaps to the same edge as the detected one (#119, #121).
   A side that snapping cannot measure (no edge found, e.g. in a dark shadow band) now stays where it is;
   before, each pass pushed it out by about 3 px (#119).
+- Detection (#127): one print with a little background in a file without a usable resolution is typed by
+  the card it fits best (card shape and picture size), not by which card size is tried first: an Instax
+  Square is no longer reported as a Polaroid 600 at the wrong resolution.
 - Problem reports (#125): "the last session did not end normally" no longer follows --version, --help, a bad
   option, a self-test or a second window; only a window that actually ran tracks its end (session.lock now
   holds the owner's process, so a running FrameKeeper is not taken for a crash).

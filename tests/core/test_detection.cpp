@@ -389,6 +389,39 @@ TEST(Detection, SnapToEdgesLeavesAnUnmeasuredSideInPlace) {
             << "corner " << k;
 }
 
+// #127 (and its mirror #107): one print with a little background in a file without a usable resolution is
+// typed by how well it fits a card, not by which card size is tried first. Instax Square (72 x 86, picture
+// 62) and Polaroid 600 (88 x 107, picture 79) have nearly the same shape.
+TEST(Detection, SinglePrintWithoutResolutionGetsTheCardItFitsBest) {
+    struct Case {
+        const char* type;
+        double w, h, ix, iy, iw, ih;
+    };
+    for (const Case& c :
+         {Case{"instax_square", 72, 86, 5, 7, 62, 62}, Case{"polaroid_600", 88, 107, 4.5, 6, 79, 79}})
+        for (double margin : {0.02, 0.05, 0.08}) {
+            TempDir dir;
+            Scene s;
+            Card a;
+            a.w = c.w;
+            a.h = c.h;
+            a.ix = c.ix;
+            a.iy = c.iy;
+            a.iw = c.iw;
+            a.ih = c.ih;
+            s.wMm = a.w * (1 + 2 * margin);
+            s.hMm = a.h * (1 + 2 * margin);
+            s.dpi = 1000.0 / std::max(s.wMm, s.hMm) * 25.4;
+            a.cx = s.wMm / 2 * pxPerMm(s);
+            a.cy = s.hMm / 2 * pxPerMm(s);
+            s.cards = {a};
+            const auto p = writeScene(dir, s, "one.tif", 72);
+            const auto d = detect(p, 0);
+            ASSERT_EQ(d.res.items.size(), 1u) << c.type << " margin " << margin;
+            EXPECT_EQ(d.res.items[0].filmTypeId, c.type) << "margin " << margin;
+        }
+}
+
 // Perf audit #4 (U038a): the proxy and stage B decode row ranges in parallel with one reader each; the
 // detection must be the same, value for value, as the serial pass.
 TEST(Detection, ParallelDecodingGivesIdenticalDetection) {

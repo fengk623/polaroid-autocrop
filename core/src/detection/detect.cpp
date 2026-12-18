@@ -2076,20 +2076,62 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     // a photo or scan of one print (phones, WeChat) has about the card's shape: its card sizes go first
     const double shortPx = static_cast<double>(std::min(info.width, info.height));
     std::vector<double> first;
+    std::vector<std::string> firstType; // the film type whose card size each of `first` comes from
     for (const auto& t : builtinFilmTypes()) {
         const double cl = std::max(t.widthMm, t.heightMm), cs = std::min(t.widthMm, t.heightMm);
         if (std::abs((longPx / shortPx) / (cl / cs) - 1.0) > 0.15) continue;
-        for (double f : {1.0, 1.02, 1.12, 1.25, 1.4})
+        for (double f : {1.0, 1.02, 1.12, 1.25, 1.4}) {
             first.push_back(cl * f);
+            firstType.push_back(t.id);
+        }
     }
-    sizes.insert(sizes.begin(), first.begin(), first.end());
     // the guesses in the order they are tried: one within 3 % of an earlier one is skipped
     std::vector<double> plan;
-    for (double mm : sizes) {
+    std::vector<std::string> planType; // for the card-size guesses at the front; empty for the others
+    const auto add = [&](double mm, const std::string& type) {
         if (std::any_of(plan.begin(), plan.end(), [&](double t) { return std::abs(t / mm - 1.0) < 0.03; }))
-            continue;
+            return;
         plan.push_back(mm);
-    }
+        planType.push_back(type);
+    };
+    for (size_t k = 0; k < first.size(); ++k)
+        add(first[k], firstType[k]);
+    const size_t nFirst = plan.size();
+    for (double mm : sizes)
+        add(mm, {});
+    // #127: a single print found with confidence at one card's size may fit another card of nearly the same
+    // shape better (Instax Square 72 x 86 and Polaroid 88 x 107): such a guess does not end the search while
+    // a card-size guess of another film type is still to come; the one whose print fits its type best wins,
+    // the table's order breaks only a tie
+    struct Ending {
+        double fit, dpi, score;
+        bool partLike, weak;
+        std::string type;
+    };
+    std::vector<Ending> endings;
+    const auto typeFit = [](const DetectedItem& it) {
+        const FilmType* t = findFilmType(it.filmTypeId);
+        if (!t || it.outer.kind != ShapeKind::quad) return 1.0;
+        const auto& q = it.outer.quad.p;
+        const auto len = [](Vec2 a, Vec2 b) { return std::hypot(a.x - b.x, a.y - b.y); };
+        const double w = 0.5 * (len(q[0], q[1]) + len(q[2], q[3])),
+                     h = 0.5 * (len(q[1], q[2]) + len(q[3], q[0]));
+        const double ol = std::max(w, h), os = std::min(w, h);
+        const double cl = std::max(t->widthMm, t->heightMm), cs = std::min(t->widthMm, t->heightMm);
+        if (os <= 0 || cs <= 0) return 1.0;
+        double fit = std::abs((ol / os) / (cl / cs) - 1.0);
+        const bool innerPlaced = std::any_of(it.reasons.begin(), it.reasons.end(), [](const std::string& x) {
+            return x == "inner_prior_fallback" || x == "inner_circle_prior";
+        });
+        if (!innerPlaced && it.inner.kind == ShapeKind::quad) {
+            const auto& p = it.inner.quad.p;
+            const double iw = 0.5 * (len(p[0], p[1]) + len(p[2], p[3])),
+                         ih = 0.5 * (len(p[1], p[2]) + len(p[3], p[0]));
+            const double tis = std::min(t->imageWidthMm, t->imageHeightMm);
+            if (tis > 0) fit += std::abs((std::min(iw, ih) / os) / (tis / cs) - 1.0);
+        }
+        return fit;
+    };
     double bestDpi = 0, bestScore = 0;
     bool bestPartLike = false; // a single print that may be part of the picture (#108)
     bool bestWeak = false;
@@ -2110,7 +2152,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     detail::inOrderAtOnce(
         plan.size(), static_cast<size_t>(std::max(1, detail::detectThreads())),
         [&](size_t i) { return passAt(plan[i]); },
-        [&](size_t, Result<DetectionResult>&& r) {
+        [&](size_t i, Result<DetectionResult>&& r) {
             if (!r) {
                 if (r.error().code == Errc::cancelled) stopped = r.error();
                 return stopped.has_value();
@@ -2150,9 +2192,39 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                     }
                 }
             }
-            return !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
+            const bool ends = !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
+            if (ends && i < nFirst && r->items.size() == 1) {
+                const DetectedItem& it = r->items.front();
+                endings.push_back({typeFit(it), r->dpiUsed, sc,
+                                   std::any_of(it.reasons.begin(), it.reasons.end(),
+                                               [](const std::string& x) {
+                                                   return x == "inner_prior_fallback" ||
+                                                          x == "inner_circle_prior" ||
+                                                          x == "refine_residual" || x == "touches_scan_edge";
+                                               }),
+                                   weakEvidence(*r), it.filmTypeId});
+                // another film type's card-size guess still to come: try it before ending
+                for (size_t j = i + 1; j < nFirst; ++j)
+                    if (std::none_of(endings.begin(), endings.end(),
+                                     [&](const Ending& e) { return e.type == planType[j]; }) &&
+                        planType[j] != planType[i])
+                        return false;
+                return true;
+            }
+            return ends || (!endings.empty() && i + 1 >= nFirst);
         });
     if (stopped) return *stopped;
+    if (!endings.empty()) {
+        // the best fit (the guesses run after the first ending do not count otherwise); an earlier guess
+        // stays unless a later one fits clearly better
+        const Ending* pick = &endings.front();
+        for (const Ending& e : endings)
+            if (e.fit < pick->fit - 0.01) pick = &e;
+        bestScore = pick->score;
+        bestDpi = pick->dpi;
+        bestPartLike = pick->partLike;
+        bestWeak = pick->weak;
+    }
     // One print filling the scan, at its card's size: also over a single weaker print inside it (#107: part
     // of the picture taken for a smaller card, 0.32–0.48, in scaled copies of Polaroid crops)
     if (fillsDpi > 0 && (bestScore < 0.3 || (bestPartLike && fillsConf >= bestScore))) {
