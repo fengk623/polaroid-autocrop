@@ -116,6 +116,6 @@ P.MenuBar {
     P.Menu {
         title: qsTr("Help")
         P.MenuItem { enabled: bar.idle; text: qsTr("FrameKeeper Help"); shortcut: "Ctrl+?"; onTriggered: Qt.openUrlExternally("https://github.com/fengk623/polaroid-autocrop#readme") }
-        P.MenuItem { text: qsTr("Problem Report…"); onTriggered: win.showProblemReport() }
+        P.MenuItem { enabled: bar.idle; text: qsTr("Problem Report…"); onTriggered: win.showProblemReport() }
     }
 }

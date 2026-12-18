@@ -39,6 +39,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Confidence: a single print cropped by the scanner (the scan is one card's size at a trusted DPI tag) is
   "High" (90 %) instead of "Check recommended" (80 %); re-photographed prints and scans without a usable DPI
   still ask for a check.
+- Detection (#115): a photo of one print (camera or phone re-photograph on a desk, laptop or cloth) is found by
+  its bright frame when the background is neither plain nor blurred; between two film types of the same card
+  shape (Instax Square and Polaroid 600) the one whose picture area is found wins. `fkcli detect --dpi D`.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

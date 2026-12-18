@@ -1553,6 +1553,93 @@ struct SharpCard {
 /// copy of itself. The background model cannot separate them (the background has the print's colours), but
 /// the print is sharp and the background is not: the print is the one sharp, card-shaped area away from the
 /// image edges. Scans and phone photos have sharp detail at their edges and are left alone.
+std::optional<SharpCard> finishCard(const cv::ImageF& L, const cv::RotRect& guess, int64_t f, int proxyScale,
+                                    const LabImage& lab, double aspectTol);
+
+/// The proxy's lightness reduced to at most 1200 px (factor `f`).
+cv::ImageF reducedLightness(const LabImage& lab, int64_t& f) {
+    f = std::max<int64_t>(1, (std::max(lab.w, lab.h) + 1199) / 1200);
+    const int64_t w = lab.w / f, h = lab.h / f;
+    cv::ImageF L(w, h);
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x) {
+            double sum = 0;
+            for (int64_t j = 0; j < f; ++j)
+                for (int64_t i = 0; i < f; ++i)
+                    sum += lab.at(x * f + i, y * f + j)[0];
+            L.at(x, y) = static_cast<float>(sum / static_cast<double>(f * f));
+        }
+    return L;
+}
+
+/// #115: a photo of one print (a camera or phone re-photograph): the print's frame is the brightest large
+/// area. Lightness above Otsu's threshold, thin bridges to other bright things (a laptop edge, key labels)
+/// opened away, the frame's inside filled; the largest part clear of the image edges that is a rectangle
+/// of a card's shape (perspective: aspect within 4 %).
+std::optional<SharpCard> findBrightCard(const LabImage& lab, int proxyScale) {
+    int64_t f = 1;
+    const cv::ImageF L = reducedLightness(lab, f);
+    const int64_t w = L.w, h = L.h;
+    if (w < 64 || h < 64) return std::nullopt;
+    // the frame against a dark background: Otsu's threshold; against a light one (a cloth, a table): Otsu's
+    // threshold again among the pixels above the first
+    std::vector<float> values(L.v.begin(), L.v.end());
+    const double thr1 = cv::otsuThreshold(values, 100.0);
+    std::vector<float> upper;
+    for (float v : values)
+        if (v > thr1) upper.push_back(v);
+    std::vector<double> thresholds{std::max(50.0, thr1)};
+    if (upper.size() > values.size() / 10)
+        thresholds.push_back(std::max(50.0, cv::otsuThreshold(upper, 100.0)));
+    const int64_t margin = std::max<int64_t>(2, std::min(w, h) / 100);
+    std::optional<SharpCard> best;
+    int64_t bestArea = 0;
+    for (double thr : thresholds) {
+        cv::Mask m(w, h);
+        for (size_t i = 0; i < m.v.size(); ++i)
+            m.v[i] = L.v[i] > thr ? 1 : 0;
+        cv::openMask(m, static_cast<int>(std::max<int64_t>(2, std::min(w, h) / 60)));
+        cv::closeMask(m,
+                      static_cast<int>(std::max<int64_t>(2, std::min(w, h) / 80))); // a smudge on the frame
+        cv::fillHoles(m);
+        std::vector<int32_t> labels;
+        const auto comps = cv::connectedComponents(m, labels);
+        for (const auto& c : comps) {
+            if (c.area <= bestArea) continue;
+            if (c.x0 < margin || c.y0 < margin || c.x1 >= w - margin || c.y1 >= h - margin) continue;
+            const double frac = static_cast<double>(c.area) / static_cast<double>(w * h);
+            if (frac < 0.05 || frac > 0.9) continue;
+            const cv::RotRect guess = cv::minAreaRect(cv::convexHull(c.boundaryCorners));
+            if (static_cast<double>(c.area) < 0.9 * guess.area()) {
+                // a frame ring whose inside did not fill (a dark smudge breaks it): its band just inside the
+                // rectangle must be this component nearly all round
+                const Quad q = guess.quad();
+                const double inset = 0.02 * std::min(guess.w, guess.h);
+                int hit = 0, n = 0;
+                for (size_t i = 0; i < 4; ++i)
+                    for (int k = 0; k < 50; ++k) {
+                        Vec2 pt = q.p[i] + (q.p[(i + 1) % 4] - q.p[i]) * ((k + 0.5) / 50.0);
+                        const Vec2 d = guess.c - pt;
+                        const double len = std::hypot(d.x, d.y);
+                        if (len > 0) pt = pt + d * (inset / len);
+                        const auto px = static_cast<int64_t>(pt.x), py = static_cast<int64_t>(pt.y);
+                        ++n;
+                        if (px >= 0 && py >= 0 && px < w && py < h &&
+                            labels[static_cast<size_t>(py * w + px)] == c.label)
+                            ++hit;
+                    }
+                if (hit < 0.7 * n) continue;
+            }
+            if (auto card = finishCard(L, guess, f, proxyScale, lab, 0.04)) {
+                best = std::move(card);
+                bestArea = c.area;
+            }
+        }
+        if (best) break;
+    }
+    return best;
+}
+
 std::optional<SharpCard> findSharpCard(const LabImage& lab, int proxyScale) {
     const int64_t f = std::max<int64_t>(1, (std::max(lab.w, lab.h) + 1199) / 1200);
     const int64_t w = lab.w / f, h = lab.h / f;
@@ -1613,6 +1700,13 @@ std::optional<SharpCard> findSharpCard(const LabImage& lab, int proxyScale) {
     if (!card) return std::nullopt;
     const cv::RotRect guess = cv::minAreaRect(cv::convexHull(card->boundaryCorners));
     if (static_cast<double>(card->area) < 0.85 * guess.area()) return std::nullopt;
+    return finishCard(L, guess, f, proxyScale, lab, 0.03);
+}
+
+/// The card outline snapped to its lightness steps, the DPI of every film type of its shape (aspect within
+/// `aspectTol`), and its mask at proxy size. `f`: the reduction of `L` from the proxy.
+std::optional<SharpCard> finishCard(const cv::ImageF& L, const cv::RotRect& guess, int64_t f, int proxyScale,
+                                    const LabImage& lab, double aspectTol) {
     const auto outline = snapToSteps(L, guess);
     if (!outline) return std::nullopt;
     const cv::RotRect r = cv::minAreaRect(cv::convexHull({outline->p.begin(), outline->p.end()}));
@@ -1620,7 +1714,7 @@ std::optional<SharpCard> findSharpCard(const LabImage& lab, int proxyScale) {
     const double shortPx = std::min(r.w, r.h), longPx = std::max(r.w, r.h);
     for (const FilmType& t : builtinFilmTypes()) {
         const double ta = std::min(t.widthMm, t.heightMm), tb = std::max(t.widthMm, t.heightMm);
-        if (std::abs((longPx / shortPx) / (tb / ta) - 1.0) > 0.03) continue;
+        if (std::abs((longPx / shortPx) / (tb / ta) - 1.0) > aspectTol) continue;
         const double dpi = longPx * static_cast<double>(f * proxyScale) * 25.4 / tb;
         if (std::none_of(out.dpiGuesses.begin(), out.dpiGuesses.end(),
                          [&](double d) { return std::abs(d / dpi - 1.0) < 0.01; }))
@@ -1650,6 +1744,7 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
     StageA sa = stageA(proxy);
     if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
     auto card = findSharpCard(sa.lab, proxy.scale);
+    if (!card) card = findBrightCard(sa.lab, proxy.scale); // #115: a re-photographed print
     if (!card) return std::nullopt;
     sa.sharpMask = std::move(card->mask);
     const ImageInfo& info = src.info();
@@ -1663,7 +1758,17 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
         auto r = detectWithDpi(src, proxy, p, cancel, {}, &sa);
         if (!r && r.error().code == Errc::cancelled) return Result<DetectionResult>(r.error());
         if (!r || !hasTypedPrint(*r)) continue;
-        if (!best || probeScore(*r) > probeScore(**best)) best = std::move(r);
+        // #115: two film types of one card shape (Instax Square and Polaroid 600 are both 1 : 1.2) differ in
+        // where the picture sits: the guess whose picture area was found, not placed by the prior, wins a tie
+        auto cardScore = [](const DetectionResult& d) {
+            const bool placed = std::any_of(d.items.begin(), d.items.end(), [](const DetectedItem& it) {
+                return std::any_of(it.reasons.begin(), it.reasons.end(), [](const std::string& x) {
+                    return x == "inner_prior_fallback" || x == "inner_circle_prior";
+                });
+            });
+            return probeScore(d) - (placed ? 0.05 : 0.0);
+        };
+        if (!best || cardScore(*r) > cardScore(**best)) best = std::move(r);
     }
     if (!best || trusted) return best;
     auto& w = (*best)->warnings;

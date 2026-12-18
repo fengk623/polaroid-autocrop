@@ -25,7 +25,8 @@ int usage() {
         << "  fkcli --version\n"
         << "  fkcli info <scan.tif>\n"
         << "  fkcli integrity <scan.tif>\n"
-        << "  fkcli detect <scan.tif> [--expected N] [--no-refine] [--json out.json] [--overlay out.png]\n"
+        << "  fkcli detect <scan.tif> [--expected N] [--dpi D] [--no-refine] [--json out.json] [--overlay "
+           "out.png]\n"
         << "  fkcli eval <corpus-dir> [--json report.json] [--enforce] [--overlays dir] [--limit N]\n"
         << "  fkcli realeval <gt.json>... --scans DIR [--json report.json] [--enforce]\n"
         << "  fkcli maskeval <scan.tif>... [--json report.json]   (composite mask at the image-area edge)\n"
@@ -59,7 +60,7 @@ struct Detected {
     fk::DetectionResult det;
 };
 
-fk::Result<Detected> openAndDetect(const std::string& path, int expected, bool refine) {
+fk::Result<Detected> openAndDetect(const std::string& path, int expected, bool refine, double dpi = 0) {
     Detected d;
     auto s = fk::openScan(fk::pathFromUtf8(path));
     if (!s) return s.error();
@@ -71,6 +72,7 @@ fk::Result<Detected> openAndDetect(const std::string& path, int expected, bool r
     fk::DetectParams params;
     params.expectedCount = expected;
     params.refine = refine;
+    params.dpiOverride = dpi;
     auto r = fk::detectPrints(*d.src, d.proxy, params, c, {});
     if (!r) return r.error();
     d.det = std::move(*r);
@@ -112,7 +114,8 @@ int cmdIntegrity(const Args& a) {
 
 int cmdDetect(const Args& a) {
     const auto t0 = std::chrono::steady_clock::now();
-    auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), !a.has("no-refine"));
+    auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), !a.has("no-refine"),
+                           a.num("dpi", 0));
     if (!d) return fail(d.error());
     json j = detectionToJson(d->det);
     j["seconds"] = secondsSince(t0);

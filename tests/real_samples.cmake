@@ -8,6 +8,8 @@
 # card itself, not the whole picture (#108).
 # patterned-*: a friend's product shots of patterned and round-frame prints on a blurred copy of themselves
 # (no people; public with the friend's consent, 2026-12-18), tagged 132 or 72 dpi as received (#97).
+# raf-*: Scott's Fujifilm X-T4 re-photographs of Instax Square prints (on a laptop, keyboard in view),
+# developed by LibRaw and scaled to 2k, no DPI tag (#115; originals on branch testdata/raw-2026-12).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
@@ -20,7 +22,9 @@ set(cases
   "patterned-491-2k.jpg|1|polaroid_round"
   "patterned-492-2k.jpg|1|polaroid_600"
   "patterned-494-2k.jpg|1|polaroid_round"
-  "patterned-496-2k.jpg|1|polaroid_600")
+  "patterned-496-2k.jpg|1|polaroid_600"
+  "raf-7431-2k.jpg|1|instax_square"
+  "raf-7435-2k.jpg|1|instax_square")
 foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)
