@@ -23,6 +23,12 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Import: camera raw files (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus/OM, Phase One IIQ
   and mosaic DNG) open as scans through LibRaw 0.22.3 (LGPL-2.1, static; licence texts in `licenses/`),
   developed with the camera's white balance into 16-bit ProPhoto RGB.
+- Detection (#98): a print cropped in the scanner whose scan has exactly one card's size at its tagged DPI keeps
+  that DPI; the dark part of the picture no longer rescales it and becomes a small "Instax Mini".
+- Detection (#107): a round picture's inner-circle guess on a single print no longer beats the whole-scan print.
+- Canvas: the resize arrow follows the edge on screen (top and bottom edges show an up-down arrow; tilted
+  prints the diagonal ones). The navigator can be collapsed to a button and floated anywhere on the canvas
+  (title bar buttons, drag, or right-click); its state is remembered.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

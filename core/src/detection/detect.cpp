@@ -1755,7 +1755,8 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
             bestPartLike =
                 r->items.size() == 1 &&
                 std::any_of(r->items[0].reasons.begin(), r->items[0].reasons.end(), [](const std::string& x) {
-                    return x == "inner_prior_fallback" || x == "refine_residual" || x == "touches_scan_edge";
+                    return x == "inner_prior_fallback" || x == "inner_circle_prior" ||
+                           x == "refine_residual" || x == "touches_scan_edge";
                 });
             bestWeak = weakEvidence(*r);
         }
@@ -1922,7 +1923,12 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         const double minArea = 0.6 * minCard / (mmpp * mmpp);
         // Effective resolution: scanner software may scale the output (e.g. 103 %) while the file keeps the
         // nominal DPI. Components with a card's aspect ratio (±2 %) and size (±6 %) measure the scale.
-        if (tol.mm < 4.0) {
+        // #98: a scan that is itself the size of one card at its tagged DPI is a print cropped in the
+        // scanner; the tag is right, and a component inside it (the dark part of the picture) must not
+        // rescale it
+        const bool scanSizedAsCard =
+            scanIsOneCard(static_cast<double>(lab.w) * mmpp, static_cast<double>(lab.h) * mmpp);
+        if (tol.mm < 4.0 && !scanSizedAsCard) {
             std::vector<double> ratios;
             for (const auto& comp : comps) {
                 if (comp.area < minArea) continue;

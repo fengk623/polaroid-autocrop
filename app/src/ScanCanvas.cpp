@@ -1244,15 +1244,40 @@ void ScanCanvas::hoverMoveEvent(QHoverEvent* e) {
         return;
     }
     if (auto h = hitHandle(e->position())) {
+        // Scott 2026-12-18: the resize arrow points the way the handle moves on screen (top/bottom edges:
+        // up-down, left/right edges: left-right, tilted prints: the diagonal arrows)
+        const auto directionCursor = [](QPointF dir) {
+            const double a = std::fmod(std::atan2(dir.y(), dir.x()) * 180.0 / 3.14159265358979323846 + 360.0,
+                                       180.0); // 0..180
+            if (a < 22.5 || a >= 157.5) return Qt::SizeHorCursor;
+            if (a < 67.5) return Qt::SizeFDiagCursor; // ↘ (screen y points down)
+            if (a < 112.5) return Qt::SizeVerCursor;
+            return Qt::SizeBDiagCursor;
+        };
+        const fk::Shape* s = currentShape(h->outer);
         switch (h->kind) {
         case fk::EditHandle::move:
         case fk::EditHandle::center:
             setCursor(Qt::SizeAllCursor);
             break;
         case fk::EditHandle::edge:
+            if (s && s->kind == fk::ShapeKind::quad) {
+                // the edge moves along its normal
+                const QPointF a = toScreen(s->quad.p[h->index]), b = toScreen(s->quad.p[(h->index + 1) % 4]);
+                setCursor(directionCursor(QPointF(-(b.y() - a.y()), b.x() - a.x())));
+            } else {
+                setCursor(Qt::SizeHorCursor);
+            }
+            break;
         case fk::EditHandle::radiusX:
         case fk::EditHandle::radiusY:
-            setCursor(Qt::SizeHorCursor);
+            if (s && s->kind == fk::ShapeKind::ellipse) {
+                const QPointF c = toScreen(s->ellipse.c);
+                const QPointF r = toScreen(fk::ellipseHandle(s->ellipse, h->kind == fk::EditHandle::radiusX));
+                setCursor(directionCursor(r - c));
+            } else {
+                setCursor(Qt::SizeHorCursor);
+            }
             break;
         default:
             setCursor(Qt::CrossCursor);

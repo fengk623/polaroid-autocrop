@@ -4708,6 +4708,33 @@ void SelfTest::runWorkspaces() {
         if (rec) app_->setOuterNumeric(itemId, 0, rec->outer.quad.p[0].x + 1, rec->outer.quad.p[0].y);
         settle();
         const QString src1 = nav ? nav->property("source").toString() : QString();
+        // Scott 2026-12-18: the navigator collapses to a button and floats where it is put
+        {
+            QQuickItem* panel = findItem(QStringLiteral("navigator"));
+            QQuickItem* restore = findItem(QStringLiteral("navigatorRestoreButton"));
+            const double dockedX = panel ? panel->x() : -1;
+            app_->setSetting(QStringLiteral("navigatorCollapsed"), true);
+            settle();
+            const bool collapsed = panel && restore && !panel->isVisible() && restore->isVisible();
+            app_->setSetting(QStringLiteral("navigatorCollapsed"), false);
+            app_->setSetting(QStringLiteral("navigatorX"), 0.5);
+            app_->setSetting(QStringLiteral("navigatorY"), 0.5);
+            app_->setSetting(QStringLiteral("navigatorFloating"), true);
+            settle();
+            const double floatX = panel ? panel->x() : -1;
+            const bool floating =
+                panel && restore && panel->isVisible() && !restore->isVisible() && floatX < dockedX - 20;
+            app_->setSetting(QStringLiteral("navigatorFloating"), false);
+            app_->setSetting(QStringLiteral("navigatorX"), 1.0);
+            app_->setSetting(QStringLiteral("navigatorY"), 1.0);
+            settle();
+            check(QStringLiteral("Navigator collapses to a button and floats where it is put"),
+                  collapsed && floating && panel->x() == dockedX,
+                  QStringLiteral("collapsed %1, docked x %2, floating x %3")
+                      .arg(collapsed)
+                      .arg(dockedX)
+                      .arg(floatX));
+        }
         app_->undo();
         QMetaObject::invokeMethod(cv, "fit");
         settle();

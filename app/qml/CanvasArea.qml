@@ -121,14 +121,24 @@ Item {
         Badge { chip: true; text: qsTr("%1-bit").arg(App.currentScan.bits || 0) }
         Badge { chip: true; text: App.currentScan.dpi > 0 ? qsTr("%1 dpi").arg(Math.round(App.currentScan.dpi)) : qsTr("DPI unknown") }
     }
-    // navigator (zoomed past fit)
+    // navigator (zoomed past fit). Scott 2026-12-18: it can be collapsed to a small button and taken off its
+    // corner as a floating panel (drag its title bar; the buttons or the right-click menu dock it again), so it
+    // never has to cover the part of the picture being edited. Mode and position are remembered.
+    readonly property bool navWanted: !scanCanvas.atFit && App.currentScanId.length > 0
+    readonly property bool navCollapsed: App.settings.navigatorCollapsed === true
+    readonly property bool navFloating: App.settings.navigatorFloating === true
+    function navClampX(x) { return Math.max(4, Math.min(area.width - nav.width - 4, x)) }
+    function navClampY(y) { return Math.max(4, Math.min(area.height - nav.height - 4, y)) }
     Rectangle {
         id: nav
-        visible: !scanCanvas.atFit && App.currentScanId.length > 0
-        width: 200; height: 150
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 12
+        objectName: "navigator"
+        visible: area.navWanted && !area.navCollapsed
+        width: 200; height: 150 + navBar.height
+        // docked: bottom right corner; floating: where it was left (fractions of the canvas, kept on screen)
+        x: area.navFloating ? area.navClampX((App.settings.navigatorX ?? 1) * area.width - width)
+                            : area.width - width - 12
+        y: area.navFloating ? area.navClampY((App.settings.navigatorY ?? 1) * area.height - height)
+                            : area.height - height - 12
         color: Theme.surfaceWell
         border.color: Theme.lineSection
         // P4: read again only when the scan's picture changes (the URL carries a revision; the rotation reloads it
@@ -138,40 +148,119 @@ Item {
             target: App
             function onScanImageChanged(id) { if (id === App.currentScanId) nav.rev++ }
         }
-        Image {
-            id: navImg
-            objectName: "navigatorImage"
-            anchors.fill: parent
-            anchors.margins: 4
-            source: nav.visible && navImg.visible && App.currentScanId.length
-                    ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + nav.rev : ""
-            sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
-            asynchronous: true
-            fillMode: Image.PreserveAspectFit
-            cache: false
-            visible: scanCanvas.mode === "scan"
-        }
+        // title bar: drag to float or move; buttons to dock/float and collapse
         Rectangle {
-            visible: navImg.visible
-            readonly property rect v: scanCanvas.navigatorView
-            x: navImg.x + (navImg.width - navImg.paintedWidth) / 2 + v.x * navImg.paintedWidth
-            y: navImg.y + (navImg.height - navImg.paintedHeight) / 2 + v.y * navImg.paintedHeight
-            width: v.width * navImg.paintedWidth
-            height: v.height * navImg.paintedHeight
-            color: "transparent"
-            border.color: Theme.textPrimary
-            border.width: 1
-        }
-        MouseArea {
-            anchors.fill: parent
-            function go(m) {
-                const ox = navImg.x + (navImg.width - navImg.paintedWidth) / 2, oy = navImg.y + (navImg.height - navImg.paintedHeight) / 2
-                scanCanvas.centerOnRelative((m.x - ox) / navImg.paintedWidth, (m.y - oy) / navImg.paintedHeight)
+            id: navBar
+            objectName: "navigatorBar"
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            anchors.margins: 1
+            height: 22
+            color: Theme.badgeFill
+            MouseArea {
+                id: navDrag
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                property point grab
+                property bool moved: false
+                onPressed: (m) => {
+                    if (m.button === Qt.RightButton) { navMenu.popup(navBar, m.x, m.y); return }
+                    grab = Qt.point(m.x, m.y); moved = false
+                }
+                onPositionChanged: (m) => {
+                    if (!pressed || !(m.buttons & Qt.LeftButton)) return
+                    const p = mapToItem(area, m.x, m.y)
+                    if (!moved && Math.abs(m.x - grab.x) + Math.abs(m.y - grab.y) < 4) return
+                    moved = true
+                    const nx = area.navClampX(p.x - grab.x - navBar.anchors.margins)
+                    const ny = area.navClampY(p.y - grab.y - navBar.anchors.margins)
+                    App.setSetting("navigatorX", (nx + nav.width) / area.width)
+                    App.setSetting("navigatorY", (ny + nav.height) / area.height)
+                    if (!area.navFloating) App.setSetting("navigatorFloating", true)
+                }
+                onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) App.setSetting("navigatorFloating", !area.navFloating) }
             }
-            onPressed: (m) => go(m)
-            onPositionChanged: (m) => { if (pressed) go(m) }
+            Text {
+                anchors.left: parent.left; anchors.leftMargin: 6; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Navigator")
+                font.pixelSize: Theme.fontCaption
+                color: Theme.textPrimary
+            }
+            Row {
+                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                ToolBtn {
+                    objectName: "navigatorFloatButton"
+                    implicitWidth: 22; implicitHeight: 22; iconSize: 14
+                    iconName: area.navFloating ? "dockCorner" : "floatWindow"
+                    tip: area.navFloating ? qsTr("Dock in the corner") : qsTr("Float (or drag the title bar)")
+                    onClicked: App.setSetting("navigatorFloating", !area.navFloating)
+                }
+                ToolBtn {
+                    objectName: "navigatorCollapseButton"
+                    implicitWidth: 22; implicitHeight: 22; iconSize: 14
+                    iconName: "chevronDown"
+                    tip: qsTr("Collapse navigator")
+                    onClicked: App.setSetting("navigatorCollapsed", true)
+                }
+            }
         }
-        FkButton { text: qsTr("Fit"); anchors.top: parent.bottom; anchors.right: parent.right; anchors.topMargin: -32; anchors.rightMargin: 4; implicitHeight: 24; onClicked: scanCanvas.fit() }
+        FkMenu {
+            id: navMenu
+            objectName: "navigatorMenu"
+            FkMenuItem { text: area.navFloating ? qsTr("Dock in the corner") : qsTr("Float"); onTriggered: App.setSetting("navigatorFloating", !area.navFloating) }
+            FkMenuItem { text: qsTr("Collapse navigator"); onTriggered: App.setSetting("navigatorCollapsed", true) }
+        }
+        Item {
+            id: navBody
+            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+            anchors.top: navBar.bottom
+            Image {
+                id: navImg
+                objectName: "navigatorImage"
+                anchors.fill: parent
+                anchors.margins: 4
+                source: nav.visible && navImg.visible && App.currentScanId.length
+                        ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + nav.rev : ""
+                sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+                asynchronous: true
+                fillMode: Image.PreserveAspectFit
+                cache: false
+                visible: scanCanvas.mode === "scan"
+            }
+            Rectangle {
+                visible: navImg.visible
+                readonly property rect v: scanCanvas.navigatorView
+                x: navImg.x + (navImg.width - navImg.paintedWidth) / 2 + v.x * navImg.paintedWidth
+                y: navImg.y + (navImg.height - navImg.paintedHeight) / 2 + v.y * navImg.paintedHeight
+                width: v.width * navImg.paintedWidth
+                height: v.height * navImg.paintedHeight
+                color: "transparent"
+                border.color: Theme.textPrimary
+                border.width: 1
+            }
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                function go(m) {
+                    const ox = navImg.x + (navImg.width - navImg.paintedWidth) / 2, oy = navImg.y + (navImg.height - navImg.paintedHeight) / 2
+                    scanCanvas.centerOnRelative((m.x - ox) / navImg.paintedWidth, (m.y - oy) / navImg.paintedHeight)
+                }
+                onPressed: (m) => { if (m.button === Qt.RightButton) navMenu.popup(navBody, m.x, m.y); else go(m) }
+                onPositionChanged: (m) => { if (pressed && (m.buttons & Qt.LeftButton)) go(m) }
+            }
+            FkButton { text: qsTr("Fit"); anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 4; anchors.rightMargin: 4; implicitHeight: 24; onClicked: scanCanvas.fit() }
+        }
+    }
+    // collapsed navigator: one small button in the corner brings it back
+    FkButton {
+        objectName: "navigatorRestoreButton"
+        visible: area.navWanted && area.navCollapsed
+        anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12
+        implicitHeight: 26
+        iconName: "navigator"
+        text: qsTr("Navigator")
+        ToolTip.visible: hovered; ToolTip.delay: 600; ToolTip.text: qsTr("Show navigator")
+        onClicked: App.setSetting("navigatorCollapsed", false)
     }
     // empty state
     ColumnLayout {
