@@ -42,7 +42,7 @@ The corresponding Qt source code of this version (unmodified Qt 6.8.3):
 
 ## Windows runtime and installer
 
-- Microsoft Visual C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`), shipped next to the
+- Microsoft Visual C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vcomp140.dll`), shipped next to the
   app: redistributed under the Microsoft Visual Studio licence terms for distributable code.
 - The installer is built with Inno Setup (Inno Setup License); the installer and uninstaller program are not
   part of the app.

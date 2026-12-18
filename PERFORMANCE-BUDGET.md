@@ -238,5 +238,30 @@ change (run 50270974586): Linux x64 2.89 s, macOS arm64 3.12 s, Windows x64 4.67
 Linux and macOS find 3 (#105: equal-score cuts ranked in the standard library's order; fixed by a chosen
 order, see `docs/PROGRESS.md`). Not measured: the old code on macOS and Windows, real scans of touching prints.
 
+### 3.7 Camera raw: LibRaw with OpenMP (#124, U071), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, RelWithDebInfo, idle. Before = d3d34b2 (LibRaw
+0.22.3 without OpenMP), after = this commit (the same LibRaw built with `-fopenmp`). Files: three Fujifilm X-T4
+RAF (X-Trans, 26 MP, 56 MB each) of branch `testdata/raw-2026-12`. One run each.
+
+| Step | Before | After |
+| --- | --- | --- |
+| `fkcli info` (open = develop), DSCF7431 / 7435 / 9830 | 12.1 / 12.0 / 11.8 s | 4.1 / 4.1 / 3.8 s |
+| `fkcli detect --expected 0`, DSCF7431 | 16.2 s | 8.1 s |
+| Peak RSS of `fkcli info` | 478 MB | 549 MB |
+| LibRaw `dcraw_process` alone, DSCF7431, 1 / 2 / 4 threads (`OMP_NUM_THREADS`) | 12.75 s | 11.82 / 6.25 / 3.66 s |
+
+The developed pixels are bit-identical before and after for all three files and at 1, 2 and 4 threads (FNV-1a
+of the 16-bit output: `9f866b487dd0b45a`, `17f44aab463a8e0a`, `e3d0b1fe45d40a7f`), and the detection JSON of
+DSCF7431 without its timings is the same. Before the change 14 of 14 stack samples of an open were in
+`LibRaw::xtrans_interpolate` on one thread; LibRaw runs its tiles under `#pragma omp parallel for` when built
+with OpenMP. Guard: `CameraRaw.SamePixelsOnOneThreadAndOnMany` (an X-Trans mosaic DNG of 3 × 2 tiles, one
+thread against at least four).
+
+Not changed and not measured: macOS (Apple clang has no OpenMP runtime, LibRaw stays on one thread there);
+Windows (by CI only; a desktop with more threads was not measured). Left in `fkcli detect` after the open:
+about 4 s in the scale search of `detectMeasured` for a file without a trusted DPI (the mask of the
+1390 × 2082 proxy is closed, filled and labelled again for every guess); `secondsDetect` in the JSON counts the
+last pass only (0.2 s). The app still develops a raw file again for every `openScan`.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

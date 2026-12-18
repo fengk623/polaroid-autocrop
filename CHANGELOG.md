@@ -26,6 +26,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Import: camera raw files (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus/OM, Phase One IIQ
   and mosaic DNG) open as scans through LibRaw 0.22.3 (LGPL-2.1, static; licence texts in `licenses/`),
   developed with the camera's white balance into 16-bit ProPhoto RGB.
+- Camera raw (#124): files open about three times faster on a four-core PC (a 26 MP Fujifilm RAF: 12 s → 4 s),
+  with the same pixels: LibRaw now uses all cores on Windows and Linux. macOS is unchanged.
 - Detection (#98): a print cropped in the scanner whose scan has exactly one card's size at its tagged DPI keeps
   that DPI; the dark part of the picture no longer rescales it and becomes a small "Instax Mini".
 - Detection (#107): a round picture's inner-circle guess on a single print no longer beats the whole-scan print.
