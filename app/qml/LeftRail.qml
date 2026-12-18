@@ -272,7 +272,9 @@ Rectangle {
                             color: Theme.warning
                         }
                     }
-                    RowLayout {
+                    // FK-009 (ja on Windows): the two buttons side by side were wider than the 254 px rail; they wrap
+                    Flow {
+                        Layout.fillWidth: true
                         spacing: 6
                         FkButton {
                             text: qsTr("Detect again")
