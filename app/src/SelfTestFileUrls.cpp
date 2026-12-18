@@ -162,7 +162,7 @@ void SelfTest::runImportScanUrls(QQmlEngine* engine, const QString& base) {
             got << viaQml;
         }
         for (const QString& p : got) {
-            bool ok = isTiffScanName(p);
+            bool ok = isScanName(p);
 #ifdef Q_OS_WIN
             ok = ok && QDir::fromNativeSeparators(p) == QDir::fromNativeSeparators(sh.winPath);
 #else

@@ -2572,8 +2572,9 @@ void AppController::importScans(const QVariantList& urls) {
                    QStringLiteral("warning"));
             continue;
         }
-        if (!isTiffScanName(path)) {
-            notify(tr("Skipped %1: only TIFF scans can be imported.").arg(QFileInfo(path).fileName()),
+        if (!isScanName(path)) { // U067: every scan format, not only TIFF (CI self-test F01 U067)
+            notify(tr("Skipped %1: only TIFF, JPEG, PNG, WebP, HEIC or DNG scans can be imported.")
+                       .arg(QFileInfo(path).fileName()),
                    QStringLiteral("warning"));
             continue;
         }
@@ -2620,12 +2621,9 @@ void AppController::importScans(const QVariantList& urls) {
 }
 
 namespace {
-/// U067: a scan file by its name (TIFF, JPEG, PNG; any case)
+/// U067: a scan file by its name (every import format; any case)
 bool hasScanExtension(const QString& file) {
-    const QString l = file.toLower();
-    for (const char* e : {".tif", ".tiff", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".dng"})
-        if (l.endsWith(QLatin1String(e))) return true;
-    return false;
+    return isScanName(file);
 }
 
 /// A graded file rather than a scan: it carries our IDs or an export name (`…_EDIT_v001`, `…_P01_EDIT-x`)

@@ -688,7 +688,7 @@
   "Single": "单张",
   "Single (E)": "单张（E）",
   "Size": "尺寸",
-  "Skipped %1: only TIFF scans can be imported.": "已跳过 %1：只能导入 TIFF 扫描件。",
+  "Skipped %1: only TIFF, JPEG, PNG, WebP, HEIC or DNG scans can be imported.": "已跳过 %1：只能导入 TIFF、JPEG、PNG、WebP、HEIC 或 DNG 扫描件。",
   "Skipped (no graded file relinked): %1": "已跳过（未回传调色后文件）：%1",
   "Snap Outer to Edges": "外框吸附边缘",
   "Snap to edges": "吸附边缘",

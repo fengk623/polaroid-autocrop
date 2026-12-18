@@ -688,7 +688,7 @@
   "Single": "單張",
   "Single (E)": "單張（E）",
   "Size": "尺寸",
-  "Skipped %1: only TIFF scans can be imported.": "已略過 %1：只能匯入 TIFF 掃描檔。",
+  "Skipped %1: only TIFF, JPEG, PNG, WebP, HEIC or DNG scans can be imported.": "已略過 %1：只能匯入 TIFF、JPEG、PNG、WebP、HEIC 或 DNG 掃描檔。",
   "Skipped (no graded file relinked): %1": "已略過（未回傳調色後檔案）：%1",
   "Snap Outer to Edges": "外框貼齊邊緣",
   "Snap to edges": "貼齊邊緣",

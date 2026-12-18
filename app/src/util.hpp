@@ -35,8 +35,9 @@ QString withoutExtendedPrefix(const QString& path);
 /// `%E6%8B%B7%E8%B2%9D`) give the local path on every OS; a plain path is never parsed as a URL (`C:` is not
 /// a scheme).
 QString localPath(const QVariant& v);
-/// W-M2: what File ▸ Import Scans accepts: a `.tif` / `.tiff` name in any letter case.
-bool isTiffScanName(const QString& path);
+/// W-M2, U067: what File ▸ Import Scans accepts: a TIFF, JPEG, PNG, WebP, HEIC or DNG name in any letter
+/// case.
+bool isScanName(const QString& path);
 inline QPointF toQ(fk::Vec2 v) {
     return {v.x, v.y};
 }

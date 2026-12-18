@@ -688,7 +688,7 @@
   "Single": "1 枚",
   "Single (E)": "1 枚 (E)",
   "Size": "サイズ",
-  "Skipped %1: only TIFF scans can be imported.": "%1 をスキップしました：読み込めるのは TIFF のスキャン画像のみです。",
+  "Skipped %1: only TIFF, JPEG, PNG, WebP, HEIC or DNG scans can be imported.": "%1 をスキップしました：読み込めるのは TIFF、JPEG、PNG、WebP、HEIC、DNG のスキャン画像のみです。",
   "Skipped (no graded file relinked): %1": "スキップ（補正済みファイルが再リンクされていません）：%1",
   "Snap Outer to Edges": "外枠をエッジにスナップ",
   "Snap to edges": "エッジにスナップ",

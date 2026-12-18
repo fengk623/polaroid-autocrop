@@ -28,9 +28,11 @@ QString localPath(const QVariant& v) {
     return withoutExtendedPrefix(s);
 }
 
-bool isTiffScanName(const QString& path) {
+bool isScanName(const QString& path) {
     const QString suffix = QFileInfo(path).suffix().toLower();
-    return suffix == QLatin1String("tif") || suffix == QLatin1String("tiff");
+    for (const char* e : {"tif", "tiff", "jpg", "jpeg", "png", "webp", "heic", "heif", "dng"})
+        if (suffix == QLatin1String(e)) return true;
+    return false;
 }
 
 QVariantMap shapeToVariant(const fk::Shape& s) {
