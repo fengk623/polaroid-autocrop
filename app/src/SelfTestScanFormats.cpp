@@ -142,3 +142,16 @@ void SelfTest::runScanFormats() {
           img && expected > 0 && bad.isEmpty(),
           QStringLiteral("expected %1; %2").arg(expected).arg(bad.join(QStringLiteral("; "))));
 }
+
+// Windows test finding (2026-12-18): with FK_SETTINGS_DIR set, Qt's caches stay out of the user's folders
+void SelfTest::runCacheFolders() {
+    const QByteArray settingsDir = qgetenv("FK_SETTINGS_DIR");
+    const QString qml = QString::fromLocal8Bit(qgetenv("QML_DISK_CACHE_PATH"));
+    const bool ok = !settingsDir.isEmpty() && qml.startsWith(QString::fromLocal8Bit(settingsDir)) &&
+                    qgetenv("QSG_RHI_DISABLE_DISK_CACHE") == "1" &&
+                    qgetenv("QT_DISABLE_SHADER_DISK_CACHE") == "1";
+    check(QStringLiteral(
+              "Windows test 2026-12-18: with FK_SETTINGS_DIR the QML disk cache is in that folder and "
+              "the pipeline cache is off (nothing written to the user's cache folder)"),
+          ok, QStringLiteral("settings %1, QML cache %2").arg(QString::fromLocal8Bit(settingsDir), qml));
+}

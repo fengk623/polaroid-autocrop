@@ -52,6 +52,15 @@ int main(int argc, char* argv[]) {
     // The self-test changes settings (export folder, formats); keep them away from the user's own settings.
     if (selfTest && selfTestDir && qEnvironmentVariableIsEmpty("FK_SETTINGS_DIR"))
         qputenv("FK_SETTINGS_DIR", QByteArray(selfTestDir) + "/settings");
+    // Windows test finding (2026-12-18): with FK_SETTINGS_DIR (tests, portable runs) nothing goes to the
+    // user's cache folders either: the QML disk cache moves into that folder and Qt Quick's pipeline cache is
+    // off (it went to %LOCALAPPDATA%\FrameKeeper\FrameKeeper\cache, shared with an installed copy).
+    if (const QByteArray settingsDir = qgetenv("FK_SETTINGS_DIR"); !settingsDir.isEmpty()) {
+        if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH"))
+            qputenv("QML_DISK_CACHE_PATH", settingsDir + "/qmlcache");
+        qputenv("QSG_RHI_DISABLE_DISK_CACHE", "1");
+        qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
+    }
 
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("FrameKeeper"));

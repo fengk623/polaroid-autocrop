@@ -8188,6 +8188,7 @@ int SelfTest::run() {
     runLowsText();         // U050 (also in the text scenario)
     runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
     runScanFormats();      // F01 U067: JPEG and PNG scans
+    runCacheFolders();     // Windows test 2026-12-18
     runReviewMarks();      // W-12 (Windows acceptance)
     runShortcutKeyNames(); // W-8 (Windows acceptance)
     runWinAcceptance();    // U057: Windows acceptance W-2 … W-13

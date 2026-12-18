@@ -266,7 +266,8 @@ class SelfTest : public QObject {
     void runLowsText();
     /// M-2 (Mac acceptance): files chosen in a file panel (a QML list<url>) reach relinking by name.
     void runFileUrls();
-    void runScanFormats(); // F01 U067: JPEG/PNG scans, names in any language
+    void runScanFormats();  // F01 U067: JPEG/PNG scans, names in any language
+    void runCacheFolders(); // Windows test 2026-12-18: Qt caches follow FK_SETTINGS_DIR
     void runImportScanUrls(QQmlEngine* engine, const QString& base); // W-M2 (#68)
     void runReviewMarks();                                           // W-12 (#70)
     void runShortcutKeyNames();                                      // W-8 (#78)
