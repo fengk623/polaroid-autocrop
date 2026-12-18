@@ -3462,13 +3462,20 @@ void SelfTest::runDisplayProfile() {
           app_->displayGeneration() > genBefore && proxyConverted && agreeSrgb < 3 && agreeWide < 3 &&
               meanDiff(thumbBefore, thumbAfter) > 0.3 && thumbVsProxy < 3 && !otherId.isEmpty() &&
               meanDiff(otherBefore, otherAfter) > 0.3 && otherVsExpected < 3,
+          // #118/#121: every condition is printed, so a failing one can be named from the report
           QStringLiteral("Full vs Preview %1 (sRGB) / %2 (wide) levels · thumbnail vs proxy %3 · other "
-                         "scan's thumbnail vs expected %4 · profile: %5")
+                         "scan's thumbnail vs expected %4 · profile: %5 · generation advanced %6 · proxy "
+                         "converted %7 · thumbnail changed %8 · other scan %9 · other thumbnail changed %10")
               .arg(agreeSrgb, 0, 'f', 2)
               .arg(agreeWide, 0, 'f', 2)
               .arg(thumbVsProxy, 0, 'f', 2)
               .arg(otherVsExpected, 0, 'f', 2)
-              .arg(app_->displayProfileName()));
+              .arg(app_->displayProfileName())
+              .arg(app_->displayGeneration() > genBefore)
+              .arg(proxyConverted)
+              .arg(meanDiff(thumbBefore, thumbAfter), 0, 'f', 2)
+              .arg(!otherId.isEmpty())
+              .arg(meanDiff(otherBefore, otherAfter), 0, 'f', 2));
     if (canvas) {
         // at 100 % on the sRGB monitor, then the window moves: the patch on screen is replaced by one made
         // for the new profile

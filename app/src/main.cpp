@@ -137,8 +137,14 @@ int main(int argc, char* argv[]) {
 
     // F18 language: the setting (en, zh_CN, zh_TW, ja), else the system's first UI language
     fkapp::JsonTranslator translator;
-    const QString lang = fkapp::JsonTranslator::resolveLanguage(
-        controller.settings().value(QStringLiteral("language")).toString(), QLocale::system().uiLanguages());
+    // #111: the self-test compares English texts; it follows the system's language only when its settings
+    // name one (the language scenarios do)
+    const QString langSetting = controller.settings().value(QStringLiteral("language")).toString();
+    const QStringList systemLanguages =
+        selfTest && !fkapp::JsonTranslator::supportedLanguages().contains(langSetting)
+            ? QStringList{QStringLiteral("en")}
+            : QLocale::system().uiLanguages();
+    const QString lang = fkapp::JsonTranslator::resolveLanguage(langSetting, systemLanguages);
     const QString table = fkapp::JsonTranslator::tablePath(lang);
     if (!table.isEmpty() && translator.loadJson(table)) {
         QCoreApplication::installTranslator(&translator);
