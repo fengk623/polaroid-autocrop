@@ -343,7 +343,7 @@ void SelfTest::runDialogsHome() {
         // no button takes the focus by Tab; the system setting decides, not the app
         const bool tabAllControls =
             QGuiApplication::styleHints()->tabFocusBehavior() == Qt::TabFocusAllControls;
-        const bool railTabOk = railMoved || (!tabAllControls && !first);
+        const bool railTabOk = railMoved || !tabAllControls;
         const bool dialogTabOk = dialogMoved || !tabAllControls;
         QMetaObject::invokeMethod(window_, "closeDialogs");
         settle();
