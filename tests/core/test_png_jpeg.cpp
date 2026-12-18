@@ -208,3 +208,221 @@ TEST(OpenScan, HeicGoesThroughTheSystemDecoder) {
     EXPECT_NE(src.error().message.find("HEIC"), std::string::npos);
 #endif
 }
+
+namespace {
+/// An 8-bit RGB picture whose every pixel is different enough to find where it went
+ImageBuffer gradient(int w, int h) {
+    auto r = ImageBuffer::create(w, h, 3, 8);
+    ImageBuffer img = std::move(r.value());
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            uint8_t* p = img.row(y) + x * 3;
+            p[0] = static_cast<uint8_t>(x * 255 / (w - 1));
+            p[1] = static_cast<uint8_t>(y * 255 / (h - 1));
+            p[2] = 128;
+        }
+    return img;
+}
+
+std::string readBytes(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+
+void writeBytes(const std::filesystem::path& p, const std::string& b) {
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f.write(b.data(), static_cast<std::streamsize>(b.size()));
+}
+
+/// An APP1 EXIF segment (little-endian TIFF) with Orientation and, when dpi > 0, X/YResolution in inches
+std::string exifSegment(int orientation, unsigned dpi) {
+    std::string t = "II";
+    auto u16 = [&](unsigned v) {
+        t.push_back(static_cast<char>(v & 0xFF));
+        t.push_back(static_cast<char>(v >> 8 & 0xFF));
+    };
+    auto u32 = [&](unsigned v) {
+        u16(v & 0xFFFF);
+        u16(v >> 16);
+    };
+    u16(42);
+    u32(8);
+    const unsigned n = dpi ? 4 : 1;
+    u16(n);
+    const unsigned data = 8 + 2 + n * 12 + 4; // the two rationals after IFD0
+    u16(0x0112);
+    u16(3);
+    u32(1);
+    u16(static_cast<unsigned>(orientation));
+    u16(0);
+    if (dpi) {
+        u16(0x011A);
+        u16(5);
+        u32(1);
+        u32(data);
+        u16(0x011B);
+        u16(5);
+        u32(1);
+        u32(data + 8);
+        u16(0x0128);
+        u16(3);
+        u32(1);
+        u16(2);
+        u16(0);
+    }
+    u32(0);
+    if (dpi) {
+        u32(dpi);
+        u32(1);
+        u32(dpi);
+        u32(1);
+    }
+    const std::string body = std::string("Exif\0\0", 6) + t;
+    const size_t len = body.size() + 2;
+    return std::string("\xFF\xE1", 2) + static_cast<char>(len >> 8) + static_cast<char>(len & 0xFF) + body;
+}
+} // namespace
+
+// #100 (backend test, 2026-12-18): a cut-off JPEG (interrupted copy or download) is refused, never shown with
+// a grey lower part in which a print can be "found".
+TEST(Jpeg, CutOffFileIsRefusedAsDamaged) {
+    TempDir dir;
+    WriteOptions o;
+    o.format = FileFormat::jpeg;
+    o.bits = 8;
+    o.jpegQuality = 95;
+    ASSERT_TRUE(writeImage(dir / "whole.jpg", gradient(640, 480), o).ok());
+    const std::string whole = readBytes(dir / "whole.jpg");
+    ASSERT_TRUE(readImageFile(dir / "whole.jpg").ok());
+    for (const size_t keep : {whole.size() / 2, whole.size() - 1024}) {
+        const auto p = dir / pathFromUtf8("切れた " + std::to_string(keep) + ".jpg");
+        writeBytes(p, whole.substr(0, keep));
+        auto r = readImageFile(p);
+        ASSERT_FALSE(r.ok()) << keep << " of " << whole.size() << " bytes";
+        EXPECT_EQ(r.error().code, Errc::damaged_file);
+        auto s = openScan(p);
+        ASSERT_FALSE(s.ok());
+        EXPECT_EQ(s.error().code, Errc::damaged_file);
+    }
+}
+
+// #101 (backend test, 2026-12-18): a JPEG is shown the way EXIF Orientation says (as in every viewer), and a
+// resolution that is only in EXIF is read.
+TEST(Jpeg, ExifOrientationAndResolutionAreApplied) {
+    TempDir dir;
+    const ImageBuffer upright = gradient(64, 40);
+    WriteOptions o;
+    o.format = FileFormat::jpeg;
+    o.bits = 8;
+    o.jpegQuality = 100;
+    o.dpiX = o.dpiY = 0;
+    ASSERT_TRUE(writeImage(dir / "plain.jpg", upright, o).ok());
+    auto plain = readImageFile(dir / "plain.jpg");
+    ASSERT_TRUE(plain.ok());
+    const std::string bytes = readBytes(dir / "plain.jpg");
+    // the stored pixels for each orientation are those of `plain` turned back, so after the turn every
+    // orientation gives `plain` again; here: the stored file is `plain`, and the pixel the viewer shows at
+    // the top left is checked against where that orientation takes it from
+    for (int orientation = 1; orientation <= 8; ++orientation) {
+        const auto p = dir / pathFromUtf8("向き" + std::to_string(orientation) + ".jpg");
+        writeBytes(p, bytes.substr(0, 2) + exifSegment(orientation, 300) + bytes.substr(2));
+        ImageInfo ii;
+        auto r = readImageFile(p, &ii);
+        ASSERT_TRUE(r.ok()) << orientation << ": " << r.error().message;
+        const bool swap = orientation >= 5;
+        EXPECT_EQ(r->width(), swap ? 40 : 64) << orientation;
+        EXPECT_EQ(r->height(), swap ? 64 : 40) << orientation;
+        EXPECT_EQ(ii.width, r->width());
+        EXPECT_NEAR(ii.dpiX, 300, 0.01) << orientation;
+        // shown top-left pixel: which stored corner it comes from
+        const int64_t W = 64, H = 40;
+        int64_t sx = 0, sy = 0;
+        switch (orientation) {
+        case 2:
+            sx = W - 1;
+            break;
+        case 3:
+            sx = W - 1;
+            sy = H - 1;
+            break;
+        case 4:
+            sy = H - 1;
+            break;
+        case 6:
+            sy = H - 1;
+            break;
+        case 7:
+            sx = W - 1;
+            sy = H - 1;
+            break;
+        case 8:
+            sx = W - 1;
+            break;
+        default:
+            break;
+        }
+        for (int c = 0; c < 3; ++c)
+            EXPECT_EQ(r->row(0)[c], plain->row(sy)[sx * 3 + c])
+                << "orientation " << orientation << " channel " << c;
+        // and the shown top-right pixel
+        int64_t tx = W - 1, ty = 0;
+        switch (orientation) {
+        case 2:
+            tx = 0;
+            break;
+        case 3:
+            tx = 0;
+            ty = H - 1;
+            break;
+        case 4:
+            ty = H - 1;
+            break;
+        case 5:
+            tx = 0;
+            ty = H - 1;
+            break;
+        case 6:
+            tx = 0;
+            ty = 0;
+            break;
+        case 7:
+            tx = W - 1;
+            ty = 0;
+            break;
+        case 8:
+            tx = W - 1;
+            ty = H - 1;
+            break;
+        default:
+            break;
+        }
+        const int64_t rx = r->width() - 1;
+        for (int c = 0; c < 3; ++c)
+            EXPECT_EQ(r->row(0)[rx * 3 + c], plain->row(ty)[tx * 3 + c])
+                << "orientation " << orientation << " channel " << c;
+    }
+}
+
+// #102 (backend test, 2026-12-18): a file that is no image at all, named as a picture, is "not a supported
+// image file", not "Not a readable TIFF file".
+TEST(OpenScan, NonImageFilesAreNotCalledTiff) {
+    TempDir dir;
+    const std::pair<std::string, std::string> files[] = {
+        {"空.jpg", ""},
+        {"text.png", "hello, this is not a picture\n"},
+        {"box.heic", std::string("\0\0\0\x18"
+                                 "ftypavif\0\0\0\0avifmif1",
+                                 24)},
+        {"empty.webp", ""},
+    };
+    for (const auto& [name, content] : files) {
+        const auto p = dir / pathFromUtf8(name);
+        writeBytes(p, content);
+        for (const auto& msg :
+             {openScan(p).ok() ? std::string("opened") : openScan(p).error().message,
+              readImageFile(p).ok() ? std::string("opened") : readImageFile(p).error().message}) {
+            EXPECT_EQ(msg.find("TIFF file"), std::string::npos) << name << ": " << msg;
+            EXPECT_NE(msg.find("Not a supported image file"), std::string::npos) << name << ": " << msg;
+        }
+    }
+}

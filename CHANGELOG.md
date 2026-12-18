@@ -16,6 +16,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   Image Extensions). Camera raw DNG is not supported yet.
 - Detection (#95): a 72/96 dpi tag (phones, WeChat, many exports) or a missing one no longer decides the
   print size: the resolution is measured from the prints, so the same picture gets the same boxes.
+- JPEG scans (#100, #101): a cut-off or damaged JPEG is refused instead of opening with a grey part; EXIF
+  Orientation is applied (phone photos stand the right way up) and an EXIF-only resolution is read.
+- A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
 - Detection (#99): a scan of several prints without a resolution tag (WebP, PNG, phone exports) or tagged 72 dpi
   is no longer read as one print that fills the scan.
 - Detection (#96): photos without prints (a table, a book, a screen) no longer get fake low-confidence prints, so

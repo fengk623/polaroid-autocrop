@@ -16,6 +16,8 @@
 #include "platform_decode.hpp"
 
 #include <jpeglib.h>
+// after jpeglib.h: the JWRN_* message codes
+#include <jerror.h>
 #include <png.h>
 #include <webp/decode.h>
 #include <webp/demux.h>
@@ -176,6 +178,8 @@ struct JpegErr {
     jpeg_error_mgr mgr;
     jmp_buf jb;
     char msg[JMSG_LENGTH_MAX] = {0};
+    /// #100: the first warning that means picture data is missing or damaged (libjpeg fills the rest grey)
+    char damage[JMSG_LENGTH_MAX] = {0};
 };
 void jpegErrorExit(j_common_ptr c) {
     auto* e = reinterpret_cast<JpegErr*>(c->err);
@@ -183,6 +187,121 @@ void jpegErrorExit(j_common_ptr c) {
     longjmp(e->jb, 1);
 }
 void jpegOutputMessage(j_common_ptr) {}
+/// #100: libjpeg reports a cut-off or damaged file as a warning and decodes the rest as grey. Those warnings
+/// are kept; harmless ones (extra bytes between markers, odd JFIF versions) are not.
+void jpegEmitMessage(j_common_ptr c, int level) {
+    auto* e = reinterpret_cast<JpegErr*>(c->err);
+    if (level >= 0) return; // trace messages
+    ++c->err->num_warnings;
+    switch (c->err->msg_code) {
+    case JWRN_JPEG_EOF:
+    case JWRN_HIT_MARKER:
+    case JWRN_HUFF_BAD_CODE:
+    case JWRN_MUST_RESYNC:
+    case JWRN_NOT_SEQUENTIAL:
+    case JWRN_BOGUS_PROGRESSION:
+        if (!e->damage[0]) (*c->err->format_message)(c, e->damage);
+        break;
+    default:
+        break;
+    }
+}
+
+/// #101: Orientation and resolution from a JPEG's EXIF block ("Exif\0\0" + a TIFF header and IFD0).
+struct ExifBasics {
+    int orientation = 1;
+    double dpiX = 0, dpiY = 0;
+};
+ExifBasics parseExif(const uint8_t* p, size_t n) {
+    ExifBasics r;
+    if (n < 14 || std::memcmp(p, "Exif\0\0", 6) != 0) return r;
+    const uint8_t* t = p + 6;
+    const size_t tn = n - 6;
+    const bool le = t[0] == 'I' && t[1] == 'I';
+    if (!le && !(t[0] == 'M' && t[1] == 'M')) return r;
+    auto u16 = [&](size_t o) -> uint32_t {
+        return o + 2 > tn ? 0 : le ? (t[o] | t[o + 1] << 8) : (t[o] << 8 | t[o + 1]);
+    };
+    auto u32 = [&](size_t o) -> uint32_t {
+        return o + 4 > tn ? 0 : le ? (u16(o) | u16(o + 2) << 16) : (u16(o) << 16 | u16(o + 2));
+    };
+    if (u16(2) != 42) return r;
+    const size_t ifd = u32(4);
+    const uint32_t count = u16(ifd);
+    double xr = 0, yr = 0;
+    uint32_t unit = 2;
+    auto rational = [&](size_t e) {
+        const size_t off = u32(e + 8);
+        const uint32_t num = u32(off), den = u32(off + 4);
+        return den ? static_cast<double>(num) / den : 0.0;
+    };
+    for (uint32_t i = 0; i < count && ifd + 2 + (i + 1) * 12 <= tn; ++i) {
+        const size_t e = ifd + 2 + i * 12;
+        const uint32_t tag = u16(e), type = u16(e + 2);
+        if (tag == 0x0112 && type == 3)
+            r.orientation = static_cast<int>(u16(e + 8));
+        else if (tag == 0x011A && type == 5)
+            xr = rational(e);
+        else if (tag == 0x011B && type == 5)
+            yr = rational(e);
+        else if (tag == 0x0128 && type == 3)
+            unit = u16(e + 8);
+    }
+    if (r.orientation < 1 || r.orientation > 8) r.orientation = 1;
+    if (xr > 0 && yr > 0 && (unit == 2 || unit == 3)) {
+        const double k = unit == 3 ? 2.54 : 1.0;
+        r.dpiX = xr * k;
+        r.dpiY = yr * k;
+    }
+    return r;
+}
+
+/// #101: the stored pixels turned the way EXIF says they are shown (as every photo viewer does)
+Result<ImageBuffer> applyOrientation(const ImageBuffer& in, int o) {
+    const int64_t W = in.width(), H = in.height();
+    const bool swap = o >= 5;
+    auto b = ImageBuffer::create(swap ? H : W, swap ? W : H, in.channels(), in.bits());
+    if (!b) return b.error();
+    const size_t px = in.bytesPerPixel();
+    for (int64_t dy = 0; dy < b->height(); ++dy) {
+        uint8_t* out = b->row(dy);
+        for (int64_t dx = 0; dx < b->width(); ++dx) {
+            int64_t sx = dx, sy = dy;
+            switch (o) {
+            case 2:
+                sx = W - 1 - dx;
+                break;
+            case 3:
+                sx = W - 1 - dx;
+                sy = H - 1 - dy;
+                break;
+            case 4:
+                sy = H - 1 - dy;
+                break;
+            case 5:
+                sx = dy;
+                sy = dx;
+                break;
+            case 6:
+                sx = dy;
+                sy = H - 1 - dx;
+                break;
+            case 7:
+                sx = W - 1 - dy;
+                sy = H - 1 - dx;
+                break;
+            case 8:
+                sx = W - 1 - dy;
+                sy = dx;
+                break;
+            default:
+                break;
+            }
+            std::memcpy(out + dx * px, in.row(sy) + sx * px, px);
+        }
+    }
+    return b;
+}
 
 class JpegSink final : public detail::SinkBase {
   public:
@@ -371,6 +490,7 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
     d.err = jpeg_std_error(&err.mgr);
     err.mgr.error_exit = jpegErrorExit;
     err.mgr.output_message = jpegOutputMessage;
+    err.mgr.emit_message = jpegEmitMessage;
     ImageBuffer buf;
     ImageInfo ii;
     MetadataSet meta;
@@ -396,7 +516,10 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
         ii.icc.assign(icc, icc + iccLen);
         std::free(icc);
     }
+    ExifBasics exif;
     for (jpeg_saved_marker_ptr m = d.marker_list; m; m = m->next) {
+        if (m->marker == JPEG_APP0 + 1 && exif.orientation == 1 && exif.dpiX == 0)
+            exif = parseExif(m->data, m->data_length);
         static const char kXmp[] = "http://ns.adobe.com/xap/1.0/";
         if (m->marker == JPEG_APP0 + 1 && m->data_length > sizeof(kXmp) &&
             std::memcmp(m->data, kXmp, sizeof(kXmp)) == 0)
@@ -409,6 +532,10 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
     } else if (d.saw_JFIF_marker && d.density_unit == 2) {
         ii.dpiX = d.X_density * 2.54;
         ii.dpiY = d.Y_density * 2.54;
+    }
+    if (ii.dpiX <= 0 && exif.dpiX > 0) { // #101: the resolution only in EXIF (many cameras and apps)
+        ii.dpiX = exif.dpiX;
+        ii.dpiY = exif.dpiY;
     }
     jpeg_start_decompress(&d);
     auto b = ImageBuffer::create(d.output_width, d.output_height, d.output_components, 8);
@@ -428,6 +555,16 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
     ii.channels = d.output_components;
     jpeg_destroy_decompress(&d);
     std::fclose(f);
+    if (err.damage[0]) // #100: a cut-off or damaged file is refused, never shown with a grey part
+        return makeError(Errc::damaged_file, "The JPEG file is cut off or damaged", err.damage);
+    if (exif.orientation != 1) { // #101
+        auto turned = applyOrientation(buf, exif.orientation);
+        if (!turned) return turned.error();
+        buf = std::move(turned.value());
+        ii.width = buf.width();
+        ii.height = buf.height();
+        if (exif.orientation >= 5) std::swap(ii.dpiX, ii.dpiY);
+    }
     ii.bitsPerSample = 8;
     ii.photometric = ii.channels == 1 ? Photometric::min_is_black : Photometric::rgb;
     ii.format = FileFormat::jpeg;
@@ -462,6 +599,25 @@ FileFormat sniff(const std::filesystem::path& path) {
             if (std::memcmp(h + 8, b, 4) == 0) return FileFormat::heic;
     }
     return FileFormat::tiff;
+}
+
+/// #102: a TIFF (classic or BigTIFF, either byte order) by its first bytes
+bool looksLikeTiff(const std::filesystem::path& path) {
+    std::FILE* f = openFile(path, "rb");
+    uint8_t h[4] = {0};
+    if (f) {
+        const size_t n = std::fread(h, 1, sizeof(h), f);
+        (void)n;
+        std::fclose(f);
+    }
+    return (h[0] == 'I' && h[1] == 'I' && (h[2] == 42 || h[2] == 43) && h[3] == 0) ||
+           (h[0] == 'M' && h[1] == 'M' && h[2] == 0 && (h[3] == 42 || h[3] == 43));
+}
+
+Error notAnImage(const std::filesystem::path& path) {
+    return makeError(Errc::unsupported_format,
+                     "Not a supported image file. FrameKeeper reads TIFF, JPEG, PNG, WebP, HEIC and DNG.",
+                     pathToUtf8(path));
 }
 
 class BufferSource final : public ImageSource {
@@ -523,6 +679,7 @@ Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, 
         return makeError(Errc::not_found, "File not found", pathToUtf8(path));
     const FileFormat f = sniff(path);
     if (f == FileFormat::tiff || f == FileFormat::dng) {
+        if (!looksLikeTiff(path)) return notAnImage(path); // #102: not "Not a readable TIFF file"
         TiffOpenOptions o = opt;
         o.readLinearDng = true;
         return openTiff(path, o);
@@ -710,6 +867,7 @@ Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* 
     default:
         break;
     }
+    if (!looksLikeTiff(path)) return notAnImage(path); // #102
     auto src = openTiff(path, {});
     if (!src) return src.error();
     const ImageInfo& ii = (*src)->info();
