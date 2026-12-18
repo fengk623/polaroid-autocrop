@@ -3,7 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
-- 2026-12-18: #95 (Windows test) untrusted DPI tags: resolution measured from the prints by a stage-A scale probe (≈ +0.2 s per guess, ≈ 3 s worst case on a small scan); corpus eval unchanged (bad prints 13, missed scans 3 before and after). #96 (decoys) and #97/#98 need the real samples.
+- 2026-12-18: #95 (Windows test) untrusted DPI tags: resolution measured from the prints by a stage-A scale probe (≈ +0.2 s per guess, ≈ 3 s worst case on a small scan); corpus eval unchanged (bad prints 13, missed scans 3 before and after). #96 (decoys): candidates with low_contrast + inner_prior_fallback and no frame_not_visible are dropped; synthetic phone-photo decoy test red→green; corpus eval unchanged (seed 11: bad 13 / missed 3 / recall 0.846; seed 29: bad 12 / missed 3 / recall 1.0). #96 real decoys and #97/#98 need the real samples.
 - 2026-12-18: U067 F01 JPEG/PNG scans on `unit/U067-formats` (on U066): `openScan` sniffs content, PNG/JPEG decoded whole behind the TiffSource interface; app, CLI tools, Import Scans/drop/Import Folder use it; names in Chinese, Japanese, English, emoji tested (`OpenScan.PngAndJpegScansWithUnicodeNames`, self-test "F01 U067 …"). Owner chose common formats + linear DNG: WebP (libwebp 1.6.0), HEIC (OS decoders), Linear DNG (SubIFD, levels, camera profile); no-print scans show a warning triangle on the scan-list thumbnail instead of a toast.
 - 2026-12-18: U066 F12 working color space on `unit/U066-colorspace` (on U065): Settings ▸ Working color space
   (Follow the scan / sRGB / Display P3 / Adobe RGB / ProPhoto RGB) converts every export once at write; Settings ▸

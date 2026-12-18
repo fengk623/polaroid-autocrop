@@ -633,6 +633,65 @@ TEST(Detection, BlankScanReportsNoPrints) {
     EXPECT_TRUE(hasWarning(manual.res, "count_mismatch"));
 }
 
+// #96 (Windows test, 2026-12-18): a phone picture with no print in it (72 dpi, objects on a textured
+// table) must not get made-up prints; the scan then shows "no prints found".
+TEST(Detection, PhonePhotoWithoutPrintsGetsNoPrints) {
+    TempDir dir;
+    const int W = 1600, H = 1200;
+    auto made = ImageBuffer::create(W, H, 3, 8);
+    ASSERT_TRUE(made.ok());
+    ImageBuffer img = std::move(*made);
+    uint32_t seed = 12345;
+    auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) / 16777216.0;
+    };
+    struct Blob {
+        double cx, cy, rx, ry;
+        uint8_t c[3];
+        bool ellipse;
+    };
+    std::vector<Blob> blobs;
+    for (int i = 0; i < 9; ++i) {
+        Blob b{rnd() * W, rnd() * H, 60 + rnd() * 260, 50 + rnd() * 220, {}, i % 2 == 0};
+        for (int k = 0; k < 3; ++k)
+            b.c[k] = static_cast<uint8_t>(30 + rnd() * 200);
+        blobs.push_back(b);
+    }
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            // wood-like table: low-frequency stripes plus noise
+            const double t = 0.5 + 0.25 * std::sin(x * 0.013 + std::sin(y * 0.004) * 3) + 0.1 * (rnd() - 0.5);
+            double px[3] = {150 * t + 60, 110 * t + 40, 70 * t + 20};
+            for (const Blob& b : blobs) {
+                const double u = (x - b.cx) / b.rx, v = (y - b.cy) / b.ry;
+                const bool in = b.ellipse ? u * u + v * v <= 1 : std::abs(u) <= 1 && std::abs(v) <= 1;
+                if (in)
+                    for (int k = 0; k < 3; ++k)
+                        px[k] = b.c[k] * (0.85 + 0.3 * (u * 0.5 + 0.5)) + 8 * (rnd() - 0.5);
+            }
+            for (int k = 0; k < 3; ++k)
+                img.row(y)[x * 3 + k] = static_cast<uint8_t>(std::clamp(px[k], 0.0, 255.0));
+        }
+    for (const double tag : {72.0, -1.0}) {
+        const auto p = dir / ("decoy" + std::to_string(static_cast<int>(tag)) + ".tif");
+        fk::test::TestTiffOptions o;
+        o.dpi = tag;
+        fk::test::writeTestTiff(p, img, o);
+        const auto d = detect(p, 0);
+        std::string what;
+        for (const auto& it : d.res.items) {
+            what += " [" + std::to_string(it.confidence) + " " + it.filmTypeId;
+            for (const auto& r : it.reasons)
+                what += " " + r;
+            what += "]";
+        }
+        EXPECT_TRUE(d.res.items.empty())
+            << "tag " << tag << ": " << d.res.items.size() << " made-up prints" << what;
+        EXPECT_TRUE(hasWarning(d.res, "no_prints_found")) << "tag " << tag;
+    }
+}
+
 TEST(Detection, FaintPrintIsReportedAsPossiblyMissed) {
     // frame and picture barely differ from the background (ΔE ≈ 2–3): below the detection threshold, but a
     // print-sized area is still reported when the count is automatic

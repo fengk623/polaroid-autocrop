@@ -1665,6 +1665,25 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         it.outerConfidence = std::clamp(oc, 0.0, 1.0);
         it.confidence = std::min(it.outerConfidence, it.innerConfidence);
     }
+    // #96 (Windows test, 2026-12-18): an object with a card's size whose edge has no contrast at full
+    // resolution and in which no picture area was found is not a print (decoys: things on a table in a phone
+    // picture). A print whose frame is invisible keeps its outline: its picture area was found
+    // (frame_not_visible).
+    {
+        std::vector<DetectedItem> kept;
+        std::vector<Candidate> keptC;
+        for (size_t i = 0; i < res.items.size(); ++i) {
+            const auto& r = res.items[i].reasons;
+            const auto has = [&](const char* x) { return std::find(r.begin(), r.end(), x) != r.end(); };
+            if (has("low_contrast") && has("inner_prior_fallback") && !has("frame_not_visible") &&
+                !params.tmpl)
+                continue;
+            kept.push_back(std::move(res.items[i]));
+            keptC.push_back(cands[i]);
+        }
+        res.items = std::move(kept);
+        cands = std::move(keptC);
+    }
     orderReading(res.items);
     if (params.expectedCount > 0 && static_cast<int>(res.items.size()) != params.expectedCount) {
         res.warnings.push_back("count_mismatch: found " + std::to_string(res.items.size()) + ", expected " +
