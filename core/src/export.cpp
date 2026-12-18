@@ -41,6 +41,7 @@ std::string fileExtension(FileFormat f) {
         return "dng";
     case FileFormat::webp: // read only (scans): never an export format
     case FileFormat::heic:
+    case FileFormat::raw:
         break;
     }
     return "tif";

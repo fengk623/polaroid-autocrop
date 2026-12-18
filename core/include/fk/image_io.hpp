@@ -64,6 +64,12 @@ struct IntegrityReport {
 Result<IntegrityReport> checkTiffIntegrity(const std::filesystem::path& path);
 
 /// Decodes a whole TIFF/PNG/JPEG (print-sized images such as graded files).
+/// Camera raw files by extension (.arw .srf .sr2 .rw2 .raw .cr2 .cr3 .crw .nef .nrw .raf .x3f .rwl .orf .iiq
+/// .dng); a .dng is read as a camera raw only when it is a mosaic DNG.
+bool isCameraRawExtension(const std::filesystem::path& path);
+/// Develops a camera raw file (LibRaw): camera white balance, 16-bit ProPhoto RGB with its profile embedded.
+Result<ImageBuffer> readCameraRaw(const std::filesystem::path& path, ImageInfo* info = nullptr,
+                                  MetadataSet* meta = nullptr);
 Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* info = nullptr,
                                   MetadataSet* meta = nullptr);
 

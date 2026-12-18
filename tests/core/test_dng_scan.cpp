@@ -1,6 +1,7 @@
 // F01 (U067): Linear DNG scans open through openScan: the main image (also from a SubIFD behind a preview),
 // black and white levels applied, ColorMatrix1 + AsShotNeutral turned into a linear camera profile. Camera
-// raw (mosaic) DNGs are refused with an explanation; graded-file reading (openTiff) still refuses DNG.
+// raw (mosaic) DNGs are developed by LibRaw (camera white balance, ProPhoto RGB); a broken one is refused;
+// graded-file reading (openTiff) still refuses DNG.
 #include <gtest/gtest.h>
 
 #include "fk/color.hpp"
@@ -174,17 +175,103 @@ TEST(DngScan, SubIfdLevelsAndNeutral) {
     EXPECT_NEAR(white[2], 0.8249, 2e-3);
 }
 
-TEST(DngScan, CameraRawAndMissingMatrixAreRefused) {
+namespace {
+/// A camera's mosaic DNG: one 16-bit sample per pixel under an RGGB colour filter, 12-bit white level, the
+/// camera seeing XYZ directly (ColorMatrix1 = identity) and neutral white balance. A bright square in the
+/// middle of a mid-grey field.
+void writeMosaicDng(const std::filesystem::path& p, uint32_t w, uint32_t h) {
+    TIFF* t = TIFFOpen(p.string().c_str(), "w");
+    ASSERT_NE(t, nullptr);
+    static const uint8_t ver[4] = {1, 4, 0, 0};
+    TIFFSetField(t, TIFFTAG_SUBFILETYPE, 0u);
+    TIFFSetField(t, TIFFTAG_IMAGEWIDTH, w);
+    TIFFSetField(t, TIFFTAG_IMAGELENGTH, h);
+    TIFFSetField(t, TIFFTAG_SAMPLESPERPIXEL, static_cast<uint16_t>(1));
+    TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, static_cast<uint16_t>(16));
+    TIFFSetField(t, TIFFTAG_PHOTOMETRIC, static_cast<uint16_t>(32803));
+    TIFFSetField(t, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+    TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, h);
+    TIFFSetField(t, TIFFTAG_MAKE, "FrameKeeper");
+    TIFFSetField(t, TIFFTAG_MODEL, "Test Mosaic");
+    TIFFSetField(t, TIFFTAG_DNGVERSION, ver);
+    TIFFSetField(t, TIFFTAG_UNIQUECAMERAMODEL, "FrameKeeper Test Mosaic");
+    const uint16_t dim[2] = {2, 2};
+    TIFFSetField(t, TIFFTAG_CFAREPEATPATTERNDIM, dim);
+    const uint8_t pat[4] = {0, 1, 1, 2}; // R G / G B
+    TIFFSetField(t, TIFFTAG_CFAPATTERN, static_cast<uint16_t>(4), pat);
+    float cm[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    TIFFSetField(t, TIFFTAG_COLORMATRIX1, static_cast<uint16_t>(9), cm);
+    float neutral[3] = {1, 1, 1};
+    TIFFSetField(t, TIFFTAG_ASSHOTNEUTRAL, static_cast<uint16_t>(3), neutral);
+    uint32_t wl[1] = {4095};
+    TIFFSetField(t, TIFFTAG_WHITELEVEL, static_cast<uint16_t>(1), wl);
+    std::vector<uint16_t> row(w);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const bool inside = x >= w / 4 && x < 3 * w / 4 && y >= h / 4 && y < 3 * h / 4;
+            row[x] = inside ? 3000 : 600;
+        }
+        ASSERT_EQ(TIFFWriteScanline(t, row.data(), y, 0), 1);
+    }
+    TIFFClose(t);
+}
+
+uint16_t sampleAt(const ImageBuffer& b, int64_t x, int64_t y, int c) {
+    uint16_t v;
+    std::memcpy(&v, b.row(y) + (static_cast<size_t>(x) * 3 + c) * 2, 2);
+    return v;
+}
+} // namespace
+
+TEST(DngScan, CameraMosaicDngIsDeveloped) {
+    TempDir dir;
+    writeMosaicDng(dir / "mosaic.dng", 96, 64);
+    // a Chinese / Japanese file name reaches LibRaw intact (wide-character open on Windows)
+    const auto named = dir.path() / pathFromUtf8("相片_写真_mosaic.dng");
+    std::filesystem::rename(dir / "mosaic.dng", named);
+    auto src = openScan(named);
+    ASSERT_TRUE(src.ok()) << src.error().message << " " << src.error().detail;
+    const ImageInfo& ii = (*src)->info();
+    EXPECT_EQ(ii.format, FileFormat::raw);
+    EXPECT_EQ(ii.channels, 3);
+    EXPECT_EQ(ii.bitsPerSample, 16);
+    EXPECT_GE(ii.width, 90);
+    EXPECT_GE(ii.height, 60);
+    EXPECT_NE(ii.iccDescription.find("ProPhoto"), std::string::npos) << ii.iccDescription;
+    auto img = readImageFile(named);
+    ASSERT_TRUE(img.ok()) << img.error().message;
+    const int64_t cx = img->width() / 2, cy = img->height() / 2;
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_GT(sampleAt(*img, cx, cy, c), sampleAt(*img, 4, 4, c) + 5000) << "channel " << c;
+        // neutral grey stays neutral (camera white balance 1:1:1, identity matrix)
+        EXPECT_NEAR(sampleAt(*img, 4, 4, c), sampleAt(*img, 4, 4, 1), 2500) << "channel " << c;
+    }
+}
+
+TEST(DngScan, CameraRawThatIsNotOneIsRefused) {
+    TempDir dir;
+    {
+        std::FILE* f = std::fopen((dir / "junk.nef").string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        for (int i = 0; i < 4096; ++i)
+            std::fputc((i * 37) & 0xff, f);
+        std::fclose(f);
+    }
+    auto a = openScan(dir / "junk.nef");
+    ASSERT_FALSE(a.ok());
+    EXPECT_EQ(a.error().code, Errc::unsupported_format);
+    EXPECT_NE(a.error().message.find("camera raw"), std::string::npos) << a.error().message;
+}
+
+TEST(DngScan, BrokenMosaicAndMissingMatrixAreRefused) {
     TempDir dir;
     std::vector<uint16_t> px(4 * 2 * 3, 100);
-    DngSpec cfa;
+    DngSpec cfa; // three samples per pixel under a colour filter: not a camera's file
     cfa.photometric = 32803;
     cfa.colorMatrix = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     writeDng(dir / "mosaic.dng", px, 4, 2, cfa);
     auto a = openScan(dir / "mosaic.dng");
     ASSERT_FALSE(a.ok());
-    EXPECT_EQ(a.error().code, Errc::unsupported_format);
-    EXPECT_NE(a.error().message.find("Camera raw"), std::string::npos) << a.error().message;
 
     DngSpec noMatrix;
     writeDng(dir / "nomatrix.dng", px, 4, 2, noMatrix);

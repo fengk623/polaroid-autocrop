@@ -34,6 +34,8 @@ const char* fileFormatName(FileFormat f) {
         return "webp";
     case FileFormat::heic:
         return "heic";
+    case FileFormat::raw:
+        return "raw";
     }
     return "tiff";
 }

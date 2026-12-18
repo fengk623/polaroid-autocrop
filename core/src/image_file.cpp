@@ -615,8 +615,20 @@ bool looksLikeTiff(const std::filesystem::path& path) {
 
 Error notAnImage(const std::filesystem::path& path) {
     return makeError(Errc::unsupported_format,
-                     "Not a supported image file. FrameKeeper reads TIFF, JPEG, PNG, WebP, HEIC and DNG.",
+                     "Not a supported image file. FrameKeeper reads TIFF, JPEG, PNG, WebP, HEIC, DNG and "
+                     "camera raw files.",
                      pathToUtf8(path));
+}
+
+bool isDngExtension(const std::filesystem::path& path) {
+    std::string e = pathToUtf8(path.extension());
+    for (auto& c : e)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return e == ".dng";
+}
+
+bool isMosaicDngError(const Error& e) {
+    return e.code == Errc::unsupported_format && e.detail.find("32803") != std::string::npos;
 }
 
 class BufferSource final : public ImageSource {
@@ -677,14 +689,28 @@ Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, 
     if (!std::filesystem::exists(path, ec))
         return makeError(Errc::not_found, "File not found", pathToUtf8(path));
     const FileFormat f = sniff(path);
+    ImageInfo info;
+    MetadataSet meta;
+    if (isCameraRawExtension(path) && !isDngExtension(path) && f != FileFormat::jpeg &&
+        f != FileFormat::png) {
+        auto raw = readCameraRaw(path, &info, &meta);
+        if (!raw) return raw.error();
+        return std::unique_ptr<TiffSource>(
+            std::make_unique<DecodedScanSource>(std::move(raw.value()), std::move(info), std::move(meta)));
+    }
     if (f == FileFormat::tiff || f == FileFormat::dng) {
         if (!looksLikeTiff(path)) return notAnImage(path); // #102: not "Not a readable TIFF file"
         TiffOpenOptions o = opt;
         o.readLinearDng = true;
-        return openTiff(path, o);
+        auto t = openTiff(path, o);
+        if (!t && isMosaicDngError(t.error())) { // a camera's DNG: developed like any camera raw
+            auto raw = readCameraRaw(path, &info, &meta);
+            if (!raw) return raw.error();
+            return std::unique_ptr<TiffSource>(std::make_unique<DecodedScanSource>(
+                std::move(raw.value()), std::move(info), std::move(meta)));
+        }
+        return t;
     }
-    ImageInfo info;
-    MetadataSet meta;
     auto b = f == FileFormat::png    ? readPng(path, &info, &meta)
              : f == FileFormat::jpeg ? readJpeg(path, &info, &meta)
              : f == FileFormat::webp ? readWebp(path, &info, &meta)
@@ -700,10 +726,13 @@ Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, 
 
 Result<std::string> readXmpPacket(const std::filesystem::path& path) {
     const FileFormat f = sniff(path);
+    if (isCameraRawExtension(path) && !isDngExtension(path) && f != FileFormat::jpeg && f != FileFormat::png)
+        return std::string{}; // camera raw: scans only, never a graded file of ours
     if (f == FileFormat::tiff || f == FileFormat::dng) {
         TiffOpenOptions o;
         o.readLinearDng = true; // a graded Linear DNG carries our XMP too
         auto src = openTiff(path, o);
+        if (!src && isMosaicDngError(src.error())) return std::string{};
         if (!src) return src.error();
         return (*src)->metadata().sourceXmp;
     }
@@ -854,7 +883,11 @@ Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec))
         return makeError(Errc::not_found, "File not found", pathToUtf8(path));
-    switch (sniff(path)) {
+    const FileFormat sniffed = sniff(path);
+    if (isCameraRawExtension(path) && !isDngExtension(path) && sniffed != FileFormat::jpeg &&
+        sniffed != FileFormat::png)
+        return readCameraRaw(path, info, meta);
+    switch (sniffed) {
     case FileFormat::png:
         return readPng(path, info, meta);
     case FileFormat::jpeg:
@@ -868,6 +901,7 @@ Result<ImageBuffer> readImageFile(const std::filesystem::path& path, ImageInfo* 
     }
     if (!looksLikeTiff(path)) return notAnImage(path); // #102
     auto src = openTiff(path, {});
+    if (!src && isMosaicDngError(src.error())) return readCameraRaw(path, info, meta);
     if (!src) return src.error();
     const ImageInfo& ii = (*src)->info();
     // ST-U046-2: a damaged header (e.g. 65535 x 65535 px over a few kB) must not size the buffer. No
@@ -913,6 +947,7 @@ Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& final
         return std::unique_ptr<ImageSink>(std::make_unique<JpegSink>(finalPath, opt));
     case FileFormat::webp:
     case FileFormat::heic:
+    case FileFormat::raw:
         break; // read only
     }
     return makeError(Errc::invalid_argument, "Unknown output format");

@@ -24,7 +24,7 @@ FrameKeeper itself is GPL-3.0-only (`LICENSE`, ADR-0011). Every component below 
 | Microsoft Visual C++ runtime | 14.x (VS 2022) | Visual Studio distributable code terms | app-local DLLs (Windows) | C++ runtime | redistributed unmodified beside the app |
 | Inno Setup | 6 | Inno Setup License | installer only (not part of the app) | Windows installer and uninstaller | — |
 | GoogleTest | 1.17.0 | BSD-3-Clause | tests only (not shipped) | unit tests | — |
-| LibRaw | 0.22.x | LGPL-2.1 / CDDL-1.0 | CI test tool only (not shipped) | DNG decode test | — |
+| LibRaw | 0.22.3 | LGPL-2.1 (chosen; also offered under CDDL-1.0, which is not GPL-compatible); bundled X3F library and DCB/FBDD demosaic: BSD-style | static | camera raw scans (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus/OM, Phase One IIQ, mosaic DNG); also the CI test of our Linear DNG (via rawpy) | ship LGPL text + LibRaw copyright notices (`licenses/`); FrameKeeper's complete source (GPL-3.0) is published, which meets LGPL-2.1 §6 for static linking |
 
 Referenced, not used: SpektraLab (GPL-3.0-or-later; UI and process reference only, no code copied);
 PhotoFrame/Encadré (no licence; observable behaviour only, no assets/text).

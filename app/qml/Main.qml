@@ -534,7 +534,7 @@ ApplicationWindow {
         id: scanDialog
         title: qsTr("Import scans")
         fileMode: FileDialog.OpenFiles
-        nameFilters: [qsTr("Scans (*.tif *.tiff *.jpg *.jpeg *.png *.webp *.heic *.heif *.dng)")]
+        nameFilters: [qsTr("Scans (*.tif *.tiff *.jpg *.jpeg *.png *.webp *.heic *.heif *.dng *.arw *.srf *.sr2 *.rw2 *.raw *.cr2 *.cr3 *.crw *.nef *.nrw *.raf *.x3f *.rwl *.orf *.iiq)")]
         onAccepted: { win.rememberFolder(selectedFiles[0], false); win.importChosenScans(selectedFiles) }
     }
     FileDialog {

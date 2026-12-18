@@ -30,7 +30,11 @@ QString localPath(const QVariant& v) {
 
 bool isScanName(const QString& path) {
     const QString suffix = QFileInfo(path).suffix().toLower();
-    for (const char* e : {"tif", "tiff", "jpg", "jpeg", "png", "webp", "heic", "heif", "dng"})
+    for (const char* e : {"tif", "tiff", "jpg", "jpeg", "png", "webp", "heic", "heif", "dng",
+                          // camera raw (LibRaw): Sony, Panasonic/Leica, Canon, Nikon, Fujifilm, Sigma, Leica,
+                          // Olympus/OM, Phase One
+                          "arw", "srf", "sr2", "rw2", "raw", "cr2", "cr3", "crw", "nef", "nrw", "raf", "x3f",
+                          "rwl", "orf", "iiq"})
         if (suffix == QLatin1String(e)) return true;
     return false;
 }

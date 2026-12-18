@@ -20,6 +20,7 @@ set(FK_CORE_SOURCES
   src/tiff_source.cpp
   src/tiff_sink.cpp
   src/image_file.cpp
+  src/image_raw.cpp
   src/platform_decode.cpp
   src/detection/cv.cpp
   src/detection/proxy.cpp
@@ -47,7 +48,7 @@ target_include_directories(fkcore PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(fkcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fkcore PUBLIC Threads::Threads PRIVATE TIFF::tiff PNG::PNG JPEG::JPEG ZLIB::ZLIB
-  WebP::webp WebP::webpdemux
+  WebP::webp WebP::webpdemux LibRaw::raw
   lcms2::lcms2 nlohmann_json::nlohmann_json)
 if(APPLE)
   # U067: HEIC through ImageIO

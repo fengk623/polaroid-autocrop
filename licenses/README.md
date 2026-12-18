@@ -16,11 +16,12 @@ package that lacks a file listed here.
 | libjpeg-turbo | 3.2.1 | IJG, BSD-3-Clause, zlib | `libjpeg-turbo-LICENSE.md`, `libjpeg-turbo-README.ijg.txt` |
 | zlib | 1.3.1 | zlib | `zlib-LICENSE.txt` |
 | libwebp | 1.6.0 | BSD-3-Clause (+ Google patent grant) | `libwebp-COPYING.txt`, `libwebp-PATENTS.txt` |
+| libraw | 0.22.3 | LGPL-2.1 (chosen of LGPL-2.1 / CDDL-1.0); X3F library and DCB/FBDD: BSD-style | `LibRaw-LICENSE.LGPL.txt`, `LibRaw-COPYRIGHT.txt`, `LibRaw-X3F-BSD.txt` |
 | nlohmann/json | 3.12.0 | MIT | `nlohmann-json-LICENSE.MIT.txt` |
 | Qt | 6.8.3 | LGPL-3.0-only | `Qt-LGPL-3.0-only.txt`, `Qt-GPL-3.0-only.txt` (the LGPL is a set of additional permissions on top of the GPL) |
 | Components inside Qt | (per component) | (per component) | `Qt-third-party.md` |
 
-The texts of the seven libraries are copied unchanged from their sources at the pinned versions of
+The texts of the eight libraries are copied unchanged from their sources at the pinned versions of
 `cmake/deps/CMakeLists.txt`; `Qt-third-party.md` is generated from Qt's attribution files by
 `tools/release/qt-attributions.py`. Update them together with a version change (`tools/check-licenses.py`
 compares the versions).

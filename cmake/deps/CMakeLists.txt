@@ -26,6 +26,7 @@ set(FK_LIBTIFF_TAG     "v4.7.2")
 set(FK_LCMS2_TAG       "lcms2.19.1")
 set(FK_JSON_TAG        "v3.12.0")
 set(FK_LIBWEBP_TAG     "v1.6.0")
+set(FK_LIBRAW_TAG      "0.22.3")
 set(FK_GTEST_TAG       "v1.17.0")
 
 set(FK_LIBTIFF_REPO "https://github.com/libsdl-org/libtiff.git" CACHE STRING
@@ -161,6 +162,20 @@ else()
     CMAKE_ARGS ${_common_args} ${_webp_args}
   )
 endif()
+
+# Camera raw scans (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus, Phase One IIQ, mosaic
+# DNG). LGPL-2.1 (chosen of LGPL-2.1 / CDDL-1.0: CDDL is not GPL-compatible). LibRaw has no CMake build; we
+# provide a minimal one.
+ExternalProject_Add(libraw
+  LIST_SEPARATOR |
+  GIT_REPOSITORY https://github.com/LibRaw/LibRaw.git
+  GIT_TAG ${FK_LIBRAW_TAG}
+  GIT_SHALLOW ON
+  UPDATE_DISCONNECTED ON
+  PATCH_COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/libraw/CMakeLists.txt <SOURCE_DIR>/CMakeLists.txt
+  CMAKE_ARGS ${_common_args}
+  DEPENDS zlib libjpeg
+)
 
 ExternalProject_Add(nlohmann_json
   LIST_SEPARATOR |

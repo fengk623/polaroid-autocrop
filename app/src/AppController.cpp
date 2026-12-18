@@ -2573,9 +2573,10 @@ void AppController::importScans(const QVariantList& urls) {
             continue;
         }
         if (!isScanName(path)) { // U067: every scan format, not only TIFF (CI self-test F01 U067)
-            notify(tr("Skipped %1: only TIFF, JPEG, PNG, WebP, HEIC or DNG scans can be imported.")
-                       .arg(QFileInfo(path).fileName()),
-                   QStringLiteral("warning"));
+            notify(
+                tr("Skipped %1: only TIFF, JPEG, PNG, WebP, HEIC, DNG or camera raw files can be imported.")
+                    .arg(QFileInfo(path).fileName()),
+                QStringLiteral("warning"));
             continue;
         }
         const std::string sp = toStd(QFileInfo(path).absoluteFilePath());

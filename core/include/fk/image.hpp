@@ -14,7 +14,7 @@ namespace fk {
 enum class Photometric : int { min_is_black = 0, min_is_white = 1, rgb = 2 };
 enum class Compression : int { none = 0, lzw = 1, deflate = 2, packbits = 3, jpeg = 4, other = 99 };
 /// webp and heic are read only (scans, U067); they are not export formats.
-enum class FileFormat : int { tiff = 0, png = 1, jpeg = 2, dng = 3, webp = 4, heic = 5 };
+enum class FileFormat : int { tiff = 0, png = 1, jpeg = 2, dng = 3, webp = 4, heic = 5, raw = 6 };
 
 const char* compressionName(Compression c);
 const char* fileFormatName(FileFormat f);
