@@ -305,9 +305,9 @@ void SelfTest::checkFileMenuWording(bool library, const QString& where) {
         QString library, project;
     };
     const std::vector<Want> wants{{"menuClose", zh ? QStringLiteral("关闭图库") : tr("Close Library"),
-                                   zh ? QStringLiteral("关闭工程") : tr("Close Project")},
+                                   zh ? QStringLiteral("关闭项目") : tr("Close Project")},
                                   {"menuSaveAs",
-                                   zh ? QStringLiteral("将图库另存为工程…") : tr("Save Library as Project…"),
+                                   zh ? QStringLiteral("将图库另存为项目…") : tr("Save Library as Project…"),
                                    zh ? QStringLiteral("另存为…") : tr("Save As…")}};
     QStringList bad, seen;
     for (const auto& w : wants) {

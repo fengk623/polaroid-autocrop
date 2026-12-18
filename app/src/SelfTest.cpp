@@ -4787,8 +4787,10 @@ void SelfTest::runFormats() {
         // the owner's wording (2026-11-12): a 16-bit TIFF first, or a JPEG or PNG
         return (m.contains(QLatin1String("Linear DNG")) && m.contains(QLatin1String("16-bit TIFF")) &&
                 m.contains(QLatin1String("JPEG")) && m.contains(QLatin1String("PNG"))) ||
-               (m.contains(QStringLiteral("线性 DNG")) && m.contains(QStringLiteral("16 位 TIFF")) &&
-                m.contains(QLatin1String("JPG")) && m.contains(QLatin1String("PNG")));
+               // zh_CN since the wording pass of 2026-12-18 keeps "Linear DNG" and says JPEG
+               ((m.contains(QStringLiteral("线性 DNG")) || m.contains(QLatin1String("Linear DNG"))) &&
+                m.contains(QStringLiteral("16 位 TIFF")) && m.contains(QLatin1String("JP")) &&
+                m.contains(QLatin1String("PNG")));
     };
     QVariantList rows;
     auto c = connect(app_, &AppController::relinkResults, this, [&](const QVariantList& r) { rows = r; });
@@ -6730,8 +6732,8 @@ int SelfTest::runTextLayout() {
                 if (theme == QLatin1String("dark")) snapshot(QStringLiteral("U020-library-1100"));
                 if (theme == QLatin1String("dark") &&
                     app_->settings().value("language").toString() == QLatin1String("zh_CN")) {
-                    // ST-U042-1: one word per workspace for a print — 相纸 in the library (rail, grid, info,
-                    // home cards), 相片 in Edit Photos — also where both use the same English string
+                    // ST-U042-1, as decided in the wording pass of 2026-12-18: one word for a print in every
+                    // workspace, 相片 (相纸 only for the film type and the paper's edge)
                     QStringList wrong;
                     auto scan = [&](const char* root, const QString& bad) {
                         QQuickItem* r = findItem(QString::fromLatin1(root));
@@ -6753,12 +6755,11 @@ int SelfTest::runTextLayout() {
                         };
                         walk(r);
                     };
-                    for (const char* root : {"libraryRail", "libraryView", "libraryInfo", "homePage"})
-                        scan(root, QStringLiteral("相片"));
-                    for (const char* root : {"leftRail", "rightRail"})
+                    for (const char* root :
+                         {"libraryRail", "libraryView", "libraryInfo", "homePage", "leftRail", "rightRail"})
                         scan(root, QStringLiteral("相纸"));
-                    check(QStringLiteral("ST-U042-1 zh_CN: a print is 相纸 in the library and 相片 in Edit "
-                                         "Photos, also for a string both workspaces share"),
+                    check(QStringLiteral("ST-U042-1 zh_CN: a print is 相片 in the library and in Edit Photos "
+                                         "(相纸 only for the film type and the paper's edge)"),
                           wrong.isEmpty(), wrong.join(QStringLiteral("; ")));
                 }
                 if (theme == QLatin1String("dark")) {
@@ -7989,7 +7990,7 @@ int SelfTest::run() {
         check(QStringLiteral("image area exports default to labelled straightening"),
               defaultGeometry == QLatin1String("straighten") && plan.value("resampled").toBool() &&
                   (plan.value("geometry").toString().contains(QLatin1String("straightened")) ||
-                   plan.value("geometry").toString().contains(QStringLiteral("拉正"))) &&
+                   plan.value("geometry").toString().contains(QStringLiteral("校正倾斜"))) &&
                   !app_->currentItem().value("frameBitExact").toBool(),
               app_->settings().value("geometryMode").toString() + QStringLiteral(" · ") +
                   plan.value("geometry").toString());
