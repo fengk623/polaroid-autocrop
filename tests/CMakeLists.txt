@@ -75,16 +75,23 @@ if(FK_BUILD_TOOLS)
       -DREPORT=${CMAKE_BINARY_DIR}/eval-report.json
       -P ${CMAKE_CURRENT_SOURCE_DIR}/eval_corpus.cmake)
   set_tests_properties(eval_corpus PROPERTIES LABELS eval TIMEOUT 900)
+  # sanitizer builds run detection about 8 times slower: the real-sample tests get a wider time limit there
+  # (the ASan + UBSan job timed out at 300 s on f37302d)
+  if(FK_SANITIZE OR "${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" MATCHES "-fsanitize|/fsanitize")
+    set(FK_REAL_TIMEOUT 1200)
+  else()
+    set(FK_REAL_TIMEOUT 300)
+  endif()
   # #96/#99 on real samples: single prints and photos without prints, tagged 72 dpi
   add_test(NAME detect_real_samples
     COMMAND ${CMAKE_COMMAND} -DFKCLI=$<TARGET_FILE:fkcli> -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/real
       -P ${CMAKE_CURRENT_SOURCE_DIR}/real_samples.cmake)
-  set_tests_properties(detect_real_samples PROPERTIES TIMEOUT 300)
+  set_tests_properties(detect_real_samples PROPERTIES TIMEOUT ${FK_REAL_TIMEOUT})
   # #99: multi-print scan without a trusted resolution tag (needs fkfixture --dpi-tag)
   add_test(NAME detect_untagged_a4
     COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
       -DWORK=${CMAKE_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/untagged_dpi.cmake)
-  set_tests_properties(detect_untagged_a4 PROPERTIES TIMEOUT 300)
+  set_tests_properties(detect_untagged_a4 PROPERTIES TIMEOUT ${FK_REAL_TIMEOUT})
   # #104: the split search of a merged blob stays within a time budget (was 37 s; 3 s after the fix). Debug and
   # sanitizer builds run it about 8 times slower (24 s with ASan + UBSan), so they get a wider budget that the
   # old code still misses by far.
