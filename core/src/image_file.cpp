@@ -64,6 +64,38 @@ uint64_t estimateOutputBytes(SizeI size, int channels, int bits, const WriteOpti
 }
 
 // ================================ PNG ======================================================
+namespace detail {
+bool sixteenBitRowsHoldEightBitData(const uint8_t* rows, int64_t n, size_t stride, int64_t width,
+                                    int channels) {
+    std::vector<uint64_t> seen(65536 / 64);
+    bool told = false;
+    for (int c = 0; c < channels; ++c) {
+        std::fill(seen.begin(), seen.end(), uint64_t{0});
+        for (int64_t y = 0; y < n; ++y) {
+            const uint8_t* p = rows + static_cast<size_t>(y) * stride + static_cast<size_t>(c) * 2;
+            for (int64_t x = 0; x < width; ++x, p += static_cast<size_t>(channels) * 2) {
+                uint16_t v;
+                std::memcpy(&v, p, 2);
+                seen[v >> 6] |= uint64_t{1} << (v & 63);
+            }
+        }
+        int values = 0, wideSteps = 0, last = -1;
+        for (int w = 0; w < 1024; ++w) {
+            for (uint64_t bits = seen[static_cast<size_t>(w)]; bits != 0; bits &= bits - 1) {
+                const int v = w * 64 + std::countr_zero(bits);
+                if (++values > 256) return false;
+                if (last >= 0 && v - last >= 128) ++wideSteps;
+                last = v;
+            }
+        }
+        if (values < 2) continue; // flat: an alpha channel, a clipped border
+        if (wideSteps * 10 < (values - 1) * 9) return false;
+        told = true;
+    }
+    return told;
+}
+} // namespace detail
+
 namespace {
 
 /// ST-U046-2, #123: a damaged header (e.g. 60000 x 60000 px over a few kB) must not size the buffer. No
@@ -153,7 +185,19 @@ class PngSink final : public detail::SinkBase {
 
     Status writeRows(const uint8_t* rows, int64_t n, size_t stride) override {
         FK_TRY(checkRows(n));
+        // U077: 16-bit files that hold 8-bit data (a scan saved as 16 bit by other software) repeat byte
+        // pairs that the run-length strategy cannot use: they came out 22-38 % larger than with zlib's
+        // search for repeats. Its fastest level writes them about as fast as run-length and 10-13 %
+        // smaller (PERFORMANCE-BUDGET.md §3.13). Told from the first rows written, before any is
+        // compressed; real 16-bit data stays on run-length, which is as small as the full search there and
+        // twice as fast as level 1.
+        const bool eightBitData = rowsWritten_ == 0 && n > 0 && bits_ == 16 &&
+                                  detail::sixteenBitRowsHoldEightBitData(rows, n, stride, size_.w, channels_);
         if (setjmp(err_.jb)) return makeError(Errc::io_write, "Writing PNG failed", err_.msg);
+        if (eightBitData) {
+            png_set_compression_strategy(png_, Z_DEFAULT_STRATEGY);
+            png_set_compression_level(png_, 1);
+        }
         for (int64_t i = 0; i < n; ++i)
             png_write_row(png_, const_cast<png_bytep>(rows + static_cast<size_t>(i) * stride));
         rowsWritten_ += n;

@@ -27,7 +27,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   and mosaic DNG) open as scans through LibRaw 0.22.3 (LGPL-2.1, static; licence texts in `licenses/`),
   developed with the camera's white balance into 16-bit ProPhoto RGB.
 - PNG export is several times faster (four prints of a 1200 dpi scan: 41 s → 6 s) and the files are up to 9 %
-  smaller; the pixels are the same.
+  smaller; the pixels are the same. 16-bit PNGs of scans that hold 8-bit data (saved as 16 bit by other
+  software) are 8–20 % larger than before instead, at a third of the time.
 - Detection speed: photos and exports without a usable resolution tag, and scans whose tag finds no certain
   print, are detected faster (a 4 MP PNG without a tag: 6.8 s → 4.6 s; a print cropped in the scanner, with a
   tag: 2.3 s → 1.3 s; a scan whose tag finds nothing certain: 9.2 s → 4.2 s). Pictures without any print and
