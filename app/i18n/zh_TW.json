@@ -775,6 +775,8 @@
   "The graded file's color profile cannot be read; relink it and choose how to interpret its colors": "無法讀取調色後檔案的色彩描述檔；重新回傳並選擇如何解讀色彩",
   "The graded file's color profile changed since it was relinked. Relink it again to confirm how to read its colors.": "調色後檔案的色彩描述檔在回傳後已變更。重新回傳以確認如何解讀色彩。",
   "The graded image replaces only the image area; every frame pixel comes from the original scan.": "調色後影像只取代畫面；邊框的每個像素都來自原始掃描檔。",
+  "The image size in the JPEG header does not fit the file (the file is damaged)": "JPEG 檔頭中的影像尺寸與檔案不符（檔案已損壞）",
+  "The image size in the PNG header does not fit the file (the file is damaged)": "PNG 檔頭中的影像尺寸與檔案不符（檔案已損壞）",
   "The image size in the TIFF header does not fit the file (the file is damaged)": "TIFF 檔頭中的影像尺寸與檔案不符（檔案已損壞）",
   "The library file is damaged": "圖庫檔案已損壞",
   "The library folder cannot be written": "無法寫入圖庫資料夾",
