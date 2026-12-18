@@ -673,6 +673,7 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
         double key;
         int axis;
         double x, phi; // phi in degrees
+        double other;  // card excess of the worse part, mm
     };
     std::vector<Vec2> lo, hi;
     auto partition = [&](int axis, double x, double phiDeg, size_t step) {
@@ -747,10 +748,19 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
                              eb = cardExcessMm(rectOfSorted(hi), mmpp, tol);
                 if (std::min(ea, eb) > 0) continue;
                 const double key = std::max(ea, eb) <= 0 ? std::max(ea, eb) - 100 : std::min(ea, eb);
-                cuts.push_back({key, axis, x, phi});
+                cuts.push_back({key, axis, x, phi, std::max(ea, eb)});
             }
     }
-    std::sort(cuts.begin(), cuts.end(), [](const Cut& a, const Cut& b) { return a.key < b.key; });
+    // #105: many cuts have exactly the same key (the part that fits is the same set of points for a range of
+    // positions), and only the first four are refined. The order of equal keys is therefore chosen here, not
+    // left to the standard library's sort (it differed between Windows and macOS/Linux): the cut most
+    // parallel to the blob's sides first, then the one whose other part is nearest to a card, then the search
+    // order.
+    std::stable_sort(cuts.begin(), cuts.end(), [](const Cut& a, const Cut& b) {
+        if (a.key != b.key) return a.key < b.key;
+        if (std::abs(a.phi) != std::abs(b.phi)) return std::abs(a.phi) < std::abs(b.phi);
+        return a.other < b.other;
+    });
     double bestScore = std::numeric_limits<double>::max();
     std::vector<cv::RotRect> best;
     int tried = 0;

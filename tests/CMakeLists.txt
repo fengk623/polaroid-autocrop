@@ -82,6 +82,11 @@ if(FK_BUILD_TOOLS)
       -DWORK=${CMAKE_BINARY_DIR} -DMAX_SECONDS=${FK_SPLIT_BLOB_BUDGET}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/split_blob_time.cmake)
   set_tests_properties(detect_split_blob_time PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+  # #105: cuts with equal scores are ranked in a chosen order, so touching prints split the same everywhere
+  add_test(NAME detect_split_tie_order
+    COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
+      -DWORK=${CMAKE_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/split_tie_order.cmake)
+  set_tests_properties(detect_split_tie_order PROPERTIES TIMEOUT 300)
   # Real-scan GT evaluation tool on generated scans (UX-02, U012; docs/v1/REAL-SCAN-GT.md)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
