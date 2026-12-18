@@ -667,9 +667,38 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     // #119/#121: one pass searches a window around where the side starts; a side pulled far inside the paper
     // may stop short, so the pass repeats from its own result (at most 3 times) until no corner moves more
     // than half a pixel. A side with no edge to measure stays where it is.
+    // Every quad below lists its corners as the one the search started from does (`listedLike`), so that side
+    // s is the same side of the print in all of them and in `measured`: a pass returns its quad listed from
+    // the corner nearest the scan's origin, which on a print turned about 45 degrees is another corner after
+    // a small move (#129).
     struct Snapped {
         DetectedItem item;
         std::array<bool, 4> measured{};
+    };
+    const auto lineOf = [](const Shape& q, size_t s) {
+        const Vec2 a = q.quad.p[s], b = q.quad.p[(s + 1) % 4];
+        return Line{a, normalized(b - a)};
+    };
+    // `q` with its corners listed so that side s runs the same way as side s of `like`, whichever corner
+    // either lists first
+    const auto listedLike = [&](const Shape& like, const Shape& q) {
+        size_t bestShift = 0;
+        double bestDot = -1e9;
+        for (size_t k = 0; k < 4; ++k) {
+            double dot = 0;
+            for (size_t s = 0; s < 4; ++s) {
+                const Line a = lineOf(like, s), b = lineOf(q, (s + k) % 4);
+                dot += a.d.x * b.d.x + a.d.y * b.d.y;
+            }
+            if (dot > bestDot) {
+                bestDot = dot;
+                bestShift = k;
+            }
+        }
+        Shape r = q;
+        for (size_t s = 0; s < 4; ++s)
+            r.quad.p[s] = q.quad.p[(s + bestShift) % 4];
+        return r;
     };
     const auto snapFrom = [&](const DetectedItem& start) -> Result<Snapped> {
         std::vector<DetectedItem> items{start};
@@ -678,6 +707,7 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
             const Shape before = items[0].outer;
             FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}, nullptr, true));
             if (before.kind != ShapeKind::quad || items[0].outer.kind != ShapeKind::quad) break;
+            items[0].outer = listedLike(before, items[0].outer);
             double moved = 0;
             for (size_t i = 0; i < 4; ++i)
                 moved = std::max(moved, std::hypot(items[0].outer.quad.p[i].x - before.quad.p[i].x,
@@ -688,6 +718,12 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     };
     auto mine = snapFrom(seed);
     if (!mine) return mine.error();
+    // what the caller gets when the detected outline has no say: the quad as a pass returns it
+    const auto asSnapped = [&] {
+        DetectedItem r = mine->item;
+        if (r.outer.kind == ShapeKind::quad) r.outer = Shape::fromQuad(normalizeQuad(r.outer.quad.p));
+        return r;
+    };
     // #119/#128: with the detected outline known and the box still on that print, the search also runs from
     // the detected sides (where they lie further out than the user's). Per side: an edge found from only one
     // start wins; found from both, the outer one (a side pulled into the paper may stop on the picture's
@@ -697,30 +733,8 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     const Shape& u = mine->item.outer;
     if (!detectedOuter || detectedOuter->kind != ShapeKind::quad || seed.outer.kind != ShapeKind::quad ||
         u.kind != ShapeKind::quad || !contains(*detectedOuter, centroid(seed.outer)))
-        return mine->item;
-    const auto lineOf = [](const Shape& q, size_t s) {
-        const Vec2 a = q.quad.p[s], b = q.quad.p[(s + 1) % 4];
-        return Line{a, normalized(b - a)};
-    };
-    // side s of the user's box is the detected side running the same way, whichever corner either lists first
-    Shape det = *detectedOuter;
-    {
-        size_t bestShift = 0;
-        double bestDot = -1e9;
-        for (size_t k = 0; k < 4; ++k) {
-            double dot = 0;
-            for (size_t s = 0; s < 4; ++s) {
-                const Line a = lineOf(seed.outer, s), b = lineOf(*detectedOuter, (s + k) % 4);
-                dot += a.d.x * b.d.x + a.d.y * b.d.y;
-            }
-            if (dot > bestDot) {
-                bestDot = dot;
-                bestShift = k;
-            }
-        }
-        for (size_t s = 0; s < 4; ++s)
-            det.quad.p[s] = detectedOuter->quad.p[(s + bestShift) % 4];
-    }
+        return asSnapped();
+    const Shape det = listedLike(seed.outer, *detectedOuter);
     const Vec2 c = centroid(seed.outer);
     std::array<Line, 4> outerStart;
     bool differs = false;
@@ -730,20 +744,20 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
         outerStart[s] = detectedOut ? f : m;
         differs = differs || detectedOut;
     }
-    if (!differs) return mine->item;
+    if (!differs) return asSnapped();
     std::array<Vec2, 4> corners;
     for (size_t s = 0; s < 4; ++s) {
         auto p = intersect(outerStart[(s + 3) % 4], outerStart[s]);
-        if (!p) return mine->item;
+        if (!p) return asSnapped();
         corners[s] = *p;
     }
     DetectedItem fromDetected = seed;
-    fromDetected.outer = Shape::fromQuad(normalizeQuad(corners));
-    if (!isValid(fromDetected.outer)) return mine->item;
+    fromDetected.outer = listedLike(seed.outer, Shape::fromQuad(normalizeQuad(corners)));
+    if (!isValid(fromDetected.outer)) return asSnapped();
     auto theirs = snapFrom(fromDetected);
     if (!theirs) return theirs.error();
     const Shape& v = theirs->item.outer;
-    if (v.kind != ShapeKind::quad) return mine->item;
+    if (v.kind != ShapeKind::quad) return asSnapped();
     // an edge found from the detected side confirms it only near it: further away it is another print's edge
     // or the picture's (#128: a neighbour 23 px beyond a side detected 60 px too far out)
     const double confirmPx = std::max(8.0, dpi / 25.4);
@@ -768,12 +782,12 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     }
     for (size_t s = 0; s < 4; ++s) {
         auto p = intersect(sides[(s + 3) % 4], sides[s]);
-        if (!p) return mine->item;
+        if (!p) return asSnapped();
         corners[s] = *p;
     }
     DetectedItem out = mine->item;
     out.outer = Shape::fromQuad(normalizeQuad(corners));
-    return isValid(out.outer) ? out : mine->item;
+    return isValid(out.outer) ? out : asSnapped();
 }
 
 } // namespace fk

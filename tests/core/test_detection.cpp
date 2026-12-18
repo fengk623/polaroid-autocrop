@@ -493,6 +493,61 @@ TEST(Detection, SnapOfABoxMovedOntoAnotherPrintFindsThatPrint) {
             << "corner " << k;
 }
 
+// #129: on a print turned about 45 degrees, the corner a quad lists first (the one nearest the scan's origin)
+// is another one after a small move. The sides of the user's box, of the detected outline and of the two
+// searches are matched as sides of the print all the same: a pulled side or corner comes back to the edge.
+TEST(Detection, SnapOnAPrintTurnedHalfwayMatchesSidesNotCornerNumbers) {
+    for (double angle : {44.0, 45.0, 46.0, 135.0}) {
+        TempDir dir;
+        Scene s;
+        Card a;
+        a.cx = 75 * pxPerMm(s);
+        a.cy = 60 * pxPerMm(s);
+        a.angleDeg = angle;
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "one.tif");
+        const auto d = detect(p, 1);
+        ASSERT_EQ(d.res.items.size(), 1u);
+        CancelToken c;
+        auto ref = snapToEdges(*d.src, d.res.items[0], d.res.dpiUsed, c);
+        ASSERT_TRUE(ref.ok());
+        // every corner of the snapped outline has a corner of `q` this near, whichever is listed first
+        const auto off = [&](const Shape& q) {
+            double worst = 0;
+            for (const Vec2& g : ref->outer.quad.p) {
+                double best = 1e300;
+                for (const Vec2& v : q.quad.p)
+                    best = std::min(best, norm(v - g));
+                worst = std::max(worst, best);
+            }
+            return worst;
+        };
+        const auto snapped = [&](Shape moved) {
+            DetectedItem seed = d.res.items[0];
+            seed.outer = Shape::fromQuad(normalizeQuad(moved.quad.p)); // as the app stores an edited box
+            auto r = snapToEdges(*d.src, seed, d.res.dpiUsed, c, &ref->outer);
+            EXPECT_TRUE(r.ok());
+            return r.ok() ? off(r->outer) : 1e300;
+        };
+        for (size_t k = 0; k < 4; ++k) {
+            for (double pull : {20.0, 80.0}) { // side k
+                Shape m = ref->outer;
+                const Vec2 in = centroid(m) - (m.quad.p[k] + m.quad.p[(k + 1) % 4]) * 0.5;
+                const Vec2 step = in * (pull / std::hypot(in.x, in.y));
+                m.quad.p[k] = m.quad.p[k] + step;
+                m.quad.p[(k + 1) % 4] = m.quad.p[(k + 1) % 4] + step;
+                EXPECT_LE(snapped(m), 3.0) << "turned " << angle << ", side " << k << " pulled in " << pull;
+            }
+            for (double pull : {60.0, 90.0}) { // corner k
+                Shape m = ref->outer;
+                const Vec2 in = centroid(m) - m.quad.p[k];
+                m.quad.p[k] = m.quad.p[k] + in * (pull / std::hypot(in.x, in.y));
+                EXPECT_LE(snapped(m), 3.0) << "turned " << angle << ", corner " << k << " pulled in " << pull;
+            }
+        }
+    }
+}
+
 // #127 (and its mirror #107): one print with a little background in a file without a usable resolution is
 // typed by how well it fits a card, not by which card size is tried first. Instax Square (72 x 86, picture
 // 62) and Polaroid 600 (88 x 107, picture 79) have nearly the same shape.
