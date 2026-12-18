@@ -3954,6 +3954,21 @@ void AppController::setReviewed(const QString& itemId, bool reviewed) {
     touch(false);
 }
 
+void AppController::setReviewedWithSelection(const QString& itemId, bool reviewed) {
+    if (!canEdit()) return;
+    const std::string id = toStd(itemId);
+    std::vector<std::string> ids{id};
+    if (std::find(selection_.begin(), selection_.end(), id) != selection_.end()) ids = selection_;
+    bool changed = false;
+    for (const auto& i : ids)
+        if (fk::ItemRecord* it = findItemMut(i); it && it->reviewed != reviewed) {
+            pushUndo(*it);
+            it->reviewed = reviewed;
+            changed = true;
+        }
+    if (changed) touch(false);
+}
+
 void AppController::setExcluded(const QString& itemId, bool excluded) {
     if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));

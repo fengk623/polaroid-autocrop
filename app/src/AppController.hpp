@@ -302,6 +302,9 @@ class AppController : public QObject {
     Q_INVOKABLE void setReviewed(const QString& itemId, bool reviewed);
     Q_INVOKABLE void setExcluded(const QString& itemId, bool excluded);
     Q_INVOKABLE void reviewAndNext();
+    /// Scott 2026-12-18: marks (or unmarks) the print, or every selected print when it is one of them, in one
+    /// undo step.
+    Q_INVOKABLE void setReviewedWithSelection(const QString& itemId, bool reviewed);
     Q_INVOKABLE void toggleExcludedSelection();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();

@@ -1,5 +1,6 @@
 // FrameKeeper desktop app entry point (RFC-0011).
 #include "AppController.hpp"
+#include "Diagnostics.hpp"
 #include "ImageProvider.hpp"
 #include "SelfTest.hpp"
 #include "Translator.hpp"
@@ -18,6 +19,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 
 #include <cstdio>
@@ -93,6 +95,14 @@ int main(int argc, char* argv[]) {
         QString::fromStdString(fk::productVersion()) + QStringLiteral(" (commit ") +
         QString::fromStdString(fk::buildCommit()) + QStringLiteral(", build ") +
         QString::fromStdString(fk::buildId()) + QStringLiteral(")"));
+    // problem reports (Scott 2026-12-18): log, crash and freeze records in <data>/logs; with FK_SETTINGS_DIR
+    // (portable runs, tests) inside that folder only
+    {
+        const QByteArray settingsDir = qgetenv("FK_SETTINGS_DIR");
+        fkapp::Diagnostics::install(settingsDir.isEmpty()
+                                        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                                        : QString::fromLocal8Bit(settingsDir));
+    }
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/FrameKeeper/resources/icon.png")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
@@ -143,6 +153,7 @@ int main(int argc, char* argv[]) {
     }
 
     qmlRegisterSingletonInstance("FrameKeeper.Core", 1, 0, "App", &controller);
+    qmlRegisterSingletonInstance("FrameKeeper.Core", 1, 0, "Diag", fkapp::Diagnostics::instance());
     QQmlApplicationEngine engine;
     auto* thumbs = new fkapp::ThumbProvider(&controller); // owned by the engine
     engine.addImageProvider(QStringLiteral("fk"), thumbs);

@@ -179,7 +179,7 @@ Rectangle {
             FkMenu {
                 id: ctx
                 objectName: "filmstripMenu"
-                FkMenuItem { text: qsTr("Mark reviewed"); onTriggered: App.setReviewed(cell.itemId, true) }
+                FkMenuItem { objectName: "filmstripReviewItem"; text: cell.reviewed ? qsTr("Unmark reviewed") : qsTr("Mark reviewed"); onTriggered: App.setReviewedWithSelection(cell.itemId, !cell.reviewed) }
                 FkMenuItem { text: cell.excluded ? qsTr("Include") : qsTr("Exclude"); onTriggered: App.setExcluded(cell.itemId, !cell.excluded) }
                 FkMenuItem { text: qsTr("Reset to detected"); onTriggered: App.resetToDetected(cell.itemId) }
                 FkMenuItem { text: qsTr("Export image area…"); onTriggered: cmd.exportImageAreas([cell.itemId]) }

@@ -614,6 +614,7 @@ ApplicationWindow {
     FinalDialog { id: finalDialog; objectName: "finalDialog" }
     SettingsDialog { id: settingsDialog }
     AboutDialog { id: aboutDialog }
+    ProblemReportDialog { id: problemReportDialog }
     NameDialog { id: nameDialog; objectName: "templateNameDialog"; onDone: (t) => App.saveTemplate(t) }
     NameDialog {
         id: renameDialog
@@ -939,10 +940,14 @@ ApplicationWindow {
     Component.onCompleted: {
         const snaps = App.recoverySnapshots()
         if (snaps.length) recoveryDialog.show(snaps)
+        // problem reports: the last session crashed, froze or was forced to quit
+        if (Diag.previousSessionAbnormal)
+            toasts.push(qsTr("FrameKeeper did not close normally last time."), "warning",
+                        function() { problemReportDialog.show() }, qsTr("View Report"))
     }
     function showSettings() { settingsDialog.open() }
     readonly property var commands: cmd // self-test: the same commands as the menus
-    readonly property var modalDialogs: [relinkDialog, exportDialog, finalDialog, settingsDialog, aboutDialog,
+    readonly property var modalDialogs: [relinkDialog, exportDialog, finalDialog, settingsDialog, aboutDialog, problemReportDialog,
                                          nameDialog, redetectConfirm, redetectReviewDialog, removeScanConfirm, replaceConfirm, backupDialog, recoveryDialog,
                                          libraryDialog, staleLockDialog, renameDialog, homePage.removeConfirm]
     // M-12 (self-test): a detection warning as the left rail shows it
@@ -952,4 +957,5 @@ ApplicationWindow {
             d.close()
     }
     function showAbout() { aboutDialog.open() }
+    function showProblemReport() { problemReportDialog.show() }
 }

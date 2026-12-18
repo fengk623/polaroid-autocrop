@@ -122,6 +122,7 @@ MenuBar {
     Menu2 {
         title: qsTr("&Help")
         Item2 { action: Action { text: qsTr("Help"); shortcut: "F1"; onTriggered: Qt.openUrlExternally("https://github.com/fengk623/polaroid-autocrop#readme") } }
+        Item2 { text: qsTr("Problem Report…"); onTriggered: win.showProblemReport() }
         Item2 { text: qsTr("About FrameKeeper"); onTriggered: win.showAbout() }
     }
 }

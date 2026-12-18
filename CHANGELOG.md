@@ -29,6 +29,13 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Canvas: the resize arrow follows the edge on screen (top and bottom edges show an up-down arrow; tilted
   prints the diagonal ones). The navigator can be collapsed to a button and floated anywhere on the canvas
   (title bar buttons, drag, or right-click); its state is remembered.
+- Problem reports: a rolling log (warnings, errors, freezes of the window over 8 s, session start and end), a
+  crash record (signal, unhandled exception or std::terminate, with a stack where the system offers one) and
+  a session lock that tells the next start that the app did not close normally. Help ▸ Problem Report shows
+  version, system, the last crash and the log's last lines to copy; after an abnormal end a notice offers it.
+  Files live in <app data>/logs (with FK_SETTINGS_DIR, inside that folder).
+- Review: the "Reviewed" box sits under Confidence on the right rail; the filmstrip menu marks or unmarks
+  every selected print at once. About names LibRaw and libwebp (#113).
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

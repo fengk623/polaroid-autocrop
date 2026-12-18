@@ -167,6 +167,16 @@ Rectangle {
                                 color: Theme.textPrimary
                             }
                         }
+                        // Scott 2026-12-18: the review mark sits under the confidence it answers (was in the
+                        // collapsed Geometry section); the filmstrip's mark turns into ✓
+                        FkCheck {
+                            objectName: "reviewedCheck"
+                            text: qsTr("Reviewed (checked by me)")
+                            checked: rail.it.reviewed === true
+                            onToggled: App.setReviewed(rail.it.id, checked)
+                            ToolTip.visible: hovered; ToolTip.delay: 600
+                            ToolTip.text: qsTr("Mark Reviewed and Go to Next") + "  (" + cmd.mod + "Enter)"
+                        }
                         Repeater {
                             model: rail.it.reasons || []
                             Text {
@@ -254,7 +264,6 @@ Rectangle {
                             Text { text: (rail.it.upright || 0) + "°"; font.pixelSize: Theme.fontBody; color: Theme.textPrimary; Layout.preferredWidth: 36; horizontalAlignment: Text.AlignHCenter }
                             ToolBtn { iconName: "rotateRight"; tip: qsTr("Turn This Print Upright Right"); shortcutText: cmd.mod + "]"; onClicked: App.rotateUpright(rail.it.id, 1) }
                         }
-                        FkCheck { objectName: "reviewedCheck"; text: qsTr("Reviewed"); checked: rail.it.reviewed === true; onToggled: App.setReviewed(rail.it.id, checked) }
                         FkCheck { text: qsTr("Exclude from batch"); checked: rail.it.excluded === true; onToggled: App.setExcluded(rail.it.id, checked) }
                     }
                     Section {

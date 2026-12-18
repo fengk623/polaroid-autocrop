@@ -2,6 +2,7 @@
 // platform's order with Enter / Esc and the destructive default, the home page's cards and keys, relative
 // dates, and Tab / Shift+Tab hiding the panels only where the focus is on the picture.
 #include "AppController.hpp"
+#include "Diagnostics.hpp"
 #include "SelfTest.hpp"
 #include "util.hpp"
 
@@ -575,6 +576,44 @@ void SelfTest::runDialogsHome() {
         app_->discardCurrentRecovery();
         app_->newProject();
         settle();
+    }
+
+    // ---- problem reports (Scott 2026-12-18): a log, a freeze record and a copyable report from Help
+    {
+        Diagnostics* diag = Diagnostics::instance();
+        const QString logPath =
+            diag ? QDir(diag->logFolder()).filePath(QStringLiteral("framekeeper.log")) : QString();
+        const bool lockThere =
+            diag && QFileInfo::exists(QDir(diag->logFolder()).filePath(QStringLiteral("session.lock")));
+        qWarning("self-test: a warning for the problem log");
+        if (diag) diag->setFreezeThresholdMs(1500);
+        QElapsedTimer block;
+        block.start();
+        while (block.elapsed() < 3200) {
+        } // the window does not answer for 3 s
+        settleFor(2500);
+        if (diag) diag->setFreezeThresholdMs(8000);
+        const QString report = diag ? diag->report(400) : QString();
+        QMetaObject::invokeMethod(window_, "showProblemReport");
+        settle();
+        QObject* dlg = dialogObj("problemReportDialog");
+        QQuickItem* text = findItem(QStringLiteral("problemReportText"));
+        const bool dialogOk =
+            shown(dlg) && text &&
+            text->property("text").toString().contains(QStringLiteral("a warning for the problem log"));
+        if (dlg) QMetaObject::invokeMethod(dlg, "close");
+        settle();
+        check(QStringLiteral("Problem report: the log keeps warnings and freezes, Help shows it to copy"),
+              diag && lockThere && QFileInfo::exists(logPath) &&
+                  report.contains(QStringLiteral("a warning for the problem log")) &&
+                  report.contains(QStringLiteral("has not responded")) &&
+                  report.contains(QStringLiteral("responded again")) && dialogOk,
+              QStringLiteral("log %1, lock %2, freeze %3/%4, dialog %5")
+                  .arg(QFileInfo::exists(logPath))
+                  .arg(lockThere)
+                  .arg(report.contains(QStringLiteral("has not responded")))
+                  .arg(report.contains(QStringLiteral("responded again")))
+                  .arg(dialogOk));
     }
 }
 
