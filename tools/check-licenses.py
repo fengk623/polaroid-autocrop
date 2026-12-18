@@ -8,7 +8,7 @@ tpl = (ROOT / "THIRD-PARTY-LICENSES.md").read_text(encoding="utf-8").lower()
 names = {"zlib": "zlib", "libpng": "libpng", "libjpeg": "libjpeg-turbo", "libtiff": "libtiff",
          "lcms2": "littlecms", "nlohmann_json": "nlohmann/json", "googletest": "googletest"}
 bad = []
-for target in re.findall(r"ExternalProject_Add\((\w+)", deps):
+for target in re.findall(r"ExternalProject_Add\((\w+?)_?(?:\$\{\w+\})?\s", deps):
     want = names.get(target, target).lower()
     if want not in tpl:
         bad.append(f"dependency '{target}' ({want}) missing from THIRD-PARTY-LICENSES.md")
