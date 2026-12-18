@@ -81,8 +81,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   before, each pass pushed it out by about 3 px (#119). With the detected outline known and the box still
   on that print, snapping also searches from the detected sides: an edge found near the detected side wins
   over one the user's side stopped on inside the paper, a side the user put on the true edge of a too-large
-  detection stays, a box moved onto another print snaps to that print, and a side with no edge anywhere never
-  ends inside the detected side (#119, #128).
+  detection stays, a box moved onto another print snaps to that print, and a side with no edge anywhere goes back
+  to the detected side when it lies within 2 mm inside it (a side placed by hand further in stays) (#119,
+  #128).
   On a print that lies at about 45° the sides of the box, of the detected outline and of the two searches
   are matched as sides of the print, not by corner number; before, snapping there could give a box hundreds
   of pixels off, or ignore the detected outline (#129).
