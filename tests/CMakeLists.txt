@@ -64,6 +64,11 @@ if(FK_BUILD_TOOLS)
       -DREPORT=${CMAKE_BINARY_DIR}/eval-report.json
       -P ${CMAKE_CURRENT_SOURCE_DIR}/eval_corpus.cmake)
   set_tests_properties(eval_corpus PROPERTIES LABELS eval TIMEOUT 900)
+  # #96/#99 on real samples: single prints and photos without prints, tagged 72 dpi
+  add_test(NAME detect_real_samples
+    COMMAND ${CMAKE_COMMAND} -DFKCLI=$<TARGET_FILE:fkcli> -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/real
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/real_samples.cmake)
+  set_tests_properties(detect_real_samples PROPERTIES TIMEOUT 300)
   # #99: multi-print scan without a trusted resolution tag (needs fkfixture --dpi-tag)
   add_test(NAME detect_untagged_a4
     COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>

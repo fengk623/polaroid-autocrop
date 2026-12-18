@@ -1297,11 +1297,50 @@ double probeScore(const DetectionResult& r) {
 }
 } // namespace
 
+namespace {
+Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                       const CancelToken& cancel, const ProgressFn& progress);
+
+/// #96 (real decoys, testdata/real-2026-12): without a trusted resolution, a thing of no film type and of no
+/// print's size whose edge is weak or does not fit a card's outline is not a print (phone and film photos of
+/// trees, rooms, the sea). A print with an invisible frame inside the scan stays, and so does one cut by the
+/// scan's edge whose edge is clear.
+void dropUnsizedThings(DetectionResult& r) {
+    const auto unsized = [](const DetectedItem& it) {
+        const auto has = [&](const char* x) {
+            return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+        };
+        const bool invisibleFrameInside = has("frame_not_visible") && !has("touches_scan_edge");
+        return it.filmTypeId.empty() && has("size_implausible") &&
+               (has("low_contrast") || has("refine_residual")) && !invisibleFrameInside;
+    };
+    const size_t before = r.items.size();
+    r.items.erase(std::remove_if(r.items.begin(), r.items.end(), unsized), r.items.end());
+    if (before && r.items.empty() &&
+        std::find(r.warnings.begin(), r.warnings.end(), "no_prints_found") == r.warnings.end())
+        r.warnings.push_back("no_prints_found");
+    if (r.items.size() != before)
+        r.warnings.erase(
+            std::remove_if(r.warnings.begin(), r.warnings.end(),
+                           [](const std::string& x) { return x.rfind("possible_missed", 0) == 0; }),
+            r.warnings.end());
+}
+} // namespace
+
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                      const CancelToken& cancel, const ProgressFn& progress) {
     const ImageInfo& info = src.info();
     if (params.dpiOverride > 0 || params.tmpl || dpiTagTrusted(info))
         return detectWithDpi(src, proxy, params, cancel, progress);
+    auto r = detectMeasured(src, proxy, params, cancel, progress);
+    if (r) dropUnsizedThings(*r);
+    return r;
+}
+
+namespace {
+Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                       const CancelToken& cancel, const ProgressFn& progress) {
+    const ImageInfo& info = src.info();
     // #95: measure the resolution from the prints. Stage A at scan sizes from a small print's card to an A3
     // flatbed (steps of 11 %, within the ±6 % that the card-size measurement then corrects); the guess whose
     // prints are found best wins. Without any such print the old estimate (an A4 scan) stays.
@@ -1333,6 +1372,10 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     const StageA pre = stageA(proxy);
     double bestDpi = 0, bestScore = 0;
     bool bestWeak = false;
+    // a scan or photo cropped to one print: the guess at which the whole scan is one print of a film type
+    // whose card has the scan's shape (#99 left this no score, so 72-dpi single-print scans fell back to the
+    // tag)
+    double fillsDpi = 0, fillsConf = 0, fillsDev = 1;
     for (double mm : sizes) {
         if (std::any_of(tried.begin(), tried.end(), [&](double t) { return std::abs(t / mm - 1.0) < 0.03; }))
             continue;
@@ -1352,7 +1395,29 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
             return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") != it.reasons.end();
         });
+        if (fills && r->items.size() == 1) {
+            const DetectedItem& it = r->items.front();
+            const bool implausible =
+                std::find(it.reasons.begin(), it.reasons.end(), "size_implausible") != it.reasons.end();
+            for (const auto& t : builtinFilmTypes()) {
+                if (t.id != it.filmTypeId || implausible) continue;
+                const double cardAspect = std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
+                const double dev = std::abs((longPx / shortPx) / cardAspect - 1.0);
+                // the card whose shape the scan has most closely (Polaroid 0.82 vs Instax Square 0.84)
+                if (dev <= 0.05 &&
+                    (dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf))) {
+                    fillsDev = dev;
+                    fillsConf = it.confidence;
+                    fillsDpi = r->dpiUsed;
+                }
+            }
+        }
         if (!fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size())) break;
+    }
+    if (bestScore < 0.3 && fillsDpi > 0) { // one print filling the scan, at its card's size
+        bestScore = fillsConf;
+        bestDpi = fillsDpi;
+        bestWeak = false;
     }
     if (bestScore < 0.3) return detectWithDpi(src, proxy, params, cancel, progress, &pre);
     DetectParams p = params;
@@ -1384,6 +1449,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     }
     return r;
 }
+} // namespace
 
 namespace {
 StageA stageA(const Proxy& proxy) {

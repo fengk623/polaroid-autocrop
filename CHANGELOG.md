@@ -20,6 +20,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   Orientation is applied (phone photos stand the right way up) and an EXIF-only resolution is read. Phone
   JPEGs with odd but harmless scan headers still open (#103).
 - A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
+- Detection on real samples (#96, #99): single prints cropped to the card and tagged 72 dpi (WeChat, phone
+  exports) are found again with their film type; photos without a print (trees, rooms, the sea) no longer get
+  made-up low-confidence prints, so they show the "No prints found" triangle.
 - Detection (#99): a scan of several prints without a resolution tag (WebP, PNG, phone exports) or tagged 72 dpi
   is no longer read as one print that fills the scan.
 - Detection (#105): prints that touch each other are split the same way on Windows, macOS and Linux.
