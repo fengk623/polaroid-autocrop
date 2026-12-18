@@ -169,6 +169,17 @@ ApplicationWindow {
                 return m ? qsTr("Scanner output was scaled; resolution measured from the prints (file says %1 dpi, measured %2 dpi).").arg(m[1]).arg(m[2])
                          : qsTr("Scanner output was scaled; resolution measured from the prints.")
             }
+            if (w.indexOf("dpi_untrusted") === 0) {
+                // #95: a 72/96 dpi tag (phones, WeChat, exports) is not a scan's resolution
+                const m = /tagged (\d+), measured (\d+)/.exec(w)
+                return m ? qsTr("The file says %1 dpi, which can’t be a scan’s resolution; measured from the prints: %2 dpi.").arg(m[1]).arg(m[2])
+                         : qsTr("The file’s resolution can’t be right; it was measured from the prints.")
+            }
+            if (w.indexOf("dpi_measured") === 0) {
+                const m = /dpi_measured: (\d+)/.exec(w)
+                return m ? qsTr("The file has no resolution; measured from the prints: %1 dpi.").arg(m[1])
+                         : qsTr("The file has no resolution; it was measured from the prints.")
+            }
             if (w === "dpi_unknown") return qsTr("The scan has no resolution; sizes are estimated.")
             if (w === "too_many_candidates") return qsTr("More than 12 objects were found; only the 12 largest are kept as prints.")
             return w

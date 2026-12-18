@@ -168,7 +168,7 @@ std::filesystem::path writeScene(const TempDir& dir, const Scene& s, const std::
                                  double taggedDpi = 0) {
     const auto p = dir / name;
     fk::test::TestTiffOptions o;
-    o.dpi = taggedDpi > 0 ? taggedDpi : s.dpi;
+    o.dpi = taggedDpi != 0 ? taggedDpi : s.dpi; // < 0: no resolution tag
     o.compression = COMPRESSION_LZW;
     ImageBuffer img = render(s);
     if (s.blurPx > 0) { // separable box blur
@@ -560,6 +560,31 @@ TEST(Detection, ScaledOutputWithNominalDpiTag) {
         EXPECT_GE(worstContainment(s, c, it->outer), -0.5);
         EXPECT_EQ(it->filmTypeId, "instax_mini");
         EXPECT_LE(maxInnerCornerError(s, c, it->inner), 3.0);
+    }
+}
+
+// #95 (Windows test, 2026-12-18): JPEGs from phones, WeChat and many exports are tagged 72 or 96 dpi (or not
+// at all). The same pixels must give the same boxes whatever the tag: an implausible tag is not trusted and
+// the resolution is measured from the prints.
+TEST(Detection, UntrustedDpiTagGivesTheSameBoxes) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    for (const double tag : {72.0, -1.0}) {
+        const auto p = writeScene(dir, s, "tag" + std::to_string(static_cast<int>(tag)) + ".tif", tag);
+        const auto d = detect(p, 2);
+        ASSERT_EQ(d.res.items.size(), 2u) << "tag " << tag;
+        EXPECT_NEAR(d.res.dpiUsed, s.dpi, s.dpi * 0.02) << "tag " << tag;
+        bool said = false;
+        for (const auto& w : d.res.warnings)
+            said = said || w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
+        EXPECT_TRUE(said) << "tag " << tag;
+        for (const Card& c : s.cards) {
+            const DetectedItem* it = nearest(d.res, c);
+            ASSERT_NE(it, nullptr);
+            EXPECT_GE(worstContainment(s, c, it->outer), -0.5) << "tag " << tag;
+            EXPECT_LE(maxCornerError(s, c, it->outer), 4.0) << "tag " << tag;
+            EXPECT_EQ(it->filmTypeId, "instax_mini") << "tag " << tag;
+        }
     }
 }
 

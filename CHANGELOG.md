@@ -14,6 +14,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Import (F01): JPEG, PNG, WebP, HEIC and Linear DNG scans are accepted by Import Scans, drag and drop and
   Import Folder, with file names in any language. HEIC uses the system's decoder (on Windows: Microsoft's HEIF
   Image Extensions). Camera raw DNG is not supported yet.
+- Detection (#95): a 72/96 dpi tag (phones, WeChat, many exports) or a missing one no longer decides the
+  print size: the resolution is measured from the prints, so the same picture gets the same boxes.
 - A scan with no print found shows a yellow warning triangle on its thumbnail ("No prints found" on hover)
   instead of a toast.
 

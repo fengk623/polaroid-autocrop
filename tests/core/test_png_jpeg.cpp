@@ -109,7 +109,7 @@ TEST(OpenScan, PngAndJpegScansWithUnicodeNames) {
                           {"emoji 📷 scan.png", FileFormat::png, &img},
                           {"English scan.PNG", FileFormat::png, &img}};
     for (const Case& c : cases) {
-        const auto p = dir / fk::pathFromUtf8(c.name);
+        const auto p = dir.path() / fk::pathFromUtf8(c.name);
         WriteOptions o;
         o.format = c.format;
         o.bits = c.image->bits();
@@ -137,7 +137,7 @@ TEST(OpenScan, PngAndJpegScansWithUnicodeNames) {
         EXPECT_FALSE((*src)->readRows(47, 2, 0, 64, row.data(), 64 * ii.bytesPerPixel()).ok());
     }
     // a TIFF still opens through the streaming reader; a missing file is not_found
-    auto missing = openScan(dir / fk::pathFromUtf8("不存在.jpg"));
+    auto missing = openScan(dir.path() / fk::pathFromUtf8("不存在.jpg"));
     ASSERT_FALSE(missing.ok());
     EXPECT_EQ(missing.error().code, Errc::not_found);
 }
@@ -164,7 +164,7 @@ TEST(OpenScan, WebpScanWithProfileAndUnicodeName) {
     WebPMuxDelete(mux);
     WebPFree(enc);
     for (const char* name : {"夏の写真.webp", "中文扫描.WEBP"}) {
-        const auto p = dir / fk::pathFromUtf8(name);
+        const auto p = dir.path() / fk::pathFromUtf8(name);
         {
             std::ofstream f(p, std::ios::binary);
             f.write(reinterpret_cast<const char*>(out.bytes), static_cast<std::streamsize>(out.size));
@@ -193,7 +193,7 @@ TEST(OpenScan, HeicGoesThroughTheSystemDecoder) {
     // a minimal ISO-BMFF header with the "heic" brand: recognised as HEIC, then decoded by the system
     const unsigned char ftyp[] = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c',
                                   0, 0, 0, 0,  'm', 'i', 'f', '1', 'h', 'e', 'i', 'c'};
-    const auto p = dir / fk::pathFromUtf8("日本語の写真.heic");
+    const auto p = dir.path() / fk::pathFromUtf8("日本語の写真.heic");
     {
         std::ofstream f(p, std::ios::binary);
         f.write(reinterpret_cast<const char*>(ftyp), sizeof(ftyp));

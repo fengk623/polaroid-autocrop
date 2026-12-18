@@ -105,7 +105,7 @@ TEST(DngScan, OwnLinearDngExportRoundTrips) {
     o.bits = 16;
     o.compression = Compression::none;
     o.dngColorMatrix.assign(inv->m.begin(), inv->m.end());
-    const auto p = dir / fk::pathFromUtf8("夏の写真 線形.dng");
+    const auto p = dir.path() / fk::pathFromUtf8("夏の写真 線形.dng");
     auto sink = createSink(p, o);
     ASSERT_TRUE(sink.ok()) << sink.error().message;
     ASSERT_TRUE((*sink)->begin(img.size(), 3, 16).ok());

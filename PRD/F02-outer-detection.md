@@ -23,11 +23,18 @@ ageing, stains, handwriting, paper edge — never just the picture.
 - Ordering: reading order (top-left → top-right → bottom-left → bottom-right) with tolerance for tilt; user can reorder.
 - Low-contrast case (black frame on black background): low confidence + advice to rescan on a light background.
 
+- #95 (Windows test, 2026-12-18): a resolution tag below 150 dpi, or one that makes the scan longer than
+  450 mm (an A3 flatbed), or no tag at all, is not trusted: stage A is tried at scan sizes from a small card
+  to A3 (card sizes first when the image has a card's shape; the resolution-independent part is computed once)
+  and the size whose prints are found best wins; warning `dpi_untrusted: tagged X, measured Y` /
+  `dpi_measured: Y`. Without any such print the A4 estimate stays (`dpi_unknown`).
+
 ## Acceptance
 - A1 Synthetic corpus (≥ 200 prints, 300–1600 DPI, all film types and frame colours, ±5° tilt, dust,
   scratches, glare, shadows, uneven background): `inner_cut_violations == 0`. (`fkcli eval`, CTest label `eval`, run by every CI core job)
 - A2 Same corpus: outward slack median ≤ 3 px and P95 ≤ 8 px at full resolution (threshold fixed after first measurement; see TEST-PLAN.md).
 - A3 Count accuracy ≥ 99 % on the corpus; every miscount is flagged in warnings.
 - A4 Black-frame-on-black fixture yields confidence < 0.6 and the rescan advice.
+- A6 (#95) The same pixels give the same boxes with a true, a 72 dpi and no resolution tag. (`Detection.UntrustedDpiTagGivesTheSameBoxes`)
 - A5 Detection of a 1600 DPI A4 16-bit scan runs with peak memory < 1 GB. (`PERFORMANCE-BUDGET.md`)
 - A6 Real Epson V750 scans: pending human verification (`docs/HUMAN-VERIFICATION.md`).

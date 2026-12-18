@@ -20,6 +20,8 @@
 #include "fk/geometry.hpp"
 #include "fk/image_io.hpp"
 
+namespace fkapp {
+
 namespace {
 bool writeAs(const fk::ImageBuffer& src, const fk::ImageInfo& info, const QString& path,
              fk::FileFormat format) {
@@ -155,3 +157,5 @@ void SelfTest::runCacheFolders() {
               "the pipeline cache is off (nothing written to the user's cache folder)"),
           ok, QStringLiteral("settings %1, QML cache %2").arg(QString::fromLocal8Bit(settingsDir), qml));
 }
+
+} // namespace fkapp

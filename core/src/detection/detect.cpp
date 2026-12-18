@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 
 namespace fk {
 namespace detail {
@@ -1167,8 +1168,144 @@ double elapsed(std::chrono::steady_clock::time_point t0) {
 
 } // namespace
 
+namespace {
+/// The part of stage A that does not depend on the resolution (#95: computed once for every guess).
+struct StageA {
+    LabImage lab;
+    Background bg;
+    cv::ImageF dist{0, 0};
+    double thr = 0, thrWeak = 0;
+};
+StageA stageA(const Proxy& proxy);
+Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                      const CancelToken& cancel, const ProgressFn& progress,
+                                      const StageA* pre = nullptr, bool scaleProbe = false);
+
+/// #95 (Windows test, 2026-12-18): phones, WeChat and many exports tag 72 or 96 dpi (or nothing). Such a tag
+/// cannot be a scan's resolution when it is low or makes the scan larger than an A3 flatbed.
+bool dpiTagTrusted(const ImageInfo& info) {
+    if (info.dpiX <= 0) return false;
+    const double longMm = static_cast<double>(std::max(info.width, info.height)) * 25.4 / info.dpiX;
+    return info.dpiX >= 150 && longMm <= 450;
+}
+
+/// Evidence that a resolution guess is right: the summed confidence of prints whose frame was found and whose
+/// size fits a film type.
+double probeScore(const DetectionResult& r) {
+    double s = 0;
+    for (const auto& it : r.items) {
+        const auto has = [&](const char* x) {
+            return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+        };
+        if (it.filmTypeId.empty() || has("frame_not_visible") || has("size_implausible")) continue;
+        s += it.confidence;
+    }
+    return s;
+}
+} // namespace
+
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                      const CancelToken& cancel, const ProgressFn& progress) {
+    const ImageInfo& info = src.info();
+    if (params.dpiOverride > 0 || params.tmpl || dpiTagTrusted(info))
+        return detectWithDpi(src, proxy, params, cancel, progress);
+    // #95: measure the resolution from the prints. Stage A at scan sizes from a small print's card to an A3
+    // flatbed (steps of 11 %, within the ±6 % that the card-size measurement then corrects); the guess whose
+    // prints are found best wins. Without any such print the old estimate (an A4 scan) stays.
+    const double longPx = static_cast<double>(std::max(info.width, info.height));
+    double minLongMm = std::numeric_limits<double>::max();
+    for (const auto& t : builtinFilmTypes())
+        minLongMm = std::min(minLongMm, std::max(t.widthMm, t.heightMm));
+    DetectParams probe = params;
+    probe.refine = false;
+    probe.expectedCount = 0;
+    // nearest to an A4 flatbed first: a guess whose prints are all found with confidence ends the search
+    std::vector<double> sizes;
+    for (double mm = minLongMm * 1.02; mm <= 450.0; mm *= 1.11)
+        sizes.push_back(mm);
+    std::stable_sort(sizes.begin(), sizes.end(), [](double a, double b) {
+        return std::abs(std::log(a / 297.0)) < std::abs(std::log(b / 297.0));
+    });
+    // a photo or scan of one print (phones, WeChat) has about the card's shape: its card sizes go first
+    const double shortPx = static_cast<double>(std::min(info.width, info.height));
+    std::vector<double> first;
+    for (const auto& t : builtinFilmTypes()) {
+        const double cl = std::max(t.widthMm, t.heightMm), cs = std::min(t.widthMm, t.heightMm);
+        if (std::abs((longPx / shortPx) / (cl / cs) - 1.0) > 0.15) continue;
+        for (double f : {1.02, 1.12, 1.25, 1.4})
+            first.push_back(cl * f);
+    }
+    sizes.insert(sizes.begin(), first.begin(), first.end());
+    std::vector<double> tried;
+    const StageA pre = stageA(proxy);
+    double bestDpi = 0, bestScore = 0;
+    for (double mm : sizes) {
+        if (std::any_of(tried.begin(), tried.end(), [&](double t) { return std::abs(t / mm - 1.0) < 0.03; }))
+            continue;
+        tried.push_back(mm);
+        probe.dpiOverride = longPx * 25.4 / mm;
+        auto r = detectWithDpi(src, proxy, probe, cancel, {}, &pre, true);
+        if (!r) {
+            if (r.error().code == Errc::cancelled) return r.error();
+            continue;
+        }
+        const double sc = probeScore(*r);
+        if (sc > bestScore + 1e-9) {
+            bestScore = sc;
+            bestDpi = r->dpiUsed;
+        }
+        if (sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size())) break;
+    }
+    if (bestScore < 0.3) return detectWithDpi(src, proxy, params, cancel, progress);
+    DetectParams p = params;
+    p.dpiOverride = bestDpi;
+    auto r = detectWithDpi(src, proxy, p, cancel, progress, &pre);
+    if (!r) return r;
+    auto& w = r->warnings;
+    w.erase(std::remove_if(
+                w.begin(), w.end(),
+                [](const std::string& x) { return x == "dpi_unknown" || x.rfind("dpi_rescaled", 0) == 0; }),
+            w.end());
+    if (info.dpiX > 0) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX, r->dpiUsed);
+        w.push_back(buf);
+    } else {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", r->dpiUsed);
+        w.push_back(buf);
+    }
+    return r;
+}
+
+namespace {
+StageA stageA(const Proxy& proxy) {
+    StageA a;
+    a.lab = detail::toLab(proxy);
+    const LabImage& lab = a.lab;
+    a.bg = modelBackground(lab);
+    a.dist = cv::ImageF(lab.w, lab.h);
+    std::vector<float> sample;
+    sample.reserve(static_cast<size_t>(lab.w * lab.h / 4 + 1));
+    for (int64_t y = 0; y < lab.h; ++y)
+        for (int64_t x = 0; x < lab.w; ++x) {
+            float b[3];
+            a.bg.at(x, y, b);
+            const float d = detail::deltaE(lab.at(x, y), b);
+            a.dist.at(x, y) = d;
+            if (((x ^ y) & 1) == 0) sample.push_back(std::min(d, 100.0f));
+        }
+    const double otsu = cv::otsuThreshold(sample, 100.0);
+    a.thr = std::max(6.0 * a.bg.noise + 3.0, std::min(otsu, 20.0));
+    // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
+    // when their cleaned component touches a strong component.
+    a.thrWeak = std::min(a.thr, std::max(3.5 * a.bg.noise + 1.5, 2.5));
+    return a;
+}
+
+Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                      const CancelToken& cancel, const ProgressFn& progress,
+                                      const StageA* pre, bool scaleProbe) {
     const auto t0 = std::chrono::steady_clock::now();
     DetectionResult res;
     res.proxyScale = proxy.scale;
@@ -1200,25 +1337,16 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             cands.push_back(c);
         }
     } else {
-        const LabImage lab = detail::toLab(proxy);
-        if (cancel.cancelled()) return cancelledError();
-        const Background bg = modelBackground(lab);
-        cv::ImageF dist(lab.w, lab.h);
-        std::vector<float> sample;
-        sample.reserve(static_cast<size_t>(lab.w * lab.h / 4 + 1));
-        for (int64_t y = 0; y < lab.h; ++y)
-            for (int64_t x = 0; x < lab.w; ++x) {
-                float b[3];
-                bg.at(x, y, b);
-                const float d = detail::deltaE(lab.at(x, y), b);
-                dist.at(x, y) = d;
-                if (((x ^ y) & 1) == 0) sample.push_back(std::min(d, 100.0f));
-            }
-        const double otsu = cv::otsuThreshold(sample, 100.0);
-        const double thr = std::max(6.0 * bg.noise + 3.0, std::min(otsu, 20.0));
-        // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
-        // when their cleaned component touches a strong component.
-        const double thrWeak = std::min(thr, std::max(3.5 * bg.noise + 1.5, 2.5));
+        std::optional<StageA> own;
+        if (!pre) {
+            own = stageA(proxy);
+            if (cancel.cancelled()) return cancelledError();
+        }
+        const StageA& a = pre ? *pre : *own;
+        const LabImage& lab = a.lab;
+        const Background& bg = a.bg;
+        const cv::ImageF& dist = a.dist;
+        const double thr = a.thr, thrWeak = a.thrWeak;
         const int rOpen = std::max(1, static_cast<int>(std::lround(0.3 / mmpp)));
         const int rClose = std::max(1, static_cast<int>(std::lround(0.6 / mmpp)));
         cv::Mask strong(lab.w, lab.h), mask(lab.w, lab.h);
@@ -1300,6 +1428,9 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             c.rect = r;
             c.rectangularity = comp.area / std::max(1.0, r.area());
             c.touchesEdge = comp.x0 == 0 || comp.y0 == 0 || comp.x1 == lab.w - 1 || comp.y1 == lab.h - 1;
+            // #95 scale probe: only objects that are a card at this resolution count (splitting and frame
+            // searches are what make a wrong guess slow)
+            if (scaleProbe && !matchesAnyCard(r, mmpp, tol)) continue;
             if (!matchesAnyCard(r, mmpp, tol)) {
                 // 1. merged touching prints: split by geometry, then fall back to equal division
                 auto parts = splitByHull(comp.boundaryCorners, mmpp, 3, tol);
@@ -1365,7 +1496,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             cands.resize(params.maxCount);
         }
         // UX-01: objects that may be prints the detection left out (shown also when counting automatically)
-        int missed = countFaintObjects(lab, mmpp, minArea, cands);
+        int missed = scaleProbe ? 0 : countFaintObjects(lab, mmpp, minArea, cands);
         for (const auto& comp : leftovers) {
             const Vec2 p{(comp.x0 + comp.x1) / 2.0, (comp.y0 + comp.y1) / 2.0};
             if (std::none_of(cands.begin(), cands.end(),
@@ -1545,6 +1676,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     report(progress, 1.0, "detect");
     return res;
 }
+} // namespace
 
 Template makeTemplate(const std::vector<DetectedItem>& items, SizeI scanSize, double dpi,
                       const std::string& name) {
