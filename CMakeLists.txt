@@ -9,6 +9,7 @@ option(FK_BUILD_APP "Build the Qt Quick desktop app" ON)
 option(FK_BUILD_TOOLS "Build fkcli and fkfixture" ON)
 option(FK_BUILD_TESTS "Build tests" ON)
 option(FK_WERROR "Treat warnings as errors" OFF)
+option(FK_SANITIZE "Build core, tools and tests with AddressSanitizer and UndefinedBehaviorSanitizer (GCC, Clang)" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +23,17 @@ if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
   add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /EHsc /bigobj)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+endif()
+
+if(FK_SANITIZE)
+  # U070: memory errors and undefined behaviour stop the test that hits them (CI job "Core sanitizers").
+  # The dependencies stay as built: reads and writes of our buffers inside them are still checked at the
+  # libc calls (memcpy, fread, ...) the sanitizer intercepts.
+  if(MSVC)
+    message(FATAL_ERROR "FK_SANITIZE needs GCC or Clang")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")

@@ -142,6 +142,65 @@ jobs:
           path: build/ci/test-report.xml
           if-no-files-found: warn
 
+  # U070 (#123): the core tests once more under AddressSanitizer + UndefinedBehaviorSanitizer (FK_SANITIZE): a
+  # read or write outside a buffer, a use after free or undefined arithmetic stops the test that hits it. The
+  # damaged-file tests (ImageMalformed.*) search longer here. Warnings are the "Core" job's business: GCC
+  # reports false "maybe uninitialized" in <regex> when the sanitizers are on.
+  sanitizers:
+    name: Core sanitizers (linux-x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: CMake (pinned)
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: "3.31.6"
+      - name: Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Toolchain id (dependency cache key)
+        id: tc
+        run: echo "id=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+      # the key of Core linux-x64: same runner image, same Release build of the dependencies
+      - name: Cache dependencies (shared with Core linux-x64)
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build/deps-install
+          key: deps-core-linux-x64-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}
+      - name: Build dependencies (superbuild, pinned tags)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S cmake/deps -B build/deps -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFK_DEPS_PREFIX="$PWD/build/deps-install"
+          cmake --build build/deps
+      - name: Configure (core + tools + tests, sanitizers)
+        run: |
+          cmake -S . -B build/san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFK_BUILD_APP=OFF \
+            -DFK_SANITIZE=ON -DCMAKE_PREFIX_PATH="$PWD/build/deps-install"
+      - name: Build
+        run: cmake --build build/san -- -k 0
+      - name: Test under ASan + UBSan
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: allocator_may_return_null=1
+          FK_MALFORMED_TRIALS: "1500"
+        run: |
+          set -o pipefail
+          tools/run-tests.sh build/san -j 4 2>&1 | tee build/san/test.log
+      - name: Test failures as annotations
+        if: failure()
+        run: |
+          python3 tools/ci-annotate.py build/san/test-report.xml || true
+          python3 tools/ci-annotate.py build/san/test.log || true
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-core-sanitizers
+          path: build/san/test-report.xml
+          if-no-files-found: warn
+
   app:
     name: App ${{ matrix.name }}
     strategy:
