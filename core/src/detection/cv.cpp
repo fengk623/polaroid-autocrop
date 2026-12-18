@@ -1,7 +1,9 @@
 #include "cv.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -63,81 +65,191 @@ double otsuThreshold(const std::vector<float>& values, double maxVal, int bins) 
 }
 
 namespace {
-/// Running OR (dilate) / AND (erode) over ±r along the rows, then along the columns. A pixel outside the
-/// image counts as set for the erosion and as clear for the dilation.
-/// U072: counts per row from a prefix sum and per column from a row of running counts, so that every inner
-/// loop walks memory in order (the earlier column pass stepped a whole row per pixel); the result is the same
-/// bit for bit (test_cv_masks compares with the earlier code).
-void morph(Mask& m, int r, bool dilateOp) {
-    if (r <= 0 || m.w <= 0 || m.h <= 0) return;
-    const int64_t w = m.w, h = m.h, R = r;
-    std::vector<uint8_t> tmp(m.v.size());
-    {
-        // ext[k] = number of set pixels left of column clamp(k - R, 0, w): the window of column i is
-        // ext[i + 2R + 1] - ext[i]
-        std::vector<int32_t> ext(static_cast<size_t>(w + 2 * R + 1), 0), len(static_cast<size_t>(w));
-        for (int64_t i = 0; i < w; ++i)
-            len[static_cast<size_t>(i)] =
-                static_cast<int32_t>(std::min(w, i + R + 1) - std::max<int64_t>(0, i - R));
-        for (int64_t y = 0; y < h; ++y) {
-            const uint8_t* in = m.v.data() + y * w;
-            uint8_t* out = tmp.data() + y * w;
-            int32_t* pre = ext.data() + R;
-            int32_t run = 0;
-            for (int64_t i = 0; i < w; ++i) {
-                run += in[i] ? 1 : 0;
-                pre[i + 1] = run;
+// U079: erosion and dilation on bits, 64 pixels to a word (U072 counted set pixels per row and column, a
+// byte a pixel). A pixel outside the image counts as set for the erosion and as clear for the dilation. The
+// result is the same bit for bit: test_cv_masks compares with the code before U072.
+
+/// A mask as bits: bit x of row y, `words` words a row; the bits from w on in a row's last word are clear.
+struct BitRows {
+    int64_t w = 0, h = 0, words = 0;
+    std::vector<uint64_t> v;
+    uint64_t* row(int64_t y) { return v.data() + y * words; }
+    const uint64_t* row(int64_t y) const { return v.data() + y * words; }
+    /// the bits of a row's last word that are pixels
+    uint64_t lastWordMask() const { return (w & 63) ? (uint64_t{1} << (w & 63)) - 1 : ~uint64_t{0}; }
+};
+
+/// bit i of the result = byte i of `bytes` (in memory order) is not 0
+inline uint64_t bitsOfBytes(const uint8_t* bytes) {
+    uint64_t x;
+    std::memcpy(&x, bytes, 8);
+    const uint64_t low7 = 0x7f7f7f7f7f7f7f7fULL, high = 0x8080808080808080ULL;
+    const uint64_t nonZero = (((x & low7) + low7) | x) & high; // bit 7 of every byte that is not 0
+    return ((nonZero >> 7) * 0x0102040810204080ULL) >> 56;
+}
+
+/// byte i (in memory order) = 1 if bit i of `bits` (8 bits) is set, else 0
+inline void bytesOfBits(uint64_t bits, uint8_t* bytes) {
+    const uint64_t each = (bits * 0x0101010101010101ULL) & 0x8040201008040201ULL; // byte i keeps bit i
+    const uint64_t x = ((each + 0x7f7f7f7f7f7f7f7fULL) >> 7) & 0x0101010101010101ULL;
+    std::memcpy(bytes, &x, 8);
+}
+
+const bool kLittleEndian = std::endian::native == std::endian::little;
+
+/// The set pixels of `m` (any value but 0) as bits; `inverted`: the clear ones.
+BitRows pack(const Mask& m, bool inverted) {
+    BitRows b;
+    b.w = m.w;
+    b.h = m.h;
+    b.words = (m.w + 63) / 64;
+    b.v.assign(static_cast<size_t>(b.words * b.h), 0);
+    const uint64_t flip = inverted ? ~uint64_t{0} : 0;
+    for (int64_t y = 0; y < m.h; ++y) {
+        const uint8_t* in = m.v.data() + y * m.w;
+        uint64_t* row = b.row(y);
+        int64_t x = 0;
+        if (kLittleEndian)
+            for (; x + 64 <= m.w; x += 64) {
+                uint64_t v = 0;
+                for (int k = 0; k < 8; ++k)
+                    v |= bitsOfBytes(in + x + 8 * k) << (8 * k);
+                row[x >> 6] = v ^ flip;
             }
-            for (int64_t k = w + 1; k <= w + R; ++k)
-                pre[k] = run;
-            const int32_t* lo = ext.data();
-            const int32_t* hi = ext.data() + 2 * R + 1;
-            if (dilateOp)
-                for (int64_t i = 0; i < w; ++i)
-                    out[i] = hi[i] != lo[i] ? 1 : 0;
-            else
-                for (int64_t i = 0; i < w; ++i)
-                    out[i] = hi[i] - lo[i] == len[static_cast<size_t>(i)] ? 1 : 0;
-        }
+        for (; x < m.w; ++x)
+            if ((in[x] != 0) != inverted) row[x >> 6] |= uint64_t{1} << (x & 63);
     }
-    // columns: count[x] = set pixels of tmp in the rows [y - R, y + R] of the image
-    std::vector<int32_t> count(static_cast<size_t>(w), 0);
-    for (int64_t y = 0; y <= std::min(R, h - 1); ++y) {
-        const uint8_t* row = tmp.data() + y * w;
-        for (int64_t x = 0; x < w; ++x)
-            count[static_cast<size_t>(x)] += row[x];
+    return b;
+}
+
+/// `m` (of the size of `b`) = 1 where the bit is set, 0 where not; `inverted`: the other way round.
+void unpack(const BitRows& b, bool inverted, Mask& m) {
+    const uint64_t flip = inverted ? ~uint64_t{0} : 0;
+    for (int64_t y = 0; y < b.h; ++y) {
+        const uint64_t* row = b.row(y);
+        uint8_t* out = m.v.data() + y * b.w;
+        int64_t x = 0;
+        if (kLittleEndian)
+            for (; x + 64 <= b.w; x += 64) {
+                const uint64_t v = row[x >> 6] ^ flip;
+                for (int k = 0; k < 8; ++k)
+                    bytesOfBits((v >> (8 * k)) & 0xff, out + x + 8 * k);
+            }
+        for (; x < b.w; ++x)
+            out[x] = (((row[x >> 6] >> (x & 63)) & 1) != 0) != inverted ? 1 : 0;
     }
+}
+
+void invert(BitRows& b) {
+    const uint64_t last = b.lastWordMask();
+    for (int64_t y = 0; y < b.h; ++y) {
+        uint64_t* row = b.row(y);
+        for (int64_t j = 0; j < b.words; ++j)
+            row[j] = ~row[j];
+        row[b.words - 1] &= last;
+    }
+}
+
+/// a |= a shifted down by k bits (bit i takes bit i + k); the last of the n words is clear and stays clear.
+inline void orShiftedDown(uint64_t* a, int64_t n, int64_t k) {
+    const int64_t q = k >> 6;
+    const int s = static_cast<int>(k & 63);
+    if (s == 0) {
+        for (int64_t j = 0; j + q < n; ++j)
+            a[j] |= a[j + q];
+        return;
+    }
+    for (int64_t j = 0; j + q + 1 < n; ++j)
+        a[j] |= (a[j + q] >> s) | (a[j + q + 1] << (64 - s));
+}
+
+/// Every bit becomes the OR of the bits within ±r of it along its row and then along its column (what lies
+/// outside is clear). A row is laid out with rx clear bits before it, so that the OR of the 2 rx + 1 bits
+/// from bit x on is the dilation of pixel x; that OR is built by doubling: a window of 1, 2, 4, ... bits ORed
+/// with itself shifted by its length, then once more by what is left. The columns likewise, with rows for
+/// bits and ry clear rows before the first.
+void dilateBits(BitRows& b, int r) {
+    const int64_t w = b.w, h = b.h;
+    // a window that covers the whole row (column) from every pixel is the same for any larger r
+    const int64_t rx = std::min<int64_t>(r, w - 1), ry = std::min<int64_t>(r, h - 1);
+    const int64_t words = (w + 2 * rx + 63) / 64 + 1, rows = h + 2 * ry; // one clear word ends every row
+    std::vector<uint64_t> wide(static_cast<size_t>(words * rows), 0);
+    const auto wideRow = [&](int64_t y) { return wide.data() + y * words; };
+    const int64_t q = rx >> 6;
+    const int s = static_cast<int>(rx & 63);
     for (int64_t y = 0; y < h; ++y) {
-        uint8_t* out = m.v.data() + y * w;
-        const int32_t* c = count.data();
-        if (dilateOp) {
-            for (int64_t x = 0; x < w; ++x)
-                out[x] = c[x] > 0 ? 1 : 0;
-        } else {
-            const int32_t windowLen =
-                static_cast<int32_t>(std::min(h - 1, y + R) - std::max<int64_t>(0, y - R) + 1);
-            for (int64_t x = 0; x < w; ++x)
-                out[x] = c[x] == windowLen ? 1 : 0;
+        const uint64_t* in = b.row(y);
+        uint64_t* row = wideRow(y + ry);
+        for (int64_t j = 0; j < b.words; ++j) {
+            row[j + q] |= in[j] << s;
+            if (s) row[j + q + 1] |= in[j] >> (64 - s);
         }
-        if (y + R + 1 < h) {
-            const uint8_t* row = tmp.data() + (y + R + 1) * w;
-            for (int64_t x = 0; x < w; ++x)
-                count[static_cast<size_t>(x)] += row[x];
-        }
-        if (y - R >= 0) {
-            const uint8_t* row = tmp.data() + (y - R) * w;
-            for (int64_t x = 0; x < w; ++x)
-                count[static_cast<size_t>(x)] -= row[x];
-        }
+        const int64_t len = 2 * rx + 1;
+        int64_t have = 1;
+        for (; 2 * have <= len; have *= 2)
+            orShiftedDown(row, words, have);
+        if (len > have) orShiftedDown(row, words, len - have);
     }
+    const auto orRowsBelow = [&](int64_t k) {
+        for (int64_t y = 0; y + k < rows; ++y) {
+            uint64_t* a = wideRow(y);
+            const uint64_t* below = wideRow(y + k);
+            for (int64_t j = 0; j < words; ++j)
+                a[j] |= below[j];
+        }
+    };
+    const int64_t len = 2 * ry + 1;
+    int64_t have = 1;
+    for (; 2 * have <= len; have *= 2)
+        orRowsBelow(have);
+    if (len > have) orRowsBelow(len - have);
+    const uint64_t last = b.lastWordMask();
+    for (int64_t y = 0; y < h; ++y) {
+        uint64_t* out = b.row(y);
+        std::memcpy(out, wideRow(y), static_cast<size_t>(b.words) * sizeof(uint64_t));
+        out[b.words - 1] &=
+            last; // for a dilation right after this one; today an inversion always comes first
+    }
+}
+
+bool nothingToDo(const Mask& m, int r) {
+    return r <= 0 || m.w <= 0 || m.h <= 0;
 }
 } // namespace
 
 void dilate(Mask& m, int r) {
-    morph(m, r, true);
+    if (nothingToDo(m, r)) return;
+    BitRows b = pack(m, false);
+    dilateBits(b, r);
+    unpack(b, false, m);
 }
+
+// the erosion is the dilation of the clear pixels, inverted
 void erode(Mask& m, int r) {
-    morph(m, r, false);
+    if (nothingToDo(m, r)) return;
+    BitRows b = pack(m, true);
+    dilateBits(b, r);
+    unpack(b, true, m);
+}
+
+// erosion, then dilation, without unpacking in between
+void openMask(Mask& m, int r) {
+    if (nothingToDo(m, r)) return;
+    BitRows b = pack(m, true);
+    dilateBits(b, r);
+    invert(b);
+    dilateBits(b, r);
+    unpack(b, false, m);
+}
+
+// dilation, then erosion
+void closeMask(Mask& m, int r) {
+    if (nothingToDo(m, r)) return;
+    BitRows b = pack(m, false);
+    dilateBits(b, r);
+    invert(b);
+    dilateBits(b, r);
+    unpack(b, true, m);
 }
 
 namespace {

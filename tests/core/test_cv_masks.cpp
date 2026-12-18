@@ -229,6 +229,33 @@ TEST(CvMasks, ErodeAndDilateAreTheEarlierOnesBitForBit) {
     EXPECT_EQ(cases, 10 * 8 * 9 * 2);
 }
 
+// U079: erosion and dilation work on 64 pixels to a word. Widths, heights and radii around the word size,
+// radii larger than the mask, and any non-zero value counting as set.
+TEST(CvMasks, ErodeAndDilateAcrossWordBoundariesAreTheEarlierOnes) {
+    std::mt19937 rng(79);
+    const Size sizes[] = {{63, 5},   {64, 64},  {65, 7},  {127, 3}, {128, 2},
+                          {129, 66}, {200, 70}, {1, 130}, {191, 1}};
+    int cases = 0;
+    for (const Size& s : sizes)
+        for (int kind : {0, 1, 2, 3, 4, 5, 6, 7})
+            for (int r : {1, 2, 7, 31, 32, 33, 63, 64, 65, 100, 1000000})
+                for (bool dilateOp : {true, false}) {
+                    cv::Mask src = makeMask(s.w, s.h, kind, rng);
+                    for (uint8_t& v : src.v) // set pixels with other values than 1
+                        if (v != 0 && rng() % 3 == 0) v = static_cast<uint8_t>(2 + rng() % 254);
+                    cv::Mask want = src, got = src;
+                    oldMorph(want, r, dilateOp);
+                    if (dilateOp)
+                        cv::dilate(got, r);
+                    else
+                        cv::erode(got, r);
+                    ASSERT_EQ(got.v, want.v) << s.w << "x" << s.h << " kind " << kind << " r " << r
+                                             << (dilateOp ? " dilate" : " erode");
+                    ++cases;
+                }
+    EXPECT_EQ(cases, 9 * 8 * 11 * 2);
+}
+
 TEST(CvMasks, OpenAndCloseChainsAreTheEarlierOnes) {
     // the order detection uses: open, close, open, close, on a mask the size of a proxy
     std::mt19937 rng(73);

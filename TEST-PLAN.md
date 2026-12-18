@@ -44,7 +44,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - Mask operations of detection: `CvMasks.*` keeps the code before U072 (erosion, dilation, component
   labelling, hole filling) as the oracle and requires the faster code to return the same bits, the same
   numbering and the same boundary corners. A change to these operations must keep this test or replace the
-  oracle on purpose, with a detection sweep (`tools/qa/detect-report.py`) showing what moved.
+  oracle on purpose, with a detection sweep (`tools/qa/detect-report.py`) showing what moved. Since U079
+  erosion and dilation work on bits, 64 pixels to a word:
+  `CvMasks.ErodeAndDilateAcrossWordBoundariesAreTheEarlierOnes` adds sizes and radii around the word size,
+  radii larger than the mask and set pixels of any value.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.
