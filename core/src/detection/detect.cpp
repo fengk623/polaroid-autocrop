@@ -4,11 +4,13 @@
 #include "fk/color.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <thread>
 
 namespace fk {
 namespace detail {
@@ -1136,6 +1138,22 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
 } // namespace
 
 namespace detail {
+namespace {
+std::atomic<int> g_detectThreads{0};
+}
+int detectThreads() {
+    const int forced = g_detectThreads.load(std::memory_order_relaxed);
+    if (forced > 0) return forced;
+    // one hardware thread is left to the UI and the other lanes (as decodeThreadsFor). At most 3: each pass
+    // at the same time holds its own masks and labels, 7–10 bytes per proxy pixel (54 and 63 MB on average on
+    // 7.4 and 6.4 MP proxies, PERFORMANCE-BUDGET.md §3.11), and the fourth saved 2–7 % more on 4 vCPU
+    const int hw = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+    return std::clamp(hw - 1, 1, 3);
+}
+void setDetectThreads(int n) {
+    g_detectThreads.store(std::max(0, n), std::memory_order_relaxed);
+}
+
 std::vector<SplitCut> splitCoarseCutsForTest(const std::vector<Vec2>& pts, double mmpp, bool reference) {
     if (pts.size() < 8) return {};
     const SplitFrame f = splitFrame(pts, rectOfPoints(pts), mmpp);
@@ -2065,7 +2083,13 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
             first.push_back(cl * f);
     }
     sizes.insert(sizes.begin(), first.begin(), first.end());
-    std::vector<double> tried;
+    // the guesses in the order they are tried: one within 3 % of an earlier one is skipped
+    std::vector<double> plan;
+    for (double mm : sizes) {
+        if (std::any_of(plan.begin(), plan.end(), [&](double t) { return std::abs(t / mm - 1.0) < 0.03; }))
+            continue;
+        plan.push_back(mm);
+    }
     double bestDpi = 0, bestScore = 0;
     bool bestPartLike = false; // a single print that may be part of the picture (#108)
     bool bestWeak = false;
@@ -2073,50 +2097,62 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     // whose card has the scan's shape (#99 left this no score, so 72-dpi single-print scans fell back to the
     // tag)
     double fillsDpi = 0, fillsConf = 0, fillsDev = 1;
-    for (double mm : sizes) {
-        if (std::any_of(tried.begin(), tried.end(), [&](double t) { return std::abs(t / mm - 1.0) < 0.03; }))
-            continue;
-        tried.push_back(mm);
-        probe.dpiOverride = longPx * 25.4 / mm;
-        auto r = detectWithDpi(src, proxy, probe, cancel, {}, &pre, true);
-        if (!r) {
-            if (r.error().code == Errc::cancelled) return r.error();
-            continue;
-        }
-        const double sc = probeScore(*r);
-        if (sc > bestScore + 1e-9) {
-            bestScore = sc;
-            bestDpi = r->dpiUsed;
-            bestPartLike =
-                r->items.size() == 1 &&
-                std::any_of(r->items[0].reasons.begin(), r->items[0].reasons.end(), [](const std::string& x) {
-                    return x == "inner_prior_fallback" || x == "inner_circle_prior" ||
-                           x == "refine_residual" || x == "touches_scan_edge";
-                });
-            bestWeak = weakEvidence(*r);
-        }
-        const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
-            return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") != it.reasons.end();
-        });
-        if (fills && r->items.size() == 1) {
-            const DetectedItem& it = r->items.front();
-            const bool implausible =
-                std::find(it.reasons.begin(), it.reasons.end(), "size_implausible") != it.reasons.end();
-            for (const auto& t : builtinFilmTypes()) {
-                if (t.id != it.filmTypeId || implausible) continue;
-                const double cardAspect = std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
-                const double dev = std::abs((longPx / shortPx) / cardAspect - 1.0);
-                // the card whose shape the scan has most closely (Polaroid 0.82 vs Instax Square 0.84)
-                if (dev <= 0.05 &&
-                    (dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf))) {
-                    fillsDev = dev;
-                    fillsConf = it.confidence;
-                    fillsDpi = r->dpiUsed;
+    const auto passAt = [&](double mm) {
+        DetectParams q = probe;
+        q.dpiOverride = longPx * 25.4 / mm;
+        return detectWithDpi(src, proxy, q, cancel, {}, &pre, true);
+    };
+    // U075: a guess's pass reads the proxy and stage A and writes nothing shared, so the next few guesses run
+    // at the same time, one per thread. Their results are taken in the order of `plan`, and the guess that
+    // ends the search ends it as before: the passes begun beyond it are dropped. The result is the one of
+    // the passes run one after the other (Detection.GuessesOnSeveralThreadsGiveTheSameResult).
+    std::optional<Error> stopped;
+    detail::inOrderAtOnce(
+        plan.size(), static_cast<size_t>(std::max(1, detail::detectThreads())),
+        [&](size_t i) { return passAt(plan[i]); },
+        [&](size_t, Result<DetectionResult>&& r) {
+            if (!r) {
+                if (r.error().code == Errc::cancelled) stopped = r.error();
+                return stopped.has_value();
+            }
+            const double sc = probeScore(*r);
+            if (sc > bestScore + 1e-9) {
+                bestScore = sc;
+                bestDpi = r->dpiUsed;
+                bestPartLike = r->items.size() == 1 &&
+                               std::any_of(r->items[0].reasons.begin(), r->items[0].reasons.end(),
+                                           [](const std::string& x) {
+                                               return x == "inner_prior_fallback" ||
+                                                      x == "inner_circle_prior" || x == "refine_residual" ||
+                                                      x == "touches_scan_edge";
+                                           });
+                bestWeak = weakEvidence(*r);
+            }
+            const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+                return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") !=
+                       it.reasons.end();
+            });
+            if (fills && r->items.size() == 1) {
+                const DetectedItem& it = r->items.front();
+                const bool implausible =
+                    std::find(it.reasons.begin(), it.reasons.end(), "size_implausible") != it.reasons.end();
+                for (const auto& t : builtinFilmTypes()) {
+                    if (t.id != it.filmTypeId || implausible) continue;
+                    const double cardAspect =
+                        std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
+                    const double dev = std::abs((longPx / shortPx) / cardAspect - 1.0);
+                    // the card whose shape the scan has most closely (Polaroid 0.82 vs Instax Square 0.84)
+                    if (dev <= 0.05 &&
+                        (dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf))) {
+                        fillsDev = dev;
+                        fillsConf = it.confidence;
+                        fillsDpi = r->dpiUsed;
+                    }
                 }
             }
-        }
-        if (!fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size())) break;
-    }
+            return !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
+        });
+    if (stopped) return *stopped;
     // One print filling the scan, at its card's size: also over a single weaker print inside it (#107: part
     // of the picture taken for a smaller card, 0.32–0.48, in scaled copies of Polaroid crops)
     if (fillsDpi > 0 && (bestScore < 0.3 || (bestPartLike && fillsConf >= bestScore))) {

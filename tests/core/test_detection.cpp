@@ -7,11 +7,13 @@
 #include "support/test_support.hpp"
 
 #include "detection/cv.hpp"
+#include "detection/detect_internal.hpp"
 #include "parallel_read.hpp"
 
 #include <tiffio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -415,6 +417,116 @@ TEST(Detection, ParallelDecodingGivesIdenticalDetection) {
         EXPECT_EQ(a.confidence, b.confidence);
         EXPECT_EQ(a.upright, b.upright);
         EXPECT_EQ(a.filmTypeId, b.filmTypeId);
+    }
+}
+
+// U075: the helper that runs the guesses of the resolution search. For every count of guesses, every count
+// at the same time and every guess that ends the search: the results are taken in order, each once, none
+// beyond the one that ends it, and no guess is made beyond the batch that holds it.
+TEST(Detection, GuessBatchesAreTakenInOrderAndEndWhereTheLoopEnds) {
+    for (size_t n = 0; n <= 18; ++n)
+        for (size_t atOnce = 0; atOnce <= 6; ++atOnce)
+            for (size_t end = 0; end <= n; ++end) { // end == n: no guess ends the search
+                std::vector<std::atomic<int>> made(n);
+                std::vector<size_t> taken;
+                std::vector<int> values;
+                fk::detail::inOrderAtOnce(
+                    n, atOnce,
+                    [&](size_t i) {
+                        made[i].fetch_add(1);
+                        return static_cast<int>(i * i + 7);
+                    },
+                    [&](size_t i, int&& v) {
+                        taken.push_back(i);
+                        values.push_back(v);
+                        return i == end;
+                    });
+                const std::string at = "n " + std::to_string(n) + ", at once " + std::to_string(atOnce) +
+                                       ", ends at " + std::to_string(end);
+                const size_t want = std::min(n, end + 1);
+                ASSERT_EQ(taken.size(), want) << at;
+                for (size_t i = 0; i < want; ++i) {
+                    EXPECT_EQ(taken[i], i) << at;
+                    EXPECT_EQ(values[i], static_cast<int>(i * i + 7)) << at;
+                }
+                const size_t batch = std::max<size_t>(1, atOnce);
+                const size_t reach = std::min(n, (want + batch - 1) / batch * batch);
+                for (size_t i = 0; i < n; ++i)
+                    EXPECT_EQ(made[i].load(), i < reach ? 1 : 0) << at << ", guess " << i;
+            }
+}
+
+// U075: the search for the resolution of a file without a trusted tag runs several guesses at the same time.
+// The result is the one of the guesses run one after the other, in every field: two prints, one print
+// cropped to its card (the guess at which the print fills the scan), and a picture without prints (every
+// guess is run, none wins).
+TEST(Detection, GuessesOnSeveralThreadsGiveTheSameResult) {
+    TempDir dir;
+    std::vector<std::pair<std::filesystem::path, int>> files;
+    const Scene two = twoMinis();
+    files.emplace_back(writeScene(dir, two, "untagged.tif", -1), 2);
+    files.emplace_back(writeScene(dir, two, "tag72.tif", 72), 0);
+    {
+        Scene s;
+        Card a;
+        s.wMm = a.w + 1.2;
+        s.hMm = a.h + 1.2;
+        s.bg = 0.05;
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        s.cards = {a};
+        files.emplace_back(writeScene(dir, s, "single.tif", -1), 0);
+    }
+    {
+        const int W = 900, H = 640;
+        ImageBuffer img = std::move(ImageBuffer::create(W, H, 3, 8).value());
+        uint32_t seed = 777;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                seed = seed * 1664525u + 1013904223u;
+                const double t = 0.5 + 0.3 * std::sin(x * 0.021 + std::sin(y * 0.009) * 2.5) +
+                                 0.08 * (((seed >> 8) & 0xffff) / 65535.0 - 0.5);
+                for (int k = 0; k < 3; ++k)
+                    img.row(y)[x * 3 + k] =
+                        static_cast<uint8_t>(std::clamp((140 - 30 * k) * t + 50, 0.0, 255.0));
+            }
+        const auto p = dir / "noprints.tif";
+        fk::test::TestTiffOptions o;
+        o.dpi = -1;
+        fk::test::writeTestTiff(p, img, o);
+        files.emplace_back(p, 0);
+    }
+    for (size_t f = 0; f < files.size(); ++f) {
+        const auto& [p, expected] = files[f];
+        const std::string name = p.filename().string();
+        fk::detail::setDetectThreads(1);
+        const auto one = detect(p, expected);
+        // the scenes are the ones meant: prints where there are prints, none where there are none
+        EXPECT_EQ(one.res.items.size(), f < 2 ? 2u : f == 2 ? 1u : 0u) << name;
+        for (const int threads : f == 0 ? std::vector<int>{2, 3, 4} : std::vector<int>{4}) {
+            fk::detail::setDetectThreads(threads);
+            const auto many = detect(p, expected);
+            const std::string at = name + ", " + std::to_string(threads) + " threads";
+            EXPECT_EQ(one.res.warnings, many.res.warnings) << at;
+            EXPECT_EQ(one.res.dpiUsed, many.res.dpiUsed) << at;
+            EXPECT_EQ(one.res.proxyScale, many.res.proxyScale) << at;
+            ASSERT_EQ(one.res.items.size(), many.res.items.size()) << at;
+            for (size_t i = 0; i < one.res.items.size(); ++i) {
+                const DetectedItem &a = one.res.items[i], &b = many.res.items[i];
+                EXPECT_TRUE(a.outer == b.outer) << at;
+                EXPECT_TRUE(a.inner == b.inner) << at;
+                EXPECT_EQ(a.cornerRadiusPx, b.cornerRadiusPx) << at;
+                EXPECT_EQ(a.filmTypeId, b.filmTypeId) << at;
+                EXPECT_EQ(a.upright, b.upright) << at;
+                EXPECT_EQ(a.confidence, b.confidence) << at;
+                EXPECT_EQ(a.outerConfidence, b.outerConfidence) << at;
+                EXPECT_EQ(a.innerConfidence, b.innerConfidence) << at;
+                EXPECT_EQ(a.reasons, b.reasons) << at;
+                EXPECT_EQ(a.refineOffsetPx, b.refineOffsetPx) << at;
+                EXPECT_EQ(a.contrast, b.contrast) << at;
+            }
+        }
+        fk::detail::setDetectThreads(0);
     }
 }
 
