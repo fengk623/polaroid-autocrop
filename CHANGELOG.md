@@ -20,6 +20,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   Orientation is applied (phone photos stand the right way up) and an EXIF-only resolution is read. Phone
   JPEGs with odd but harmless scan headers still open (#103).
 - A file that is no image at all is "Not a supported image file" instead of "Not a readable TIFF file" (#102).
+- Detection (#97): prints with patterned frames shown on a blurred background (product shots, like the
+  friend's samples) are found by their sharpness, outline snapped to the print's own edge rather than its drop
+  shadow; round picture areas inside striped frames are found by their colour step.
 - Release (#106): the macOS universal build compiles libwebp once per architecture and joins the slices with
   lipo; built for both at once, libwebp turned SSE2 off and the SDK's math.h failed on x86_64.
 - Detection on real samples (#96, #99): single prints cropped to the card and tagged 72 dpi (WeChat, phone

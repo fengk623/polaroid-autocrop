@@ -512,6 +512,145 @@ std::optional<cv::Circle> refineCircleProxy(const LabImage& lab, const cv::RotRe
     return cv::fitCircleRobust(pts);
 }
 
+void blurApprox(cv::ImageF& im, double sigma);
+/// Mean colour step (ΔE across ±1.5 mm, blurred) around a round picture area in a patterned frame, above the
+/// step 3 mm inside and outside it (friend's round prints: 23–25; whole-image guesses on photos: ≤ 8.5).
+constexpr double kRoundStepDeltaE = 14.0;
+
+/// #97 (patterned frames, friend's round prints): the round image area as the circle with the strongest
+/// colour step across it, on a copy of the print blurred over 1.5 mm (stripes and patterns average out; the
+/// step between picture and frame stays). Searched near the film type's circle. Returns the circle
+/// (rect-local proxy px) and its mean step (ΔE).
+std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& lab, const cv::RotRect& r,
+                                                              double mmpp, Vec2 priorCenter,
+                                                              double priorRadius) {
+    const double cell = 0.5; // mm
+    const int64_t gw = static_cast<int64_t>(r.w * mmpp / cell), gh = static_cast<int64_t>(r.h * mmpp / cell);
+    if (gw < 40 || gh < 40) return std::nullopt;
+    std::array<cv::ImageF, 3> g{cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)};
+    const double cellPx = cell / mmpp;
+    for (int64_t y = 0; y < gh; ++y)
+        for (int64_t x = 0; x < gw; ++x) {
+            double acc[3] = {0, 0, 0};
+            for (int j = 0; j < 3; ++j)
+                for (int i = 0; i < 3; ++i) {
+                    float c[3];
+                    detail::sampleLab(
+                        lab, localToProxy(r, (x + (i + 0.5) / 3) * cellPx, (y + (j + 0.5) / 3) * cellPx), c);
+                    for (int k = 0; k < 3; ++k)
+                        acc[k] += c[k];
+                }
+            for (int k = 0; k < 3; ++k)
+                g[static_cast<size_t>(k)].at(x, y) = static_cast<float>(acc[k] / 9);
+        }
+    for (auto& ch : g)
+        blurApprox(ch, 1.5 / cell);
+    const auto at = [&](Vec2 q, float out[3]) { // q in cells
+        const double x = std::clamp(q.x - 0.5, 0.0, static_cast<double>(gw - 1));
+        const double y = std::clamp(q.y - 0.5, 0.0, static_cast<double>(gh - 1));
+        const int64_t x0 = std::min<int64_t>(static_cast<int64_t>(x), gw - 2),
+                      y0 = std::min<int64_t>(static_cast<int64_t>(y), gh - 2);
+        const double fx = x - static_cast<double>(x0), fy = y - static_cast<double>(y0);
+        for (size_t k = 0; k < 3; ++k)
+            out[k] = static_cast<float>((1 - fy) * ((1 - fx) * g[k].at(x0, y0) + fx * g[k].at(x0 + 1, y0)) +
+                                        fy * ((1 - fx) * g[k].at(x0, y0 + 1) + fx * g[k].at(x0 + 1, y0 + 1)));
+    };
+    const double toCells = 1.0 / cellPx;
+    const Vec2 c0 = priorCenter * toCells;
+    const double r0 = priorRadius * toCells, half = 1.5 / cell; // step measured ±1.5 mm across the circle
+    constexpr int kAngles = 120;
+    std::array<Vec2, kAngles> dirs;
+    for (int k = 0; k < kAngles; ++k)
+        dirs[static_cast<size_t>(k)] = Vec2{std::cos(k * 2 * kPi / kAngles), std::sin(k * 2 * kPi / kAngles)};
+    const auto score = [&](Vec2 c, double rad) {
+        double sum = 0;
+        for (const Vec2 d : dirs) {
+            float a[3], b[3];
+            at(c + d * (rad - half), a);
+            at(c + d * (rad + half), b);
+            sum += std::min(40.0, static_cast<double>(detail::deltaE(a, b)));
+        }
+        return sum / kAngles;
+    };
+    double best = -1;
+    Vec2 bc = c0;
+    double br = r0;
+    const double reach = 4.0 / cell; // centre within 4 mm of the film type's
+    for (double dy = -reach; dy <= reach; dy += 1.0)
+        for (double dx = -reach; dx <= reach; dx += 1.0)
+            for (double rr = 0.88 * r0; rr <= 1.12 * r0; rr += 0.5) {
+                const double sc = score(c0 + Vec2{dx, dy}, rr);
+                if (sc > best) {
+                    best = sc;
+                    bc = c0 + Vec2{dx, dy};
+                    br = rr;
+                }
+            }
+    // finer pass around the best
+    const Vec2 coarse = bc;
+    const double coarseR = br;
+    for (double dy = -1.0; dy <= 1.0; dy += 0.25)
+        for (double dx = -1.0; dx <= 1.0; dx += 0.25)
+            for (double rr = coarseR - 0.5; rr <= coarseR + 0.5; rr += 0.125) {
+                const double sc = score(coarse + Vec2{dx, dy}, rr);
+                if (sc > best) {
+                    best = sc;
+                    bc = coarse + Vec2{dx, dy};
+                    br = rr;
+                }
+            }
+    // A picture's edge is a ridge in radius: 3 mm inside and outside it the step is small. Picture content
+    // (a square image area's corners, things in the photo) gives about as much step at any radius.
+    const double off = 3.0 / cell;
+    const double around = 0.5 * (score(bc, br - off) + score(bc, br + off));
+    return std::make_pair(cv::Circle{bc * cellPx, br * cellPx}, best - around);
+}
+
+/// #97: a print whose picture area was not found by its frame colour (patterned frames) may be a round
+/// frame: if a strong circular step sits where a round frame's picture would be, it is one.
+void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp) {
+    if (!cand.type) return;
+    const auto has = [&](const char* x) {
+        return std::find(cand.reasons.begin(), cand.reasons.end(), x) != cand.reasons.end();
+    };
+    const bool ellipse = cand.type->innerShape == ShapeKind::ellipse;
+    if (ellipse ? !has("inner_circle_prior") : !has("inner_prior_fallback")) return;
+    const FilmType* round = nullptr;
+    for (const FilmType& t : builtinFilmTypes())
+        if (t.innerShape == ShapeKind::ellipse && std::abs(t.widthMm - cand.type->widthMm) < 0.5 &&
+            std::abs(t.heightMm - cand.type->heightMm) < 0.5)
+            round = &t;
+    if (!round) return;
+    const double wmm = cand.rect.w * mmpp, hmm = cand.rect.h * mmpp;
+    const bool portrait = hmm >= wmm;
+    const double k = std::max(wmm, hmm) / std::max(round->widthMm, round->heightMm);
+    const double up =
+        (std::max(round->widthMm, round->heightMm) / 2 - (round->imageTopMm + round->imageHeightMm / 2)) * k;
+    const double radius = 0.5 * round->imageWidthMm * k / mmpp;
+    const Vec2 mid{cand.rect.w / 2, cand.rect.h / 2};
+    std::optional<std::pair<cv::Circle, double>> best;
+    int bestTurns = 0;
+    for (int sgn : {-1, 1}) {
+        const Vec2 c = portrait ? mid + Vec2{0, sgn * up / mmpp} : mid + Vec2{sgn * up / mmpp, 0};
+        auto f = findCircleByStep(lab, cand.rect, mmpp, c, radius);
+        if (f && (!best || f->second > best->second)) {
+            best = f;
+            bestTurns = portrait ? (sgn < 0 ? 0 : 2) : (sgn > 0 ? 1 : 3);
+        }
+    }
+    if (!best || best->second < kRoundStepDeltaE) return;
+    cand.reasons.erase(std::remove_if(cand.reasons.begin(), cand.reasons.end(),
+                                      [](const std::string& x) {
+                                          return x == "inner_prior_fallback" || x == "inner_asymmetric" ||
+                                                 x == "inner_circle_prior";
+                                      }),
+                       cand.reasons.end());
+    cand.type = round;
+    cand.quarterTurns = bestTurns;
+    cand.innerLocal = Shape::fromEllipse(Ellipse{best->first.c, best->first.r, best->first.r, 0});
+    cand.innerConf = 0.85;
+}
+
 void detectInner(const LabImage& lab, Candidate& cand, double mmpp) {
     std::array<std::array<float, 3>, 4> F{};
     std::array<float, 4> tau{};
@@ -582,6 +721,7 @@ void detectInner(const LabImage& lab, Candidate& cand, double mmpp) {
     } else {
         cand.innerLocal = Shape::fromQuad(rectQuad(x0, y0, x1, y1));
     }
+    roundFrameByStep(lab, cand, mmpp);
 }
 
 /// Splits a component whose rectangle matches k prints side by side along one axis.
@@ -1250,6 +1390,8 @@ struct StageA {
     Background bg;
     cv::ImageF dist{0, 0};
     double thr = 0, thrWeak = 0;
+    /// #97: foreground found by sharpness instead of by difference from the background (composed shots)
+    std::optional<cv::Mask> sharpMask;
 };
 StageA stageA(const Proxy& proxy);
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
@@ -1327,13 +1469,232 @@ void dropUnsizedThings(DetectionResult& r) {
 }
 } // namespace
 
+namespace {
+/// Gaussian blur approximated by three box passes (edges clamped).
+void blurApprox(cv::ImageF& im, double sigma) {
+    const int r =
+        std::max(1, static_cast<int>(std::lround((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0)));
+    std::vector<float> line, out;
+    for (int pass = 0; pass < 3; ++pass)
+        for (int axis = 0; axis < 2; ++axis) {
+            const int64_t n = axis == 0 ? im.w : im.h, lines = axis == 0 ? im.h : im.w;
+            line.resize(static_cast<size_t>(n));
+            out.resize(static_cast<size_t>(n));
+            for (int64_t l = 0; l < lines; ++l) {
+                for (int64_t i = 0; i < n; ++i)
+                    line[static_cast<size_t>(i)] = axis == 0 ? im.at(i, l) : im.at(l, i);
+                double sum = 0;
+                for (int64_t k = -r; k <= r; ++k)
+                    sum += line[static_cast<size_t>(std::clamp<int64_t>(k, 0, n - 1))];
+                for (int64_t i = 0; i < n; ++i) {
+                    out[static_cast<size_t>(i)] = static_cast<float>(sum / (2 * r + 1));
+                    sum += line[static_cast<size_t>(std::min<int64_t>(i + r + 1, n - 1))] -
+                           line[static_cast<size_t>(std::max<int64_t>(i - r, 0))];
+                }
+                for (int64_t i = 0; i < n; ++i)
+                    (axis == 0 ? im.at(i, l) : im.at(l, i)) = out[static_cast<size_t>(i)];
+            }
+        }
+}
+
+/// #97: the print's outline from the steepest step of lightness across each side of a first guess. The
+/// guess comes from blurred detail, which spills over the print's edge into drop shadows; the print's own
+/// edge is the sharpest step near it.
+std::optional<Quad> snapToSteps(const cv::ImageF& L, const cv::RotRect& guess) {
+    const auto sample = [&](Vec2 p) {
+        const double x = std::clamp(p.x - 0.5, 0.0, static_cast<double>(L.w - 1));
+        const double y = std::clamp(p.y - 0.5, 0.0, static_cast<double>(L.h - 1));
+        const int64_t x0 = std::min<int64_t>(static_cast<int64_t>(x), L.w - 2);
+        const int64_t y0 = std::min<int64_t>(static_cast<int64_t>(y), L.h - 2);
+        const double fx = x - static_cast<double>(x0), fy = y - static_cast<double>(y0);
+        return (1 - fy) * ((1 - fx) * L.at(x0, y0) + fx * L.at(x0 + 1, y0)) +
+               fy * ((1 - fx) * L.at(x0, y0 + 1) + fx * L.at(x0 + 1, y0 + 1));
+    };
+    const Quad q = guess.quad();
+    const double reach = 0.05 * std::min(guess.w, guess.h);
+    std::array<Line, 4> lines;
+    for (int side = 0; side < 4; ++side) {
+        const Vec2 a = q.p[static_cast<size_t>(side)], b = q.p[static_cast<size_t>((side + 1) % 4)];
+        Vec2 n = normalized(perp(b - a));
+        if (dot(n, (a + b) * 0.5 - guess.c) < 0) n = n * -1.0;
+        std::vector<Vec2> pts;
+        for (int k = 0; k < 64; ++k) {
+            const Vec2 base = a + (b - a) * (0.1 + 0.8 * k / 63.0);
+            double bestStep = 0, bestO = 0;
+            for (double o = -reach; o <= reach; o += 0.5) {
+                const double step = std::abs(sample(base + n * (o + 1.0)) - sample(base + n * (o - 1.0)));
+                if (step > bestStep) {
+                    bestStep = step;
+                    bestO = o;
+                }
+            }
+            if (bestStep > 2.0) pts.push_back(base + n * bestO);
+        }
+        if (pts.size() < 16) return std::nullopt;
+        const auto line = cv::fitLineRobust(pts);
+        if (!line) return std::nullopt;
+        lines[static_cast<size_t>(side)] = *line;
+    }
+    Quad out;
+    for (int i = 0; i < 4; ++i) {
+        const auto c = intersect(lines[static_cast<size_t>((i + 3) % 4)], lines[static_cast<size_t>(i)]);
+        if (!c) return std::nullopt;
+        out.p[static_cast<size_t>(i)] = *c;
+    }
+    return out;
+}
+
+struct SharpCard {
+    cv::Mask mask;                  ///< proxy size
+    std::vector<double> dpiGuesses; ///< one per film type whose card has the outline's aspect
+};
+
+/// #97 (friend's patterned prints, testdata/real-2026-12): product shots of one print on a blurred, enlarged
+/// copy of itself. The background model cannot separate them (the background has the print's colours), but
+/// the print is sharp and the background is not: the print is the one sharp, card-shaped area away from the
+/// image edges. Scans and phone photos have sharp detail at their edges and are left alone.
+std::optional<SharpCard> findSharpCard(const LabImage& lab, int proxyScale) {
+    const int64_t f = std::max<int64_t>(1, (std::max(lab.w, lab.h) + 1199) / 1200);
+    const int64_t w = lab.w / f, h = lab.h / f;
+    if (w < 64 || h < 64) return std::nullopt;
+    cv::ImageF L(w, h);
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x) {
+            double sum = 0;
+            for (int64_t j = 0; j < f; ++j)
+                for (int64_t i = 0; i < f; ++i)
+                    sum += lab.at(x * f + i, y * f + j)[0];
+            L.at(x, y) = static_cast<float>(sum / static_cast<double>(f * f));
+        }
+    const double unit = 1200.0 / static_cast<double>(std::max(w, h)); // sigmas below are for 1200 px
+    cv::ImageF fine = L;
+    blurApprox(fine, 1.5 / unit);
+    for (size_t i = 0; i < fine.v.size(); ++i)
+        fine.v[i] = std::abs(L.v[i] - fine.v[i]);
+    cv::ImageF detail = fine;
+    blurApprox(detail, 6.0 / unit);
+    const int64_t band = std::max<int64_t>(2, std::min(w, h) / 20);
+    std::vector<double> edge;
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x)
+            if (x < band || y < band || x >= w - band || y >= h - band) edge.push_back(detail.at(x, y));
+    const double edgeLevel = cv::median(edge);
+    if (edgeLevel > 0.25) return std::nullopt; // sharp detail at the image edges: not a blurred background
+    const double thr = std::max(3.0 * edgeLevel, 0.15);
+    cv::Mask m(w, h);
+    for (size_t i = 0; i < m.v.size(); ++i)
+        m.v[i] = detail.v[i] > thr ? 1 : 0;
+    cv::closeMask(m, 2);
+    cv::fillHoles(m);
+    cv::openMask(m, static_cast<int>(std::max<int64_t>(2, std::min(w, h) / 12))); // picture lines leaking out
+    std::vector<int32_t> labels;
+    const auto comps = cv::connectedComponents(m, labels);
+    const cv::Component* best = nullptr;
+    for (const auto& c : comps)
+        if (!best || c.area > best->area) best = &c;
+    if (!best) return std::nullopt;
+    const int64_t margin = std::max<int64_t>(2, std::min(w, h) / 100);
+    if (best->x0 < margin || best->y0 < margin || best->x1 >= w - margin || best->y1 >= h - margin)
+        return std::nullopt;
+    const double frac = static_cast<double>(best->area) / static_cast<double>(w * h);
+    if (frac < 0.08 || frac > 0.9) return std::nullopt;
+    // The wide blur that bridges the print's flat border also widens it: the outline comes from the fine
+    // detail inside the found area, holes filled.
+    cv::Mask tight(w, h);
+    for (size_t i = 0; i < tight.v.size(); ++i)
+        tight.v[i] = labels[i] == best->label && fine.v[i] > thr ? 1 : 0;
+    cv::closeMask(tight, 3);
+    cv::fillHoles(tight);
+    std::vector<int32_t> tightLabels;
+    const auto tightComps = cv::connectedComponents(tight, tightLabels);
+    const cv::Component* card = nullptr;
+    for (const auto& c : tightComps)
+        if (!card || c.area > card->area) card = &c;
+    if (!card) return std::nullopt;
+    const cv::RotRect guess = cv::minAreaRect(cv::convexHull(card->boundaryCorners));
+    if (static_cast<double>(card->area) < 0.85 * guess.area()) return std::nullopt;
+    const auto outline = snapToSteps(L, guess);
+    if (!outline) return std::nullopt;
+    const cv::RotRect r = cv::minAreaRect(cv::convexHull({outline->p.begin(), outline->p.end()}));
+    SharpCard out;
+    const double shortPx = std::min(r.w, r.h), longPx = std::max(r.w, r.h);
+    for (const FilmType& t : builtinFilmTypes()) {
+        const double ta = std::min(t.widthMm, t.heightMm), tb = std::max(t.widthMm, t.heightMm);
+        if (std::abs((longPx / shortPx) / (tb / ta) - 1.0) > 0.03) continue;
+        const double dpi = longPx * static_cast<double>(f * proxyScale) * 25.4 / tb;
+        if (std::none_of(out.dpiGuesses.begin(), out.dpiGuesses.end(),
+                         [&](double d) { return std::abs(d / dpi - 1.0) < 0.01; }))
+            out.dpiGuesses.push_back(dpi);
+    }
+    if (out.dpiGuesses.empty()) return std::nullopt;
+    Quad proxyQuad;
+    for (size_t i = 0; i < 4; ++i)
+        proxyQuad.p[i] = outline->p[i] * static_cast<double>(f);
+    const Shape shape = Shape::fromQuad(proxyQuad);
+    out.mask = cv::Mask(lab.w, lab.h);
+    for (int64_t y = 0; y < lab.h; ++y)
+        for (int64_t x = 0; x < lab.w; ++x)
+            out.mask.at(x, y) = contains(shape, Vec2{x + 0.5, y + 0.5}) ? 1 : 0;
+    return out;
+}
+
+bool hasTypedPrint(const DetectionResult& r) {
+    return std::any_of(r.items.begin(), r.items.end(),
+                       [](const DetectedItem& it) { return !it.filmTypeId.empty(); });
+}
+
+/// #97: when nothing of a film type was found, look for one sharp print on a blurred background.
+std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const Proxy& proxy,
+                                                         const DetectParams& params,
+                                                         const CancelToken& cancel) {
+    StageA sa = stageA(proxy);
+    if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
+    auto card = findSharpCard(sa.lab, proxy.scale);
+    if (!card) return std::nullopt;
+    sa.sharpMask = std::move(card->mask);
+    const ImageInfo& info = src.info();
+    const bool trusted = dpiTagTrusted(info);
+    if (trusted) card->dpiGuesses = {info.dpiX}; // a scanner's resolution: the outline only finds the print
+    std::optional<Result<DetectionResult>> best;
+    for (double dpi : card->dpiGuesses) {
+        DetectParams p = params;
+        p.dpiOverride = dpi;
+        p.refine = false; // the full-resolution edge search follows drop shadows; the found outline is exact
+        auto r = detectWithDpi(src, proxy, p, cancel, {}, &sa);
+        if (!r && r.error().code == Errc::cancelled) return Result<DetectionResult>(r.error());
+        if (!r || !hasTypedPrint(*r)) continue;
+        if (!best || probeScore(*r) > probeScore(**best)) best = std::move(r);
+    }
+    if (!best || trusted) return best;
+    auto& w = (*best)->warnings;
+    char buf[96];
+    if (info.dpiX > 0)
+        std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX,
+                      (*best)->dpiUsed);
+    else
+        std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", (*best)->dpiUsed);
+    w.push_back(buf);
+    return best;
+}
+} // namespace
+
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                      const CancelToken& cancel, const ProgressFn& progress) {
     const ImageInfo& info = src.info();
-    if (params.dpiOverride > 0 || params.tmpl || dpiTagTrusted(info))
-        return detectWithDpi(src, proxy, params, cancel, progress);
-    auto r = detectMeasured(src, proxy, params, cancel, progress);
-    if (r) dropUnsizedThings(*r);
+    if (params.dpiOverride > 0 || params.tmpl) return detectWithDpi(src, proxy, params, cancel, progress);
+    auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress)
+                                 : detectMeasured(src, proxy, params, cancel, progress);
+    if (!r) return r;
+    if (!dpiTagTrusted(info)) dropUnsizedThings(*r);
+    // #97: also when the only thing found is a weak guess (the whole image, or a print cut by its edge)
+    const bool weakOnly =
+        r->items.size() <= 1 && std::none_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+            return !it.filmTypeId.empty() && it.confidence >= 0.5;
+        });
+    if (weakOnly)
+        if (auto s = sharpCardFallback(src, proxy, params, cancel);
+            s && (!*s || probeScore(**s) > probeScore(*r)))
+            return std::move(*s);
     return r;
 }
 
@@ -1543,6 +1904,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         }
         cv::closeMask(mask, rClose);
         cv::fillHoles(mask);
+        if (sa.sharpMask) mask = *sa.sharpMask;
         finalMask = mask;
         std::vector<int32_t> labels;
         auto comps = cv::connectedComponents(mask, labels);
