@@ -2,11 +2,15 @@
 # All are tagged 72 dpi, as WeChat and many exports write. Single prints cropped to the card must give one print
 # of a film type (#99 had left them no score: they fell back to the 72 dpi tag), and photos with no print must give
 # none, so the scan shows the "No prints found" triangle (#96).
+# polaroid_22 (as received) and polaroid_93-1k (scaled copy) are Polaroid crops that were taken for an Instax
+# Square or for part of the picture (#107).
 # patterned-*: a friend's product shots of patterned and round-frame prints on a blurred copy of themselves
 # (no people; public with the friend's consent, 2026-12-18), tagged 132 or 72 dpi as received (#97).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
+  "polaroid_22.jpg|1|polaroid_600"
+  "polaroid_93-1k.jpg|1|polaroid_600"
   "decoy-32810014-2k.jpg|0"
   "decoy-32820016-2k.jpg|0"
   "decoy-32840024-2k.jpg|0"
