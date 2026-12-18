@@ -72,7 +72,7 @@ FkDialog {
         rows = next
     }
     function iccModel(r) {
-        const m = needsIcc(r) ? [{ text: qsTr("Choose how to read the colours…"), value: "" }] : []
+        const m = needsIcc(r) ? [{ text: qsTr("Choose how to read the colors…"), value: "" }] : []
         for (const c of (r.iccChoices || [])) m.push({ text: c.label, value: c.id + "|" + c.sha256 })
         return m
     }
@@ -101,7 +101,7 @@ FkDialog {
                   "confirm_content": qsTr("content differs — confirm it is this print"),
                   "manual_alignment": qsTr("different aspect ratio: cannot be placed"),
                   "choose_rotation": qsTr("orientation unclear: choose it"),
-                  "choose_icc": qsTr("no usable colour profile: choose how to read the colours") })[a] || a
+                  "choose_icc": qsTr("no usable color profile: choose how to read the colors") })[a] || a
     }
     function decisionText(r) {
         if (r.decision === "unique") return r.newAlignment ? qsTr("new alignment") : qsTr("matched")
@@ -200,8 +200,8 @@ FkDialog {
                         visible: rowItem.opt !== null && (rowItem.modelData.actions || []).indexOf("choose_icc") >= 0
                         spacing: 6
                         Text {
-                            text: rowItem.modelData.iccInvalid ? qsTr("Its profile cannot be read; read the colours as")
-                                                               : qsTr("No colour profile; read the colours as")
+                            text: rowItem.modelData.iccInvalid ? qsTr("Its profile cannot be read; read the colors as")
+                                                               : qsTr("No color profile; read the colors as")
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textSecondary
                         }
@@ -245,7 +245,7 @@ FkDialog {
         }
         FkDetails {
             Layout.fillWidth: true
-            text: qsTr("Checked files are attached to their print. The file name or a similar picture never outweighs contradicting evidence; when they disagree you choose. Checking a file also confirms its orientation and size adjustment; both are stored with the relink and used for the preview and the output.")
+            text: qsTr("Checked files are attached to their print with the orientation and size shown. When the file name and the picture disagree, you choose.")
         }
         FkButtonRow {
             Layout.fillWidth: true

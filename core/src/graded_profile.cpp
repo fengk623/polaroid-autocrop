@@ -53,13 +53,13 @@ Result<std::vector<uint8_t>> gradedProfile(const ImageInfo& graded, const Relink
         if (auto f = stored.find(t.iccSha256); f != stored.end() && usable(f->second)) return f->second;
         for (const auto& c : iccChoicesFor(rec, scanIcc, stored))
             if (c.sha256 == t.iccSha256) return c.icc;
-        return makeError(Errc::not_found, "The colour profile chosen when relinking is no longer available");
+        return makeError(Errc::not_found, "The color profile chosen when relinking is no longer available");
     }
     if (!graded.icc.empty()) {
         if (usable(graded.icc)) return graded.icc;
         return makeError(Errc::needs_confirmation,
-                         "The graded file's colour profile cannot be read; relink it and "
-                         "choose how to interpret its colours");
+                         "The graded file's color profile cannot be read; relink it and "
+                         "choose how to interpret its colors");
     }
     if (rec.iccSha256.empty()) return std::vector<uint8_t>{}; // untagged export: the scan's own colour space
     if (!t.set) {
@@ -70,7 +70,7 @@ Result<std::vector<uint8_t>> gradedProfile(const ImageInfo& graded, const Relink
     }
     return makeError(
         Errc::needs_confirmation,
-        "The graded file has no colour profile; relink it and choose how to interpret its colours");
+        "The graded file has no color profile; relink it and choose how to interpret its colors");
 }
 
 GradedRecheck recheckGraded(const Sidecar& rec, const RelinkTransform& t, const ImageBuffer& pixels,

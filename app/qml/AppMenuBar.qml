@@ -74,7 +74,7 @@ MenuBar {
         // F17 A19 (U038c): the image surround (also right-click on the canvas, Settings)
         Menu2 {
             objectName: "menuCanvasSurround"
-            title: qsTr("Canvas Surround")
+            title: qsTr("Canvas Background")
             Repeater {
                 model: Theme.surroundChoices
                 Item2 { required property var modelData; text: modelData.text; keys: (App.settings.canvasSurround || "medium") === modelData.value ? "✓" : ""; onTriggered: App.setSetting("canvasSurround", modelData.value) }
@@ -82,7 +82,7 @@ MenuBar {
         }
         // pro-polish §4.6 (U034b): library grid cells
         Item2 { objectName: "menuShowBadges"; text: qsTr("Show Badges"); keys: App.settings.libraryBadges !== false ? "✓" : ""; onTriggered: App.setSetting("libraryBadges", App.settings.libraryBadges === false) }
-        Item2 { objectName: "menuLabelTint"; text: qsTr("Tint Cells with Colour Labels"); keys: App.settings.libraryLabelTint === true ? "✓" : ""; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
+        Item2 { objectName: "menuLabelTint"; text: qsTr("Tint Cells with Color Labels"); keys: App.settings.libraryLabelTint === true ? "✓" : ""; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() } }
         Item2 { action: Action { text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() } }
@@ -100,7 +100,7 @@ MenuBar {
         Item2 { text: qsTr("Previous Scan"); keys: "Shift+←"; onTriggered: App.stepScan(-1) }
         Item2 { text: qsTr("Next Scan"); keys: "Shift+→"; onTriggered: App.stepScan(1) }
         MenuSeparator {}
-        Item2 { action: Action { text: qsTr("Mark Reviewed and Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() } }
+        Item2 { action: Action { text: qsTr("Mark Reviewed and Go to Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() } }
         Item2 { text: qsTr("Exclude / Include"); keys: "X"; onTriggered: App.toggleExcludedSelection() }
         MenuSeparator {}
         // UX-03: the same as the tool buttons and the Shift tap

@@ -71,7 +71,7 @@ FkDialog {
                 font.pixelSize: Theme.fontBody
                 color: Theme.error
                 // W-12 (#70): "check recommended" prints nobody reviewed are named too, each with its status
-                text: qsTr("Nobody has reviewed these prints, and detection was not sure of their boundaries:")
+                text: qsTr("These prints haven’t been reviewed, and their detected edges may be off:")
             }
             // M12: a long list scrolls (40 such prints pushed the buttons out of the window)
             ListView {

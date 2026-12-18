@@ -67,7 +67,7 @@ P.MenuBar {
         P.Menu {
             id: surroundSub
             enabled: bar.idle
-            title: qsTr("Canvas Surround")
+            title: qsTr("Canvas Background")
             Instantiator {
                 model: Theme.surroundChoices
                 delegate: P.MenuItem { required property var modelData; enabled: bar.idle; text: modelData.text; checkable: true; checked: (App.settings.canvasSurround || "medium") === modelData.value; onTriggered: App.setSetting("canvasSurround", modelData.value) }
@@ -77,7 +77,7 @@ P.MenuBar {
         }
         // pro-polish §4.6 (U034b): library grid cells
         P.MenuItem { enabled: bar.idle; text: qsTr("Show Badges"); checkable: true; checked: App.settings.libraryBadges !== false; onTriggered: App.setSetting("libraryBadges", App.settings.libraryBadges === false) }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Tint Cells with Colour Labels"); checkable: true; checked: App.settings.libraryLabelTint === true; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
+        P.MenuItem { enabled: bar.idle; text: qsTr("Tint Cells with Color Labels"); checkable: true; checked: App.settings.libraryLabelTint === true; onTriggered: App.setSetting("libraryLabelTint", App.settings.libraryLabelTint !== true) }
         P.MenuSeparator {}
         P.MenuItem { enabled: bar.idle; text: qsTr("Left Rail"); shortcut: "Ctrl+Alt+1"; onTriggered: cmd.toggleLeft() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Right Rail"); shortcut: "Ctrl+Alt+2"; onTriggered: cmd.toggleRight() }
@@ -94,7 +94,7 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Previous Scan") + "   ⇧←"; onTriggered: App.stepScan(-1) }
         P.MenuItem { enabled: bar.idle; text: qsTr("Next Scan") + "   ⇧→"; onTriggered: App.stepScan(1) }
         P.MenuSeparator {}
-        P.MenuItem { enabled: bar.idle; text: qsTr("Mark Reviewed and Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() }
+        P.MenuItem { enabled: bar.idle; text: qsTr("Mark Reviewed and Go to Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Exclude / Include") + "   X"; onTriggered: App.toggleExcludedSelection() }
         P.MenuSeparator {}
         // UX-03: the same as the tool buttons and the Shift tap

@@ -200,7 +200,9 @@ ColumnLayout {
             objectName: "sectionMenu"
             FkMenuItem {
                 objectName: "sectionMenuSolo"
-                text: sec.solo ? qsTr("Turn Off Solo Mode") : qsTr("Turn On Solo Mode")
+                text: qsTr("One Section at a Time")
+                markable: true
+                marked: sec.solo
                 keys: sec.mac ? qsTr("⌥-Click") : qsTr("Alt+Click")
                 onTriggered: sec.setSolo(!sec.solo)
             }

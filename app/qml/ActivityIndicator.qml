@@ -175,7 +175,7 @@ AbstractButton {
                             objectName: "activityJobState"
                             text: job.state === "queued" ? qsTr("queued")
                                   : job.state === "running" ? Math.round(job.progress * 100) + " %"
-                                  : job.state === "cancelled" ? qsTr("cancelled")
+                                  : job.state === "cancelled" ? qsTr("canceled")
                                   : job.state === "failed" ? qsTr("failed")
                                   : job.state === "outdated" ? qsTr("outdated, not applied")
                                   : qsTr("done %1 s").arg(job.elapsed.toFixed(1))

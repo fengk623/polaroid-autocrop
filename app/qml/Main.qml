@@ -160,7 +160,7 @@ ApplicationWindow {
                          : qsTr("Print count differs from the expected number.")
             }
             if (w.indexOf("possible_missed") === 0)
-                return qsTr("%1 more objects may be prints that were not found. Check the scan; a template or a contrasting background helps.").arg(w.split(": ")[1] || "")
+                return qsTr("%1 more objects might be prints that weren’t detected. To catch them, use a template or scan on a contrasting background.").arg(w.split(": ")[1] || "")
             if (w === "no_prints_found")
                 return qsTr("No prints found. If the scan has prints, their frames may match the background: use a template or scan on a contrasting background.")
             if (w.indexOf("dpi_rescaled") === 0) {
@@ -817,7 +817,7 @@ ApplicationWindow {
                                                        : (win.pendingReplace.action === "quit" ? qsTr("Save the project before quitting?")
                                                                                               : qsTr("Save the project before closing it?")))
                                                     : qsTr("Continue?"))
-                        + (win.pendingReplace.jobs > 0 ? " " + qsTr("%n background task(s) will be cancelled.", "", win.pendingReplace.jobs) : "")
+                        + (win.pendingReplace.jobs > 0 ? " " + qsTr("%n background task(s) will be canceled.", "", win.pendingReplace.jobs) : "")
             }
             // unsaved: Save (default) · Don't Save · Cancel; only jobs running: Continue (default) · Cancel
             FkButtonRow {
@@ -873,7 +873,7 @@ ApplicationWindow {
             spacing: 10
             Text {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
-                text: qsTr("FrameKeeper on %1 (user %2) had this library open and has not been seen since %3 — it probably quit unexpectedly. The library is open read-only. Take it over? If that FrameKeeper is in fact still running, its unsaved changes can no longer be saved into the library.")
+                text: qsTr("FrameKeeper on %1 (user %2) last used this library at %3 and probably quit unexpectedly. It’s open read-only here. Take it over to edit it? If FrameKeeper is still running on %1, its unsaved changes will be lost.")
                       .arg(staleLockDialog.host).arg(staleLockDialog.user).arg(staleLockDialog.lastSeen)
             }
             // taking over may lose the other instance's unsaved changes: Keep Read-Only is the default

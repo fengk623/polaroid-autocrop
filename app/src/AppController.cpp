@@ -172,7 +172,41 @@ fk::ColorPolicy colorPolicyOf(const QString& c) {
     return p;
 }
 
+// Core messages that only a programmer can act on (U065, wording pass 2026-12-18): the UI shows one
+// sentence instead and the log keeps the core's text. tools/check-i18n.py reads this list (they need no
+// translation); keep one message per line between the markers.
+// internal-errors-begin
+const char* const kInternalErrors[] = {
+    "begin called twice",
+    "writeRows before begin",
+    "finish before all rows were written",
+    "Too many rows written",
+    "Row request outside the image",
+    "Invalid image buffer parameters",
+    "Invalid strip/tile size",
+    "Cannot reopen TIFF for plane access",
+    "Signature has the wrong length",
+    "Invalid signature encoding",
+    "Profile colorants are singular",
+    "Profile is not a matrix-shaper RGB profile",
+    "TIFF without PhotometricInterpretation is not supported",
+    "Unsupported TIFF photometric interpretation",
+    "libpng initialization failed",
+};
+// internal-errors-end
+
+bool isInternalError(const fk::Error& e) {
+    for (const char* m : kInternalErrors)
+        if (e.message == m) return true;
+    return false;
+}
+
 QString errText(const fk::Error& e) {
+    if (isInternalError(e)) {
+        qWarning().noquote() << "internal error:" << QString::fromStdString(e.message)
+                             << QString::fromStdString(e.detail);
+        return QCoreApplication::translate("Errors", "FrameKeeper ran into an internal problem. Try again.");
+    }
     QString s = QCoreApplication::translate("Errors", e.message.c_str());
     // a confirmation's detail tells programmers which flag to set ("set allowDepthReduction …"): not for the
     // user (FK-009); other details (file, libtiff's reason) stay
@@ -240,7 +274,7 @@ bool relinkAdjust(const fk::EditVersion& ev, const fk::Sidecar& rec, const fk::I
 /// FK-007 wording of IdentityCheck::reason for a scan.
 QString scanChangeText(const std::string& reason) {
     if (reason == "missing") return AppController::tr("The scan file is missing.");
-    if (reason == "cancelled") return AppController::tr("Cancelled");
+    if (reason == "cancelled") return AppController::tr("Canceled");
     if (reason == "size")
         return AppController::tr(
             "The scan file has changed since it was imported (different size); it is not used.");
@@ -295,8 +329,8 @@ QString verifyGraded(const fk::EditVersion& ev, const fk::Sidecar& rec, const fk
         return AppController::tr("The graded file changed size since it was relinked. Relink it again.");
     if (r.reason == "profile")
         return AppController::tr(
-            "The graded file's colour profile changed since it was relinked. Relink it again to "
-            "confirm how to read its colours.");
+            "The graded file's color profile changed since it was relinked. Relink it again to "
+            "confirm how to read its colors.");
     return AppController::tr(
         "The graded file was replaced by a different picture since it was relinked. Relink "
         "it again.");
@@ -1137,10 +1171,9 @@ bool AppController::saveProject() {
     if (isLibrary()) {
         if (lockHeld_) refreshLibraryLock(); // taken over meanwhile → read-only below
         if (readOnly_) {
-            notify(
-                tr("Read-only library (open in another FrameKeeper, or saved by a later version): use Save "
-                   "As to keep a copy as a project file."),
-                QStringLiteral("warning"));
+            notify(tr("This library is read-only: it’s open in another FrameKeeper or was saved by a newer "
+                      "version. To keep your changes, use Save As."),
+                   QStringLiteral("warning"));
             return false;
         }
         fk::Library lib{toPath(libraryFolder_), library_, project_};
@@ -1410,7 +1443,7 @@ bool AppController::takeOverLibrary() {
     staleLock_ = {};
     setLockHeld(true);
     readOnly_ = false;
-    notify(tr("This FrameKeeper now writes the library."), QStringLiteral("info"));
+    notify(tr("You can now edit this library here."), QStringLiteral("info"));
     Q_EMIT projectChanged();
     return true;
 }
@@ -1759,7 +1792,7 @@ QVariantList AppController::librarySortOptions() const {
                                       {"rating", tr("Rating")},
                                       {"pick", tr("Pick")},
                                       {"text_label", tr("Text label")},
-                                      {"color_label", tr("Colour label")},
+                                      {"color_label", tr("Color label")},
                                       {"file_name", tr("File name")},
                                       {"pixel_size", tr("Pixel size")},
                                       {"extension", tr("Extension")},
@@ -2795,7 +2828,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             ScanRuntime& r = rt_[scanId];
             if (o.cancelled) {
                 r.state = s->items.empty() ? QStringLiteral("error") : QStringLiteral("ready");
-                r.error = tr("Cancelled");
+                r.error = tr("Canceled");
                 rebuildModels();
                 return JobApply::applied;
             }
@@ -2815,8 +2848,8 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                 // the prints of this scan were edited while detection ran: never replace newer edits
                 r.state = QStringLiteral("ready");
                 rebuildModels();
-                notify(tr("%1: detection finished, but the prints were edited meanwhile. The result was not "
-                          "applied; detect again to replace them.")
+                notify(tr("%1: you edited prints while detection was running, so its result wasn’t applied. "
+                          "Detect again to replace them.")
                            .arg(QFileInfo(toQ(s->path)).fileName()),
                        QStringLiteral("warning"));
                 return JobApply::outdated;
@@ -2944,14 +2977,13 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
     for (const auto& w : s->warnings) {
         const QString q = toQ(w);
         if (q.startsWith(QLatin1String("count_mismatch")))
-            notify(tr("%1: found %2 prints, expected %3 — please review.")
+            notify(tr("%1: found %2 prints, expected %3. Review the scan.")
                        .arg(name)
                        .arg(s->items.size())
                        .arg(s->expectedCount),
                    QStringLiteral("warning"));
         else if (q.startsWith(QLatin1String("possible_missed")))
-            notify(tr("%1: found %2 prints; %3 more objects may be prints that were not found — please "
-                      "review.")
+            notify(tr("%1: found %2 prints. %3 more objects might be prints. Review the scan.")
                        .arg(name)
                        .arg(s->items.size())
                        .arg(q.section(QLatin1Char(' '), 1).toInt()),
@@ -3047,10 +3079,10 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
     // the prints may have changed while the user was asked: never remove others than those named
     if (!o.keepUnmatched &&
         fk::mergeRedetection(s->items, pr.result->det.items, o).removedIds != pr.removedIds) {
-        notify(
-            tr("%1: the prints changed meanwhile; nothing was removed. Detect again to see the new result.")
-                .arg(name),
-            QStringLiteral("warning"));
+        notify(tr("%1: the prints changed while detection was running, so nothing was removed. Detect again "
+                  "to see the new result.")
+                   .arg(name),
+               QStringLiteral("warning"));
         return;
     }
     applyDetection(id, *pr.result, o);
@@ -4704,9 +4736,9 @@ QString reasonText(const std::string& r) {
     if (r == "resampled: scaled to standard size") return AppController::tr("scaled to the standard size");
     if (r == "bit depth reduced to 8-bit") return AppController::tr("16-bit data reduced to 8 bits");
     if (r == "colour converted to another profile")
-        return AppController::tr("colours converted to another profile");
+        return AppController::tr("colors converted to another profile");
     if (r == "lossy JPEG compression") return AppController::tr("JPEG is lossy");
-    if (r == "linearised for Linear DNG") return AppController::tr("linearised for Linear DNG");
+    if (r == "linearized for Linear DNG") return AppController::tr("linearized for Linear DNG");
     return QString::fromStdString(r);
 }
 QString noteText(const std::string& n) {
@@ -4970,7 +5002,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                           readOnlyWritten),
                        QStringLiteral("warning"));
             if (jo.cancelled)
-                notify(tr("Export cancelled; finished files were kept."), QStringLiteral("warning"));
+                notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
             if (!sameProj) {
                 notify(
                     tr("An export of the previous project finished; its files were kept but not recorded."),
@@ -5603,7 +5635,7 @@ void AppController::applyRelink(const QVariantList& rows) {
         notify(tr("%n file(s) not relinked: choose the orientation first.", nullptr, unoriented),
                QStringLiteral("warning"));
     if (noProfile)
-        notify(tr("%n file(s) not relinked: choose how to read their colours first.", nullptr, noProfile),
+        notify(tr("%n file(s) not relinked: choose how to read their colors first.", nullptr, noProfile),
                QStringLiteral("warning"));
     if (n) {
         touch(false);
@@ -5981,9 +6013,8 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                                 e->relinkedSha256 = o.regradedSha256;
                                 break;
                             }
-                        notify(tr("%1: the graded file was graded again since it was relinked; same picture, "
-                                  "size "
-                                  "and profile — used.")
+                        notify(tr("%1: the graded file was edited after relinking. Picture, size and profile "
+                                  "still match, so the new version is used.")
                                    .arg(toQ(it->label)));
                     }
                     ++ok;

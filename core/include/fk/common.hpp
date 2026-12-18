@@ -108,7 +108,7 @@ inline void report(const ProgressFn& fn, double f, std::string_view stage) {
 }
 
 inline Error cancelledError() {
-    return makeError(Errc::cancelled, "Operation cancelled");
+    return makeError(Errc::cancelled, "Operation canceled");
 }
 
 struct SizeI {

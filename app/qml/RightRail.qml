@@ -19,7 +19,7 @@ Rectangle {
         qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left"), qsTr("Shape"), qsTr("Print upright"), qsTr("Outward"),
         qsTr("Format"), qsTr("Bit depth"), qsTr("Compression"), qsTr("Quality"), qsTr("Geometry"), qsTr("Folder"),
         qsTr("Profile"), qsTr("Preset"), qsTr("Edge"), qsTr("Feather"), qsTr("Inset"), qsTr("Mode"), qsTr("Unit"),
-        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Colour")]
+        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Color")]
     readonly property int widestLabel: {
         let m = 0
         for (const t of labelTexts) m = Math.max(m, labelMetrics.advanceWidth(t))
@@ -31,14 +31,14 @@ Rectangle {
     function reasonText(r) {
         const map = {
             "touching_split": qsTr("touching prints were separated"),
-            "touching_neighbour": qsTr("an edge touches a neighbour"),
+            "touching_neighbour": qsTr("an edge touches a neighbor"),
             "frame_not_visible": qsTr("frame not visible against the background"),
             "low_frame_contrast": qsTr("faint frame edge"),
             "low_contrast": qsTr("low edge contrast"),
             "refine_residual": qsTr("edge not straight everywhere"),
             "size_implausible": qsTr("size matches no film type"),
             "inner_prior_fallback": qsTr("image edge estimated from the film type"),
-            "inner_asymmetric": qsTr("image area off-centre"),
+            "inner_asymmetric": qsTr("image area off-center"),
             "inner_circle_prior": qsTr("round image estimated"),
             "touches_scan_edge": qsTr("touches the scan edge"),
             "print_fills_scan": qsTr("the scan is this print"),
@@ -364,7 +364,7 @@ Rectangle {
                         FkButton { text: qsTr("Export full print with real frame"); onClicked: cmd.exportFullPrints([rail.it.id]) }
                     }
                     Section {
-                        title: qsTr("Colour")
+                        title: qsTr("Color")
                         sectionKey: "right.export.colour"
                         FieldRow {
                             label: qsTr("Profile"); labelWidth: rail.lw
@@ -393,7 +393,7 @@ Rectangle {
                             label: qsTr("Preset"); labelWidth: rail.lw
                             FkCombo {
                                 Layout.fillWidth: true
-                                model: [{ text: qsTr("Keep (safe fields)"), value: "keep_all_safe" },
+                                model: [{ text: qsTr("Keep safe fields"), value: "keep_all_safe" },
                                         { text: qsTr("Remove location"), value: "remove_location" },
                                         { text: qsTr("Remove location and identity"), value: "remove_identity" }]
                                 value: App.settings.privacy
@@ -508,9 +508,9 @@ Rectangle {
                             FkCombo {
                                 objectName: "maskModeCombo"
                                 Layout.fillWidth: true
-                                model: [{ text: qsTr("Natural blend (feather)"), value: "feather" },
+                                model: [{ text: qsTr("Soft blend"), value: "feather" },
                                         { text: qsTr("Preserve edge"), value: "preserve_edge" },
-                                        { text: qsTr("Hard edge (archival exact)"), value: "hard_edge" }]
+                                        { text: qsTr("Hard edge (pixel-exact, for archives)"), value: "hard_edge" }]
                                 value: rail.mk.mode || "hard_edge"
                                 onPicked: (v) => App.setItemMaskMode(rail.it.id, v)
                             }
@@ -564,7 +564,7 @@ Rectangle {
                             wrapMode: Text.WordWrap
                             font.pixelSize: Theme.fontCaption
                             color: Theme.warning
-                            text: "⚠ " + qsTr("Strong colour change at the image edge: check the edge at 100 % and widen the mask or check the alignment if a line shows.")
+                            text: "⚠ " + qsTr("Strong color change at the image edge: check the edge at 100 % and widen the mask or check the alignment if a line shows.")
                         }
                         Flow {
                             Layout.fillWidth: true
@@ -668,10 +668,10 @@ Rectangle {
                                 NumField { decimals: 1; from: 0; to: 5000; scrubbable: true; value: App.settings.frameMinMargin; onCommitted: (v) => App.setSetting("frameMinMargin", v) }
                             }
                             FieldRow {
-                                label: qsTr("Colour"); labelWidth: rail.lw
+                                label: qsTr("Color"); labelWidth: rail.lw
                                 FkCombo {
                                     Layout.fillWidth: true
-                                    model: [{ text: qsTr("Scanned frame colour"), value: "scanned" }, { text: qsTr("Custom"), value: "custom" }]
+                                    model: [{ text: qsTr("Scanned frame color"), value: "scanned" }, { text: qsTr("Custom"), value: "custom" }]
                                     value: App.settings.frameColorSource
                                     onPicked: (v) => App.setSetting("frameColorSource", v)
                                 }
@@ -684,7 +684,7 @@ Rectangle {
                                     border.width: activeFocus ? 2 : 1
                                     // A-Q-L13: a named button on Tab; Enter / Space open the colour dialog
                                     Accessible.role: Accessible.Button
-                                    Accessible.name: qsTr("Frame colour")
+                                    Accessible.name: qsTr("Frame color")
                                     activeFocusOnTab: true
                                     Keys.onPressed: (e) => {
                                         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { colorDialog.open(); e.accepted = true }

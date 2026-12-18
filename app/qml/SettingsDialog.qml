@@ -19,7 +19,7 @@ FkDialog {
         }
         // F17 A19 (U038c): the area around the image on the canvas (also View ▸ Canvas Surround, right-click)
         FieldRow {
-            label: qsTr("Canvas surround"); labelWidth: 110
+            label: qsTr("Canvas background"); labelWidth: 110
             FkCombo {
                 objectName: "canvasSurroundSetting"
                 model: Theme.surroundChoices
@@ -68,9 +68,9 @@ FkDialog {
             FkCombo {
                 objectName: "newPrintMaskSetting"
                 Layout.fillWidth: true
-                model: [{ text: qsTr("Natural blend (feather)"), value: "feather" },
+                model: [{ text: qsTr("Soft blend"), value: "feather" },
                         { text: qsTr("Preserve edge"), value: "preserve_edge" },
-                        { text: qsTr("Hard edge (archival exact)"), value: "hard_edge" }]
+                        { text: qsTr("Hard edge (pixel-exact, for archives)"), value: "hard_edge" }]
                 value: App.settings.newPrintMask
                 onPicked: (v) => App.setSetting("newPrintMask", v)
             }

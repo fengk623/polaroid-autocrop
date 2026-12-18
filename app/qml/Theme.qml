@@ -26,10 +26,10 @@ QtObject {
     // in menu order, for the canvas context menu, View ▸ Canvas Surround and Settings
     readonly property var surroundChoices: [
         { text: qsTr("Black"), value: "black" },
-        { text: qsTr("Dark Grey"), value: "dark" },
-        { text: qsTr("Medium Grey (default)"), value: "medium" },
-        { text: qsTr("Middle Grey (18 %)"), value: "middle" },
-        { text: qsTr("Light Grey"), value: "light" }]
+        { text: qsTr("Dark Gray"), value: "dark" },
+        { text: qsTr("Medium Gray (default)"), value: "medium" },
+        { text: qsTr("Middle Gray (18 %)"), value: "middle" },
+        { text: qsTr("Light Gray"), value: "light" }]
     function surroundColor(key) {
         const i = surroundKeys.indexOf(key)
         return i < 0 || surroundKeys[i] === "medium" ? surfaceCanvas : surfaceCanvasChoices[i]

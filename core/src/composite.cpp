@@ -102,7 +102,7 @@ Result<ImageBuffer> prepareEdited(const CompositeRequest& req, const ImageInfo& 
     }
     if (edColor == 3 && scanColor == 1)
         return makeError(Errc::unsupported_format,
-                         "A colour graded file cannot be placed into a greyscale scan");
+                         "A color graded file cannot be placed into a grayscale scan");
     detail::RowConverter conv;
     FK_TRY(conv.init(ed.channels(), ed.bits(), scanColor, scan.bitsPerSample, std::nullopt,
                      ed.channels() == 2 || ed.channels() == 4));
@@ -331,7 +331,7 @@ Result<ExportReport> compositeOnce(ImageSource& scan, const CompositeRequest& re
     if (rd.g.resampled) r.push_back("resampled: straightened");
     if (req.color.kind == ColorPolicy::convert) r.push_back("colour converted to another profile");
     if (req.write.format == FileFormat::jpeg) r.push_back("lossy JPEG compression");
-    if (req.write.format == FileFormat::dng) r.push_back("linearised for Linear DNG");
+    if (req.write.format == FileFormat::dng) r.push_back("linearized for Linear DNG");
     if (req.write.bits > 0 && req.write.bits < info.bitsPerSample) r.push_back("bit depth reduced to 8-bit");
     rep.frameBitExact = r.empty();
 

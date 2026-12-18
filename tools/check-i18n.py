@@ -46,8 +46,15 @@ def collect() -> list[str]:
     for f in core + sorted((ROOT / "app" / "src").glob("*.cpp")):
         text = f.read_text(encoding="utf-8")
         found += [join_literals(r) for r in re.findall(r"makeError\(\s*Errc::\w+,\s*" + STRS, text)]
+    # core messages only a programmer can act on: the app shows one generic sentence instead (errText)
+    app = (ROOT / "app" / "src" / "AppController.cpp").read_text(encoding="utf-8")
+    block = app[app.find("// internal-errors-begin"):app.find("// internal-errors-end")]
+    internal = {unescape(s) for s in LIT.findall(block)}
+    found.append("FrameKeeper ran into an internal problem. Try again.")
     out, seen = [], set()
     for s in found:
+        if unescape(s) in internal:
+            continue
         s = unescape(s)
         if s and s not in seen:
             seen.add(s)

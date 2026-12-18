@@ -99,7 +99,8 @@ Result<AccountedBuffer> AccountedBuffer::allocate(MemCategory c, size_t bytes, b
     AccountedBuffer b;
     if (bytes == 0) return b;
     if (!BufferAccounting::instance().tryReserve(c, bytes)) {
-        return makeError(Errc::memory_budget, "Not enough memory budget for this operation",
+        return makeError(Errc::memory_budget,
+                         "Not enough memory. Close other apps or export fewer prints at a time.",
                          std::string("category=") + memCategoryName(c) + " bytes=" + std::to_string(bytes));
     }
     uint8_t* p = new (std::nothrow) uint8_t[bytes];

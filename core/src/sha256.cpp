@@ -317,7 +317,7 @@ Result<std::string> sha256File(const std::filesystem::path& p, const CancelToken
         if (n < buf.size()) {
             if (std::ferror(f)) {
                 std::fclose(f);
-                return makeError(Errc::io_read, "Read error while hashing file");
+                return makeError(Errc::io_read, "Cannot read the file.");
             }
             break;
         }

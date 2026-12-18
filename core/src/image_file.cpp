@@ -86,7 +86,7 @@ class PngSink final : public detail::SinkBase {
         if (!f_) return makeError(Errc::io_write, "Cannot create output file", pathToUtf8(temp_));
         png_ = png_create_write_struct(PNG_LIBPNG_VER_STRING, &err_, pngError, pngWarn);
         info_ = png_ ? png_create_info_struct(png_) : nullptr;
-        if (!png_ || !info_) return makeError(Errc::internal, "libpng initialisation failed");
+        if (!png_ || !info_) return makeError(Errc::internal, "libpng initialization failed");
         if (setjmp(err_.jb)) return makeError(Errc::io_write, "Writing PNG failed", err_.msg);
         png_set_benign_errors(png_, 1);
         png_init_io(png_, f_);
@@ -190,7 +190,7 @@ class JpegSink final : public detail::SinkBase {
     Status begin(SizeI size, int channels, int bits) override {
         if (bits != 8) return makeError(Errc::invalid_argument, "JPEG output is 8-bit only");
         if (channels != 1 && channels != 3)
-            return makeError(Errc::invalid_argument, "JPEG output needs grey or RGB");
+            return makeError(Errc::invalid_argument, "JPEG output needs gray or RGB");
         size_ = size;
         channels_ = channels;
         bits_ = bits;
@@ -289,7 +289,7 @@ Result<ImageBuffer> readPng(const std::filesystem::path& path, ImageInfo* infoOu
     std::vector<png_bytep> rows;
     if (!png || !info) {
         std::fclose(f);
-        return makeError(Errc::internal, "libpng initialisation failed");
+        return makeError(Errc::internal, "libpng initialization failed");
     }
     if (setjmp(err.jb)) {
         png_destroy_read_struct(&png, &info, nullptr);

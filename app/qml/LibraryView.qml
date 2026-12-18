@@ -370,7 +370,7 @@ Rectangle {
                     objectName: "libraryColor"
                     Layout.minimumWidth: 92
                     Layout.maximumWidth: filterRow.narrow ? 104 : -1
-                    model: [{ text: qsTr("Any colour"), value: "any" }, { text: qsTr("No colour"), value: "none" },
+                    model: [{ text: qsTr("Any color"), value: "any" }, { text: qsTr("No color"), value: "none" },
                             { text: qsTr("Red"), value: "red" }, { text: qsTr("Yellow"), value: "yellow" },
                             { text: qsTr("Green"), value: "green" }, { text: qsTr("Blue"), value: "blue" },
                             { text: qsTr("Purple"), value: "purple" }]

@@ -196,7 +196,7 @@ Rectangle {
                             visible: !rail.scansList && rail.scope === "selection" && App.selectedItemIds.length > 1
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            text: qsTr("Text labels belong to the print shown; stars, pick and colour apply to all %n selected prints.", "", App.selectedItemIds.length)
+                            text: qsTr("Text labels belong to the print shown; stars, pick and color apply to all %n selected prints.", "", App.selectedItemIds.length)
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textTertiary
                         }

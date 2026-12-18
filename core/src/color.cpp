@@ -156,7 +156,7 @@ bool Profile::colorants(std::array<double, 9>& xyzColumns) const {
 }
 
 Result<Profile> Profile::linearized(const Profile& p) {
-    if (!p.isRgb()) return makeError(Errc::color_profile, "Linearisation needs an RGB profile");
+    if (!p.isRgb()) return makeError(Errc::color_profile, "Linearization needs an RGB profile");
     std::array<double, 9> m{};
     if (!p.colorants(m)) return makeError(Errc::color_profile, "Profile is not a matrix-shaper RGB profile");
     cmsHPROFILE h = cmsCreateProfilePlaceholder(nullptr);
@@ -427,7 +427,7 @@ Result<Transform> Transform::create(const Profile& src, const PixelLayout& in, c
     cmsHTRANSFORM t = cmsCreateTransform(static_cast<cmsHPROFILE>(src.handle()), formatOf(in),
                                          static_cast<cmsHPROFILE>(dst.handle()), formatOf(out),
                                          static_cast<cmsUInt32Number>(intent), flags);
-    if (!t) return makeError(Errc::color_profile, "Cannot build a colour transform between these profiles");
+    if (!t) return makeError(Errc::color_profile, "Cannot build a color transform between these profiles");
     Transform tr;
     tr.impl_ = std::make_shared<Impl>();
     tr.impl_->handle = t;

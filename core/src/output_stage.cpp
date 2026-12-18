@@ -138,7 +138,7 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
         sp->colorants(m);
         const Mat3 M{{m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]}};
         auto inv = M.inverse();
-        if (!inv) return makeError(Errc::color_profile, "Profile colourants are singular");
+        if (!inv) return makeError(Errc::color_profile, "Profile colorants are singular");
         w_.dngColorMatrix.assign(inv->m.begin(), inv->m.end());
         w_.icc.clear();
     } else {

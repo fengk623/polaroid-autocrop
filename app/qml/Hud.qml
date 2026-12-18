@@ -14,7 +14,7 @@ Rectangle {
     property int duration: 1000
     readonly property string countText: scans ? (count === 1 ? qsTr("1 scan") : qsTr("%1 scans").arg(count))
                                               : (count === 1 ? qsTr("1 print") : qsTr("%1 prints").arg(count))
-    readonly property string labelText: ({ "none": qsTr("No colour label"), "red": qsTr("Red label"),
+    readonly property string labelText: ({ "none": qsTr("No color label"), "red": qsTr("Red label"),
                                            "yellow": qsTr("Yellow label"), "green": qsTr("Green label"),
                                            "blue": qsTr("Blue label"), "purple": qsTr("Purple label") })[colorLabel] || ""
     readonly property string pickText: pick === "picked" ? qsTr("Picked") : pick === "rejected" ? qsTr("Rejected")

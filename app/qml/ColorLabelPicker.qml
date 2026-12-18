@@ -13,7 +13,7 @@ Row {
     spacing: Theme.spacing2xs
 
     Repeater {
-        model: [{ c: "none", text: qsTr("No colour label"), key: "" },
+        model: [{ c: "none", text: qsTr("No color label"), key: "" },
                 { c: "red", text: qsTr("Red"), key: "6" },
                 { c: "yellow", text: qsTr("Yellow"), key: "7" },
                 { c: "green", text: qsTr("Green"), key: "8" },

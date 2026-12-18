@@ -86,7 +86,7 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
         raw.ycbcrJpeg = true;
         break;
     case PHOTOMETRIC_PALETTE:
-        return makeError(Errc::unsupported_format, "Palette (indexed colour) TIFFs are not supported");
+        return makeError(Errc::unsupported_format, "Palette (indexed color) TIFFs are not supported");
     case PHOTOMETRIC_SEPARATED:
         return makeError(Errc::unsupported_format, "CMYK TIFFs are not supported");
     case PHOTOMETRIC_CIELAB:
@@ -105,7 +105,7 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
     const bool gray = info.photometric != Photometric::rgb;
     if (gray && spp != 1 && spp != 2)
         return makeError(Errc::unsupported_format,
-                         "Greyscale TIFF with an unsupported number of samples per pixel",
+                         "Grayscale TIFF with an unsupported number of samples per pixel",
                          "samples per pixel: " + std::to_string(spp));
     if (!gray && spp != 3 && spp != 4)
         return makeError(Errc::unsupported_format, "RGB TIFF with an unsupported number of samples per pixel",

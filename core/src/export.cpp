@@ -125,7 +125,7 @@ Result<ExportPlan> planExport(const ImageInfo& in, const ExportRequest& req) {
     if (lay->outBits < lay->srcBits) r.push_back("bit depth reduced to 8-bit");
     if (req.color.kind == ColorPolicy::convert) r.push_back("colour converted to another profile");
     if (req.write.format == FileFormat::jpeg) r.push_back("lossy JPEG compression");
-    if (req.write.format == FileFormat::dng) r.push_back("linearised for Linear DNG");
+    if (req.write.format == FileFormat::dng) r.push_back("linearized for Linear DNG");
     plan.frameBitExact = r.empty();
     plan.interpolation = plan.geometry.resampled ? "Lanczos-3" : "none";
     WriteOptions w = req.write;

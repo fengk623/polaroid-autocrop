@@ -69,9 +69,9 @@ FkDialog {
             font.pixelSize: Theme.fontCaption
             color: d.check.ok ? Theme.textSecondary : Theme.error
             text: !d.check.ok ? (d.check.error || "")
-                  : qsTr("%1 scans, %2 prints, %3 export records are copied into the library. The project file is only read and stays usable.")
+                  : qsTr("%1 scans, %2 prints and %3 export records will be copied into the library. The project file isn’t changed.")
                         .arg(d.check.scans).arg(d.check.prints).arg(d.check.exportRecords)
-                    + (d.check.missingScans > 0 ? " " + qsTr("%1 scans are missing: the library refers to them as the project did; relocate them later.").arg(d.check.missingScans) : "")
+                    + (d.check.missingScans > 0 ? " " + qsTr("%1 scans can’t be found. Use Relocate to point to the folder they moved to.").arg(d.check.missingScans) : "")
         }
         FkButtonRow {
             id: buttons
