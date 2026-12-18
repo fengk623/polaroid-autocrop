@@ -37,17 +37,14 @@ double quantile(std::vector<double> v, double q);
 /// Otsu threshold over values in [0, maxVal].
 double otsuThreshold(const std::vector<float>& values, double maxVal, int bins = 512);
 
-/// Binary morphology with a (2r+1)² square structuring element (separable, O(N)).
+/// Binary morphology with a (2r+1)² square structuring element (separable, O(N)). A pixel is set when it is
+/// not 0; the result holds 0 and 1. Outside the image: set for the erosion, clear for the dilation.
 void dilate(Mask& m, int r);
 void erode(Mask& m, int r);
-inline void closeMask(Mask& m, int r) {
-    dilate(m, r);
-    erode(m, r);
-}
-inline void openMask(Mask& m, int r) {
-    erode(m, r);
-    dilate(m, r);
-}
+/// dilate, then erode
+void closeMask(Mask& m, int r);
+/// erode, then dilate
+void openMask(Mask& m, int r);
 /// Sets every 0-pixel not 4-connected to the image border to 1.
 void fillHoles(Mask& m);
 

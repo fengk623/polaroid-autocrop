@@ -575,5 +575,44 @@ next Mac round. Not done: real OpenMP on macOS (Apple's compiler does not suppor
 match each Xcode version), so Bayer demosaic and the Fujifilm-compressed and CR3 decoders stay on one thread
 there.
 
+### 3.15 Erosion and dilation of detection masks on bits (U079), cloud Linux VM
+Machine as in §3.7. Before = 44cd540, after = this commit's `core/src/detection/cv.cpp` on it. A file without
+a usable resolution is searched at up to 16 guessed resolutions (§3.8, §3.11), and every guess opens and
+closes its masks: `corp11/scan_0020.tif` on one thread, callgrind (RelWithDebInfo): 152 erosions and
+dilations, 16.1 of 43.0 G instructions (37 %). They counted set pixels per row and column with a byte a
+pixel (U072). Now a mask is packed 64 pixels to a word, a dilation is an OR of a row with itself shifted
+(the window doubled: 1, 2, 4, ... bits, then the rest) and the same over rows, an erosion is the dilation of
+the inverted mask, and opening and closing stay packed between their two steps. After: 28.6 G instructions
+for the file, 2.2 G of them in these operations.
+
+| Release, best of 5, mask 2182 × 3000 (6.5 MP), radius 2 / 12 / 50 / 250 | Before | After |
+| --- | --- | --- |
+| erode, then dilate (two calls) | 13.0 / 11.7 / 11.5 / 11.6 ms | 4.9 / 4.3 / 4.3 / 5.4 ms |
+| `openMask` (one call) | the same as the line above | 3.1 / 2.8 / 2.9 / 3.9 ms |
+
+| `fkcli detect --expected 0`, Release, best of 3, wall | Before | After |
+| --- | --- | --- |
+| `corp11/scan_0020.tif` (untagged, 3 prints) | 2.47 s (one thread: 2.99 s) | 2.19 s (2.67 s) |
+| `polaroid_19.jpg` (phone photo, 1 print) | 1.97 s (one thread: 2.88 s) | 1.67 s (2.43 s) |
+| `polaroid_13.jpg` | 1.93 s | 1.77 s |
+| `32840025.jpg` (film photo, no print) | 1.36 s | 1.33 s |
+| `corp8/scan_0001.tif`, `corp29/scan_0034.tif` (tagged: one pass) | 0.36 s, 1.36 s | 0.35 s, 1.24 s |
+| 395 single files, two at a time, sum of the detection times | 183.5 s | 169.4 s (−8 %) |
+
+Peak RSS is unchanged (266 and 369 MB for the first two). Run to run the wall times move by about 0.15 s on
+this VM (the first line was 2.29 s → 2.09 s in an earlier run); the tagged scans are within that.
+
+Same results: the detection JSON without timings is identical for 395 single files and 273 corpus scans.
+`CvMasks.*` keeps the code before U072 as the oracle; new
+`CvMasks.ErodeAndDilateAcrossWordBoundariesAreTheEarlierOnes` (widths, heights and radii around 64 and 128,
+radii larger than the mask, set pixels with other values than 1: 1584 cases). Fourteen deliberate errors in
+the new code: thirteen turn `CvMasks.*` red; the fourteenth removes a mask of unused bits that an inversion
+applies again before anything reads them. The path for a big-endian machine (pixel by pixel) passes the same
+tests when forced. `CvMasks.*` and `Detection.*` 35/35 under ASan + UBSan; core tests 377/377, also with
+`-DFK_WERROR=ON` Release (on the Develop thread's 243a000).
+
+Left in the search after this (same profile): `detectWithDpi` itself 7.5 %, `sampleLab` 7.0 %,
+`connectedComponents` 6.5 %, clearing new buffers 4.6 %.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
