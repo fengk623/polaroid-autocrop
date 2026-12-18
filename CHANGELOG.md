@@ -99,6 +99,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   the whole file: a film type whose picture area was found where the type has it now goes before one that
   only matches the card's shape (Scott's 0109 at 2, 5 and 8 % margins; marked "check" while Polaroid 600 fits
   the card's shape almost as well).
+- Detection (#131): one print shown with a wide even margin (5-8 %) whose frame is only a little darker than
+  the margin, such as a white card on white, is found inside the margin instead of being taken as the whole
+  file; its box is marked "check" (low frame contrast).
 - Detection (#130): a picture of one print with a small margin whose file tags a resolution 4-5 % too high is
   no longer cut into two Instax Mini: in a card-sized scan the print itself may still correct the scale; only
   a smaller part of the picture may not (#98).

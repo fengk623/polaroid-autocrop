@@ -713,6 +713,46 @@ TEST(Detection, SinglePrintWithoutResolutionGetsTheCardItFitsBest) {
         }
 }
 
+// #131 follow-up (Mac: Instax Square and Scott's 0018 shown with a 5-8 % white margin, no usable tag): the
+// card's frame is only a little darker than the margin, so the card is no object of its own. It is found
+// inside the even margin, not taken as the whole file ("the print fills the scan").
+TEST(Detection, SinglePrintInAWideWhiteMarginIsFoundInsideIt) {
+    for (double margin : {0.05, 0.08}) {
+        TempDir dir;
+        Scene s;
+        Card a;
+        a.w = 72;
+        a.h = 86;
+        a.ix = 5;
+        a.iy = 7;
+        a.iw = 62;
+        a.ih = 62;
+        a.frame = {0.90, 0.90, 0.90};
+        s.bg = 0.96;
+        s.wMm = a.w + 2 * margin * a.w;
+        s.hMm = a.h + 2 * margin * a.w;
+        s.dpi = 1400.0 / s.hMm * 25.4;
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "one.tif", 72);
+        const auto d = detect(p, 0);
+        ASSERT_EQ(d.res.items.size(), 1u) << "margin " << margin;
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_EQ(it.filmTypeId, "instax_square") << "margin " << margin;
+        EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") == it.reasons.end())
+            << "margin " << margin;
+        const double pad = margin * a.w * pxPerMm(s);
+        double xmin = 1e9, ymin = 1e9;
+        for (const Vec2& q : it.outer.quad.p) {
+            xmin = std::min(xmin, q.x);
+            ymin = std::min(ymin, q.y);
+        }
+        EXPECT_NEAR(xmin, pad, 1.0 * pxPerMm(s)) << "margin " << margin;
+        EXPECT_NEAR(ymin, pad, 1.0 * pxPerMm(s)) << "margin " << margin;
+    }
+}
+
 // #131: the endings of the measured search. A guess whose picture area was found where its film type has it
 // goes before one whose picture area was only placed from the layout, even when the card's shape alone fits
 // the other type better; between guesses of the same kind the earlier stays unless the later fits clearly

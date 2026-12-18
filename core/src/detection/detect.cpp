@@ -1462,6 +1462,90 @@ bool scanIsOneCard(double wmm, double hmm) {
     return false;
 }
 
+/// #131 (Mac: Instax Square and Scott's 0018 shown with a 5-8 % white margin, no tag): a wide even margin
+/// around a single print whose frame hardly differs from it, so the print is no object of its own. Per side
+/// (top, right, bottom, left; proxy px): the band at the border keeps one colour up to a step of at least 6
+/// (ΔE) into another colour that is even along the side 1-2 mm further in (a frame, not the picture). All
+/// four sides must have such a step within 15 % of the scan's short side, the four margins one colour and
+/// the four frames one colour; otherwise all are 0.
+std::array<double, 4> wideScanMargins(const LabImage& lab, double mmpp) {
+    std::array<double, 4> none{0, 0, 0, 0}, out{};
+    using Col = std::array<double, 3>;
+    const auto dE = [](const Col& a, const Col& b) {
+        const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    const double mm = 1.0 / mmpp;
+    const int maxD = static_cast<int>(0.15 * static_cast<double>(std::min(lab.w, lab.h)) + 2.0 * mm);
+    std::array<Col, 4> margin{}, frame{};
+    for (int side = 0; side < 4; ++side) {
+        const bool horiz = side == 0 || side == 2;
+        const int64_t len = horiz ? lab.w : lab.h;
+        std::vector<Col> P;
+        std::vector<double> spread; // standard deviation of L along the side
+        for (int d = 0; d < maxD; ++d) {
+            double acc[3] = {0, 0, 0}, l2 = 0;
+            int n = 0;
+            for (int64_t k = len / 5; k < len * 4 / 5; k += 2) {
+                const int64_t x = side == 1 ? lab.w - 1 - d : side == 3 ? d : k;
+                const int64_t y = side == 0 ? d : side == 2 ? lab.h - 1 - d : k;
+                if (x < 0 || y < 0 || x >= lab.w || y >= lab.h) continue;
+                const float* c = lab.at(x, y);
+                for (int q = 0; q < 3; ++q)
+                    acc[q] += c[q];
+                l2 += static_cast<double>(c[0]) * c[0];
+                ++n;
+            }
+            if (n == 0) return none;
+            const Col m{acc[0] / n, acc[1] / n, acc[2] / n};
+            P.push_back(m);
+            spread.push_back(std::sqrt(std::max(0.0, l2 / n - m[0] * m[0])));
+        }
+        const int lead = std::max(2, static_cast<int>(0.5 * mm));
+        if (static_cast<int>(P.size()) < lead + static_cast<int>(2.0 * mm)) return none;
+        Col M{0, 0, 0};
+        for (int d = 0; d < lead; ++d)
+            for (int q = 0; q < 3; ++q)
+                M[q] += P[static_cast<size_t>(d)][q] / lead;
+        // the first depth from which the colour stays at least 6 away from the margin for 0.5 mm
+        const int hold = std::max(2, static_cast<int>(0.5 * mm));
+        int d0 = -1;
+        for (int d = lead; d + hold + static_cast<int>(2.0 * mm) < static_cast<int>(P.size()); ++d) {
+            bool away = true;
+            for (int k = 0; k <= hold && away; ++k)
+                away = dE(P[static_cast<size_t>(d + k)], M) >= 4.0;
+            if (away) {
+                d0 = d;
+                break;
+            }
+        }
+        if (d0 < 0) return none;
+        Col F{0, 0, 0};
+        double sp = 0;
+        int nf = 0;
+        for (int d = d0 + static_cast<int>(mm); d < d0 + static_cast<int>(2.0 * mm); ++d, ++nf) {
+            for (int q = 0; q < 3; ++q)
+                F[q] += P[static_cast<size_t>(d)][q];
+            sp = std::max(sp, spread[static_cast<size_t>(d)]);
+        }
+        if (nf == 0) return none;
+        for (int q = 0; q < 3; ++q)
+            F[q] /= nf;
+        const double step = dE(M, F);
+        if (step < 4.0 || sp > 0.5 * step + 2.0) return none; // no step, or the picture rather than a frame
+        int d = std::max(1, d0 - hold);
+        while (d < d0 + hold && dE(P[static_cast<size_t>(d)], M) < 0.5 * step)
+            ++d;
+        out[side] = static_cast<double>(d);
+        margin[side] = M;
+        frame[side] = F;
+    }
+    for (int a = 0; a < 4; ++a)
+        for (int b = a + 1; b < 4; ++b)
+            if (dE(margin[a], margin[b]) > 6.0 || dE(frame[a], frame[b]) > 8.0) return none;
+    return out;
+}
+
 /// Thin background margins along the scan border of a single-print scan (proxy px per side: top, right,
 /// bottom, left). A margin is a band at the border whose colour differs from the frame band 3–4 mm inside
 /// and that ends within 3 mm. A band coloured like another side's frame band is frame, not background: on a
@@ -2552,15 +2636,59 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             return !c.imageOnly && matchesAnyCard(c.rect, mmpp, tol);
         });
         if (!anyCard && scanIsOneCard(static_cast<double>(lab.w) * mmpp, static_cast<double>(lab.h) * mmpp)) {
-            const auto m = scanMargins(lab, mmpp);
+            auto m = scanMargins(lab, mmpp);
             Candidate c;
-            c.rect.angle = 0;
-            c.rect.w = static_cast<double>(lab.w) - m[1] - m[3];
-            c.rect.h = static_cast<double>(lab.h) - m[0] - m[2];
-            c.rect.c = {m[3] + c.rect.w / 2, m[0] + c.rect.h / 2};
+            bool wideMargin = false;
+            const auto place = [&](const std::array<double, 4>& g) {
+                c.rect.angle = 0;
+                c.rect.w = static_cast<double>(lab.w) - g[1] - g[3];
+                c.rect.h = static_cast<double>(lab.h) - g[0] - g[2];
+                c.rect.c = {g[3] + c.rect.w / 2, g[0] + c.rect.h / 2};
+            };
+            place(m);
+            if (!matchesAnyCard(c.rect, mmpp, tol)) {
+                // a margin wider than the thin one: kept only where it leaves a card
+                const auto wide = wideScanMargins(lab, mmpp);
+                Candidate keep = c;
+                place(wide);
+                if (wide[0] > 0 && !matchesAnyCard(c.rect, mmpp, tol)) {
+                    // a guessed resolution a few % off: the card inside the margin measures it, as the
+                    // components above do
+                    const double a = std::min(c.rect.w, c.rect.h) * mmpp,
+                                 b = std::max(c.rect.w, c.rect.h) * mmpp;
+                    double k = 0;
+                    for (const FilmType& t : builtinFilmTypes()) {
+                        const double ta = std::min(t.widthMm, t.heightMm),
+                                     tb = std::max(t.widthMm, t.heightMm);
+                        const double ratio = std::sqrt(a * b / (ta * tb));
+                        if (std::abs((b / a) / (tb / ta) - 1.0) < 0.025 && std::abs(ratio - 1.0) < 0.06 &&
+                            (k == 0 || std::abs(ratio - 1.0) < std::abs(k - 1.0)))
+                            k = ratio;
+                    }
+                    if (k > 0 && tol.mm < 4.0) {
+                        char buf[96];
+                        std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", dpi,
+                                      dpi * k);
+                        res.warnings.push_back(buf);
+                        dpi *= k;
+                        res.dpiUsed = dpi;
+                        mmpp = proxy.scale * 25.4 / dpi;
+                    }
+                }
+                if (wide[0] <= 0 || !matchesAnyCard(c.rect, mmpp, tol))
+                    c = keep;
+                else
+                    wideMargin = true;
+            }
             c.rectangularity = 1.0;
-            c.fillsScan = true;
-            c.reasons.push_back("print_fills_scan");
+            if (wideMargin) {
+                // a card inside an even margin: measured on all four sides like any print, only its frame
+                // hardly differs from the background
+                c.reasons.push_back("low_frame_contrast");
+            } else {
+                c.fillsScan = true;
+                c.reasons.push_back("print_fills_scan");
+            }
             cands.assign(1, c);
         }
         // Expected-count sanity: very small leftovers beyond maxCount are dropped (largest first).
