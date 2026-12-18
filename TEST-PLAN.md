@@ -48,6 +48,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   erosion and dilation work on bits, 64 pixels to a word:
   `CvMasks.ErodeAndDilateAcrossWordBoundariesAreTheEarlierOnes` adds sizes and radii around the word size,
   radii larger than the mask and set pixels of any value.
+- The lines read along a print's sides (the search for the picture's edges, U081):
+  `Detection.EdgeLinesAreTheOnesOfTheSampleGrid` keeps the earlier code (a grid of all samples) as the oracle
+  and requires `detail::edgeLines` to return the same numbers bit for bit, at 12 angles, inside and partly
+  outside the image, on all four sides.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

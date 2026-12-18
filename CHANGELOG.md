@@ -35,8 +35,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   scans of touching prints are also faster (a film photo without prints: 3.7 s → 1.6 s). On a PC with three or
   more processor threads the search for the resolution of a file without a usable tag runs on up to three of
   them (a phone photo of one print: 3.1 s → 2.1 s, with about 100 MB more memory during the search). The mask
-  clean-up of every guess works on 64 pixels at a time (that photo: 2.0 s → 1.7 s). The boxes are the same as
-  before.
+  clean-up of every guess works on 64 pixels at a time (that photo: 2.0 s → 1.7 s). The search for the
+  picture's edges inside a print reads each sample once and in the order of the image's memory (that photo:
+  1.5 s → 1.2 s; a print cropped in the scanner: 0.9 s → 0.7 s; 30 MB less memory at the peak). The boxes are
+  the same as before.
 - Camera raw, PNG, JPEG, WebP and HEIC scans: a job that opens a scan which is open already (snapping an
   edge, the composite preview, a new detection or an export while the scan is shown at 100 %) takes the
   decoded picture that is in memory instead of decoding the file again (a 26 MP camera raw file: 4 s each

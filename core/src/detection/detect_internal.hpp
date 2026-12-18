@@ -35,6 +35,19 @@ inline float deltaE(const float* a, const float* b) {
     return std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
 }
 
+/// U081: what the search for the picture's edges reads along one side of a print's rectangle `r` on the
+/// proxy (`sideProfiles` in detect.cpp). Side 0 is the top of the rectangle, 1 its right, 2 its bottom, 3 its
+/// left; `nAlong` samples lie at a0, a0 + 1, … (proxy px) along the side, on each of the lines at depth
+/// band0 − 1, band0, …, band0 + nDepth inside it. For the depth band0 + i (i < nDepth), `frac[i]` is the
+/// share of samples that differ from the frame colour `F` by more than `t`, and `grad[i]` the mean ΔE between
+/// the lines one further in and one further out. Each sample is taken once
+/// (Detection.EdgeLinesAreTheOnesOfTheSampleGrid).
+struct EdgeLines {
+    std::vector<double> frac, grad;
+};
+EdgeLines edgeLines(const LabImage& lab, const cv::RotRect& r, int side, double a0, int nAlong, double band0,
+                    int nDepth, const float F[3], float t);
+
 /// U074, for tests: a candidate cut of the coarse stage of the split search of touching prints (rank, axis
 /// of the merged rectangle, position along it in proxy px, tilt in degrees, card excess of the worse part in
 /// mm), and the stage itself: by the sweep the detection uses (`reference` false) and by the earlier search

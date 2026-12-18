@@ -249,6 +249,30 @@ Vec2 localToProxy(const cv::RotRect& r, double s, double t) {
     return r.c + u * (s - r.w / 2) + v * (t - r.h / 2);
 }
 
+/// `localToProxy` for many points of one rectangle: the sine and cosine are taken once. The same value for
+/// every point (the same expression on the same numbers).
+struct RectToProxy {
+    Vec2 c, u, v;
+    double w, h, halfW, halfH;
+    explicit RectToProxy(const cv::RotRect& r)
+        : c(r.c), u{std::cos(r.angle), std::sin(r.angle)}, v{-std::sin(r.angle), std::cos(r.angle)}, w(r.w),
+          h(r.h), halfW(r.w / 2), halfH(r.h / 2) {}
+    Vec2 at(double s, double t) const { return c + u * (s - halfW) + v * (t - halfH); }
+    /// The point `along` side 0 (top), 1 (right), 2 (bottom) or 3 (left) of the rectangle, `depth` inside it.
+    Vec2 inFrom(int side, double along, double depth) const {
+        switch (side) {
+        case 0:
+            return at(along, depth);
+        case 1:
+            return at(w - depth, along);
+        case 2:
+            return at(along, h - depth);
+        default:
+            return at(depth, along);
+        }
+    }
+};
+
 /// Per-side inner-edge profiles, measured inward from each side of the print rectangle.
 struct SideProfile {
     double band0 = 0;         ///< depth (proxy px) of the first sample
@@ -271,22 +295,12 @@ std::array<SideProfile, 4> sideProfiles(const LabImage& lab, const cv::RotRect& 
                                         std::array<float, 4>& tau) {
     std::array<SideProfile, 4> out{};
     const double band0 = 1.0 / mmpp, band1 = 3.0 / mmpp;
+    const RectToProxy toProxy(r);
     for (int side = 0; side < 4; ++side) {
         const bool horiz = side == 0 || side == 2;
         const double len = horiz ? r.w : r.h;
         const double depthMax = 0.47 * (horiz ? r.h : r.w);
-        auto pointAt = [&](double along, double depth) {
-            switch (side) {
-            case 0:
-                return localToProxy(r, along, depth);
-            case 1:
-                return localToProxy(r, r.w - depth, along);
-            case 2:
-                return localToProxy(r, along, r.h - depth);
-            default:
-                return localToProxy(r, depth, along);
-            }
-        };
+        auto pointAt = [&](double along, double depth) { return toProxy.inFrom(side, along, depth); };
         const double a0 = 0.2 * len, a1 = 0.8 * len;
         std::vector<double> L, A, B;
         for (double d = band0; d <= band1; d += 1.0)
@@ -310,24 +324,11 @@ std::array<SideProfile, 4> sideProfiles(const LabImage& lab, const cv::RotRect& 
         SideProfile& sp = out[side];
         sp.band0 = band0;
         sp.mmpp = mmpp;
-        // sample a grid once: rows of the line at each depth
         const int nAlong = std::max(1, static_cast<int>(a1 - a0));
         const int nDepth = std::max(3, static_cast<int>(depthMax - band0));
-        std::vector<float> grid(static_cast<size_t>(nAlong) * (nDepth + 2) * 3);
-        for (int di = -1; di <= nDepth; ++di)
-            for (int ai = 0; ai < nAlong; ++ai)
-                detail::sampleLab(lab, pointAt(a0 + ai, band0 + di), &grid[((di + 1) * nAlong + ai) * 3]);
-        auto at = [&](int di, int ai) { return &grid[((di + 1) * nAlong + ai) * 3]; };
-        for (int di = 0; di < nDepth; ++di) {
-            int k = 0;
-            double g = 0;
-            for (int ai = 0; ai < nAlong; ++ai) {
-                if (detail::deltaE(at(di, ai), F.data()) > t) ++k;
-                g += detail::deltaE(at(di + 1, ai), at(di - 1, ai));
-            }
-            sp.frac.push_back(static_cast<double>(k) / nAlong);
-            sp.grad.push_back(g / nAlong);
-        }
+        detail::EdgeLines lines = detail::edgeLines(lab, r, side, a0, nAlong, band0, nDepth, F.data(), t);
+        sp.frac = std::move(lines.frac);
+        sp.grad = std::move(lines.grad);
         const int bandN = std::max(2, static_cast<int>(band1 - band0));
         std::vector<double> gb(sp.grad.begin(), sp.grad.begin() + std::min<size_t>(sp.grad.size(), bandN));
         sp.gbase = std::max(0.5, cv::median(gb));
@@ -415,10 +416,11 @@ struct TypeChoice {
 double frameLikeFraction(const LabImage& lab, const cv::RotRect& r, const std::vector<Vec2>& localPts,
                          const std::array<float, 3>& F, float tau) {
     if (localPts.empty()) return 0;
+    const RectToProxy toProxy(r);
     int k = 0;
     for (const Vec2& p : localPts) {
         float c[3];
-        detail::sampleLab(lab, localToProxy(r, p.x, p.y), c);
+        detail::sampleLab(lab, toProxy.at(p.x, p.y), c);
         if (detail::deltaE(c, F.data()) < tau) ++k;
     }
     return static_cast<double>(k) / localPts.size();
@@ -512,6 +514,7 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
 std::optional<cv::Circle> refineCircleProxy(const LabImage& lab, const cv::RotRect& r, Vec2 centerLocal,
                                             double radiusPx, const std::array<float, 3>& F, float tau) {
     std::vector<Vec2> pts;
+    const RectToProxy toProxy(r);
     for (int k = 0; k < 180; ++k) {
         const double th = k * 2 * kPi / 180;
         const Vec2 dir{std::cos(th), std::sin(th)};
@@ -519,7 +522,7 @@ std::optional<cv::Circle> refineCircleProxy(const LabImage& lab, const cv::RotRe
         for (double rr = 0.75 * radiusPx; rr <= 1.25 * radiusPx; rr += 0.5) {
             const Vec2 p = centerLocal + dir * rr;
             float c[3];
-            detail::sampleLab(lab, localToProxy(r, p.x, p.y), c);
+            detail::sampleLab(lab, toProxy.at(p.x, p.y), c);
             if (detail::deltaE(c, F.data()) < tau) {
                 if (++run >= 3) {
                     pts.push_back(centerLocal + dir * (rr - 1.0));
@@ -551,6 +554,7 @@ std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& la
     if (gw < 40 || gh < 40) return std::nullopt;
     std::array<cv::ImageF, 3> g{cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)};
     const double cellPx = cell / mmpp;
+    const RectToProxy toProxy(r);
     for (int64_t y = 0; y < gh; ++y)
         for (int64_t x = 0; x < gw; ++x) {
             double acc[3] = {0, 0, 0};
@@ -558,7 +562,7 @@ std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& la
                 for (int i = 0; i < 3; ++i) {
                     float c[3];
                     detail::sampleLab(
-                        lab, localToProxy(r, (x + (i + 0.5) / 3) * cellPx, (y + (j + 0.5) / 3) * cellPx), c);
+                        lab, toProxy.at((x + (i + 0.5) / 3) * cellPx, (y + (j + 0.5) / 3) * cellPx), c);
                     for (int k = 0; k < 3; ++k)
                         acc[k] += c[k];
                 }
@@ -1154,6 +1158,64 @@ void setDetectThreads(int n) {
     g_detectThreads.store(std::max(0, n), std::memory_order_relaxed);
 }
 
+// U081. Each sample is taken once and no grid of them is kept: half of every print is sampled from each
+// side, on a proxy whose Lab values take tens of MB, so the samples are walked the way they lie in memory:
+// along the lines where these run along image rows, else across them, depth by depth. Both orders add the
+// same numbers in the same order for every depth.
+EdgeLines edgeLines(const LabImage& lab, const cv::RotRect& r, int side, double a0, int nAlong, double band0,
+                    int nDepth, const float F[3], float t) {
+    const RectToProxy toProxy(r);
+    const auto pointAt = [&](double along, double depth) { return toProxy.inFrom(side, along, depth); };
+    std::vector<int> notFrame(static_cast<size_t>(nDepth), 0);
+    std::vector<double> step(static_cast<size_t>(nDepth), 0.0);
+    const Vec2 alongDir = side == 0 || side == 2 ? toProxy.u : toProxy.v;
+    if (std::abs(alongDir.x) >= std::abs(alongDir.y)) {
+        const size_t line = static_cast<size_t>(nAlong) * 3;
+        std::vector<float> rows(3 * line);
+        float *before = rows.data(), *here = before + line, *after = here + line;
+        const auto sampleLine = [&](int di, float* to) {
+            for (int ai = 0; ai < nAlong; ++ai)
+                sampleLab(lab, pointAt(a0 + ai, band0 + di), to + ai * 3);
+        };
+        sampleLine(-1, before);
+        sampleLine(0, here);
+        for (int di = 0; di < nDepth; ++di) {
+            sampleLine(di + 1, after);
+            int k = 0;
+            double g = 0;
+            for (int ai = 0; ai < nAlong; ++ai) {
+                if (deltaE(here + ai * 3, F) > t) ++k;
+                g += deltaE(after + ai * 3, before + ai * 3);
+            }
+            notFrame[static_cast<size_t>(di)] = k;
+            step[static_cast<size_t>(di)] = g;
+            float* const freed = before;
+            before = here;
+            here = after;
+            after = freed;
+        }
+    } else {
+        std::vector<float> across(static_cast<size_t>(nDepth + 2) * 3);
+        for (int ai = 0; ai < nAlong; ++ai) {
+            for (int di = -1; di <= nDepth; ++di)
+                sampleLab(lab, pointAt(a0 + ai, band0 + di), &across[static_cast<size_t>(di + 1) * 3]);
+            for (int di = 0; di < nDepth; ++di) {
+                const float* const here = &across[static_cast<size_t>(di + 1) * 3];
+                if (deltaE(here, F) > t) ++notFrame[static_cast<size_t>(di)];
+                step[static_cast<size_t>(di)] += deltaE(here + 3, here - 3);
+            }
+        }
+    }
+    EdgeLines out;
+    out.frac.reserve(static_cast<size_t>(nDepth));
+    out.grad.reserve(static_cast<size_t>(nDepth));
+    for (int di = 0; di < nDepth; ++di) {
+        out.frac.push_back(static_cast<double>(notFrame[static_cast<size_t>(di)]) / nAlong);
+        out.grad.push_back(step[static_cast<size_t>(di)] / nAlong);
+    }
+    return out;
+}
+
 std::vector<SplitCut> splitCoarseCutsForTest(const std::vector<Vec2>& pts, double mmpp, bool reference) {
     if (pts.size() < 8) return {};
     const SplitFrame f = splitFrame(pts, rectOfPoints(pts), mmpp);
@@ -1285,18 +1347,8 @@ void trimBorderBand(const LabImage& lab, Candidate& c, double mmpp, const SizeTo
     };
     const cv::RotRect r = c.rect;
     const double W = static_cast<double>(lab.w), H = static_cast<double>(lab.h);
-    auto pointAt = [&](int side, double along, double depth) {
-        switch (side) {
-        case 0:
-            return localToProxy(r, along, depth);
-        case 1:
-            return localToProxy(r, r.w - depth, along);
-        case 2:
-            return localToProxy(r, along, r.h - depth);
-        default:
-            return localToProxy(r, depth, along);
-        }
-    };
+    const RectToProxy toProxy(r);
+    auto pointAt = [&](int side, double along, double depth) { return toProxy.inFrom(side, along, depth); };
     auto inScan = [&](Vec2 p) { return p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H; };
     const int maxD = static_cast<int>(6.0 / mmpp);
     std::array<std::vector<Col>, 4> prof;
