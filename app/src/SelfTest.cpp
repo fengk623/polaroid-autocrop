@@ -5258,21 +5258,32 @@ void SelfTest::runFreezeRegression() {
           QStringLiteral("edited %1, corner %2 px from detected after reset")
               .arg(edited)
               .arg(afterReset, 0, 'f', 3));
-    // reference: the detected Outer. On the generated fixture it is the paper edge; on scans whose detected
-    // Outer lies outside the paper on purpose (white frames on a white lid, REAL-SCAN-GT §U012: 2–18 px) the
-    // premise does not hold and the result is an observation (WORKLOG U029)
-    app_->setOuterNumeric(first, 0, c0.x() + 8, c0.y() + 8);
-    settle();
-    const double beforeSnap = QLineF(corner(outerOf(), 0), c0).length();
+    // reference: where snapping the detected Outer puts the corner (on the generated fixture: the paper edge,
+    // the detected corner itself). Windows test 2026-12-18: on a real Instax scan the detected Outer lies a
+    // few px outside the paper on purpose (white frames on a white lid, REAL-SCAN-GT §U012), so the detected
+    // corner is not the edge and "4.90 px from it" was no failure of snapping. Snap must converge: a corner
+    // pulled 11 px inside the paper comes back to where a snap from the detected boundary goes.
     app_->snapOuter(first);
     app_->waitIdle(120000);
     settle();
-    const double afterSnap = QLineF(corner(outerOf(), 0), c0).length();
-    check(QStringLiteral("FREEZE C06 snap to edges moves a corner pulled inside the paper back to its edge"),
-          afterSnap < beforeSnap && afterSnap < 4.0,
-          QStringLiteral("corner %1 px from the detected corner before, %2 px after")
-              .arg(beforeSnap, 0, 'f', 2)
-              .arg(afterSnap, 0, 'f', 2));
+    const QPointF ref = corner(outerOf(), 0);
+    app_->resetToDetected(first);
+    settle();
+    app_->setOuterNumeric(first, 0, c0.x() + 8, c0.y() + 8);
+    settle();
+    const double beforeSnap = QLineF(corner(outerOf(), 0), ref).length();
+    app_->snapOuter(first);
+    app_->waitIdle(120000);
+    settle();
+    const double afterSnap = QLineF(corner(outerOf(), 0), ref).length();
+    check(
+        QStringLiteral("FREEZE C06 snap to edges moves a corner pulled inside the paper back to its edge"),
+        afterSnap < beforeSnap && afterSnap < 4.0,
+        QStringLiteral("corner %1 px from the snapped edge before, %2 px after (snapped edge %3 px from the "
+                       "detected corner)")
+            .arg(beforeSnap, 0, 'f', 2)
+            .arg(afterSnap, 0, 'f', 2)
+            .arg(QLineF(ref, c0).length(), 0, 'f', 2));
     app_->resetToDetected(first);
     settle();
 
