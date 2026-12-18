@@ -1,6 +1,7 @@
-// #124: LibRaw is built with OpenMP where the compiler has it; a camera raw file must develop to the same
-// pixels on one thread and on many. The sample is an X-Trans (6 x 6 colour filter) mosaic DNG written here,
-// large enough for several of LibRaw's demosaic tiles.
+// #124: a camera raw file must develop to the same pixels on one thread and on many. LibRaw is built with
+// OpenMP where the compiler has it; where it has not (macOS), the dependency build runs the tiles of the
+// X-Trans demosaic on std::thread (cmake/deps/libraw/fk_tile_threads.h). The sample is an X-Trans (6 x 6
+// colour filter) mosaic DNG written here, large enough for several rows of LibRaw's demosaic tiles.
 #include <gtest/gtest.h>
 
 #include "fk/image_io.hpp"
@@ -8,11 +9,20 @@
 
 #include <tiffio.h>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
 #ifdef _OPENMP
 #include <omp.h>
+#endif
+#ifdef FK_LIBRAW_THREADS
+#include <fk_tile_threads.h>
+
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <thread>
 #endif
 
 using namespace fk;
@@ -64,8 +74,11 @@ void writeXTransDng(const std::filesystem::path& p, uint32_t w, uint32_t h) {
 TEST(CameraRaw, SamePixelsOnOneThreadAndOnMany) {
     TempDir dir;
     const auto p = dir / "xtrans.dng";
-    writeXTransDng(p, 1206, 804); // 3 x 2 demosaic tiles of 496 px
-#ifdef _OPENMP
+    writeXTransDng(p, 804, 2010); // 2 x 5 demosaic tiles of 496 px; the 5 rows are what the threads share
+#if defined(FK_LIBRAW_THREADS)
+    const int many = 4;
+    fk_libraw_set_threads(1);
+#elif defined(_OPENMP)
     const int many = std::max(4, omp_get_max_threads());
     omp_set_num_threads(1);
 #endif
@@ -73,13 +86,16 @@ TEST(CameraRaw, SamePixelsOnOneThreadAndOnMany) {
     auto one = readCameraRaw(p, &info);
     ASSERT_TRUE(one.ok()) << one.error().message << " " << one.error().detail;
     EXPECT_EQ(info.format, FileFormat::raw);
-    EXPECT_GE(one->width(), 1190);
-    EXPECT_GE(one->height(), 790);
-#ifdef _OPENMP
+    EXPECT_GE(one->width(), 790);
+    EXPECT_GE(one->height(), 1990);
+#if defined(FK_LIBRAW_THREADS)
+    fk_libraw_set_threads(many);
+    RecordProperty("threads", many);
+#elif defined(_OPENMP)
     omp_set_num_threads(many);
     RecordProperty("threads", many);
 #else
-    RecordProperty("threads", 1); // no OpenMP in this build (Apple clang): the second run repeats the first
+    RecordProperty("threads", 1); // neither in this build: the second run repeats the first
 #endif
     auto again = readCameraRaw(p);
     ASSERT_TRUE(again.ok()) << again.error().message;
@@ -91,4 +107,73 @@ TEST(CameraRaw, SamePixelsOnOneThreadAndOnMany) {
     std::memcpy(&in, one->row(one->height() / 2) + static_cast<size_t>(one->width() / 2) * 6 + 2, 2);
     std::memcpy(&out, one->row(20) + 20 * 6 + 2, 2);
     EXPECT_GT(in, out + 5000);
+    // and every tile was worked: a tile left out keeps the mosaic, where two of a pixel's three colours are 0
+    uint16_t darkest = 65535;
+    for (int y = 16; y < one->height() - 16; ++y) {
+        const uint8_t* row = one->row(y);
+        for (int x = 16 * 3; x < (one->width() - 16) * 3; ++x) {
+            uint16_t v = 0;
+            std::memcpy(&v, row + static_cast<size_t>(x) * 2, 2);
+            darkest = std::min(darkest, v);
+        }
+    }
+    EXPECT_GT(darkest, 2000);
+#ifdef FK_LIBRAW_THREADS
+    fk_libraw_set_threads(0);
+#endif
 }
+
+#ifdef FK_LIBRAW_THREADS
+// The loop that stands in for "#pragma omp parallel for": every tile once, and a thread number (it selects
+// the buffer a tile is worked in) never in use by two threads.
+TEST(CameraRaw, TileThreadsTakeEveryTileOnceEachWithItsOwnNumber) {
+    struct Case {
+        int first, end, step, threads;
+    };
+    for (const Case c :
+         {Case{3, 2000, 496, 4}, Case{3, 2000, 496, 1}, Case{3, 500, 496, 8}, Case{3, 499, 496, 4},
+          Case{3, 3, 496, 4}, Case{3, 30000, 496, 64}, Case{0, 40, 1, 3}, Case{5, 2, 7, 2}}) {
+        SCOPED_TRACE(testing::Message() << c.first << " " << c.end << " " << c.step << " " << c.threads);
+        std::vector<int> expected;
+        for (int top = c.first; top < c.end; top += c.step)
+            expected.push_back(top);
+        std::mutex m;
+        std::vector<int> tops;
+        std::map<int, std::thread::id> owner;
+        bool shared = false, outOfRange = false;
+        fk_libraw_for_tiles(c.first, c.end, c.step, c.threads, [&](int top, int thread) {
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(2)); // a tile takes a while: the others get some
+            const std::lock_guard<std::mutex> lock(m);
+            tops.push_back(top);
+            if (thread < 0 || thread >= c.threads) outOfRange = true;
+            if (owner.emplace(thread, std::this_thread::get_id()).first->second != std::this_thread::get_id())
+                shared = true;
+        });
+        // back only when every tile is done
+        std::sort(tops.begin(), tops.end());
+        EXPECT_EQ(tops, expected);
+        EXPECT_FALSE(outOfRange);
+        EXPECT_FALSE(shared);
+        EXPECT_LE(owner.size(), expected.size());
+        if (c.threads >= 2 && expected.size() >= 2 * static_cast<size_t>(c.threads)) {
+            EXPECT_GE(owner.size(), 2u) << "one thread did all the tiles";
+        }
+    }
+}
+
+TEST(CameraRaw, TileThreadCountIsOnePerCoreUpToEightUnlessSet) {
+    fk_libraw_set_threads(0);
+    const int automatic = fk_libraw_threads();
+    EXPECT_GE(automatic, 1);
+    EXPECT_LE(automatic, 8);
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    if (cores > 0) {
+        EXPECT_EQ(automatic, std::min(cores, 8));
+    }
+    fk_libraw_set_threads(3);
+    EXPECT_EQ(fk_libraw_threads(), 3);
+    fk_libraw_set_threads(-2);
+    EXPECT_EQ(fk_libraw_threads(), automatic);
+}
+#endif

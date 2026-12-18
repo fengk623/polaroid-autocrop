@@ -257,7 +257,8 @@ DSCF7431 without its timings is the same. Before the change 14 of 14 stack sampl
 with OpenMP. Guard: `CameraRaw.SamePixelsOnOneThreadAndOnMany` (an X-Trans mosaic DNG of 3 × 2 tiles, one
 thread against at least four).
 
-Not changed and not measured: macOS (Apple clang has no OpenMP runtime, LibRaw stays on one thread there);
+Not changed and not measured: macOS (Apple clang has no OpenMP runtime, LibRaw stays on one thread there; see
+§3.14 for what replaces it);
 Windows (by CI only; a desktop with more threads was not measured). Left in `fkcli detect` after the open:
 about 4 s in the scale search of `detectMeasured` for a file without a trusted DPI (the mask of the
 1390 × 2082 proxy is closed, filled and labelled again for every guess); `secondsDetect` in the JSON counts the
@@ -531,6 +532,48 @@ against 875 492 for the same picture forced to run-length; exact read-back; the 
 bands). Six deliberate errors each turn one of them red. Core tests 373/373; `export` and `io` labels 143/143
 under ASan + UBSan; `-DFK_WERROR=ON` Release clean. Not measured: the owner's scan itself (it is on the Mac
 only); whether it is of this kind is the next Mac round's check. 8-bit PNG is unchanged.
+
+### 3.14 Camera raw without OpenMP: X-Trans demosaic tiles on std::thread (#124, U078), cloud Linux VM
+Machine as in §3.7, Release. macOS has no OpenMP runtime (Apple clang), so §3.7 did nothing there: a Mac test
+round measured 8.2 s for a 26 MP RAF. Where LibRaw is built without OpenMP the dependency build now compiles
+a copy of LibRaw's `xtrans_demosaic.cpp` in which the tile loop runs on `std::thread`
+(`cmake/deps/libraw/`, `fk_tile_threads.h`): one thread per core, at most 8. Nothing here was measured on a
+Mac: the numbers are from this Linux VM with that path forced (`-DFK_LIBRAW_THREADS=ON` for the dependency
+build), against the OpenMP build of §3.7 that Windows and Linux keep.
+
+Where the time goes, LibRaw alone with the parameters of `image_raw.cpp`, DSCF7431.RAF, one thread: 11.95 s,
+of which 11.1 s (93 %) between the end of "pre-interpolating" and the start of "converting to RGB", the
+X-Trans interpolation. Bayer files (AHD) for comparison, synthetic mosaic DNG, one thread: 24 MP 1.88 s,
+61 MP 4.70 s (0.85 s and 2.11 s with OpenMP on 4 threads); these stay on one thread on macOS.
+
+| DSCF7431.RAF | 1 thread | 2 | 3 | 4 | OpenMP build, 4 threads |
+| --- | --- | --- | --- | --- | --- |
+| LibRaw alone (open, unpack, develop, copy) | 12.09–12.27 s | 6.66–6.86 s | 4.81–5.00 s | 4.05–4.22 s | 3.97–4.08 s |
+| `fkcli info` (best of 3) | – | – | – | 4.12 s, peak RSS 549 MB | 3.92 s, 549 MB (one thread: 11.63 s, 479 MB) |
+| `fkcli detect --expected 0` (best of 3) | – | – | – | 5.29 s | 5.17 s |
+
+Same pixels: the FNV-1a values of §3.7 for the three RAF files (`9f866b487dd0b45a`, `17f44aab463a8e0a`,
+`e3d0b1fe45d40a7f`) at 1 and 4 threads, DSCF7431 also at 2, 3, 8 and 64 (never more threads than rows of
+tiles); the detection JSON of DSCF7431 equals the OpenMP build's but for times and memory. Memory: a thread's
+buffer is 24.6 MB (512 × 512 × 94 bytes), as under OpenMP; 8 threads hold 197 MB during the interpolation.
+The tile loop's body needs 496 bytes of stack (macOS gives a thread 512 kB).
+
+The default build is untouched: with the option off, the generated `build.ninja` and `LibRawConfig.cmake` of
+LibRaw are the same text as before this change (Linux). Checks of the forced path: core tests 375/375 (373
+plus two for the helper), the default build 373/373 with `-DFK_WERROR=ON`; LibRaw itself built with
+ThreadSanitizer: no report at 1, 4 and 8 threads on a 3-row X-Trans DNG and at 4 threads on DSCF7431, and a
+report at once (exit 66) when all threads are given one buffer on purpose; LibRaw built with
+AddressSanitizer: clean at 1, 4 and 8 threads. (UBSan stops in LibRaw's own code, a left shift of −1 in the
+loop body, with or without this change.) Twelve deliberate errors: eleven turn `CameraRaw.*` red or crash
+it (in the helper: a tile too many, the step ignored, the last tile lost, a thread number used twice or out
+of range, no other thread started, returning before the threads end; in the rewritten loop: one buffer for
+all threads, a step without the overlap, the first or the last row of tiles left out); the twelfth, the
+calling thread not working while others do, gives the same pixels with one thread fewer.
+
+Not measured: macOS itself (speed, Apple silicon's efficiency cores, the universal build) — by CI and the
+next Mac round. Not done: real OpenMP on macOS (Apple's compiler does not support it; a runtime would have to
+match each Xcode version), so Bayer demosaic and the Fujifilm-compressed and CR3 decoders stay on one thread
+there.
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

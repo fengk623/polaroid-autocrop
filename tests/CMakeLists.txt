@@ -26,11 +26,15 @@ target_link_libraries(test_image_malformed PRIVATE WebP::webp WebP::libwebpmux)
 # U076: sources of one whole-file image share one decoded copy
 fk_add_gtest(test_decoded_share io core/test_decoded_share.cpp)
 target_include_directories(test_decoded_share PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
-# #124: the same pixels from a camera raw file on one thread and on many (FK_LIBRAW_OPENMP is set by LibRaw's
-# package file when the dependency was built with OpenMP)
+# #124: the same pixels from a camera raw file on one thread and on many (LibRaw's package file sets
+# FK_LIBRAW_OPENMP when the dependency was built with OpenMP, FK_LIBRAW_THREADS when it runs the X-Trans
+# demosaic on threads of its own instead, as on macOS)
 fk_add_gtest(test_raw_threads io core/test_raw_threads.cpp)
 if(FK_LIBRAW_OPENMP)
   target_link_libraries(test_raw_threads PRIVATE OpenMP::OpenMP_CXX)
+elseif(FK_LIBRAW_THREADS)
+  target_compile_definitions(test_raw_threads PRIVATE FK_LIBRAW_THREADS)
+  target_link_libraries(test_raw_threads PRIVATE LibRaw::raw)
 endif()
 fk_add_gtest(test_color color core/test_color.cpp)
 fk_add_gtest(test_metadata metadata core/test_metadata.cpp)

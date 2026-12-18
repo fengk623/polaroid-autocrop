@@ -41,7 +41,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   decoded picture that is in memory instead of decoding the file again (a 26 MP camera raw file: 4 s each
   time) and holding a second copy.
 - Camera raw (#124): files open about three times faster on a four-core PC (a 26 MP Fujifilm RAF: 12 s → 4 s),
-  with the same pixels: LibRaw now uses all cores on Windows and Linux. macOS is unchanged.
+  with the same pixels: LibRaw now uses all cores on Windows and Linux. On macOS, where the compiler has no
+  OpenMP, the step that takes nearly all of the time for Fujifilm X-Trans files runs on up to eight cores
+  (the same code measured on Linux: 12 s → 4 s on four cores, same pixels; not yet measured on a Mac).
 - Detection (#98): a print cropped in the scanner whose scan has exactly one card's size at its tagged DPI keeps
   that DPI; the dark part of the picture no longer rescales it and becomes a small "Instax Mini".
 - Detection (#107): a round picture's inner-circle guess on a single print no longer beats the whole-scan print.
