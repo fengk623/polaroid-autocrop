@@ -21,7 +21,7 @@ FrameKeeper itself is GPL-3.0-only (`LICENSE`, ADR-0011). Every component below 
 | nlohmann/json | 3.12.0 | MIT | header-only | JSON | notice |
 | Qt 6 (Core, Gui, Qml, Quick, QuickControls2, QuickShapes, QuickDialogs2, QuickTemplates2) | 6.8.3 | LGPL-3.0 | dynamic | desktop UI | ship LGPL text + Qt source link; allow relinking (frameworks/DLLs replaceable) |
 | Components inside Qt (FreeType, HarfBuzz, PCRE2, libpng, zlib, double-conversion, …) | per component | per component (`licenses/Qt-third-party.md`) | inside the Qt libraries | Qt | keep their notices (generated from Qt's attribution files) |
-| Microsoft Visual C++ runtime | 14.x (VS 2022) | Visual Studio distributable code terms | app-local DLLs (Windows) | C++ runtime | redistributed unmodified beside the app |
+| Microsoft Visual C++ runtime | 14.x (VS 2022) | Visual Studio distributable code terms | app-local DLLs (Windows) | C++ runtime and its OpenMP runtime (`vcomp140.dll`, used by LibRaw, #124) | redistributed unmodified beside the app |
 | Inno Setup | 6 | Inno Setup License | installer only (not part of the app) | Windows installer and uninstaller | — |
 | GoogleTest | 1.17.0 | BSD-3-Clause | tests only (not shipped) | unit tests | — |
 | LibRaw | 0.22.3 | LGPL-2.1 (chosen; also offered under CDDL-1.0, which is not GPL-compatible); bundled X3F library and DCB/FBDD demosaic: BSD-style | static | camera raw scans (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus/OM, Phase One IIQ, mosaic DNG); also the CI test of our Linear DNG (via rawpy) | ship LGPL text + LibRaw copyright notices (`licenses/`); FrameKeeper's complete source (GPL-3.0) is published, which meets LGPL-2.1 §6 for static linking |

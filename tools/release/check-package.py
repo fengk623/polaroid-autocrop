@@ -71,7 +71,7 @@ def check_windows(folder: Path, version: str, commit: str, problems: list[str]) 
     if not (folder / "FrameKeeper.exe").is_file():
         problems.append(f"{what}: FrameKeeper.exe missing")
     for dll in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Qml.dll", "Qt6Quick.dll", "msvcp140.dll", "vcruntime140.dll",
-                "vcruntime140_1.dll"):
+                "vcruntime140_1.dll", "vcomp140.dll"):
         if not (folder / dll).is_file():
             problems.append(f"{what}: {dll} missing")
     if not (folder / "platforms" / "qwindows.dll").is_file():

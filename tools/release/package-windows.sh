@@ -17,6 +17,9 @@ cp "$QT/plugins/platforms/qoffscreen.dll" "$STAGE/platforms/" || true
 # app-local Visual C++ runtime (no separate redistributable install needed)
 CRT=$(cygpath -u "${VCToolsRedistDir:?run inside the MSVC environment}")x64/Microsoft.VC143.CRT
 cp "$CRT"/msvcp140*.dll "$CRT"/vcruntime140*.dll "$CRT"/concrt140.dll "$STAGE/" 2>/dev/null || cp "$CRT"/*.dll "$STAGE/"
+# #124: LibRaw is built with OpenMP, so FrameKeeper.exe needs the OpenMP runtime of the same redistributable
+# (without it the app does not start on a PC that has no Visual C++ redistributable installed)
+cp "$(cygpath -u "$VCToolsRedistDir")x64/Microsoft.VC143.OpenMP/vcomp140.dll" "$STAGE/"
 cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-LICENSES.md" "$STAGE/"
 cp -R "$ROOT/licenses" "$STAGE/licenses"  # full licence texts (FK-014, licenses/README.md)
 cp "$ROOT/docs/INSTALL.md" "$STAGE/README.md"
