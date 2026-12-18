@@ -165,15 +165,20 @@ endif()
 
 # Camera raw scans (Sony, Panasonic, Canon, Nikon, Fujifilm, Sigma, Leica, Olympus, Phase One IIQ, mosaic
 # DNG). LGPL-2.1 (chosen of LGPL-2.1 / CDDL-1.0: CDDL is not GPL-compatible). LibRaw has no CMake build; we
-# provide a minimal one.
+# provide a minimal one. Where the compiler has no OpenMP (macOS) it runs the tiles of the X-Trans demosaic on
+# std::thread (fk_tile_threads.*, see libraw/CMakeLists.txt, #124); FK_LIBRAW_THREADS=ON takes that path on
+# the other platforms too, to test it there.
+option(FK_LIBRAW_THREADS "LibRaw: X-Trans demosaic tiles on std::thread, without OpenMP, on every platform" OFF)
 ExternalProject_Add(libraw
   LIST_SEPARATOR |
   GIT_REPOSITORY https://github.com/LibRaw/LibRaw.git
   GIT_TAG ${FK_LIBRAW_TAG}
   GIT_SHALLOW ON
   UPDATE_DISCONNECTED ON
-  PATCH_COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/libraw/CMakeLists.txt <SOURCE_DIR>/CMakeLists.txt
-  CMAKE_ARGS ${_common_args}
+  PATCH_COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/libraw/CMakeLists.txt
+                ${CMAKE_CURRENT_SOURCE_DIR}/libraw/fk_tile_threads.h
+                ${CMAKE_CURRENT_SOURCE_DIR}/libraw/fk_tile_threads.cpp <SOURCE_DIR>/
+  CMAKE_ARGS ${_common_args} -DFK_LIBRAW_THREADS=${FK_LIBRAW_THREADS}
   DEPENDS zlib libjpeg
 )
 

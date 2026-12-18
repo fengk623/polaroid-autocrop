@@ -57,6 +57,14 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `-DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread`
   and run `ctest -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding|DecodedShare\.'`
   (3 min). New code that runs on several threads adds its test to that list.
+- Camera raw on several threads (#124, U071, U078): `CameraRaw.SamePixelsOnOneThreadAndOnMany` develops an
+  X-Trans mosaic DNG of 2 × 5 demosaic tiles on one thread and on four or more: the same bytes, and no sample
+  near 0 (a tile left out keeps the mosaic). It uses OpenMP where LibRaw was built with it (Windows, Linux) and
+  LibRaw's tile threads where not (macOS; there also `CameraRaw.TileThreads*`: every tile once, a thread number
+  never on two threads, the thread count). To run the macOS path on Linux: build the dependencies with
+  `-DFK_LIBRAW_THREADS=ON` into another prefix and the core against it. A LibRaw update: the configuration
+  stops if the four replaced lines of `xtrans_demosaic.cpp` changed; after adapting them compare the pixels of
+  a RAF file between that build and the OpenMP build (§3.14 of PERFORMANCE-BUDGET.md).
 - Sources of one whole-file image (U076): `DecodedShare.*` — a second source of an open PNG, JPEG or camera
   raw file takes the first one's pixels (same rows, one copy accounted, nothing kept after the last source), a
   changed file is decoded again, opens at the same time decode once, a failed decode is not shared.
