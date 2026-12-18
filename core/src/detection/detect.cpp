@@ -1342,11 +1342,11 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             own = stageA(proxy);
             if (cancel.cancelled()) return cancelledError();
         }
-        const StageA& a = pre ? *pre : *own;
-        const LabImage& lab = a.lab;
-        const Background& bg = a.bg;
-        const cv::ImageF& dist = a.dist;
-        const double thr = a.thr, thrWeak = a.thrWeak;
+        const StageA& sa = pre ? *pre : *own;
+        const LabImage& lab = sa.lab;
+        const Background& bg = sa.bg;
+        const cv::ImageF& dist = sa.dist;
+        const double thr = sa.thr, thrWeak = sa.thrWeak;
         const int rOpen = std::max(1, static_cast<int>(std::lround(0.3 / mmpp)));
         const int rClose = std::max(1, static_cast<int>(std::lround(0.6 / mmpp)));
         cv::Mask strong(lab.w, lab.h), mask(lab.w, lab.h);
