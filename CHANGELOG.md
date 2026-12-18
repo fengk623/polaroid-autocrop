@@ -83,6 +83,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   over one the user's side stopped on inside the paper, a side the user put on the true edge of a too-large
   detection stays, a box moved onto another print snaps to that print, and a side with no edge anywhere never
   ends inside the detected side (#119, #128).
+  On a print that lies at about 45° the sides of the box, of the detected outline and of the two searches
+  are matched as sides of the print, not by corner number; before, snapping there could give a box hundreds
+  of pixels off, or ignore the detected outline (#129).
 - Detection (#127): one print with a little background in a file without a usable resolution is typed by
   the card it fits best (card shape and picture size), not by which card size is tried first: an Instax
   Square is no longer reported as a Polaroid 600 at the wrong resolution.
