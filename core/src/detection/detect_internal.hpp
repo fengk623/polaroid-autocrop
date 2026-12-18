@@ -31,6 +31,18 @@ inline float deltaE(const float* a, const float* b) {
     return std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
 }
 
+/// U074, for tests: a candidate cut of the coarse stage of the split search of touching prints (rank, axis
+/// of the merged rectangle, position along it in proxy px, tilt in degrees, card excess of the worse part in
+/// mm), and the stage itself: by the sweep the detection uses (`reference` false) and by the earlier search
+/// that classified every point for every cut (`reference` true). The two must return the same cuts.
+struct SplitCut {
+    double key = 0;
+    int axis = 0;
+    double x = 0, phi = 0;
+    double other = 0;
+};
+std::vector<SplitCut> splitCoarseCutsForTest(const std::vector<Vec2>& pts, double mmpp, bool reference);
+
 struct RefineStats {
     double validFraction = 0; ///< fraction of outer profile lines with a detectable edge
     double contrast = 0;      ///< median paper/background distance divided by noise
