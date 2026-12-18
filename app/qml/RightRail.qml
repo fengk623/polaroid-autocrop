@@ -42,6 +42,7 @@ Rectangle {
             "inner_circle_prior": qsTr("round image estimated"),
             "touches_scan_edge": qsTr("touches the scan edge"),
             "print_fills_scan": qsTr("the scan is this print"),
+            "film_type_uncertain": qsTr("another film type fits almost as well"),
             "scan_margin_trimmed": qsTr("scanner margin trimmed"),
             "count_mismatch": qsTr("print count differs from expected"),
             "template": qsTr("from template"),

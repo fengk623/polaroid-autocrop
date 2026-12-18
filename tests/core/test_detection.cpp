@@ -456,7 +456,8 @@ TEST(Detection, SnapBringsASidePulledIntoThePaperBack) {
             Shape turned = ref->outer;
             for (size_t k = 0; k < 4; ++k)
                 turned.quad.p[k] = ref->outer.quad.p[(k + 1) % 4];
-            for (const Shape* det : {&ref->outer, static_cast<const Shape*>(&turned)}) {
+            for (const Shape* det :
+                 {static_cast<const Shape*>(&ref->outer), static_cast<const Shape*>(&turned)}) {
                 auto snapped = snapToEdges(*d.src, seed, d.res.dpiUsed, c, det);
                 ASSERT_TRUE(snapped.ok());
                 for (size_t k = 0; k < 4; ++k)

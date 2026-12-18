@@ -2214,12 +2214,28 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
             return ends || (!endings.empty() && i + 1 >= nFirst);
         });
     if (stopped) return *stopped;
+    bool typeUncertain = false;
     if (!endings.empty()) {
+        // #127 (Mac, img20260702_0002): a resolution tag that is near one of the endings decides between film
+        // types of nearly the same shape (Polaroid at 1257 for a 1200 tag, Instax Square at 1538); a 72 dpi
+        // tag is near none and decides nothing
+        if (info.dpiX > 0) {
+            const auto nearTag = [&](const Ending& e) { return std::abs(e.dpi / info.dpiX - 1.0) <= 0.10; };
+            if (std::any_of(endings.begin(), endings.end(), nearTag) &&
+                !std::all_of(endings.begin(), endings.end(), nearTag))
+                endings.erase(std::remove_if(endings.begin(), endings.end(),
+                                             [&](const Ending& e) { return !nearTag(e); }),
+                              endings.end());
+        }
         // the best fit (the guesses run after the first ending do not count otherwise); an earlier guess
         // stays unless a later one fits clearly better
         const Ending* pick = &endings.front();
         for (const Ending& e : endings)
             if (e.fit < pick->fit - 0.01) pick = &e;
+        // another film type fits nearly as well: say so instead of claiming certainty
+        typeUncertain = std::any_of(endings.begin(), endings.end(), [&](const Ending& e) {
+            return e.type != pick->type && e.fit < pick->fit + 0.03;
+        });
         bestScore = pick->score;
         bestDpi = pick->dpi;
         bestPartLike = pick->partLike;
@@ -2250,6 +2266,11 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
         auto a4 = plainPass({});
         if (!a4 && a4.error().code == Errc::cancelled) return a4.error();
         if (a4 && probeScore(*a4) > probeScore(*r) + 1e-9) return a4;
+    }
+    if (typeUncertain && r->items.size() == 1) {
+        DetectedItem& it = r->items.front();
+        it.confidence = std::min(it.confidence, 0.8); // "check": below kHighConfidence
+        it.reasons.push_back("film_type_uncertain");
     }
     auto& w = r->warnings;
     w.erase(std::remove_if(

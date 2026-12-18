@@ -85,6 +85,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection (#127): one print with a little background in a file without a usable resolution is typed by
   the card it fits best (card shape and picture size), not by which card size is tried first: an Instax
   Square is no longer reported as a Polaroid 600 at the wrong resolution.
+  A resolution tag near one of the candidates decides between them (a Polaroid scanned at 1200 dpi is not an
+  Instax Square at 1538); when two film types fit about equally, the print is marked "check" with the reason
+  "another film type fits almost as well" instead of being reported with full confidence (#127).
 - Full-print and final exports keep the last print's scan open while the next print of the same scan opens,
   so a camera raw, PNG, JPEG, WebP or HEIC scan is decoded once for all its prints (U076).
 - Problem reports (#125): "the last session did not end normally" no longer follows --version, --help, a bad
