@@ -445,7 +445,10 @@ void SelfTest::runWinAcceptance() {
         const QString atEnd = app_->currentItemId();
         bool lastShown = false;
         QString endDetail;
-        if (list) { // the current (last) print's cell is wholly inside the strip
+        // the current (last) print's cell is wholly inside the strip once the widths settle (a slow machine
+        // may still be delivering thumbnails after 1.5 s: up to 4 s more)
+        for (int tries = 0; list && tries < 16 && !lastShown; ++tries) {
+            if (tries) settleFor(250);
             const QRectF lr = inScene(list);
             for (QQuickItem* c : named(list, QStringLiteral("filmstripCell")))
                 if (c->property("current").toBool() && shownNow(c)) {

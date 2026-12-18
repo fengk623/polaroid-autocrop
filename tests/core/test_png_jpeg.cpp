@@ -295,7 +295,7 @@ TEST(Jpeg, CutOffFileIsRefusedAsDamaged) {
     const std::string whole = readBytes(dir / "whole.jpg");
     ASSERT_TRUE(readImageFile(dir / "whole.jpg").ok());
     for (const size_t keep : {whole.size() / 2, whole.size() - 1024}) {
-        const auto p = dir / pathFromUtf8("切れた " + std::to_string(keep) + ".jpg");
+        const auto p = dir.path() / pathFromUtf8("切れた " + std::to_string(keep) + ".jpg");
         writeBytes(p, whole.substr(0, keep));
         auto r = readImageFile(p);
         ASSERT_FALSE(r.ok()) << keep << " of " << whole.size() << " bytes";
@@ -346,7 +346,7 @@ TEST(Jpeg, ExifOrientationAndResolutionAreApplied) {
     // orientation gives `plain` again; here: the stored file is `plain`, and the pixel the viewer shows at
     // the top left is checked against where that orientation takes it from
     for (int orientation = 1; orientation <= 8; ++orientation) {
-        const auto p = dir / pathFromUtf8("向き" + std::to_string(orientation) + ".jpg");
+        const auto p = dir.path() / pathFromUtf8("向き" + std::to_string(orientation) + ".jpg");
         writeBytes(p, bytes.substr(0, 2) + exifSegment(orientation, 300) + bytes.substr(2));
         ImageInfo ii;
         auto r = readImageFile(p, &ii);
@@ -438,7 +438,7 @@ TEST(OpenScan, NonImageFilesAreNotCalledTiff) {
         {"empty.webp", ""},
     };
     for (const auto& [name, content] : files) {
-        const auto p = dir / pathFromUtf8(name);
+        const auto p = dir.path() / pathFromUtf8(name);
         writeBytes(p, content);
         for (const auto& msg :
              {openScan(p).ok() ? std::string("opened") : openScan(p).error().message,
