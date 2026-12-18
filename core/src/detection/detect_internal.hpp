@@ -57,8 +57,11 @@ struct RefineStats {
 /// increasing-row pass over the source.
 /// `locked[i][s]`: outer side s of item i abuts other material (a touching neighbour); it is not refined
 /// inward (no background to measure against) and keeps its proxy estimate plus the safety margin.
+/// `keepUnmeasured`: a side that cannot be measured stays exactly where it starts (no outward proxy step, no
+/// safety margin); snapping uses it, so repeated passes do not push such a side out (#119).
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
-                   const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked = nullptr);
+                   const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked = nullptr,
+                   bool keepUnmeasured = false);
 
 } // namespace fk::detail

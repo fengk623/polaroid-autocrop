@@ -286,7 +286,8 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
 
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
-                   const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked) {
+                   const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked,
+                   bool keepUnmeasured) {
     const ImageInfo& info = src.info();
     const double pxPerMm = dpi / 25.4;
     const int half = 4 * proxyScale + 16;
@@ -452,9 +453,15 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
             const Vec2 a = start.quad.p[s], b = start.quad.p[(s + 1) % 4];
             const double len = norm(b - a);
             const Line startLine{a, normalized(b - a)};
+            // where an unmeasured side ends up: the outward proxy estimate plus the safety margin, or, when
+            // snapping, exactly where it was (#119: each pass would push it out by both again)
+            const Line keptLine = keepUnmeasured && item.outer.kind == ShapeKind::quad
+                                      ? Line{item.outer.quad.p[s], normalized(item.outer.quad.p[(s + 1) % 4] -
+                                                                              item.outer.quad.p[s])}
+                                      : Line{startLine.p - perp(startLine.d) * safetyPx, startLine.d};
             if (locked && i < locked->size() && (*locked)[i][s]) {
                 // abuts a neighbour or the scan border: nothing to measure against
-                finalLines[s] = Line{startLine.p - perp(startLine.d) * safetyPx, startLine.d};
+                finalLines[s] = keptLine;
                 st.sidesLocked++;
                 continue;
             }
@@ -508,8 +515,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                 if (along > cornerZone && along < len - cornerZone && !h.atBorder) fitPts.push_back(p);
             }
             if (fitPts.size() < 6) {
-                // cannot refine this side: keep the (outward) proxy estimate
-                finalLines[s] = Line{startLine.p - perp(startLine.d) * safetyPx, startLine.d};
+                // cannot refine this side: keep the (outward) proxy estimate, or where it was when snapping
+                finalLines[s] = keptLine;
                 st.sidesKept++;
                 continue;
             }
@@ -560,8 +567,9 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
             }
             corners[s] = *c;
         }
-        Shape refined = ok ? Shape::fromQuad(normalizeQuad(corners)) : expandShape(start, safetyPx);
-        if (!isValid(refined)) refined = expandShape(start, safetyPx);
+        const Shape fallback = keepUnmeasured ? item.outer : expandShape(start, safetyPx);
+        Shape refined = ok ? Shape::fromQuad(normalizeQuad(corners)) : fallback;
+        if (!isValid(refined)) refined = fallback;
         for (int s = 0; s < 4; ++s) {
             const Vec2 a = item.outer.quad.p[s], b = item.outer.quad.p[(s + 1) % 4];
             const Line orig{a, normalized(b - a)};
@@ -662,7 +670,7 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     // than half a pixel: snapping then gives the same edge from any nearby start
     for (int pass = 0; pass < 3; ++pass) {
         const Shape before = items[0].outer;
-        FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}));
+        FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}, nullptr, true));
         if (before.kind != ShapeKind::quad || items[0].outer.kind != ShapeKind::quad) break;
         double moved = 0;
         for (size_t i = 0; i < 4; ++i)

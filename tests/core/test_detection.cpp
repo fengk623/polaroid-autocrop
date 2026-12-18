@@ -360,6 +360,33 @@ TEST(Detection, SnapToEdgesConvergesFromAPulledCorner) {
     }
 }
 
+// #119: a side snapping cannot measure stays where it is. Before, every pass moved it out by the proxy step
+// and the safety margin (about 3 px a pass at 1237 dpi, 9 px after three passes on the owner's scan).
+TEST(Detection, SnapToEdgesLeavesAnUnmeasuredSideInPlace) {
+    TempDir dir;
+    Scene s;
+    Card a;
+    a.cx = 40 * pxPerMm(s);
+    a.cy = 60 * pxPerMm(s);
+    a.angleDeg = 2.5;
+    s.cards = {a};
+    const auto p = writeScene(dir, s, "one.tif");
+    const auto d = detect(p, 1);
+    ASSERT_EQ(d.res.items.size(), 1u);
+    // the same quad on the empty bed: no side has an edge to measure
+    DetectedItem empty = d.res.items[0];
+    for (auto& q : empty.outer.quad.p)
+        q.x += 70 * pxPerMm(s);
+    CancelToken c;
+    auto snapped = snapToEdges(*d.src, empty, d.res.dpiUsed, c);
+    ASSERT_TRUE(snapped.ok());
+    for (size_t k = 0; k < 4; ++k)
+        EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - empty.outer.quad.p[k].x,
+                             snapped->outer.quad.p[k].y - empty.outer.quad.p[k].y),
+                  0.5)
+            << "corner " << k;
+}
+
 // Perf audit #4 (U038a): the proxy and stage B decode row ranges in parallel with one reader each; the
 // detection must be the same, value for value, as the serial pass.
 TEST(Detection, ParallelDecodingGivesIdenticalDetection) {
