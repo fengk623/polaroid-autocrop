@@ -812,6 +812,171 @@ Vec2 proxyToLocal(const cv::RotRect& r, Vec2 p) {
     return {dot(d, u) + r.w / 2, dot(d, v) + r.h / 2};
 }
 
+/// A candidate cut of the split search: its rank, the axis of the merged rectangle it crosses, its position
+/// along that axis (proxy px, local) and tilt (degrees), and the card excess (mm) of the worse part.
+using Cut = detail::SplitCut;
+
+/// The coarse stage of the split search: straight cuts across the merged rectangle `r` at 13 tilts and up to
+/// 113 positions per axis, each scored by how well the hulls of the points on its two sides fit a card.
+/// `local` are the points in the rectangle's frame and `coarse` the indices of the points looked at, in hull
+/// order. Points within `band` of a cut belong to the seam and to neither part.
+///
+/// U074: for one tilt the signed distance of a point from the cut only falls as the cut moves along the
+/// axis, so a point enters the low part once and leaves the high part once. The two steps are found per
+/// point (bisection with the very expression that classified it before) and the hull of each part grows
+/// from its hull one step earlier plus the points that came in: hull(hull(A) ∪ B) = hull(A ∪ B), exactly,
+/// because pixel corners are integers. Before, every one of about 2900 cuts classified every point and
+/// built both hulls from all of them. `reference` runs that earlier search; the two must agree to the last
+/// bit (test_split_search).
+std::vector<Cut> coarseCuts(const std::vector<Vec2>& pts, const std::vector<Vec2>& local,
+                            const std::vector<size_t>& coarse, const cv::RotRect& r, double band, double mmpp,
+                            const SizeTol& tol, bool reference) {
+    std::vector<Cut> cuts;
+    const auto excessOfHull = [&](const std::vector<Vec2>& hull) {
+        return cardExcessMm(cv::minAreaRect(hull), mmpp, tol);
+    };
+    const auto pushCut = [&](int axis, double x, double phi, double ea, double eb) {
+        if (std::min(ea, eb) > 0) return;
+        const double key = std::max(ea, eb) <= 0 ? std::max(ea, eb) - 100 : std::min(ea, eb);
+        cuts.push_back({key, axis, x, phi, std::max(ea, eb)});
+    };
+    std::vector<Vec2> lo, hi;
+    std::vector<double> xs;
+    std::vector<uint32_t> loFrom, hiCount; // per coarse point: first step in `lo`, number of steps in `hi`
+    std::vector<uint32_t> start, order;    // coarse points grouped by step
+    std::vector<double> ea, eb;
+    std::vector<size_t> nLo, nHi;
+    for (int axis = 0; axis < 2; ++axis) {
+        const double L = axis == 0 ? r.w : r.h;
+        const double step = std::max(1.0, L / 160);
+        xs.clear();
+        for (double x = 0.15 * L; x <= 0.85 * L; x += step)
+            xs.push_back(x);
+        const size_t nx = xs.size();
+        for (double phi = -6; phi <= 6.01; phi += 1.0) {
+            const double c = std::cos(phi * kPi / 180), s = std::sin(phi * kPi / 180);
+            const auto dist = [&](size_t i, double x) {
+                const double a = axis == 0 ? local[i].x - x : local[i].y - x;
+                const double b = axis == 0 ? local[i].y - r.h / 2 : local[i].x - r.w / 2;
+                return a * c + b * s;
+            };
+            if (reference) {
+                for (double x : xs) {
+                    lo.clear();
+                    hi.clear();
+                    for (size_t i : coarse) {
+                        const double d = dist(i, x);
+                        if (std::abs(d) < band) continue;
+                        (d < 0 ? lo : hi).push_back(pts[i]);
+                    }
+                    if (lo.size() < 8 || hi.size() < 8) continue;
+                    const double a = excessOfHull(cv::convexHullSorted(lo)),
+                                 b = excessOfHull(cv::convexHullSorted(hi));
+                    pushCut(axis, x, phi, a, b);
+                }
+                continue;
+            }
+            // dist(i, x) does not rise with x (the cosine of at most 6° is positive): "in lo" (d ≤ −band)
+            // turns true once, "in hi" (d ≥ band) turns false once
+            loFrom.resize(coarse.size());
+            hiCount.resize(coarse.size());
+            for (size_t k = 0; k < coarse.size(); ++k) {
+                const size_t i = coarse[k];
+                size_t a = 0, b = nx; // first step with d ≤ −band
+                while (a < b) {
+                    const size_t m = (a + b) / 2;
+                    const double d = dist(i, xs[m]);
+                    if (!(std::abs(d) < band) && d < 0)
+                        b = m;
+                    else
+                        a = m + 1;
+                }
+                loFrom[k] = static_cast<uint32_t>(a);
+                a = 0, b = nx; // first step without d ≥ band
+                while (a < b) {
+                    const size_t m = (a + b) / 2;
+                    const double d = dist(i, xs[m]);
+                    if (!(std::abs(d) < band) && !(d < 0))
+                        a = m + 1;
+                    else
+                        b = m;
+                }
+                hiCount[k] = static_cast<uint32_t>(a);
+            }
+            ea.assign(nx, 0.0);
+            eb.assign(nx, 0.0);
+            nLo.assign(nx, 0);
+            nHi.assign(nx, 0);
+            // one sweep per part: `at(k)` is the step at which coarse point k joins the part (nx = never),
+            // steps are visited in the order `first, first + dir, …`
+            const auto sweep = [&](const auto& at, bool ascending, std::vector<double>& excess,
+                                   std::vector<size_t>& count) {
+                start.assign(nx + 2, 0);
+                for (size_t k = 0; k < coarse.size(); ++k)
+                    ++start[at(k) + 1];
+                for (size_t j = 0; j <= nx; ++j)
+                    start[j + 1] += start[j];
+                order.resize(coarse.size());
+                {
+                    std::vector<uint32_t> fill(start.begin(), start.end() - 1);
+                    for (size_t k = 0; k < coarse.size(); ++k)
+                        order[fill[at(k)]++] = static_cast<uint32_t>(k);
+                }
+                std::vector<Vec2> hull, joined;
+                size_t n = 0;
+                double e = 0;
+                for (size_t t = 0; t < nx; ++t) {
+                    const size_t j = ascending ? t : nx - 1 - t;
+                    if (start[j + 1] > start[j]) {
+                        joined = hull;
+                        for (uint32_t q = start[j]; q < start[j + 1]; ++q)
+                            joined.push_back(pts[coarse[order[q]]]);
+                        n += start[j + 1] - start[j];
+                        std::sort(joined.begin(), joined.end(), cv::hullOrderLess);
+                        hull = cv::convexHullSorted(joined);
+                        if (n >= 8) e = excessOfHull(hull);
+                    }
+                    count[j] = n;
+                    excess[j] = e;
+                }
+            };
+            sweep([&](size_t k) { return static_cast<size_t>(loFrom[k]); }, true, ea, nLo);
+            // in hi for the steps below hiCount: joins, counting down, at step hiCount − 1
+            sweep([&](size_t k) { return hiCount[k] == 0 ? nx : static_cast<size_t>(hiCount[k] - 1); }, false,
+                  eb, nHi);
+            for (size_t j = 0; j < nx; ++j) {
+                if (nLo[j] < 8 || nHi[j] < 8) continue;
+                pushCut(axis, xs[j], phi, ea[j], eb[j]);
+            }
+        }
+    }
+    return cuts;
+}
+
+/// What the split search of one merged component works in: the points in the frame of their rectangle, the
+/// width of the seam band and the points the coarse stage looks at (every `stride`-th, in hull order: #104).
+struct SplitFrame {
+    cv::RotRect r;
+    size_t stride = 1;
+    double band = 0;
+    std::vector<Vec2> local;
+    std::vector<size_t> coarse;
+};
+SplitFrame splitFrame(const std::vector<Vec2>& pts, const cv::RotRect& r, double mmpp) {
+    SplitFrame f;
+    f.r = r;
+    f.stride = std::max<size_t>(1, pts.size() / 1200);
+    f.band = 0.8 / mmpp;
+    f.local.resize(pts.size());
+    for (size_t i = 0; i < pts.size(); ++i)
+        f.local[i] = proxyToLocal(r, pts[i]);
+    for (size_t i = 0; i < pts.size(); i += f.stride)
+        f.coarse.push_back(i);
+    std::sort(f.coarse.begin(), f.coarse.end(),
+              [&](size_t a, size_t b) { return cv::hullOrderLess(pts[a], pts[b]); });
+    return f;
+}
+
 /// Splits the boundary points of a merged component (touching prints, possibly offset or differently
 /// tilted) with straight cuts so that every part is card sized. The cut may be tilted up to ±6° against the
 /// merged rectangle (each print has its own tilt). Points within ±0.8 mm of a cut belong to the shared seam
@@ -823,18 +988,10 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
     const cv::RotRect r = rectOfPoints(pts);
     if (cardExcessMm(r, mmpp, tol) <= 0) return {r};
     if (depth == 0) return {};
-    const size_t stride = std::max<size_t>(1, pts.size() / 1200);
-    const double band = 0.8 / mmpp;
-    std::vector<Vec2> local(pts.size());
-    for (size_t i = 0; i < pts.size(); ++i)
-        local[i] = proxyToLocal(r, pts[i]);
+    const SplitFrame frame = splitFrame(pts, r, mmpp);
+    const double band = frame.band;
+    const std::vector<Vec2>& local = frame.local;
     const Vec2 u{std::cos(r.angle), std::sin(r.angle)}, v{-std::sin(r.angle), std::cos(r.angle)};
-    struct Cut {
-        double key;
-        int axis;
-        double x, phi; // phi in degrees
-        double other;  // card excess of the worse part, mm
-    };
     std::vector<Vec2> lo, hi;
     auto partition = [&](int axis, double x, double phiDeg, size_t step) {
         lo.clear();
@@ -874,43 +1031,7 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
         }
         return part;
     };
-    // #104: the coarse search looks at every `stride`-th point. Those points are put in hull order once, so
-    // each candidate cut's two parts are already sorted (same point sets as before, no sort per cut).
-    std::vector<size_t> coarse;
-    for (size_t i = 0; i < pts.size(); i += stride)
-        coarse.push_back(i);
-    std::sort(coarse.begin(), coarse.end(),
-              [&](size_t a, size_t b) { return cv::hullOrderLess(pts[a], pts[b]); });
-    auto partitionCoarse = [&](int axis, double x, double phiDeg) {
-        lo.clear();
-        hi.clear();
-        const double c = std::cos(phiDeg * kPi / 180), s = std::sin(phiDeg * kPi / 180);
-        for (size_t i : coarse) {
-            const double a = axis == 0 ? local[i].x - x : local[i].y - x;
-            const double b = axis == 0 ? local[i].y - r.h / 2 : local[i].x - r.w / 2;
-            const double d = a * c + b * s;
-            if (std::abs(d) < band) continue;
-            (d < 0 ? lo : hi).push_back(pts[i]);
-        }
-    };
-    auto rectOfSorted = [](const std::vector<Vec2>& sorted) {
-        return cv::minAreaRect(cv::convexHullSorted(sorted));
-    };
-    std::vector<Cut> cuts;
-    for (int axis = 0; axis < 2; ++axis) {
-        const double L = axis == 0 ? r.w : r.h;
-        const double step = std::max(1.0, L / 160);
-        for (double phi = -6; phi <= 6.01; phi += 1.0)
-            for (double x = 0.15 * L; x <= 0.85 * L; x += step) {
-                partitionCoarse(axis, x, phi);
-                if (lo.size() < 8 || hi.size() < 8) continue;
-                const double ea = cardExcessMm(rectOfSorted(lo), mmpp, tol),
-                             eb = cardExcessMm(rectOfSorted(hi), mmpp, tol);
-                if (std::min(ea, eb) > 0) continue;
-                const double key = std::max(ea, eb) <= 0 ? std::max(ea, eb) - 100 : std::min(ea, eb);
-                cuts.push_back({key, axis, x, phi, std::max(ea, eb)});
-            }
-    }
+    std::vector<Cut> cuts = coarseCuts(pts, local, frame.coarse, r, band, mmpp, tol, false);
     // #105: many cuts have exactly the same key (the part that fits is the same set of points for a range of
     // positions), and only the first four are refined. The order of equal keys is therefore chosen here, not
     // left to the standard library's sort (it differed between Windows and macOS/Linux): the cut most
@@ -1011,6 +1132,18 @@ std::vector<cv::RotRect> splitByHull(const std::vector<Vec2>& pts, double mmpp, 
     }
     return best;
 }
+
+} // namespace
+
+namespace detail {
+std::vector<SplitCut> splitCoarseCutsForTest(const std::vector<Vec2>& pts, double mmpp, bool reference) {
+    if (pts.size() < 8) return {};
+    const SplitFrame f = splitFrame(pts, rectOfPoints(pts), mmpp);
+    return coarseCuts(pts, f.local, f.coarse, f.r, f.band, mmpp, SizeTol{}, reference);
+}
+} // namespace detail
+
+namespace {
 
 /// Line-averaged outward search for frame edges the threshold mask missed (black frame on a dark
 /// background, frame colour close to the background). For each side returns the outward growth in proxy

@@ -39,6 +39,9 @@ target_include_directories(test_detection PRIVATE ${PROJECT_SOURCE_DIR}/core/src
 # U072: the faster mask operations against the earlier code, bit for bit
 fk_add_gtest(test_cv_masks detection core/test_cv_masks.cpp)
 target_include_directories(test_cv_masks PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
+# U074: the sweep of the split search against the earlier search, bit for bit
+fk_add_gtest(test_split_search detection core/test_split_search.cpp)
+target_include_directories(test_split_search PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
 fk_add_gtest(test_composite composite core/test_composite.cpp)
 fk_add_gtest(test_relink relink core/test_relink.cpp)
 fk_add_gtest(test_project project core/test_project.cpp)

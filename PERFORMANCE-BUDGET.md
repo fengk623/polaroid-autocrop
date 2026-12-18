@@ -358,5 +358,46 @@ zlib stream's level hint is 0 with this strategy and was 2; the 8- and 16-bit fi
 Not measured: Windows and macOS (same libpng and zlib sources, CI only). Not changed: TIFF (LZW / Deflate
 with predictor) and JPEG encoding, and the full-file read-back that verifies every export.
 
+### 3.10 Split search of merged components: coarse stage as a sweep (U074), cloud Linux VM
+Machine: cloud Linux VM, 4 vCPU Xeon 2.3 GHz, 15 GB RAM, g++ 13, Release (`-O3`). Before = c5c6aed (U073), after
+= this commit. Wall time of `fkcli detect FILE --expected 0 --json`, best of 3. The detection JSON without its
+timings is the same before and after for every file.
+
+| File | Before | After |
+| --- | --- | --- |
+| `32840025.jpg`, a film photo without prints, 3129 × 2074 (one pass of 2.9 s was the split search) | 3.73 s | 1.62 s |
+| `32820036.jpg`, no prints | 2.00 s | 1.33 s |
+| `32820016.jpg`, no prints | 1.87 s | 1.18 s |
+| `32840024.jpg`, no prints | 2.83 s | 2.62 s |
+| `32810014.jpg`, no prints | 1.19 s | 1.10 s |
+| `corp11/scan_0020.tif`, touching prints, tagged | 3.94 s | 2.97 s |
+| `corp8/scan_0009.tif`, touching prints, tagged | 2.25 s | 1.90 s |
+| `touch/t12.tif`, `corp11/scan_0038.tif` | 1.68 s, 1.54 s | 1.63 s, 1.56 s |
+
+Where the time was (callgrind, `32840025.jpg`, RelWithDebInfo): 70 % of the instructions of the run in
+`splitByHull`, which tries to cut every component that is no card into card-sized parts. Its coarse stage tried
+about 2900 cuts (2 axes × 13 tilts × up to 113 positions); for each it classified up to 1200 boundary points
+and built the convex hulls of both sides, and the search calls itself for the parts of its four best cuts, three
+levels deep. After the change the whole run needs 22.8 G instructions instead of 56.7 G, and `splitByHull`
+9 G instead of 40 G.
+
+The change: for one tilt the signed distance of a point from the cut can only fall as the cut moves along the
+axis. A point therefore enters the low part once and leaves the high part once; both steps are found by
+bisection with the expression that classified the point before. Each part's hull then grows from its hull one
+step earlier and the points that came in (hull(hull(A) ∪ B) = hull(A ∪ B), exact for integer pixel corners), the
+low part sweeping up and the high part sweeping down. The refinement of the four best cuts, their ranking
+(#105) and the recursion are as before.
+
+Same results: the earlier coarse search stays in the library as the reference (`coarseCuts(..., reference)`),
+and `SplitSearch.*` requires both to return the same cuts, bit for bit, for 36 outlines (touching prints of
+three film types at two scales, with and without ragged edges, and random shapes); five deliberate errors in
+the sweep each turn it red. Detection JSON identical for the 273 corpus scans and the 395 single files. Core
+tests 362/362; the 32 detection tests also under ASan + UBSan. Sweeps of all files (RelWithDebInfo, 4 at a
+time): 2 min 16 s → 2 min 10 s and 1 min 38 s → 1 min 30 s; the gain is on the few files that reach the split
+search with large components.
+
+Not done: the refinement stage and the recursion still copy and sort all points of a part per call (about
+4 G of the remaining 9 G instructions). Windows and macOS: by CI only.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
