@@ -402,6 +402,89 @@ TEST(Detection, SnapToEdgesLeavesAnUnmeasuredSideInPlace) {
             << "pulled, corner " << k;
 }
 
+// #128: snapping keeps a side the user moved in onto the true edge (detection was too large there), and a box
+// moved onto another print snaps to that print, although the detected outline is passed
+TEST(Detection, SnapKeepsASideTheUserMovedInFromADetectionThatWasTooLarge) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    const auto p = writeScene(dir, s, "two.tif");
+    const auto d = detect(p, 2);
+    ASSERT_EQ(d.res.items.size(), 2u);
+    CancelToken c;
+    const DetectedItem& a = d.res.items[0];
+    auto ref = snapToEdges(*d.src, a, d.res.dpiUsed, c);
+    ASSERT_TRUE(ref.ok());
+    for (size_t side = 0; side < 4; ++side) {
+        Shape wrong = ref->outer; // what detection had: this side 60 px too far out
+        const Vec2 out = (wrong.quad.p[side] + wrong.quad.p[(side + 1) % 4]) * 0.5 - centroid(wrong);
+        const Vec2 step = out * (60.0 / std::hypot(out.x, out.y));
+        wrong.quad.p[side] = wrong.quad.p[side] + step;
+        wrong.quad.p[(side + 1) % 4] = wrong.quad.p[(side + 1) % 4] + step;
+        DetectedItem seed = a;
+        seed.outer = ref->outer; // the user put the side on the edge
+        auto snapped = snapToEdges(*d.src, seed, d.res.dpiUsed, c, &wrong);
+        ASSERT_TRUE(snapped.ok());
+        for (size_t k = 0; k < 4; ++k)
+            EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - ref->outer.quad.p[k].x,
+                                 snapped->outer.quad.p[k].y - ref->outer.quad.p[k].y),
+                      2.0)
+                << "side " << side << ", corner " << k;
+    }
+}
+
+// #119: a side pulled into the paper, where it has no edge to find, comes back to the detected side
+TEST(Detection, SnapBringsASidePulledIntoThePaperBack) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    const auto p = writeScene(dir, s, "two.tif");
+    const auto d = detect(p, 2);
+    ASSERT_EQ(d.res.items.size(), 2u);
+    CancelToken c;
+    const DetectedItem& a = d.res.items[0];
+    auto ref = snapToEdges(*d.src, a, d.res.dpiUsed, c);
+    ASSERT_TRUE(ref.ok());
+    for (double pull : {20.0, 80.0})
+        for (size_t side = 0; side < 4; ++side) {
+            DetectedItem seed = a;
+            seed.outer = ref->outer;
+            const Vec2 in =
+                centroid(seed.outer) - (seed.outer.quad.p[side] + seed.outer.quad.p[(side + 1) % 4]) * 0.5;
+            const Vec2 step = in * (pull / std::hypot(in.x, in.y));
+            seed.outer.quad.p[side] = seed.outer.quad.p[side] + step;
+            seed.outer.quad.p[(side + 1) % 4] = seed.outer.quad.p[(side + 1) % 4] + step;
+            auto snapped = snapToEdges(*d.src, seed, d.res.dpiUsed, c, &ref->outer);
+            ASSERT_TRUE(snapped.ok());
+            for (size_t k = 0; k < 4; ++k)
+                EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - ref->outer.quad.p[k].x,
+                                     snapped->outer.quad.p[k].y - ref->outer.quad.p[k].y),
+                          3.0)
+                    << "pull " << pull << ", side " << side << ", corner " << k;
+        }
+}
+
+TEST(Detection, SnapOfABoxMovedOntoAnotherPrintFindsThatPrint) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    const auto p = writeScene(dir, s, "two.tif");
+    const auto d = detect(p, 2);
+    ASSERT_EQ(d.res.items.size(), 2u);
+    CancelToken c;
+    const DetectedItem &a = d.res.items[0], &b = d.res.items[1];
+    auto refB = snapToEdges(*d.src, b, d.res.dpiUsed, c);
+    ASSERT_TRUE(refB.ok());
+    DetectedItem seed = b;
+    seed.outer = refB->outer; // the user dragged A's box onto B, roughly on its edges
+    for (auto& q : seed.outer.quad.p)
+        q = q + Vec2{6, -5};
+    auto snapped = snapToEdges(*d.src, seed, d.res.dpiUsed, c, &a.outer);
+    ASSERT_TRUE(snapped.ok());
+    for (size_t k = 0; k < 4; ++k)
+        EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - refB->outer.quad.p[k].x,
+                             snapped->outer.quad.p[k].y - refB->outer.quad.p[k].y),
+                  3.0)
+            << "corner " << k;
+}
+
 // #127 (and its mirror #107): one print with a little background in a file without a usable resolution is
 // typed by how well it fits a card, not by which card size is tried first. Instax Square (72 x 86, picture
 // 62) and Polaroid 600 (88 x 107, picture 79) have nearly the same shape.

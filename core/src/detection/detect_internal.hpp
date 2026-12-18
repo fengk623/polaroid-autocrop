@@ -80,6 +80,7 @@ struct RefineStats {
     int sidesLocked = 0;      ///< sides abutting a neighbour or the scan border (kept at the proxy estimate)
     bool measured = false;    ///< at least one outer side was measured (stats above are meaningful)
     int sidesKept = 0;        ///< sides that could not be refined (proxy estimate kept)
+    std::array<bool, 4> sideMeasured{}; ///< outer side s was fitted to measured edge points
     double innerValidFraction = 0;
 };
 

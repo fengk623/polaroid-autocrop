@@ -552,6 +552,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                 shift = o;
             }
             finalLines[s] = Line{L.p - perp(L.d) * (shift + safetyPx), L.d};
+            st.sideMeasured[static_cast<size_t>(s)] = true;
         }
         st.measured = linesTotal > 0;
         st.validFraction = linesTotal ? static_cast<double>(validTotal) / linesTotal : 0.0;
@@ -662,50 +663,94 @@ namespace fk {
 
 Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, double dpi,
                                  const CancelToken& cancel, const Shape* detectedOuter) {
-    std::vector<DetectedItem> items{seed};
-    if (detectedOuter && detectedOuter->kind == ShapeKind::quad && seed.outer.kind == ShapeKind::quad) {
-        // per side, the outer of the seed's and the detected side (outward = away from the seed's centre)
-        const Vec2 c = centroid(seed.outer);
-        std::array<Line, 4> sides;
-        for (size_t s = 0; s < 4; ++s) {
-            const auto lineOf = [&](const Shape& q) {
-                const Vec2 a = q.quad.p[s], b = q.quad.p[(s + 1) % 4];
-                return Line{a, normalized(b - a)};
-            };
-            const Line mine = lineOf(seed.outer), found = lineOf(*detectedOuter);
-            const double dm = std::abs(signedDistance(mine, c)), df = std::abs(signedDistance(found, c));
-            sides[s] = df > dm ? found : mine;
-        }
-        std::array<Vec2, 4> corners;
-        bool ok = true;
-        for (size_t s = 0; s < 4 && ok; ++s) {
-            auto p = intersect(sides[(s + 3) % 4], sides[s]);
-            if (p)
-                corners[s] = *p;
-            else
-                ok = false;
-        }
-        if (ok) {
-            Shape start = Shape::fromQuad(normalizeQuad(corners));
-            if (isValid(start)) items[0].outer = start;
-        }
-    }
-    std::vector<detail::RefineStats> st;
     const int scale = std::max(1, static_cast<int>(std::round(dpi / 300.0)));
     // #119/#121: one pass searches a window around where the side starts; a side pulled far inside the paper
     // may stop short, so the pass repeats from its own result (at most 3 times) until no corner moves more
-    // than half a pixel: snapping then gives the same edge from any nearby start
-    for (int pass = 0; pass < 3; ++pass) {
-        const Shape before = items[0].outer;
-        FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}, nullptr, true));
-        if (before.kind != ShapeKind::quad || items[0].outer.kind != ShapeKind::quad) break;
-        double moved = 0;
-        for (size_t i = 0; i < 4; ++i)
-            moved = std::max(moved, std::hypot(items[0].outer.quad.p[i].x - before.quad.p[i].x,
-                                               items[0].outer.quad.p[i].y - before.quad.p[i].y));
-        if (moved < 0.5) break;
+    // than half a pixel. A side with no edge to measure stays where it is.
+    struct Snapped {
+        DetectedItem item;
+        std::array<bool, 4> measured{};
+    };
+    const auto snapFrom = [&](const DetectedItem& start) -> Result<Snapped> {
+        std::vector<DetectedItem> items{start};
+        std::vector<detail::RefineStats> st;
+        for (int pass = 0; pass < 3; ++pass) {
+            const Shape before = items[0].outer;
+            FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}, nullptr, true));
+            if (before.kind != ShapeKind::quad || items[0].outer.kind != ShapeKind::quad) break;
+            double moved = 0;
+            for (size_t i = 0; i < 4; ++i)
+                moved = std::max(moved, std::hypot(items[0].outer.quad.p[i].x - before.quad.p[i].x,
+                                                   items[0].outer.quad.p[i].y - before.quad.p[i].y));
+            if (moved < 0.5) break;
+        }
+        return Snapped{items[0], st.empty() ? std::array<bool, 4>{} : st[0].sideMeasured};
+    };
+    auto mine = snapFrom(seed);
+    if (!mine) return mine.error();
+    // #119/#128: with the detected outline known and the box still on that print, the search also runs from
+    // the detected sides (where they lie further out than the user's). Per side: an edge found from only one
+    // start wins; found from both, the outer one (a side pulled into the paper may stop on the picture's
+    // edge; the paper's edge is outside it); found from neither, the user's side. So a side the user put on
+    // the true edge inside a too-large detection stays, a side pulled into the paper comes back out, and a
+    // box moved onto another print snaps to that print.
+    const Shape& u = mine->item.outer;
+    if (!detectedOuter || detectedOuter->kind != ShapeKind::quad || seed.outer.kind != ShapeKind::quad ||
+        u.kind != ShapeKind::quad || !contains(*detectedOuter, centroid(seed.outer)))
+        return mine->item;
+    const auto lineOf = [](const Shape& q, size_t s) {
+        const Vec2 a = q.quad.p[s], b = q.quad.p[(s + 1) % 4];
+        return Line{a, normalized(b - a)};
+    };
+    const Vec2 c = centroid(seed.outer);
+    std::array<Line, 4> outerStart;
+    bool differs = false;
+    for (size_t s = 0; s < 4; ++s) {
+        const Line m = lineOf(seed.outer, s), f = lineOf(*detectedOuter, s);
+        const bool detectedOut = std::abs(signedDistance(f, c)) > std::abs(signedDistance(m, c)) + 0.5;
+        outerStart[s] = detectedOut ? f : m;
+        differs = differs || detectedOut;
     }
-    return items[0];
+    if (!differs) return mine->item;
+    std::array<Vec2, 4> corners;
+    for (size_t s = 0; s < 4; ++s) {
+        auto p = intersect(outerStart[(s + 3) % 4], outerStart[s]);
+        if (!p) return mine->item;
+        corners[s] = *p;
+    }
+    DetectedItem fromDetected = seed;
+    fromDetected.outer = Shape::fromQuad(normalizeQuad(corners));
+    if (!isValid(fromDetected.outer)) return mine->item;
+    auto theirs = snapFrom(fromDetected);
+    if (!theirs) return theirs.error();
+    const Shape& v = theirs->item.outer;
+    if (v.kind != ShapeKind::quad) return mine->item;
+    // an edge found from the detected side confirms it only near it: further away it is another print's edge
+    // or the picture's (#128: a neighbour 23 px beyond a side detected 60 px too far out)
+    const double confirmPx = std::max(8.0, dpi / 25.4);
+    std::array<Line, 4> sides;
+    for (size_t s = 0; s < 4; ++s) {
+        const Line lu = lineOf(u, s), lv = lineOf(v, s), ld = lineOf(*detectedOuter, s);
+        const Vec2 mid = (v.quad.p[s] + v.quad.p[(s + 1) % 4]) * 0.5;
+        const bool confirms = std::abs(signedDistance(ld, mid)) <= confirmPx;
+        if (mine->measured[s] && theirs->measured[s])
+            sides[s] =
+                confirms && std::abs(signedDistance(lv, c)) > std::abs(signedDistance(lu, c)) ? lv : lu;
+        else if (mine->measured[s])
+            sides[s] = lu;
+        else if (theirs->measured[s])
+            sides[s] = confirms ? lv : lu;
+        else
+            sides[s] = outerStart[s]; // no edge anywhere: never inside the detected side (no cut)
+    }
+    for (size_t s = 0; s < 4; ++s) {
+        auto p = intersect(sides[(s + 3) % 4], sides[s]);
+        if (!p) return mine->item;
+        corners[s] = *p;
+    }
+    DetectedItem out = mine->item;
+    out.outer = Shape::fromQuad(normalizeQuad(corners));
+    return isValid(out.outer) ? out : mine->item;
 }
 
 } // namespace fk

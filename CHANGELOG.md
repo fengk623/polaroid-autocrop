@@ -75,9 +75,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Snap to edges repeats its search from its own result (at most 3 passes) until no corner moves more than half
   a pixel, so a corner pulled into the paper snaps to the same edge as the detected one (#119, #121).
   A side that snapping cannot measure (no edge found, e.g. in a dark shadow band) now stays where it is;
-  before, each pass pushed it out by about 3 px (#119). Each side starts from the outer of where it is and
-  where detection put it, so a side pulled into the paper that has no edge to measure goes back out instead
-  of cutting the print (#119).
+  before, each pass pushed it out by about 3 px (#119). With the detected outline known and the box still
+  on that print, snapping also searches from the detected sides: an edge found near the detected side wins
+  over one the user's side stopped on inside the paper, a side the user put on the true edge of a too-large
+  detection stays, a box moved onto another print snaps to that print, and a side with no edge anywhere never
+  ends inside the detected side (#119, #128).
 - Detection (#127): one print with a little background in a file without a usable resolution is typed by
   the card it fits best (card shape and picture size), not by which card size is tried first: an Instax
   Square is no longer reported as a Polaroid 600 at the wrong resolution.
