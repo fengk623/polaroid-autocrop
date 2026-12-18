@@ -381,6 +381,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
     const int wanted = detail::decodeThreadsFor(decodeBytes);
     std::mutex progressMutex;
     size_t needsDone = 0;
+    const bool linear = detail::linearEncoded(info); // #112
     auto passSt = detail::runPartsInParallel(
         src, wanted,
         [&](ImageSource& reader, int part, int parts, const std::function<bool()>& stopped) -> Status {
@@ -409,6 +410,9 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                         }
                     }
                     if (gray) v[1] = v[2] = v[0];
+                    if (linear)
+                        for (float& x : v)
+                            x = detail::encodeSrgb(x);
                     std::memcpy(samples[nd.sample].v, v, sizeof(v));
                 }
                 std::lock_guard<std::mutex> lk(progressMutex);

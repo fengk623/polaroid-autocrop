@@ -18,9 +18,29 @@ LabImage toLab(const Proxy& p) {
     lab.w = p.width;
     lab.h = p.height;
     lab.v.resize(p.rgb.size());
-    for (size_t i = 0; i < p.rgb.size(); i += 3)
-        srgbToLab(&p.rgb[i], &lab.v[i]);
+    for (size_t i = 0; i < p.rgb.size(); i += 3) {
+        if (p.linearSource) {
+            const float e[3] = {encodeSrgb(p.rgb[i]), encodeSrgb(p.rgb[i + 1]), encodeSrgb(p.rgb[i + 2])};
+            srgbToLab(e, &lab.v[i]);
+        } else {
+            srgbToLab(&p.rgb[i], &lab.v[i]);
+        }
+    }
     return lab;
+}
+
+bool linearEncoded(const ImageInfo& info) {
+    if (info.icc.empty() || info.channels < 3) return false;
+    auto prof = Profile::fromIcc(info.icc);
+    if (!prof || !prof->isRgb()) return false;
+    PixelLayout f32;
+    f32.bits = 32;
+    auto t = Transform::create(*prof, f32, Profile::sRGB(), f32, Intent::relative_colorimetric, false);
+    if (!t) return false;
+    const float in[3] = {0.5f, 0.5f, 0.5f};
+    float out[3] = {0, 0, 0};
+    t->apply(in, out, 1);
+    return (out[0] + out[1] + out[2]) / 3.f > 0.65f;
 }
 
 void sampleLab(const LabImage& lab, Vec2 p, float out[3]) {

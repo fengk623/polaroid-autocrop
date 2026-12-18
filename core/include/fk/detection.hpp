@@ -32,7 +32,10 @@ struct Proxy {
     int64_t width = 0, height = 0;
     int scale = 1; ///< full-resolution pixels per proxy pixel (box filter)
     int64_t sourceWidth = 0, sourceHeight = 0;
-    std::vector<float> rgb;       ///< width*height*3
+    std::vector<float> rgb; ///< width*height*3
+    /// #112: the source stores linear light (a Linear DNG, a linear TIFF): detection encodes values like sRGB
+    /// before measuring colour differences, as for any gamma-encoded scan. Display conversion ignores it.
+    bool linearSource = false;
     std::shared_ptr<void> ticket; ///< BufferAccounting registration (MemCategory::proxy)
     const float* px(int64_t x, int64_t y) const {
         return rgb.data() + (static_cast<size_t>(y) * width + x) * 3;

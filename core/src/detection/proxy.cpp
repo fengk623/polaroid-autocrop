@@ -1,4 +1,5 @@
 // Proxy generation: exact box filter while streaming rows (RFC-0004 stage A, ADR-0014).
+#include "detect_internal.hpp"
 #include "fk/detection.hpp"
 #include "parallel_read.hpp"
 
@@ -97,6 +98,7 @@ Result<Proxy> buildProxy(ImageSource& src, int longSide, const CancelToken& canc
             return {};
         });
     if (!st) return st.error();
+    p.linearSource = detail::linearEncoded(in);
     report(progress, 1.0, "proxy");
     return p;
 }

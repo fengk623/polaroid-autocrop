@@ -49,6 +49,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Recovery dialog closes when its last entry is discarded (#117). Error messages keep a library's own text
   (JSON parser, libtiff) out of the UI and in the log; the backup hint is translated (#114). The project name
   is no longer cut to "Untitl…" at 150 % (#120).
+- Detection (#112): a scan with a linear tone curve (Linear DNG, linear TIFF) is measured as if gamma-encoded,
+  so it gets the same boxes and confidence as the same picture in a TIFF.
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own

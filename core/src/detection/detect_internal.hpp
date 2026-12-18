@@ -4,6 +4,7 @@
 #include "cv.hpp"
 #include "fk/detection.hpp"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,13 @@ struct LabImage {
     const float* at(int64_t x, int64_t y) const { return v.data() + (static_cast<size_t>(y) * w + x) * 3; }
 };
 LabImage toLab(const Proxy& p);
+/// #112: true when the image's profile has a (near) linear tone curve: mid grey 0.5 lands above 0.65 in sRGB.
+bool linearEncoded(const ImageInfo& info);
+/// Linear light [0,1] → sRGB encoding.
+inline float encodeSrgb(float v) {
+    v = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+    return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+}
 /// Bilinear sample with edge clamping.
 void sampleLab(const LabImage& lab, Vec2 p, float out[3]);
 inline float deltaE(const float* a, const float* b) {
