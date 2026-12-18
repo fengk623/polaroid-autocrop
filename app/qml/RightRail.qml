@@ -19,7 +19,7 @@ Rectangle {
         qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left"), qsTr("Shape"), qsTr("Print upright"), qsTr("Outward"),
         qsTr("Format"), qsTr("Bit depth"), qsTr("Compression"), qsTr("Quality"), qsTr("Geometry"), qsTr("Folder"),
         qsTr("Profile"), qsTr("Preset"), qsTr("Edge"), qsTr("Feather"), qsTr("Inset"), qsTr("Mode"), qsTr("Unit"),
-        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Color"), qsTr("Read colors as")]
+        qsTr("Top / bottom"), qsTr("Width"), qsTr("Left / right"), qsTr("Ratio"), qsTr("Min margin"), qsTr("Color"), qsTr("Read as")]
     readonly property int widestLabel: {
         let m = 0
         for (const t of labelTexts) m = Math.max(m, labelMetrics.advanceWidth(t))
@@ -393,7 +393,7 @@ Rectangle {
                         // F12 (U066): a scan without a profile: how its colors are read (this scan only)
                         FieldRow {
                             visible: App.currentScan.untagged === true
-                            label: qsTr("Read colors as"); labelWidth: rail.lw
+                            label: qsTr("Read as"); labelWidth: rail.lw
                             FkCombo {
                                 objectName: "scanColorReadAs"
                                 Layout.fillWidth: true
