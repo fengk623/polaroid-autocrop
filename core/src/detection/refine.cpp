@@ -657,7 +657,19 @@ Result<DetectedItem> snapToEdges(ImageSource& src, const DetectedItem& seed, dou
     std::vector<DetectedItem> items{seed};
     std::vector<detail::RefineStats> st;
     const int scale = std::max(1, static_cast<int>(std::round(dpi / 300.0)));
-    FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}));
+    // #119/#121: one pass searches a window around where the side starts; a side pulled far inside the paper
+    // may stop short, so the pass repeats from its own result (at most 3 times) until no corner moves more
+    // than half a pixel: snapping then gives the same edge from any nearby start
+    for (int pass = 0; pass < 3; ++pass) {
+        const Shape before = items[0].outer;
+        FK_TRY(detail::refineItems(src, items, dpi, scale, 1.0, st, cancel, {}));
+        if (before.kind != ShapeKind::quad || items[0].outer.kind != ShapeKind::quad) break;
+        double moved = 0;
+        for (size_t i = 0; i < 4; ++i)
+            moved = std::max(moved, std::hypot(items[0].outer.quad.p[i].x - before.quad.p[i].x,
+                                               items[0].outer.quad.p[i].y - before.quad.p[i].y));
+        if (moved < 0.5) break;
+    }
     return items[0];
 }
 

@@ -330,6 +330,36 @@ TEST(Detection, FindsAndContainsTwoTiltedPrints) {
     EXPECT_LT(centroid(d.res.items[0].outer).x, centroid(d.res.items[1].outer).x);
 }
 
+// #119/#121: Snap to edges gives the same outline from the detected corner and from that corner pulled
+// 8 px (and 16 px) into the paper.
+TEST(Detection, SnapToEdgesConvergesFromAPulledCorner) {
+    TempDir dir;
+    const Scene s = twoMinis();
+    const auto p = writeScene(dir, s, "two.tif");
+    const auto d = detect(p, 2);
+    ASSERT_EQ(d.res.items.size(), 2u);
+    CancelToken c;
+    for (const DetectedItem& it : d.res.items) {
+        auto ref = snapToEdges(*d.src, it, d.res.dpiUsed, c);
+        ASSERT_TRUE(ref.ok());
+        const Vec2 centre = centroid(it.outer);
+        for (double pull : {8.0, 16.0}) {
+            DetectedItem moved = it;
+            Vec2& corner = moved.outer.quad.p[0];
+            const Vec2 inward = centre - corner;
+            const double len = std::hypot(inward.x, inward.y);
+            corner = corner + inward * (pull * std::sqrt(2.0) / len);
+            auto snapped = snapToEdges(*d.src, moved, d.res.dpiUsed, c);
+            ASSERT_TRUE(snapped.ok());
+            for (size_t k = 0; k < 4; ++k)
+                EXPECT_LE(std::hypot(snapped->outer.quad.p[k].x - ref->outer.quad.p[k].x,
+                                     snapped->outer.quad.p[k].y - ref->outer.quad.p[k].y),
+                          2.0)
+                    << "corner " << k << " after a pull of " << pull << " px";
+        }
+    }
+}
+
 // Perf audit #4 (U038a): the proxy and stage B decode row ranges in parallel with one reader each; the
 // detection must be the same, value for value, as the serial pass.
 TEST(Detection, ParallelDecodingGivesIdenticalDetection) {

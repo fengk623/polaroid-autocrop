@@ -56,6 +56,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   so it gets the same boxes and confidence as the same picture in a TIFF.
 - Self-test: runs in English unless its settings name a language (#111); FK-011 prints every condition
   (#118). Japanese: a shorter "export with real frame" button for the 280 px rail (#109).
+- Snap to edges repeats its search from its own result (at most 3 passes) until no corner moves more than half
+  a pixel, so a corner pulled into the paper snaps to the same edge as the detected one (#119, #121).
 - Detection (#107): a Polaroid cropped to its card is no longer taken for an Instax Square or for part of its
   picture: the scale probe also tries each card at exactly the scan's size, and that guess wins over a single
   weaker print inside it whose picture area or edge was not found (a whole card with a margin keeps its own
