@@ -71,6 +71,46 @@ LabImage toLab(const Proxy& p) {
     return lab;
 }
 
+cv::ImageF distanceFromSurfaces(const LabImage& lab, const std::array<std::array<double, 6>, 3>& poly) {
+    cv::ImageF dist(lab.w, lab.h);
+    // U083: a pixel's distance depends on that pixel only; the rows run on the detection threads, which are
+    // idle while stage A runs
+    parallelFor(
+        lab.h,
+        [&](int64_t y) {
+            for (int64_t x = 0; x < lab.w; ++x) {
+                float b[3];
+                surfacesAt(poly, lab.w, lab.h, x, y, b);
+                dist.at(x, y) = deltaE(lab.at(x, y), b);
+            }
+        },
+        detectThreads());
+    return dist;
+}
+
+void thresholdMasks(const cv::ImageF& dist, double thr, double thrWeak, cv::Mask& strong, cv::Mask& weak) {
+    strong = cv::Mask(dist.w, dist.h);
+    weak = cv::Mask(dist.w, dist.h);
+    for (size_t i = 0; i < dist.v.size(); ++i) {
+        strong.v[i] = dist.v[i] > thr ? 1 : 0;
+        weak.v[i] = dist.v[i] > thrWeak ? 1 : 0;
+    }
+}
+
+cv::Mask foregroundOfPass(const cv::Mask& strongOfStageA, const cv::Mask& weakOfStageA, int rOpen, int rClose,
+                          int rWide) {
+    cv::Mask strong = strongOfStageA, mask = weakOfStageA;
+    cv::openMask(strong, rOpen);
+    // weak pixels: close first (a faint frame is speckled with noise holes), then a wide opening (frames
+    // are ≥ 4 mm wide; dust and scratches are thin)
+    cv::closeMask(mask, rClose);
+    cv::openMask(mask, rWide);
+    cv::keepComponentsWith(mask, strong); // weak components that hold a strong pixel
+    cv::closeMask(mask, rClose);
+    cv::fillHoles(mask);
+    return mask;
+}
+
 bool linearEncoded(const ImageInfo& info) {
     if (info.icc.empty() || info.channels < 3) return false;
     auto prof = Profile::fromIcc(info.icc);
@@ -107,11 +147,7 @@ struct Background {
     std::array<std::array<double, 6>, 3> poly{}; ///< L, a, b surfaces over normalised coords
     double noise = 1.0;                          ///< σ of ΔE on background
     int64_t w = 1, h = 1;
-    void at(int64_t x, int64_t y, float out[3]) const {
-        const double u = 2.0 * (x + 0.5) / w - 1.0, v = 2.0 * (y + 0.5) / h - 1.0;
-        for (int c = 0; c < 3; ++c)
-            out[c] = static_cast<float>(cv::evalPoly2(poly[c], u, v));
-    }
+    void at(int64_t x, int64_t y, float out[3]) const { detail::surfacesAt(poly, w, h, x, y, out); }
 };
 
 Background modelBackground(const LabImage& lab) {
@@ -1740,6 +1776,8 @@ struct StageA {
     Background bg;
     cv::ImageF dist{0, 0};
     double thr = 0, thrWeak = 0;
+    /// U083: dist > thr and dist > thrWeak per pixel (1 or 0), the masks every pass starts from
+    cv::Mask strong{0, 0}, weak{0, 0};
     /// #97: foreground found by sharpness instead of by difference from the background (composed shots)
     std::optional<cv::Mask> sharpMask;
 };
@@ -2495,22 +2533,18 @@ StageA stageA(const Proxy& proxy) {
     a.lab = detail::toLab(proxy);
     const LabImage& lab = a.lab;
     a.bg = modelBackground(lab);
-    a.dist = cv::ImageF(lab.w, lab.h);
+    a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
     std::vector<float> sample;
-    sample.reserve(static_cast<size_t>(lab.w * lab.h / 4 + 1));
+    sample.reserve(static_cast<size_t>(lab.w * lab.h / 2 + 1));
     for (int64_t y = 0; y < lab.h; ++y)
-        for (int64_t x = 0; x < lab.w; ++x) {
-            float b[3];
-            a.bg.at(x, y, b);
-            const float d = detail::deltaE(lab.at(x, y), b);
-            a.dist.at(x, y) = d;
-            if (((x ^ y) & 1) == 0) sample.push_back(std::min(d, 100.0f));
-        }
+        for (int64_t x = 0; x < lab.w; ++x)
+            if (((x ^ y) & 1) == 0) sample.push_back(std::min(a.dist.at(x, y), 100.0f));
     const double otsu = cv::otsuThreshold(sample, 100.0);
     a.thr = std::max(6.0 * a.bg.noise + 3.0, std::min(otsu, 20.0));
     // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
     // when their cleaned component touches a strong component.
     a.thrWeak = std::min(a.thr, std::max(3.5 * a.bg.noise + 1.5, 2.5));
+    detail::thresholdMasks(a.dist, a.thr, a.thrWeak, a.strong, a.weak);
     return a;
 }
 
@@ -2556,31 +2590,11 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         const StageA& sa = pre ? *pre : *own;
         const LabImage& lab = sa.lab;
         const Background& bg = sa.bg;
-        const cv::ImageF& dist = sa.dist;
-        const double thr = sa.thr, thrWeak = sa.thrWeak;
         const int rOpen = std::max(1, static_cast<int>(std::lround(0.3 / mmpp)));
         const int rClose = std::max(1, static_cast<int>(std::lround(0.6 / mmpp)));
-        cv::Mask strong(lab.w, lab.h), mask(lab.w, lab.h);
-        for (size_t i = 0; i < mask.v.size(); ++i) {
-            strong.v[i] = dist.v[i] > thr ? 1 : 0;
-            mask.v[i] = dist.v[i] > thrWeak ? 1 : 0;
-        }
-        cv::openMask(strong, rOpen);
-        // weak pixels: close first (a faint frame is speckled with noise holes), then a wide opening (frames
-        // are ≥ 4 mm wide; dust and scratches are thin)
-        cv::closeMask(mask, rClose);
-        cv::openMask(mask, std::max(rOpen, static_cast<int>(std::lround(1.0 / mmpp))));
-        {
-            std::vector<int32_t> wl;
-            const auto wc = cv::connectedComponents(mask, wl, false); // labels only
-            std::vector<uint8_t> keep(wc.size() + 1, 0);
-            for (size_t i = 0; i < mask.v.size(); ++i)
-                if (strong.v[i] && wl[i] > 0) keep[wl[i]] = 1;
-            for (size_t i = 0; i < mask.v.size(); ++i)
-                mask.v[i] = wl[i] > 0 && keep[wl[i]] ? 1 : 0;
-        }
-        cv::closeMask(mask, rClose);
-        cv::fillHoles(mask);
+        // U083: the two thresholded masks are the same for every resolution; stage A made them once
+        cv::Mask mask = detail::foregroundOfPass(sa.strong, sa.weak, rOpen, rClose,
+                                                 std::max(rOpen, static_cast<int>(std::lround(1.0 / mmpp))));
         if (sa.sharpMask) mask = *sa.sharpMask;
         finalMask = mask;
         std::vector<int32_t> labels;
