@@ -710,6 +710,174 @@ TEST(Detection, LabOfTheProxyIsTheOneOfEachPixel) {
     EXPECT_NEAR(a[0], 53.39, 0.01); // L* of sRGB mid grey
 }
 
+// U083: the distance of every proxy pixel from the background surfaces is computed row by row on the
+// detection threads. Every value is the one of the earlier loop, which went through the pixels in reading
+// order on one thread: equal bit for bit, for surfaces with all six coefficients, on 1 to 8 threads.
+TEST(Detection, DistanceFromTheBackgroundIsTheOneOfEachPixel) {
+    uint32_t seed = 83;
+    const auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    struct Size {
+        int64_t w, h;
+    };
+    int cases = 0;
+    for (const Size& s : std::vector<Size>{{1, 1}, {9, 1}, {1, 9}, {2, 2}, {301, 217}, {64, 400}}) {
+        detail::LabImage lab;
+        lab.w = s.w;
+        lab.h = s.h;
+        lab.v.resize(static_cast<size_t>(s.w * s.h) * 3);
+        for (size_t i = 0; i < lab.v.size(); i += 3) {
+            lab.v[i] = static_cast<float>(100.0 * rnd());
+            lab.v[i + 1] = static_cast<float>(60.0 * rnd() - 30.0);
+            lab.v[i + 2] = static_cast<float>(60.0 * rnd() - 30.0);
+        }
+        for (int kind = 0; kind < 3; ++kind) {
+            // 0 = a flat background, 1 = tilted, 2 = all six coefficients of each channel
+            std::array<std::array<double, 6>, 3> poly{};
+            for (int c = 0; c < 3; ++c) {
+                poly[static_cast<size_t>(c)][0] = c == 0 ? 80.0 * rnd() + 10.0 : 20.0 * rnd() - 10.0;
+                for (int k = 1; k < (kind == 0 ? 1 : kind == 1 ? 3 : 6); ++k)
+                    poly[static_cast<size_t>(c)][static_cast<size_t>(k)] = 12.0 * rnd() - 6.0;
+            }
+            std::vector<float> want(static_cast<size_t>(s.w * s.h));
+            for (int64_t y = 0; y < s.h; ++y)
+                for (int64_t x = 0; x < s.w; ++x) {
+                    const double u = 2.0 * (x + 0.5) / s.w - 1.0, v = 2.0 * (y + 0.5) / s.h - 1.0;
+                    float b[3];
+                    for (int c = 0; c < 3; ++c)
+                        b[c] = static_cast<float>(cv::evalPoly2(poly[static_cast<size_t>(c)], u, v));
+                    const float* a = lab.at(x, y);
+                    const float d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
+                    want[static_cast<size_t>(y * s.w + x)] = std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
+                }
+            for (const int threads : {1, 2, 3, 8}) {
+                detail::setDetectThreads(threads);
+                const cv::ImageF dist = detail::distanceFromSurfaces(lab, poly);
+                const std::string at = std::to_string(s.w) + " x " + std::to_string(s.h) + ", kind " +
+                                       std::to_string(kind) + ", " + std::to_string(threads) + " threads";
+                EXPECT_EQ(dist.w, s.w) << at;
+                EXPECT_EQ(dist.h, s.h) << at;
+                ASSERT_EQ(dist.v.size(), want.size()) << at;
+                size_t different = 0, first = 0;
+                for (size_t i = 0; i < want.size(); ++i)
+                    if (std::memcmp(&dist.v[i], &want[i], sizeof(float)) != 0 && different++ == 0) first = i;
+                EXPECT_EQ(different, 0u)
+                    << at << ": first at pixel " << first << ", " << dist.v[first] << " for " << want[first];
+            }
+            detail::setDetectThreads(0);
+            ++cases;
+        }
+    }
+    EXPECT_EQ(cases, 18);
+}
+
+// U083: the foreground of a pass is made from the two masks stage A thresholded once, and the weak
+// components are filtered by their runs. The earlier steps, word for word, are the oracle: thresholds in the
+// pass, every weak component numbered, the ones holding a strong pixel kept. The pictures hold what the steps
+// are for: faint areas with and without a strong core, strong specks too thin to survive the opening, rings
+// (holes) and speckle. The test also counts the pictures in which leaving out the opening of the strong
+// pixels, or the filter, would change the mask, so that it cannot pass on pictures where they do nothing.
+TEST(Detection, ForegroundOfAPassIsTheOneOfTheEarlierSteps) {
+    uint32_t seed = 8301;
+    const auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    const double thr = 12.0, thrWeak = 5.0;
+    const auto earlier = [&](const cv::ImageF& dist, int rOpen, int rClose, int rWide, bool open,
+                             bool filter) {
+        cv::Mask strong(dist.w, dist.h), mask(dist.w, dist.h);
+        for (size_t i = 0; i < mask.v.size(); ++i) {
+            strong.v[i] = dist.v[i] > thr ? 1 : 0;
+            mask.v[i] = dist.v[i] > thrWeak ? 1 : 0;
+        }
+        if (open) cv::openMask(strong, rOpen);
+        cv::closeMask(mask, rClose);
+        cv::openMask(mask, rWide);
+        if (filter) {
+            std::vector<int32_t> wl;
+            const auto wc = cv::connectedComponents(mask, wl, false); // labels only
+            std::vector<uint8_t> keep(wc.size() + 1, 0);
+            for (size_t i = 0; i < mask.v.size(); ++i)
+                if (strong.v[i] && wl[i] > 0) keep[static_cast<size_t>(wl[i])] = 1;
+            for (size_t i = 0; i < mask.v.size(); ++i)
+                mask.v[i] = wl[i] > 0 && keep[static_cast<size_t>(wl[i])] ? 1 : 0;
+        }
+        cv::closeMask(mask, rClose);
+        cv::fillHoles(mask);
+        return mask;
+    };
+    struct Radii {
+        int open, close, wide;
+    };
+    int cases = 0, openingMatters = 0, filterMatters = 0, set = 0;
+    for (int picture = 0; picture < 24; ++picture) {
+        const int64_t w = 150 + static_cast<int64_t>(rnd() * 120), h = 110 + static_cast<int64_t>(rnd() * 90);
+        cv::ImageF dist(w, h);
+        for (float& v : dist.v)
+            v = static_cast<float>(3.0 * rnd()); // background noise below the weak threshold
+        const auto fill = [&](int64_t x0, int64_t y0, int64_t x1, int64_t y1, double lo, double hi) {
+            for (int64_t y = std::max<int64_t>(0, y0); y < std::min(h, y1); ++y)
+                for (int64_t x = std::max<int64_t>(0, x0); x < std::min(w, x1); ++x)
+                    dist.at(x, y) = static_cast<float>(lo + (hi - lo) * rnd());
+        };
+        for (int k = 0; k < 9; ++k) {
+            const int64_t bw = 14 + static_cast<int64_t>(rnd() * 40),
+                          bh = 14 + static_cast<int64_t>(rnd() * 40);
+            const int64_t x0 = static_cast<int64_t>(rnd() * static_cast<double>(w)) - 8,
+                          y0 = static_cast<int64_t>(rnd() * static_cast<double>(h)) - 8;
+            fill(x0, y0, x0 + bw, y0 + bh, 6.0, 11.0); // a faint area: weak only
+            switch (k % 4) {
+            case 0: // a strong core that survives the opening
+                fill(x0 + 3, y0 + 3, x0 + bw - 3, y0 + bh - 3, 14.0, 40.0);
+                break;
+            case 1: // a strong line one pixel wide: gone after the opening
+                fill(x0 + 2, y0 + bh / 2, x0 + bw - 2, y0 + bh / 2 + 1, 14.0, 40.0);
+                break;
+            case 2: // a ring with a strong band: a hole to fill
+                fill(x0 + 4, y0 + 4, x0 + bw - 4, y0 + bh - 4, 0.0, 3.0);
+                fill(x0, y0, x0 + bw, y0 + 3, 14.0, 40.0);
+                break;
+            default: // weak only
+                break;
+            }
+        }
+        for (int k = 0; k < 40; ++k) // speckle, strong and weak
+            dist.at(static_cast<int64_t>(rnd() * static_cast<double>(w - 1)),
+                    static_cast<int64_t>(rnd() * static_cast<double>(h - 1))) =
+                static_cast<float>(k % 2 ? 30.0 : 8.0);
+        dist.at(0, 0) = static_cast<float>(thr);     // exactly at a threshold: not above it
+        dist.at(1, 0) = static_cast<float>(thrWeak); // the same for the weak one
+        cv::Mask strong{0, 0}, weak{0, 0};
+        detail::thresholdMasks(dist, thr, thrWeak, strong, weak);
+        ASSERT_EQ(strong.w, w);
+        ASSERT_EQ(weak.h, h);
+        for (const Radii& r : {Radii{1, 1, 1}, Radii{1, 2, 3}, Radii{2, 4, 7}, Radii{3, 6, 10}}) {
+            const cv::Mask want = earlier(dist, r.open, r.close, r.wide, true, true);
+            const cv::Mask got = detail::foregroundOfPass(strong, weak, r.open, r.close, r.wide);
+            ASSERT_EQ(got.v, want.v) << "picture " << picture << ", radii " << r.open << " " << r.close << " "
+                                     << r.wide;
+            openingMatters += earlier(dist, r.open, r.close, r.wide, false, true).v != want.v ? 1 : 0;
+            filterMatters += earlier(dist, r.open, r.close, r.wide, true, false).v != want.v ? 1 : 0;
+            set += std::count(want.v.begin(), want.v.end(), uint8_t{1}) > 0 ? 1 : 0;
+            ++cases;
+        }
+        // stage A's masks are not changed by a pass
+        cv::Mask strongAgain{0, 0}, weakAgain{0, 0};
+        detail::thresholdMasks(dist, thr, thrWeak, strongAgain, weakAgain);
+        ASSERT_EQ(strong.v, strongAgain.v);
+        ASSERT_EQ(weak.v, weakAgain.v);
+        EXPECT_EQ(strong.at(0, 0), 0);
+        EXPECT_EQ(weak.at(1, 0), 0);
+    }
+    EXPECT_EQ(cases, 24 * 4);
+    EXPECT_GT(set, 80);            // the masks were not empty
+    EXPECT_GT(openingMatters, 40); // pictures in which the opening of the strong pixels decides
+    EXPECT_GT(filterMatters, 40);  // and in which the filter does
+}
+
 // #129: on a print turned about 45 degrees, the corner a quad lists first (the one nearest the scan's origin)
 // is another one after a small move. The sides of the user's box, of the detected outline and of the two
 // searches are matched as sides of the print all the same: a pulled side or corner comes back to the edge.

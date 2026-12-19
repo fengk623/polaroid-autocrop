@@ -59,6 +59,11 @@ struct Component {
 std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels,
                                            bool withBoundary = true);
 
+/// U083: clears every 8-connected component of `m` that holds no set pixel of `seed` (a mask of the same
+/// size) and sets the pixels of the others to 1: what the labels of connectedComponents(m) give, without the
+/// label image.
+void keepComponentsWith(Mask& m, const Mask& seed);
+
 std::vector<Vec2> convexHull(std::vector<Vec2> pts);
 /// The same hull for points already sorted with hullOrderLess (no sort; #104: the split search sorts once).
 std::vector<Vec2> convexHullSorted(std::vector<Vec2> pts);

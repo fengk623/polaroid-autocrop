@@ -56,6 +56,13 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.LabOfTheProxyIsTheOneOfEachPixel` keeps the earlier formulas as the oracle and requires
   `detail::toLab` to return the same values bit for bit, for proxies of few and of all different values, an
   sRGB and a linear source, sizes around a band's, on 1 to 8 threads.
+- The mask clean-up of a pass (thresholds once in stage A, weak areas filtered by their runs, U083):
+  `Detection.ForegroundOfAPassIsTheOneOfTheEarlierSteps` keeps the earlier steps (thresholds in the pass,
+  every weak component numbered) as the oracle and requires `detail::thresholdMasks` and
+  `detail::foregroundOfPass` to return the same mask pixel for pixel; it counts the pictures in which the
+  opening of the strong pixels and the filter decide. `CvMasks.ComponentsHoldingASeedAreKeptAsBefore` does
+  the same for `cv::keepComponentsWith` on masks and seeds around 8, 16 and 64 pixels, and
+  `Detection.DistanceFromTheBackgroundIsTheOneOfEachPixel` for the distances of stage A on 1 to 8 threads.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

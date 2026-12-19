@@ -6,6 +6,7 @@
 #include "pixel_ops.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -34,6 +35,30 @@ inline float deltaE(const float* a, const float* b) {
     const float d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
     return std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
 }
+
+/// A background model's colour at proxy pixel (x, y) of a w × h proxy: one quadratic surface per Lab channel
+/// (cv::evalPoly2) over the pixel centre's coordinates scaled to [−1, 1].
+inline void surfacesAt(const std::array<std::array<double, 6>, 3>& poly, int64_t w, int64_t h, int64_t x,
+                       int64_t y, float out[3]) {
+    const double u = 2.0 * (x + 0.5) / w - 1.0, v = 2.0 * (y + 0.5) / h - 1.0;
+    for (int c = 0; c < 3; ++c)
+        out[c] = static_cast<float>(cv::evalPoly2(poly[c], u, v));
+}
+/// U083: the colour difference (deltaE) of every pixel of `lab` from the background surfaces `poly`, the
+/// image stage A thresholds. The rows are computed on the detection threads; every value is the one of
+/// deltaE(lab.at(x, y), surfacesAt(…, x, y)) (Detection.DistanceFromTheBackgroundIsTheOneOfEachPixel).
+cv::ImageF distanceFromSurfaces(const LabImage& lab, const std::array<std::array<double, 6>, 3>& poly);
+
+/// U083: the pixels further from the background than `thr` (strong) and than `thrWeak` (weak), 1 or 0. They
+/// are the same for every resolution a file is tried at, so stage A makes them once.
+void thresholdMasks(const cv::ImageF& dist, double thr, double thrWeak, cv::Mask& strong, cv::Mask& weak);
+
+/// U083: the foreground of one pass from the two masks of stage A: the strong pixels opened by `rOpen`; the
+/// weak ones closed by `rClose` and opened by `rWide`, of which the components holding a strong pixel stay;
+/// closed by `rClose` again, holes filled. Pixel for pixel the mask of the earlier steps, which thresholded
+/// the distances in every pass and numbered every weak component
+/// (Detection.ForegroundOfAPassIsTheOneOfTheEarlierSteps).
+cv::Mask foregroundOfPass(const cv::Mask& strong, const cv::Mask& weak, int rOpen, int rClose, int rWide);
 
 /// U081: what the search for the picture's edges reads along one side of a print's rectangle `r` on the
 /// proxy (`sideProfiles` in detect.cpp). Side 0 is the top of the rectangle, 1 its right, 2 its bottom, 3 its

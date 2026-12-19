@@ -316,6 +316,97 @@ void fillHoles(Mask& m) {
     }
 }
 
+namespace {
+/// The next run of non-zero bytes of row[0, w) at or after x: [a, b), with x left at b; false when there is
+/// none. Eight bytes at a time while they are all zero or all non-zero (U083).
+bool nextRun(const uint8_t* row, int64_t w, int64_t& x, int64_t& a, int64_t& b) {
+    for (;;) {
+        while (x + 8 <= w) {
+            uint64_t v;
+            std::memcpy(&v, row + x, 8);
+            if (v != 0) break;
+            x += 8;
+        }
+        if (x >= w) return false;
+        if (row[x]) break;
+        ++x;
+    }
+    a = x;
+    for (;;) {
+        while (x + 8 <= w) {
+            uint64_t v;
+            std::memcpy(&v, row + x, 8);
+            // not 0 exactly when one of the eight bytes is 0
+            if (((v - 0x0101010101010101ULL) & ~v & 0x8080808080808080ULL) != 0) break;
+            x += 8;
+        }
+        if (x >= w || !row[x]) break;
+        ++x;
+    }
+    b = x;
+    return true;
+}
+} // namespace
+
+void keepComponentsWith(Mask& m, const Mask& seed) {
+    if (seed.w != m.w || seed.h != m.h) { // a seed of another size holds nothing
+        std::fill(m.v.begin(), m.v.end(), uint8_t{0});
+        return;
+    }
+    // U083: the runs and their joins are the ones of connectedComponents, without its label image: a run
+    // only notes whether it holds a set pixel of `seed`, and a join passes that on to the root
+    struct Run {
+        int32_t x0, x1; ///< [x0, x1)
+        int32_t label;  ///< provisional
+    };
+    const int64_t w = m.w, h = m.h;
+    std::vector<Run> runs;
+    std::vector<size_t> rowStart(static_cast<size_t>(h) + 1, 0);
+    std::vector<int32_t> parent{0};
+    std::vector<uint8_t> seeded{0}; ///< per root: a run of its component holds a set pixel of `seed`
+    for (int64_t y = 0; y < h; ++y) {
+        rowStart[static_cast<size_t>(y)] = runs.size();
+        const uint8_t* row = m.v.data() + y * w;
+        const uint8_t* seedRow = seed.v.data() + y * w;
+        size_t above = y > 0 ? rowStart[static_cast<size_t>(y - 1)] : 0;
+        const size_t aboveEnd = y > 0 ? rowStart[static_cast<size_t>(y)] : 0;
+        int64_t a = 0, b = 0;
+        for (int64_t x = 0; nextRun(row, w, x, a, b);) {
+            while (above < aboveEnd && runs[above].x1 < a)
+                ++above;
+            int32_t best = 0;
+            for (size_t k = above; k < aboveEnd && runs[k].x0 <= b; ++k) {
+                const int32_t l = findRoot(parent, runs[k].label);
+                if (!best)
+                    best = l;
+                else if (l != best) {
+                    const int32_t lo = std::min(best, l), hi = std::max(best, l);
+                    parent[static_cast<size_t>(hi)] = lo;
+                    if (seeded[static_cast<size_t>(hi)]) seeded[static_cast<size_t>(lo)] = 1;
+                    best = lo;
+                }
+            }
+            if (!best) {
+                best = static_cast<int32_t>(parent.size());
+                parent.push_back(best);
+                seeded.push_back(0);
+            }
+            if (!seeded[static_cast<size_t>(best)]) {
+                int64_t sx = a, sa = 0, sb = 0;
+                if (nextRun(seedRow, b, sx, sa, sb)) seeded[static_cast<size_t>(best)] = 1;
+            }
+            runs.push_back({static_cast<int32_t>(a), static_cast<int32_t>(b), best});
+        }
+    }
+    rowStart[static_cast<size_t>(h)] = runs.size();
+    for (int64_t y = 0; y < h; ++y)
+        for (size_t k = rowStart[static_cast<size_t>(y)]; k < rowStart[static_cast<size_t>(y) + 1]; ++k) {
+            const Run& r = runs[k];
+            const uint8_t keep = seeded[static_cast<size_t>(findRoot(parent, r.label))] ? 1 : 0;
+            std::fill(m.v.begin() + (y * w + r.x0), m.v.begin() + (y * w + r.x1), keep);
+        }
+}
+
 std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels, bool withBoundary) {
     // U072: labelled by runs of set pixels in a row instead of pixel by pixel (a run joins the runs of the
     // row above that it touches, also diagonally). The numbering is the earlier one, by a component's first
@@ -334,15 +425,8 @@ std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& 
         const uint8_t* row = m.v.data() + y * w;
         size_t above = y > 0 ? rowStart[static_cast<size_t>(y - 1)] : 0;
         const size_t aboveEnd = y > 0 ? rowStart[static_cast<size_t>(y)] : 0;
-        for (int64_t x = 0; x < w;) {
-            if (!row[x]) {
-                ++x;
-                continue;
-            }
-            const int64_t a = x;
-            while (x < w && row[x])
-                ++x;
-            const int64_t b = x; // [a, b)
+        int64_t a = 0, b = 0; // [a, b)
+        for (int64_t x = 0; nextRun(row, w, x, a, b);) {
             // runs above that end left of a - 1 touch neither this run nor a later one
             while (above < aboveEnd && runs[above].x1 < a)
                 ++above;

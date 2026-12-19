@@ -39,7 +39,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   picture's edges inside a print reads each sample once and in the order of the image's memory (that photo:
   1.5 s → 1.2 s; a print cropped in the scanner: 0.9 s → 0.7 s; 30 MB less memory at the peak). The colour
   conversion before the search looks up the few tone values an 8-bit picture holds and runs on the same
-  threads (that photo: 1.1 s → 0.9 s; the cropped print: 0.7 s → 0.5 s). The boxes are the same as before.
+  threads (that photo: 1.1 s → 0.9 s; the cropped print: 0.7 s → 0.5 s). The mask clean-up of a guess no
+  longer thresholds the picture again and keeps the faint areas that hold a strong pixel without numbering
+  every area (that photo, timed on a slower day of the same machine: 1.1 s → 0.8 s; 17 MB less memory at the
+  peak). The boxes are the same as before.
 - Camera raw, PNG, JPEG, WebP and HEIC scans: a job that opens a scan which is open already (snapping an
   edge, the composite preview, a new detection or an export while the scan is shown at 100 %) takes the
   decoded picture that is in memory instead of decoding the file again (a 26 MP camera raw file: 4 s each

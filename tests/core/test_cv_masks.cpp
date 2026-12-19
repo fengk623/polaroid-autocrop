@@ -310,6 +310,89 @@ TEST(CvMasks, ComponentsAreNumberedAndOutlinedAsBefore) {
     EXPECT_GT(components, 1000); // the masks did have many components to number
 }
 
+// U083: detection keeps the weak components that hold a strong pixel. It used to number every component
+// into a label image for that; cv::keepComponentsWith marks the runs instead. The earlier steps, word for
+// word, are the oracle. The rows are read 8 pixels at a time now, so the sizes go around 8, 16 and 64, set
+// pixels hold other values than 1, and seeds lie on the first and the last pixel of rows and runs.
+TEST(CvMasks, ComponentsHoldingASeedAreKeptAsBefore) {
+    const auto oldKeep = [](cv::Mask& mask, const cv::Mask& strong) {
+        std::vector<int32_t> wl;
+        const auto wc = oldConnectedComponents(mask, wl);
+        std::vector<uint8_t> keep(wc.size() + 1, 0);
+        for (size_t i = 0; i < mask.v.size(); ++i)
+            if (strong.v[i] && wl[i] > 0) keep[static_cast<size_t>(wl[i])] = 1;
+        for (size_t i = 0; i < mask.v.size(); ++i)
+            mask.v[i] = wl[i] > 0 && keep[static_cast<size_t>(wl[i])] ? 1 : 0;
+    };
+    std::mt19937 rng(83);
+    const Size sizes[] = {{1, 1},   {1, 9},  {9, 1},    {2, 2},    {7, 5},    {8, 8},    {15, 4},
+                          {16, 16}, {17, 3}, {23, 2},   {24, 6},   {37, 23},  {63, 5},   {64, 3},
+                          {65, 7},  {3, 64}, {131, 97}, {129, 66}, {200, 70}, {701, 467}};
+    int cases = 0, kept = 0, dropped = 0;
+    for (const Size& s : sizes)
+        for (int kind = 0; kind < 8; ++kind)
+            for (int seedKind = 0; seedKind < 8; ++seedKind) {
+                if (s.w > 300 && (kind + seedKind) % 3 != 0) continue; // the proxy-sized mask: a third
+                cv::Mask src = makeMask(s.w, s.h, kind, rng);
+                for (uint8_t& v : src.v) // set pixels with other values than 1
+                    if (v != 0 && rng() % 3 == 0) v = static_cast<uint8_t>(2 + rng() % 254);
+                cv::Mask seed(s.w, s.h);
+                const auto n = static_cast<unsigned>(src.v.size());
+                switch (seedKind) {
+                case 0: // one pixel anywhere
+                    seed.v[rng() % n] = static_cast<uint8_t>(1 + rng() % 255);
+                    break;
+                case 1: // a few pixels anywhere
+                    for (unsigned k = 0; k < 1 + n / 150; ++k)
+                        seed.v[rng() % n] = 1;
+                    break;
+                case 2: // a few of the mask's own pixels (the strong pixels of detection lie in the weak
+                        // ones)
+                    for (size_t i = 0; i < src.v.size(); ++i)
+                        if (src.v[i] && rng() % 97 == 0) seed.v[i] = static_cast<uint8_t>(1 + rng() % 255);
+                    break;
+                case 3: // another mask of the same kinds
+                    seed = makeMask(s.w, s.h, static_cast<int>(rng() % 8), rng);
+                    break;
+                case 4: // only the last pixel of some runs
+                    for (int64_t y = 0; y < s.h; ++y)
+                        for (int64_t x = 0; x < s.w; ++x)
+                            if (src.at(x, y) && (x + 1 == s.w || !src.at(x + 1, y)) && rng() % 9 == 0)
+                                seed.at(x, y) = 1;
+                    break;
+                case 5: // only the first pixel of some runs
+                    for (int64_t y = 0; y < s.h; ++y)
+                        for (int64_t x = 0; x < s.w; ++x)
+                            if (src.at(x, y) && (x == 0 || !src.at(x - 1, y)) && rng() % 9 == 0)
+                                seed.at(x, y) = 1;
+                    break;
+                case 6: // nothing: every component goes
+                    break;
+                default: // everything: every component stays
+                    std::fill(seed.v.begin(), seed.v.end(), uint8_t{200});
+                    break;
+                }
+                cv::Mask want = src, got = src;
+                oldKeep(want, seed);
+                cv::keepComponentsWith(got, seed);
+                ASSERT_EQ(got.v, want.v) << s.w << "x" << s.h << " kind " << kind << " seed " << seedKind;
+                std::vector<int32_t> l;
+                const int before = static_cast<int>(oldConnectedComponents(src, l).size());
+                const int after = static_cast<int>(oldConnectedComponents(want, l).size());
+                kept += after;
+                dropped += before - after;
+                ++cases;
+            }
+    EXPECT_GT(cases, 19 * 8 * 8);
+    EXPECT_GT(kept, 1000);    // components were kept
+    EXPECT_GT(dropped, 1000); // and components were dropped
+
+    // a seed of another size holds no pixel of the mask
+    cv::Mask m = makeMask(40, 30, 2, rng);
+    cv::keepComponentsWith(m, cv::Mask(30, 40));
+    EXPECT_EQ(std::count(m.v.begin(), m.v.end(), uint8_t{0}), 40 * 30);
+}
+
 TEST(CvMasks, HolesAreFilledAsBefore) {
     std::mt19937 rng(75);
     int filled = 0;

@@ -737,5 +737,84 @@ Left for a phone photo after this: `sideProfiles` (0.37 s of thread time, §3.16
 conversion (0.09 s on three threads), component labelling, the JPEG decoder, and the rest of stage A (the
 distance of every pixel from the background model), which runs on one thread and is not timed yet.
 
+### 3.18 Mask clean-up of a pass: thresholds once, weak areas filtered by their runs (U083), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-22, when the VM ran slower and less evenly than for §3.17 (6c0e6f3,
+which is §3.17 on the Develop branch, took 0.97 s for the phone photo that day; §3.17 measured 0.86 s). Before = 406acce, after =
+this commit on it; every pair below was timed in turns in the same run.
+
+A file without a usable resolution is tried at up to 17 resolutions, and every pass began by making its
+foreground mask from stage A's distances: two thresholds over every pixel, an opening of the strong pixels,
+a closing and a wide opening of the weak ones, a numbering of every weak component into a label image, two
+loops over that image to keep the components holding a strong pixel, a closing, a hole fill, and the
+numbering of what is left. Timed with temporary timers on 6c0e6f3 (Release, one thread, `polaroid_19.jpg`,
+5.1 MP proxy, 17 passes): 0.65 s of the 1.44 s of detection, of which the thresholds 0.15 s, the first
+numbering 0.09 s, the two keep loops 0.11 s and the second numbering 0.13 s. In stage A the distance of every
+pixel from the background surfaces took 0.066 s on one thread while the detection threads were idle.
+
+Three changes, none of which changes a pixel of a mask:
+- The thresholds do not depend on the resolution. Stage A makes the strong and the weak mask once
+  (`detail::thresholdMasks`); a pass copies them (`detail::foregroundOfPass`).
+- `cv::keepComponentsWith` keeps the weak components that hold a strong pixel from their runs: a run notes
+  whether it holds a strong pixel, a join of two components passes that on, and the runs of the components
+  without one are cleared. No label image (4 bytes a pixel) is written or read.
+- Runs are found 8 pixels at a time (`nextRun`: eight clear bytes, or eight set bytes, are one comparison),
+  in `keepComponentsWith` and in `cv::connectedComponents`. And the distances of stage A are computed row by
+  row on the detection threads (`detail::distanceFromSurfaces`).
+
+| `fkcli detect --expected 0`, Release, detection time, best of 5 | Before | After | Peak RSS |
+| --- | --- | --- | --- |
+| `polaroid_19.jpg` (phone photo, 1 print) | 1.10 s (one thread: 1.86 s) | 0.80 s (1.44 s) | 337 → 320 MB |
+| `polaroid_13.jpg` | 1.02 s | 0.77 s | 333 → 318 MB |
+| `corp11/scan_0020.tif` (untagged, 3 prints) | 1.88 s (2.94 s) | 1.65 s (2.85 s) | 244 → 223 MB |
+| `32840025.jpg` (film photo, no print) | 1.20 s | 1.16 s | 139 → 134 MB |
+| `instax_wide_white_q0_p2_1800.jpg` (a crop tagged 72 dpi) | 0.34 s (0.56 s) | 0.32 s (0.53 s) | 148 → 141 MB |
+| `polaroid_51.tif` (one print, tagged 1200 dpi) | 0.54 s | 0.43 s | 237 → 238 MB |
+| `corp29/scan_0034.tif`, `corp8/scan_0001.tif` (tagged: one pass) | 0.32 s, 0.17 s | 0.28 s, 0.14 s | 328 → 333 MB, 135 → 137 MB |
+| `DSCF7431.RAF` (decoding included: 5.7 s) | 0.82 s | 0.72 s | 549 → 549 MB |
+| 395 single files, two at a time, sum of the detection times (back to back, twice) | 158.2 s, 171.1 s | 134.6 s, 130.9 s (−15 %, −23 %) | |
+
+The two "before" sums differ by 8 %: that is the VM that day. Instruction counts (callgrind, one thread) do
+not depend on it: `polaroid_19.jpg` 22.39 → 17.27 G (−23 %), of which all passes together 14.98 → 9.89 G,
+`cv::connectedComponents` 3.12 → 1.45 G, `keepComponentsWith` 0.13 G, stage A 3.43 → 3.40 G with the thresholds
+(0.09 G) now in it. `polaroid_51.tif` with its trusted tag, one pass: 10.55 → 9.88 G (−6 %); its one-thread
+times were 0.62 to 0.89 s for both builds in four rounds, so no time is claimed for it on one thread.
+
+Memory: a file tried at several resolutions has 5 to 21 MB less at its peak (no label image of the weak
+components in each of the up to three passes running at the same time); a file with a trusted tag has up to
+5 MB more (stage A keeps the two masks, a byte a pixel each, beside the copies of the one pass).
+
+Same results: the detection JSON without timings is identical to 406acce for 395 single files, 273 corpus
+scans, the 105 real files, the 1440 tagged copies of single-print crops and the 720 single prints in a margin
+of #131 and #132. Tests, each with the earlier code or formulas as the oracle and equality required for
+every pixel or bit:
+- `CvMasks.ComponentsHoldingASeedAreKeptAsBefore`: 20 sizes around 8, 16 and 64 pixels up to a proxy's, 8
+  kinds of mask with set pixels of any value, 8 kinds of seed (one pixel, a few, the mask's own pixels,
+  another mask, only the last or only the first pixel of runs, none, all), and a seed of another size.
+- `Detection.ForegroundOfAPassIsTheOneOfTheEarlierSteps`: 24 pictures of distances (faint areas with and
+  without a strong core, strong lines too thin to survive the opening, rings, speckle, values exactly at a
+  threshold) × 4 sets of radii. It also counts the cases in which leaving out the opening of the strong
+  pixels, or the filter, would change the mask (more than 40 of 96 each), and checks that a pass leaves
+  stage A's masks as they were.
+- `Detection.DistanceFromTheBackgroundIsTheOneOfEachPixel`: 6 sizes × flat, tilted and full surfaces, on
+  1, 2, 3 and 8 threads.
+- `CvMasks.ComponentsAreNumberedAndOutlinedAsBefore` (§3.8) covers `connectedComponents` with the new run
+  search.
+
+Deliberate errors, one at a time: 13 in `cv.cpp` (12 turn `test_cv_masks` red; the 13th makes the
+eight-set-bytes test stricter, which only sends more stretches to the byte loop and changes no result), 12 in
+`thresholdMasks` and `foregroundOfPass` (all red), 7 in the distance (all red), and 4 where detection calls
+the new functions (masks or thresholds swapped, radii swapped: 3 to 5 of the 389 core tests fail each time).
+Before the clean-up was a function of its own, the 388 core tests did not notice when the filter was left
+out or the strong pixels were not opened; that is why it is one now, with its own test. Core tests 389/389 in
+Release with `-DFK_WERROR=ON` and in RelWithDebInfo; `test_detection` and `test_cv_masks` (50 tests) under
+ASan + UBSan; the two new `Detection` tests, the one of §3.17 and the two of §3.11 under TSan.
+
+Not measured: Windows and macOS. Nothing here depends on the platform's maths library: masks are bytes, and
+the distance uses the expressions it used before, in the same order.
+
+Left in a pass after this (instructions for the phone photo, one thread): the numbering of the final
+components with their outlines 1.45 G, the hole fill 0.75 G, dilation 0.74 G (§3.15); outside the
+passes the Lab conversion 2.70 G (§3.17) and the picture search inside a print 4.69 G (§3.16).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
