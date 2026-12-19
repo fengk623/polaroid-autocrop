@@ -105,6 +105,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   file; its box is marked "check" (low frame contrast).
 - Refinement (#131): a few edge profiles cut by the scan border that end on printed lettering ("INSTAX") no
   longer push a side out to the border; an Instax Mini with a 2 % margin was boxed 18 px too high.
+- Detection (#132): a single print in a margin, in a file whose resolution tag is right, keeps the card the
+  tag found: "the whole file is one print" at a measured scale no longer replaces it, and a white card on
+  white is looked for by its outline first (since #110 such files were boxed as the whole file).
+- Detection (#133): a four-print scan tagged at twice its resolution is four prints again; the wide-margin
+  search of #131 runs only at a measured resolution.
 - Detection (#130): a picture of one print with a small margin whose file tags a resolution 4-5 % too high is
   no longer cut into two Instax Mini: in a card-sized scan the print itself may still correct the scale; only
   a smaller part of the picture may not (#98).

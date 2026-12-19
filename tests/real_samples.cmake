@@ -10,6 +10,11 @@
 # (no people; public with the friend's consent, 2026-12-18), tagged 132 or 72 dpi as received (#97).
 # raf-*: Scott's Fujifilm X-T4 re-photographs of Instax Square prints (on a laptop, keyboard in view),
 # developed by LibRaw and scaled to 2k, no DPI tag (#115; originals on branch testdata/raw-2026-12).
+# mosaic-0003-tag2x-2k: Scott's four-print scan img20260702_0003 with the people pixelated (public with his
+# consent; branch testdata/real-scans-0001), scaled to 2k and tagged at twice its resolution: one card's size
+# at the tag, but four prints, not one in a wide margin (#133).
+# synthetic-*-e5/e8: fixture renders in a 5 or 8 % margin, tagged with their true resolution: the card found at
+# the tag stays, not "the whole file is one print" at a measured scale (#132; branch testdata/issue-132).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
@@ -24,7 +29,10 @@ set(cases
   "patterned-494-2k.jpg|1|polaroid_round"
   "patterned-496-2k.jpg|1|polaroid_600"
   "raf-7431-2k.jpg|1|instax_square"
-  "raf-7435-2k.jpg|1|instax_square")
+  "raf-7435-2k.jpg|1|instax_square"
+  "mosaic-0003-tag2x-2k.jpg|4|polaroid_600"
+  "synthetic-polaroid-round-black-grey-e5.jpg|1|polaroid_round"
+  "synthetic-instax-wide-white-white-e8.jpg|1|instax_wide")
 foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)

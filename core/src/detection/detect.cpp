@@ -1504,7 +1504,7 @@ bool scanIsOneCard(double wmm, double hmm) {
 
 /// #131 (Mac: Instax Square and Scott's 0018 shown with a 5-8 % white margin, no tag): a wide even margin
 /// around a single print whose frame hardly differs from it, so the print is no object of its own. Per side
-/// (top, right, bottom, left; proxy px): the band at the border keeps one colour up to a step of at least 6
+/// (top, right, bottom, left; proxy px): the band at the border keeps one colour up to a step of at least 4
 /// (ΔE) into another colour that is even along the side 1-2 mm further in (a frame, not the picture). All
 /// four sides must have such a step within 15 % of the scan's short side, the four margins one colour and
 /// the four frames one colour; otherwise all are 0.
@@ -1547,7 +1547,7 @@ std::array<double, 4> wideScanMargins(const LabImage& lab, double mmpp) {
         for (int d = 0; d < lead; ++d)
             for (int q = 0; q < 3; ++q)
                 M[q] += P[static_cast<size_t>(d)][q] / lead;
-        // the first depth from which the colour stays at least 6 away from the margin for 0.5 mm
+        // the first depth from which the colour stays at least 4 away from the margin for 0.5 mm
         const int hold = std::max(2, static_cast<int>(0.5 * mm));
         int d0 = -1;
         for (int d = lead; d + hold + static_cast<int>(2.0 * mm) < static_cast<int>(P.size()); ++d) {
@@ -2189,8 +2189,26 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
         if (!m && m.error().code == Errc::cancelled) return m;
         // only a clean reading replaces the tag's: every print of a film type and sure, and no fewer than
         // the tag found (low-visibility or touching prints at the true scale must keep their flags)
+        // #132: "the whole file is one print" does not replace a print of a film type that the tag found as
+        // an object of a card's size (a black-frame print with a dark picture in a margin: its picture area
+        // is not found, so it is below 0.5, but its card is); #110 is about tags that find no card at all
+        const auto fillsOnly = [](const DetectionResult& d) {
+            return d.items.size() == 1 && std::find(d.items[0].reasons.begin(), d.items[0].reasons.end(),
+                                                    "print_fills_scan") != d.items[0].reasons.end();
+        };
+        const bool tagFoundACard =
+            !onlyWholeScan && std::any_of(r->items.begin(), r->items.end(),
+                                          [](const DetectedItem& it) { return !it.filmTypeId.empty(); });
+        // #132 (instax_wide_white_white_e8): a white card on a white margin that the tag finds only by its
+        // picture; the outline of the card at the tag (the #97 fallback, run below only for a weak reading)
+        // goes before "the whole file is one print" at a measured scale
+        if (m && fillsOnly(*m) && !tagFoundACard)
+            if (auto sc = sharpCardFallback(src, proxy, params, cancel, pre);
+                sc && *sc && surePrints(**sc) > 0 && !fillsOnly(**sc))
+                return std::move(*sc);
         if (m && !m->items.empty() && surePrints(*m) == static_cast<std::ptrdiff_t>(m->items.size()) &&
-            m->items.size() >= r->items.size() && surePrints(*m) > surePrints(*r)) {
+            m->items.size() >= r->items.size() && surePrints(*m) > surePrints(*r) &&
+            !(fillsOnly(*m) && tagFoundACard)) {
             dropUnsizedThings(*m);
             auto& w = m->warnings;
             w.erase(std::remove_if(w.begin(), w.end(),
@@ -2686,10 +2704,17 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 c.rect.c = {g[3] + c.rect.w / 2, g[0] + c.rect.h / 2};
             };
             place(m);
-            if (!matchesAnyCard(c.rect, mmpp, tol)) {
+            // #133 (Mac: a four-print scan tagged at twice its resolution is one card's size at the tag): the
+            // lid around the four prints and their white frames look like a margin around one print. A wide
+            // margin is looked for only at a measured resolution, whose search also tries the scales at
+            // which the prints are prints; a trusted tag that leaves only "one print fills the scan" goes to
+            // that search anyway (#110)
+            if (!matchesAnyCard(c.rect, mmpp, tol) && params.dpiOverride > 0) {
                 // a margin wider than the thin one: kept only where it leaves a card
                 const auto wide = wideScanMargins(lab, mmpp);
                 Candidate keep = c;
+                const double keepDpi = dpi, keepMmpp = mmpp;
+                const size_t keepWarnings = res.warnings.size();
                 place(wide);
                 if (wide[0] > 0 && !matchesAnyCard(c.rect, mmpp, tol)) {
                     // a guessed resolution a few % off: the card inside the margin measures it, as the
@@ -2715,9 +2740,13 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                         mmpp = proxy.scale * 25.4 / dpi;
                     }
                 }
-                if (wide[0] <= 0 || !matchesAnyCard(c.rect, mmpp, tol))
-                    c = keep;
-                else
+                if (wide[0] <= 0 || !matchesAnyCard(c.rect, mmpp, tol)) {
+                    c = keep; // and the resolution as it was
+                    dpi = keepDpi;
+                    mmpp = keepMmpp;
+                    res.dpiUsed = dpi;
+                    res.warnings.resize(keepWarnings);
+                } else
                     wideMargin = true;
             }
             c.rectangularity = 1.0;

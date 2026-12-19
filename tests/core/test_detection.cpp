@@ -892,6 +892,43 @@ TEST(Detection, AFewProfilesCutByTheBorderDoNotPushASideOut) {
     }
 }
 
+// #132: a black-frame print with a dark picture in a light margin, tagged with its true resolution. The pass
+// at the tag finds the card (its picture area only placed, below 0.5); "the whole file is one print" at a
+// measured scale must not replace it.
+TEST(Detection, ATrueTagKeepsACardItFoundOverTheWholeFile) {
+    for (double margin : {0.05, 0.08}) {
+        TempDir dir;
+        Scene s;
+        Card a; // Instax Wide, black frame, dark picture
+        a.w = 108;
+        a.h = 86;
+        a.ix = 4.5;
+        a.iy = 6.5;
+        a.iw = 99;
+        a.ih = 62;
+        a.frame = {0.06, 0.06, 0.06};
+        a.darkImage = true;
+        s.bg = 0.96;
+        s.wMm = a.w * (1 + 2 * margin);
+        s.hMm = a.h + 2 * margin * a.w;
+        s.dpi = 1400.0 / s.wMm * 25.4;
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "one.tif");
+        const auto d = detect(p, 0);
+        ASSERT_EQ(d.res.items.size(), 1u) << "margin " << margin;
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") == it.reasons.end())
+            << "margin " << margin;
+        const double pad = margin * a.w * pxPerMm(s);
+        for (const Vec2& q : it.outer.quad.p) {
+            EXPECT_GT(q.x, pad - 1.0 * pxPerMm(s)) << "margin " << margin;
+            EXPECT_GT(q.y, pad - 1.0 * pxPerMm(s)) << "margin " << margin;
+        }
+    }
+}
+
 // #131: the endings of the measured search. A guess whose picture area was found where its film type has it
 // goes before one whose picture area was only placed from the layout, even when the card's shape alone fits
 // the other type better; between guesses of the same kind the earlier stays unless the later fits clearly
