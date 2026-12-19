@@ -1506,8 +1506,8 @@ bool scanIsOneCard(double wmm, double hmm) {
 /// around a single print whose frame hardly differs from it, so the print is no object of its own. Per side
 /// (top, right, bottom, left; proxy px): the band at the border keeps one colour up to a step of at least 2
 /// (ΔE) into another colour that is even along the side 1-2 mm further in (a frame, not the picture). All
-/// four sides must have such a step within 15 % of the scan's short side, the four margins one colour and
-/// the four frames one colour; otherwise all are 0.
+/// four sides must have such a step at least 1 mm and within 15 % of the scan's short side, the four margins
+/// one colour and the four frames one colour; otherwise all are 0.
 std::array<double, 4> wideScanMargins(const LabImage& lab, double mmpp) {
     std::array<double, 4> none{0, 0, 0, 0}, out{};
     using Col = std::array<double, 3>;
@@ -1576,6 +1576,9 @@ std::array<double, 4> wideScanMargins(const LabImage& lab, double mmpp) {
         int d = std::max(1, d0 - hold);
         while (d < d0 + hold && dE(P[static_cast<size_t>(d)], M) < 0.5 * step)
             ++d;
+        // #135 (polaroid_23 at 815 x 1000 px, filling the file): a sliver of 1-4 px at the scanner's edge is
+        // no margin; the print is then not "filling the scan" and its sides were refined out past the file
+        if (d < mm) return none;
         out[side] = static_cast<double>(d);
         margin[side] = M;
         frame[side] = F;
@@ -2196,9 +2199,14 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
             return d.items.size() == 1 && std::find(d.items[0].reasons.begin(), d.items[0].reasons.end(),
                                                     "print_fills_scan") != d.items[0].reasons.end();
         };
+        // (#134: a card, not a guess at one: 0.45-0.56 in #132, while a frame-not-visible guess at a tag 7-15
+        // % too high is 0.11-0.20 and may be boxed outside the file)
         const bool tagFoundACard =
-            !onlyWholeScan && std::any_of(r->items.begin(), r->items.end(),
-                                          [](const DetectedItem& it) { return !it.filmTypeId.empty(); });
+            !onlyWholeScan && std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+                return !it.filmTypeId.empty() && it.confidence >= 0.4 &&
+                       std::find(it.reasons.begin(), it.reasons.end(), "frame_not_visible") ==
+                           it.reasons.end();
+            });
         // #132 (instax_wide_white_white_e8): a white card on a white margin that the tag finds only by its
         // picture; the outline of the card at the tag (the #97 fallback, run below only for a weak reading)
         // goes before "the whole file is one print" at a measured scale

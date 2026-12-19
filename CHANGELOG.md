@@ -105,6 +105,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   file; its box is marked "check" (low frame contrast).
 - Refinement (#131): a few edge profiles cut by the scan border that end on printed lettering ("INSTAX") no
   longer push a side out to the border; an Instax Mini with a 2 % margin was boxed 18 px too high.
+- Detection (#134, #135): only a card the tag found with some confidence (not a 0.1-0.2 guess boxed outside the
+  file) keeps the measured reading out, and a sliver of 1-4 px at the scanner's edge is no wide margin (a
+  print filling the file had a side refined 217 px past it).
 - Detection (#131): the wide-margin search also finds a white card whose frame is only 2-4 ΔE below a white
   margin, also when the file with its margin has a card's shape, and at a trusted tag where the card inside
   matches as it is (Windows white-margin set: 14 → 29 of 60 right; margins within 1-3 levels of the frame

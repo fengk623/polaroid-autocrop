@@ -15,6 +15,9 @@
 # at the tag, but four prints, not one in a wide margin (#133).
 # synthetic-*-e5/e8: fixture renders in a 5 or 8 % margin, tagged with their true resolution: the card found at
 # the tag stays, not "the whole file is one print" at a measured scale (#132; branch testdata/issue-132).
+# synthetic-instax-mini-tag115: a fixture Instax Mini filling the file, tagged 15 % too high: a weak guess at the
+# tag does not keep the measured reading out (#134). polaroid_23-1k: Scott's Polaroid filling the file, 1000 px,
+# 72 dpi: no corner of the box lies outside the file (#135; "inside" = every outer corner within 2 px of it).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
@@ -32,7 +35,9 @@ set(cases
   "raf-7435-2k.jpg|1|instax_square"
   "mosaic-0003-tag2x-2k.jpg|4|polaroid_600"
   "synthetic-polaroid-round-black-grey-e5.jpg|1|polaroid_round"
-  "synthetic-instax-wide-white-white-e8.jpg|1|instax_wide")
+  "synthetic-instax-wide-white-white-e8.jpg|1|instax_wide"
+  "synthetic-instax-mini-tag115.jpg|1|instax_mini|inside"
+  "polaroid_23-1k.jpg|1|polaroid_600|inside")
 foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)
@@ -56,6 +61,20 @@ foreach(c IN LISTS cases)
       if(NOT type STREQUAL wantType)
         message(FATAL_ERROR "${file}: film type ${type} (expected ${wantType})")
       endif()
+    endif()
+    if(nparts GREATER 3)
+      execute_process(COMMAND "${FKCLI}" info "${DATA}/${file}" OUTPUT_VARIABLE info)
+      string(JSON w GET "${info}" width)
+      string(JSON h GET "${info}" height)
+      math(EXPR w2 "${w} + 2")
+      math(EXPR h2 "${h} + 2")
+      foreach(k RANGE 3)
+        string(JSON x GET "${out}" items 0 outer points ${k} 0)
+        string(JSON y GET "${out}" items 0 outer points ${k} 1)
+        if(x LESS -2 OR y LESS -2 OR x GREATER w2 OR y GREATER h2)
+          message(FATAL_ERROR "${file}: corner ${k} (${x}, ${y}) lies outside the ${w} x ${h} file")
+        endif()
+      endforeach()
     endif()
   endif()
   message(STATUS "${file}: ${n} prints")
