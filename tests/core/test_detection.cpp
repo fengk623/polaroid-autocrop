@@ -892,6 +892,39 @@ TEST(Detection, AFewProfilesCutByTheBorderDoNotPushASideOut) {
     }
 }
 
+// #131 (Windows: Scott's white Polaroids in a white margin of 255, untagged): the frame is 7-12 levels below
+// the margin, and with the margin the file has nearly a Polaroid card's shape, so it was taken as one card
+// filling the file. The card is found inside the margin.
+TEST(Detection, WhitePolaroidInAWhiteMarginIsFoundInsideIt) {
+    for (double margin : {0.02, 0.05}) {
+        TempDir dir;
+        Scene s;
+        Card a; // Polaroid 600
+        a.w = 88;
+        a.h = 107;
+        a.ix = 4.5;
+        a.iy = 6;
+        a.iw = 79;
+        a.ih = 79;
+        a.frame = {0.955, 0.955, 0.955};
+        s.bg = 0.996;
+        s.wMm = a.w * (1 + 2 * margin);
+        s.hMm = a.h + 2 * margin * a.w;
+        s.dpi = 1400.0 / s.hMm * 25.4;
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        s.cards = {a};
+        const auto p = writeScene(dir, s, "one.tif", 72);
+        const auto d = detect(p, 0);
+        ASSERT_EQ(d.res.items.size(), 1u) << "margin " << margin;
+        const double pad = margin * a.w * pxPerMm(s);
+        for (const Vec2& q : d.res.items[0].outer.quad.p) {
+            EXPECT_GT(q.x, pad - 1.0 * pxPerMm(s)) << "margin " << margin;
+            EXPECT_GT(q.y, pad - 1.0 * pxPerMm(s)) << "margin " << margin;
+        }
+    }
+}
+
 // #132: a black-frame print with a dark picture in a light margin, tagged with its true resolution. The pass
 // at the tag finds the card (its picture area only placed, below 0.5); "the whole file is one print" at a
 // measured scale must not replace it.

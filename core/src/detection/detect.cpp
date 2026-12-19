@@ -1504,7 +1504,7 @@ bool scanIsOneCard(double wmm, double hmm) {
 
 /// #131 (Mac: Instax Square and Scott's 0018 shown with a 5-8 % white margin, no tag): a wide even margin
 /// around a single print whose frame hardly differs from it, so the print is no object of its own. Per side
-/// (top, right, bottom, left; proxy px): the band at the border keeps one colour up to a step of at least 4
+/// (top, right, bottom, left; proxy px): the band at the border keeps one colour up to a step of at least 2
 /// (ΔE) into another colour that is even along the side 1-2 mm further in (a frame, not the picture). All
 /// four sides must have such a step within 15 % of the scan's short side, the four margins one colour and
 /// the four frames one colour; otherwise all are 0.
@@ -1547,13 +1547,13 @@ std::array<double, 4> wideScanMargins(const LabImage& lab, double mmpp) {
         for (int d = 0; d < lead; ++d)
             for (int q = 0; q < 3; ++q)
                 M[q] += P[static_cast<size_t>(d)][q] / lead;
-        // the first depth from which the colour stays at least 4 away from the margin for 0.5 mm
+        // the first depth from which the colour stays at least 2 away from the margin for 0.5 mm
         const int hold = std::max(2, static_cast<int>(0.5 * mm));
         int d0 = -1;
         for (int d = lead; d + hold + static_cast<int>(2.0 * mm) < static_cast<int>(P.size()); ++d) {
             bool away = true;
             for (int k = 0; k <= hold && away; ++k)
-                away = dE(P[static_cast<size_t>(d + k)], M) >= 4.0;
+                away = dE(P[static_cast<size_t>(d + k)], M) >= 2.0;
             if (away) {
                 d0 = d;
                 break;
@@ -1572,7 +1572,7 @@ std::array<double, 4> wideScanMargins(const LabImage& lab, double mmpp) {
         for (int q = 0; q < 3; ++q)
             F[q] /= nf;
         const double step = dE(M, F);
-        if (step < 4.0 || sp > 0.5 * step + 2.0) return none; // no step, or the picture rather than a frame
+        if (step < 2.0 || sp > 0.5 * step + 2.0) return none; // no step, or the picture rather than a frame
         int d = std::max(1, d0 - hold);
         while (d < d0 + hold && dE(P[static_cast<size_t>(d)], M) < 0.5 * step)
             ++d;
@@ -2704,19 +2704,23 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 c.rect.c = {g[3] + c.rect.w / 2, g[0] + c.rect.h / 2};
             };
             place(m);
-            // #133 (Mac: a four-print scan tagged at twice its resolution is one card's size at the tag): the
-            // lid around the four prints and their white frames look like a margin around one print. A wide
-            // margin is looked for only at a measured resolution, whose search also tries the scales at
-            // which the prints are prints; a trusted tag that leaves only "one print fills the scan" goes to
-            // that search anyway (#110)
-            if (!matchesAnyCard(c.rect, mmpp, tol) && params.dpiOverride > 0) {
+            // A margin wider than the thin one, also where the whole file has a card's shape (at a measured
+            // scale it has one by construction; Windows: white Polaroids in a white margin). #133 (Mac: a
+            // four-print scan tagged at twice its resolution is one card's size at the tag): the lid around
+            // the four prints and their white frames look like a margin around one print that is a few %
+            // off a card. So at a trusted tag the card inside must match as it is; only a measured scale is
+            // corrected from it, and that search also tries the scales at which the prints are prints.
+            const bool noThinMargin = m[0] <= 0 && m[1] <= 0 && m[2] <= 0 && m[3] <= 0;
+            const bool measuredScale = params.dpiOverride > 0;
+            if ((!matchesAnyCard(c.rect, mmpp, tol) || noThinMargin) &&
+                (measuredScale || dpiTagTrusted(info))) {
                 // a margin wider than the thin one: kept only where it leaves a card
                 const auto wide = wideScanMargins(lab, mmpp);
                 Candidate keep = c;
                 const double keepDpi = dpi, keepMmpp = mmpp;
                 const size_t keepWarnings = res.warnings.size();
                 place(wide);
-                if (wide[0] > 0 && !matchesAnyCard(c.rect, mmpp, tol)) {
+                if (wide[0] > 0 && measuredScale && !matchesAnyCard(c.rect, mmpp, tol)) {
                     // a guessed resolution a few % off: the card inside the margin measures it, as the
                     // components above do
                     const double a = std::min(c.rect.w, c.rect.h) * mmpp,
