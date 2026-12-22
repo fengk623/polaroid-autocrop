@@ -870,5 +870,32 @@ Same results:
   fail the test; block smoothing changes nothing in complete files.
 - Core tests 390 of 390 with the SIMD library.
 
+### 3.20 Windows package: without the Visual C++ redistributable's installer (U085), GitHub Windows runner
+Sizes are those of the files the Windows job of `release.yml` writes (`ls -la` in its log, windows-2022,
+Qt 6.8.3). Before = a1201b9 (run 51165866543), after = c89cd48 on it (run 51169772384), both on 2026-12-22.
+
+`windeployqt` adds `vc_redist.x64.exe`, the installer of the Visual C++ runtime, to the folder it deploys
+("Updating vc_redist.x64.exe." in the packaging log) unless it is told `--no-compiler-runtime`. The package
+does not need it: `package-windows.sh` copies the runtime's DLLs next to `FrameKeeper.exe` (`msvcp140*`,
+`vcruntime140*`, `concrt140`, `vcomp140`), nothing runs the installer, and it is compressed already, so it
+went into the portable ZIP and the setup program at nearly its full size.
+
+| | Before | After |
+| --- | --- | --- |
+| `FrameKeeper-1.0.0-rc.2-Windows-x64-portable.zip` | 61,771,607 bytes | 36,400,983 bytes (−25.4 MB, −41 %) |
+| `FrameKeeper-1.0.0-rc.2-Windows-x64-Setup.exe` | 49,949,927 bytes | 26,152,497 bytes (−23.8 MB, −48 %) |
+| Files in the unpacked ZIP | 1388 | 1387 |
+
+No file the app loads changes. In the "after" run the unpacked ZIP and the installed program pass
+`check-package.py` (which now also refuses a `vc_redist*.exe` beside the app; on a mock folder it reports
+the file and exits 1), the packaged and the installed app pass the self-test (572 passed, 0 failed), and
+the install, upgrade from v0.6.0-alpha.1 and v0.5.0, rollback and uninstall steps all pass. The installer
+deletes a `vc_redist.x64.exe` that an earlier build put into the program folder; no step of the run shows
+that deletion at work. The runner has Visual Studio, so the run does not show the app starting on a PC
+without any Visual C++ runtime; that is as before this change, and the DLLs that make it start there are
+the ones `check-package.py` requires.
+
+With U084 the ZIP is 25 kB and the setup program 19 kB larger (libjpeg-turbo's SIMD code; run 51163127134).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

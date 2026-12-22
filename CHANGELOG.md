@@ -47,6 +47,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   SIMD code, which gives the same pixels and the same files as before). A 20 MP phone photo opens in 0.15 s
   instead of 0.24 s, and `fkcli export` of its print as a JPEG, detection included, takes 1.9 s instead of
   2.8 s (measured on Linux).
+- Windows download size: the portable ZIP is 36 MB instead of 62 MB and the setup program 26 MB instead of
+  50 MB. Both carried the installer of the Visual C++ runtime, which nothing ran; the runtime's files that
+  the app needs are in the package as before.
 - Camera raw, PNG, JPEG, WebP and HEIC scans: a job that opens a scan which is open already (snapping an
   edge, the composite preview, a new detection or an export while the scan is shown at 100 %) takes the
   decoded picture that is in memory instead of decoding the file again (a 26 MP camera raw file: 4 s each
