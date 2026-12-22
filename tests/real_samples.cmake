@@ -22,7 +22,8 @@
 # not one print of another card at a measured scale or the whole file (#132; "nofill" = not "print fills the
 # scan"; type "-" = any film type: a black Polaroid 600 is found as a card of Polaroid Round size, 0.45).
 # synthetic-instax-wide-black-cream-e12: a dark picture in a black frame is no round picture area (#136).
-# synthetic-polaroid-600-colour-dark-e18: a true tag rescaled by a first box 6 % too large (#137).
+# synthetic-polaroid-600-colour-dark-e18: a true tag rescaled by a first box 6 % too large (#137);
+# -72dpi: the same pixels tagged 72 dpi (the refined card's shape gives the resolution).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
@@ -46,7 +47,8 @@ set(cases
   "synthetic-instax-mini-black-dark-e18.jpg|1|instax_mini|nofill"
   "synthetic-polaroid-600-black-dark-e12.jpg|1|-|nofill"
   "synthetic-instax-wide-black-cream-e12.jpg|1|instax_wide"
-  "synthetic-polaroid-600-colour-dark-e18.jpg|1|polaroid_600")
+  "synthetic-polaroid-600-colour-dark-e18.jpg|1|polaroid_600"
+  "synthetic-polaroid-600-colour-dark-e18-72dpi.jpg|1|polaroid_600")
 foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)

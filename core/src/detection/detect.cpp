@@ -2218,41 +2218,6 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
-    // #137: the tag was rescaled by a first box a few % too large (a colour frame on a dark margin), and the
-    // type was chosen at that scale; refinement then found the card, whose size at the tag is a film type's
-    // card. The pass at the tag itself is run and kept when it finds that card with as much confidence
-    if (dpiTagTrusted(info) && r->items.size() == 1 && r->dpiUsed > 0 &&
-        std::any_of(r->warnings.begin(), r->warnings.end(),
-                    [](const std::string& w) { return w.rfind("dpi_rescaled", 0) == 0; })) {
-        const auto& q = r->items[0].outer.quad.p;
-        const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
-                     b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
-        const auto cardFit = [&](double dpi, std::string* id) {
-            const double w = a * 25.4 / dpi, h = b * 25.4 / dpi;
-            double best = 1;
-            for (const FilmType& t : builtinFilmTypes())
-                for (const bool turned : {false, true}) {
-                    const double W = turned ? t.heightMm : t.widthMm, H = turned ? t.widthMm : t.heightMm;
-                    const double f = std::max(std::abs(w - W), std::abs(h - H)) / std::max(W, H);
-                    if (f < best) {
-                        best = f;
-                        if (id) *id = t.id;
-                    }
-                }
-            return best;
-        };
-        std::string tagType;
-        const double atTag = cardFit(info.dpiX, &tagType), atUsed = cardFit(r->dpiUsed, nullptr);
-        if (atTag <= 0.015 && atTag < atUsed - 0.01 && tagType != r->items[0].filmTypeId) {
-            DetectParams p = params;
-            p.dpiOverride = info.dpiX;
-            auto t = detectWithDpi(src, proxy, p, cancel, {}, &pre, false, true);
-            if (!t && t.error().code == Errc::cancelled) return t;
-            if (t && t->items.size() == 1 && t->items[0].filmTypeId == tagType &&
-                t->items[0].confidence >= r->items[0].confidence)
-                r = std::move(t);
-        }
-    }
     // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
     // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
     // a card's size at the old tag), the measured scale is tried as for an untrusted tag.
@@ -2350,12 +2315,92 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
             return std::move(*s);
     return r;
 }
+/// #137: a first box a few % too large (a colour frame on a dark margin) settled the resolution and the type
+/// (a Polaroid 600 read as Instax Wide at 258 dpi for its 244 dpi tag; at any other tag the same). The
+/// refined box is the card; when its shape is that of one card size (aspect within 0.6 %) and not of the type
+/// chosen (2 % off), the pass at the resolution that card implies is run without rescaling and kept when it
+/// finds a card of that size with as much confidence. Returns no result when nothing changes.
+Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Proxy& proxy,
+                                                      const DetectParams& params, const CancelToken& cancel,
+                                                      const DetectionResult& r) {
+    if (r.items.size() != 1) return std::optional<DetectionResult>{};
+    const DetectedItem& it = r.items[0];
+    if (it.filmTypeId.empty() || it.outer.kind != ShapeKind::quad ||
+        std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") != it.reasons.end())
+        return std::optional<DetectionResult>{};
+    const auto& q = it.outer.quad.p;
+    const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                 b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+    const double longPx = std::max(a, b), shortPx = std::min(a, b);
+    if (shortPx < 16) return std::optional<DetectionResult>{};
+    const double aspect = longPx / shortPx;
+    const auto aspectOf = [](const FilmType& t) {
+        return std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
+    };
+    const FilmType* card = nullptr;
+    for (const FilmType& t : builtinFilmTypes()) {
+        if (std::abs(aspectOf(t) / aspect - 1.0) > 0.006) continue;
+        if (t.id == it.filmTypeId) return std::optional<DetectionResult>{}; // the chosen type has this shape
+        if (card &&
+            (std::abs(card->widthMm - t.widthMm) > 0.5 || std::abs(card->heightMm - t.heightMm) > 0.5))
+            return std::optional<DetectionResult>{}; // two card sizes have this shape
+        if (!card) card = &t;
+    }
+    if (!card) return std::optional<DetectionResult>{};
+    for (const FilmType& t : builtinFilmTypes())
+        if (t.id == it.filmTypeId && std::abs(aspectOf(t) / aspect - 1.0) < 0.02)
+            return std::optional<DetectionResult>{};
+    DetectParams p = params;
+    p.dpiOverride = 0.5 *
+                    (longPx / std::max(card->widthMm, card->heightMm) +
+                     shortPx / std::min(card->widthMm, card->heightMm)) *
+                    25.4;
+    auto t = detectWithDpi(src, proxy, p, cancel, {}, nullptr, false, true);
+    if (!t) {
+        if (t.error().code == Errc::cancelled) return t.error();
+        return std::optional<DetectionResult>{};
+    }
+    if (t->items.size() != 1 || t->items[0].confidence < it.confidence)
+        return std::optional<DetectionResult>{};
+    const FilmType* found = nullptr;
+    for (const FilmType& f : builtinFilmTypes())
+        if (f.id == t->items[0].filmTypeId) found = &f;
+    if (!found || std::abs(found->widthMm - card->widthMm) > 0.5 ||
+        std::abs(found->heightMm - card->heightMm) > 0.5)
+        return std::optional<DetectionResult>{};
+    // the resolution warnings of the first reading, with the resolution measured now (a true tag within
+    // 1.5 % needs none)
+    const ImageInfo& info = src.info();
+    const double dpi = t->dpiUsed;
+    char buf[96];
+    bool said = false;
+    for (const std::string& w : r.warnings) {
+        said = said || w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
+        if (w.rfind("dpi_untrusted", 0) == 0) {
+            std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX, dpi);
+            t->warnings.emplace_back(buf);
+        } else if (w.rfind("dpi_measured", 0) == 0) {
+            std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", dpi);
+            t->warnings.emplace_back(buf);
+        }
+    }
+    if (!said && dpiTagTrusted(info) && std::abs(dpi / info.dpiX - 1.0) >= 0.015) {
+        std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", info.dpiX, dpi);
+        t->warnings.emplace_back(buf);
+    }
+    return std::optional<DetectionResult>{std::move(*t)};
+}
 } // namespace
 
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                      const CancelToken& cancel, const ProgressFn& progress) {
     const auto t0 = std::chrono::steady_clock::now();
     auto r = detectEveryPass(src, proxy, params, cancel, progress);
+    if (r && params.dpiOverride <= 0 && !params.tmpl) {
+        auto c = recheckOneCard(src, proxy, params, cancel, *r);
+        if (!c) return c.error();
+        if (*c) r = std::move(**c);
+    }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
     if (r) r->secondsDetect = std::max(r->secondsDetect, elapsed(t0) - r->secondsRefine);
