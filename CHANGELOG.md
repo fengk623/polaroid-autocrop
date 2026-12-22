@@ -108,6 +108,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   file; its box is marked "check" (low frame contrast).
 - Refinement (#131): a few edge profiles cut by the scan border that end on printed lettering ("INSTAX") no
   longer push a side out to the border; an Instax Mini with a 2 % margin was boxed 18 px too high.
+- Detection (#137): when a first box a few % too large rescaled a true resolution tag and chose the film type
+  at that scale (a colour Polaroid 600 on a dark margin read as Instax Wide), and the refined card at the tag
+  is a film type's card that fits clearly better there, the pass at the tag without rescaling is kept.
 - Detection (#136): a black-frame Instax Wide whose picture is as dark as its frame is no longer typed Polaroid
   Round: frame-coloured picture corners count as a round picture area only when the picture's middle differs
   from the frame, or no other card fits clearly better (all 24 black Instax Wide test crops typed right; a black

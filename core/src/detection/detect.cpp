@@ -1812,7 +1812,8 @@ struct StageA {
 StageA stageA(const Proxy& proxy);
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
-                                      const StageA* pre = nullptr, bool scaleProbe = false);
+                                      const StageA* pre = nullptr, bool scaleProbe = false,
+                                      bool keepScale = false);
 
 /// #95 (Windows test, 2026-12-18): phones, WeChat and many exports tag 72 or 96 dpi (or nothing). Such a tag
 /// cannot be a scan's resolution when it is low or makes the scan larger than an A3 flatbed.
@@ -2217,6 +2218,41 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
+    // #137: the tag was rescaled by a first box a few % too large (a colour frame on a dark margin), and the
+    // type was chosen at that scale; refinement then found the card, whose size at the tag is a film type's
+    // card. The pass at the tag itself is run and kept when it finds that card with as much confidence
+    if (dpiTagTrusted(info) && r->items.size() == 1 && r->dpiUsed > 0 &&
+        std::any_of(r->warnings.begin(), r->warnings.end(),
+                    [](const std::string& w) { return w.rfind("dpi_rescaled", 0) == 0; })) {
+        const auto& q = r->items[0].outer.quad.p;
+        const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                     b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+        const auto cardFit = [&](double dpi, std::string* id) {
+            const double w = a * 25.4 / dpi, h = b * 25.4 / dpi;
+            double best = 1;
+            for (const FilmType& t : builtinFilmTypes())
+                for (const bool turned : {false, true}) {
+                    const double W = turned ? t.heightMm : t.widthMm, H = turned ? t.widthMm : t.heightMm;
+                    const double f = std::max(std::abs(w - W), std::abs(h - H)) / std::max(W, H);
+                    if (f < best) {
+                        best = f;
+                        if (id) *id = t.id;
+                    }
+                }
+            return best;
+        };
+        std::string tagType;
+        const double atTag = cardFit(info.dpiX, &tagType), atUsed = cardFit(r->dpiUsed, nullptr);
+        if (atTag <= 0.015 && atTag < atUsed - 0.01 && tagType != r->items[0].filmTypeId) {
+            DetectParams p = params;
+            p.dpiOverride = info.dpiX;
+            auto t = detectWithDpi(src, proxy, p, cancel, {}, &pre, false, true);
+            if (!t && t.error().code == Errc::cancelled) return t;
+            if (t && t->items.size() == 1 && t->items[0].filmTypeId == tagType &&
+                t->items[0].confidence >= r->items[0].confidence)
+                r = std::move(t);
+        }
+    }
     // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
     // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
     // a card's size at the old tag), the measured scale is tried as for an untrusted tag.
@@ -2578,7 +2614,7 @@ StageA stageA(const Proxy& proxy) {
 
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
-                                      const StageA* pre, bool scaleProbe) {
+                                      const StageA* pre, bool scaleProbe, bool keepScale) {
     const auto t0 = std::chrono::steady_clock::now();
     DetectionResult res;
     res.proxyScale = proxy.scale;
@@ -2653,7 +2689,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         // smaller one (the picture's dark part, #98) may not
         const double scanShortMm = static_cast<double>(std::min(lab.w, lab.h)) * mmpp,
                      scanLongMm = static_cast<double>(std::max(lab.w, lab.h)) * mmpp;
-        if (tol.mm < 4.0) {
+        if (tol.mm < 4.0 && !keepScale) {
             std::vector<double> ratios;
             for (const auto& comp : comps) {
                 if (comp.area < minArea) continue;
@@ -2791,7 +2827,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                             (k == 0 || std::abs(ratio - 1.0) < std::abs(k - 1.0)))
                             k = ratio;
                     }
-                    if (k > 0 && tol.mm < 4.0) {
+                    if (k > 0 && tol.mm < 4.0 && !keepScale) {
                         char buf[96];
                         std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", dpi,
                                       dpi * k);
