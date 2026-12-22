@@ -10,8 +10,10 @@ STAGE="$OUT/stage/FrameKeeper"
 rm -rf "$OUT/stage"
 mkdir -p "$STAGE"
 cp "$BUILD/bin/FrameKeeper.exe" "$STAGE/"
+# U085: --no-compiler-runtime, so that windeployqt does not add vc_redist.x64.exe (24 MB): nothing runs that
+# installer, the runtime's DLLs are copied next to the app below (tools/release/check-package.py checks both)
 "$QT/bin/windeployqt.exe" --release --qmldir "$ROOT/app/qml" --no-translations --no-system-d3d-compiler \
-  --no-opengl-sw "$STAGE/FrameKeeper.exe"
+  --no-opengl-sw --no-compiler-runtime "$STAGE/FrameKeeper.exe"
 mkdir -p "$STAGE/platforms"
 cp "$QT/plugins/platforms/qoffscreen.dll" "$STAGE/platforms/" || true
 # app-local Visual C++ runtime (no separate redistributable install needed)

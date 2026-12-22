@@ -50,6 +50,9 @@ Type: filesandordirs; Name: "{app}\networkinformation"
 Type: filesandordirs; Name: "{app}\tls"
 Type: filesandordirs; Name: "{app}\qmltooling"
 Type: filesandordirs; Name: "{app}\licenses"
+; U085: builds before this one put the Visual C++ redistributable's installer (24 MB, never run) into the
+; program folder; an upgrade removes it
+Type: files; Name: "{app}\vc_redist.x64.exe"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
