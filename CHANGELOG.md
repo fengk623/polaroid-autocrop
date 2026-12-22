@@ -105,6 +105,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   file; its box is marked "check" (low frame contrast).
 - Refinement (#131): a few edge profiles cut by the scan border that end on printed lettering ("INSTAX") no
   longer push a side out to the border; an Instax Mini with a 2 % margin was boxed 18 px too high.
+- Detection (#132): a black-frame print on a dark margin at a true tag is again boxed by its card's outline
+  (as before d3d34b2) and not taken as the whole file or as one print of another card at a measured scale:
+  the outline at the tag goes first when it is at least as sure as the single measured print.
 - Detection (#134, #135): only a card the tag found with some confidence (not a 0.1-0.2 guess boxed outside the
   file) keeps the measured reading out, and a sliver of 1-4 px at the scanner's edge is no wide margin (a
   print filling the file had a side refined 217 px past it).

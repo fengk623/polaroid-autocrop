@@ -2209,11 +2209,18 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
             });
         // #132 (instax_wide_white_white_e8): a white card on a white margin that the tag finds only by its
         // picture; the outline of the card at the tag (the #97 fallback, run below only for a weak reading)
-        // goes before "the whole file is one print" at a measured scale
-        if (m && fillsOnly(*m) && !tagFoundACard)
-            if (auto sc = sharpCardFallback(src, proxy, params, cancel, pre);
-                sc && *sc && surePrints(**sc) > 0 && !fillsOnly(**sc))
-                return std::move(*sc);
+        // goes before "the whole file is one print" at a measured scale, also when it is not sure (black
+        // frames on a dark margin: their card at 0.45, as before d3d34b2)
+        // instax_mini_black_dark_e18 (an 18 % dark margin): the measured reading is one print of another card
+        // at another scale; the card's outline at the tag goes first when it is at least as sure
+        if (m && m->items.size() == 1 && !tagFoundACard)
+            if (auto sc = sharpCardFallback(src, proxy, params, cancel, pre); sc && *sc && !fillsOnly(**sc)) {
+                const double need = fillsOnly(*m) ? 0.4 : m->items[0].confidence;
+                if (std::any_of((**sc).items.begin(), (**sc).items.end(), [&](const DetectedItem& it) {
+                        return !it.filmTypeId.empty() && it.confidence >= need;
+                    }))
+                    return std::move(*sc);
+            }
         if (m && !m->items.empty() && surePrints(*m) == static_cast<std::ptrdiff_t>(m->items.size()) &&
             m->items.size() >= r->items.size() && surePrints(*m) > surePrints(*r) &&
             !(fillsOnly(*m) && tagFoundACard)) {

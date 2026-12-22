@@ -18,6 +18,9 @@
 # synthetic-instax-mini-tag115: a fixture Instax Mini filling the file, tagged 15 % too high: a weak guess at the
 # tag does not keep the measured reading out (#134). polaroid_23-1k: Scott's Polaroid filling the file, 1000 px,
 # 72 dpi: no corner of the box lies outside the file (#135; "inside" = every outer corner within 2 px of it).
+# synthetic-*-black-dark-*: black-frame fixture prints on a dark margin, true tag: the card's outline at the tag,
+# not one print of another card at a measured scale or the whole file (#132; "nofill" = not "print fills the
+# scan"; type "-" = any film type: a black Polaroid 600 is found as a card of Polaroid Round size, 0.45).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
@@ -37,7 +40,9 @@ set(cases
   "synthetic-polaroid-round-black-grey-e5.jpg|1|polaroid_round"
   "synthetic-instax-wide-white-white-e8.jpg|1|instax_wide"
   "synthetic-instax-mini-tag115.jpg|1|instax_mini|inside"
-  "polaroid_23-1k.jpg|1|polaroid_600|inside")
+  "polaroid_23-1k.jpg|1|polaroid_600|inside"
+  "synthetic-instax-mini-black-dark-e18.jpg|1|instax_mini|nofill"
+  "synthetic-polaroid-600-black-dark-e12.jpg|1|-|nofill")
 foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)
@@ -58,11 +63,22 @@ foreach(c IN LISTS cases)
     list(LENGTH parts nparts)
     if(nparts GREATER 2)
       list(GET parts 2 wantType)
-      if(NOT type STREQUAL wantType)
+      if(NOT wantType STREQUAL "-" AND NOT type STREQUAL wantType)
         message(FATAL_ERROR "${file}: film type ${type} (expected ${wantType})")
       endif()
     endif()
     if(nparts GREATER 3)
+      list(GET parts 3 check)
+    else()
+      set(check "")
+    endif()
+    if(check STREQUAL "nofill")
+      string(JSON reasons GET "${out}" items 0 reasons)
+      if(reasons MATCHES "print_fills_scan")
+        message(FATAL_ERROR "${file}: the whole file was taken as the print")
+      endif()
+    endif()
+    if(check STREQUAL "inside")
       execute_process(COMMAND "${FKCLI}" info "${DATA}/${file}" OUTPUT_VARIABLE info)
       string(JSON w GET "${info}" width)
       string(JSON h GET "${info}" height)
