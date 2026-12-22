@@ -8,8 +8,9 @@
 
 Checks: the app; LICENSE, THIRD-PARTY-LICENSES.md and every licence text of licenses/README.md, identical to
 the repository's; BUILDINFO.txt naming this version and commit; the version the app declares to the system
-(macOS Info.plist); the Visual C++ runtime next to the app (Windows); and nothing that must not ship — debug
-symbols, import libraries, object files, test programs, interpreter caches, scans, projects, settings, reports.
+(macOS Info.plist); the Visual C++ runtime next to the app and not its installer (Windows); and nothing that
+must not ship — debug symbols, import libraries, object files, test programs, interpreter caches, scans,
+projects, settings, reports.
 Prints one line per problem ("::error::") and exits 1 when there is any.
 """
 import plistlib
@@ -76,6 +77,11 @@ def check_windows(folder: Path, version: str, commit: str, problems: list[str]) 
             problems.append(f"{what}: {dll} missing")
     if not (folder / "platforms" / "qwindows.dll").is_file():
         problems.append(f"{what}: platforms/qwindows.dll missing")
+    # U085: the Visual C++ runtime ships as the DLLs above, next to the app; the redistributable's installer
+    # (24 MB, added by windeployqt unless told not to, run by nothing) must not ship beside them
+    for p in sorted(folder.glob("*")):
+        if p.is_file() and re.fullmatch(r"vc_?redist[\w.]*\.exe", p.name, re.IGNORECASE):
+            problems.append(f"{what}: {p.name} must not ship (the runtime's DLLs are next to the app)")
     check_common(folder, problems, version, commit, what)
     n = check_forbidden(folder, problems, what)
     return f"{what}: {n} files"
