@@ -108,6 +108,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   file; its box is marked "check" (low frame contrast).
 - Refinement (#131): a few edge profiles cut by the scan border that end on printed lettering ("INSTAX") no
   longer push a side out to the border; an Instax Mini with a 2 % margin was boxed 18 px too high.
+- Detection (#136): a black-frame Instax Wide whose picture is as dark as its frame is no longer typed Polaroid
+  Round: frame-coloured picture corners count as a round picture area only when the picture's middle differs
+  from the frame, or no other card fits clearly better (all 24 black Instax Wide test crops typed right; a black
+  Polaroid 600 and Round, which have the same card, still cannot be told apart this way).
 - Detection (#132): a black-frame print on a dark margin at a true tag is again boxed by its card's outline
   (as before d3d34b2) and not taken as the whole file or as one print of another card at a measured scale:
   the outline at the tag goes first when it is at least as sure as the single measured print.

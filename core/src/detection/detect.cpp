@@ -487,6 +487,10 @@ struct TypeChoice {
     std::array<double, 4> border{}; ///< predicted true border per current side (mm)
     std::array<EdgePick, 4> edges{};
     double kx = 1, ky = 1;
+    /// #136: kept over the round type, whose card fits less well, because the picture area is frame-coloured
+    /// in its corners and its middle (no evidence of its shape)
+    bool pictureLikeFrame = false;
+    double sizeErr = 0; ///< mm
 };
 
 double frameLikeFraction(const LabImage& lab, const cv::RotRect& r, const std::vector<Vec2>& localPts,
@@ -525,7 +529,7 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                       const std::array<SideProfile, 4>& prof, const std::array<std::array<float, 3>, 4>& F,
                       const std::array<float, 4>& tau) {
     const double wmm = cand.rect.w * mmpp, hmm = cand.rect.h * mmpp;
-    TypeChoice best;
+    TypeChoice best, bestLikeFrameQuad;
     std::array<float, 3> Fall{};
     for (int c = 0; c < 3; ++c)
         Fall[c] = (F[0][c] + F[1][c] + F[2][c] + F[3][c]) / 4;
@@ -575,14 +579,35 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                                          {(ix1 - inset) / mmpp, (iy1 - inset) / mmpp},
                                          {(ix0 + inset) / mmpp, (iy1 - inset) / mmpp}};
             const double fl = frameLikeFraction(lab, cand.rect, corners, Fall, tauAll);
+            // #136: a picture as dark as its black frame (or as light as a white one) is frame-coloured in
+            // its middle as well; its corners then say nothing about its shape. The round type still wins
+            // among cards of its size (as before), but not over a rectangular type whose card fits clearly
+            // better
+            const double mx = (ix0 + ix1) / 2, my = (iy0 + iy1) / 2, qx = (ix1 - ix0) / 6,
+                         qy = (iy1 - iy0) / 6;
+            std::vector<Vec2> middle = {{mx / mmpp, my / mmpp},
+                                        {(mx - qx) / mmpp, (my - qy) / mmpp},
+                                        {(mx + qx) / mmpp, (my - qy) / mmpp},
+                                        {(mx + qx) / mmpp, (my + qy) / mmpp},
+                                        {(mx - qx) / mmpp, (my + qy) / mmpp}};
+            const bool likeFrame =
+                fl >= 0.75 && frameLikeFraction(lab, cand.rect, middle, Fall, tauAll) >= 0.75;
+            tc.sizeErr = sizeErr;
             if (t.innerShape == ShapeKind::ellipse)
                 score += fl >= 0.75 ? -2.0 : 6.0;
             else
                 score += fl >= 0.75 ? 6.0 : 0.0;
             tc.score = score;
+            tc.pictureLikeFrame = likeFrame;
+            if (likeFrame && t.innerShape != ShapeKind::ellipse && score < bestLikeFrameQuad.score)
+                bestLikeFrameQuad = tc;
             if (score < best.score) best = tc;
         }
     }
+    if (best.type && best.type->innerShape == ShapeKind::ellipse && best.pictureLikeFrame &&
+        bestLikeFrameQuad.type && bestLikeFrameQuad.sizeErr < best.sizeErr - 0.5)
+        return bestLikeFrameQuad;
+    best.pictureLikeFrame = false;
     return best;
 }
 
@@ -792,6 +817,9 @@ void detectInner(const LabImage& lab, Candidate& cand, double mmpp) {
         if (tc.type->innerShape == ShapeKind::quad) {
             if (strong + weak < 4) cand.reasons.push_back("inner_prior_fallback");
             cand.innerConf = std::clamp(0.2 + 0.2 * strong + 0.12 * weak, 0.0, 1.0);
+            // #136: kept over the round type by its card size; its picture area, placed by the film type, is
+            // as sure as the round one placed by its circle prior (0.45)
+            if (tc.pictureLikeFrame) cand.innerConf = std::max(cand.innerConf, 0.45);
             // left/right symmetry check (all supported types are centred horizontally when upright)
             const int o = tc.quarterTurns;
             const int a = (o & 1) ? 0 : 1, b = (o & 1) ? 2 : 3;

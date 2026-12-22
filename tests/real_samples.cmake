@@ -21,6 +21,7 @@
 # synthetic-*-black-dark-*: black-frame fixture prints on a dark margin, true tag: the card's outline at the tag,
 # not one print of another card at a measured scale or the whole file (#132; "nofill" = not "print fills the
 # scan"; type "-" = any film type: a black Polaroid 600 is found as a card of Polaroid Round size, 0.45).
+# synthetic-instax-wide-black-cream-e12: a dark picture in a black frame is no round picture area (#136).
 set(cases
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
@@ -42,7 +43,8 @@ set(cases
   "synthetic-instax-mini-tag115.jpg|1|instax_mini|inside"
   "polaroid_23-1k.jpg|1|polaroid_600|inside"
   "synthetic-instax-mini-black-dark-e18.jpg|1|instax_mini|nofill"
-  "synthetic-polaroid-600-black-dark-e12.jpg|1|-|nofill")
+  "synthetic-polaroid-600-black-dark-e12.jpg|1|-|nofill"
+  "synthetic-instax-wide-black-cream-e12.jpg|1|instax_wide")
 foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)
