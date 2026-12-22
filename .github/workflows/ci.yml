@@ -85,12 +85,16 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then id="${ImageOS}-$(xcrun --show-sdk-path | sed 's#.*/##; s#[^A-Za-z0-9.]#_#g')-$(xcode-select -p | sed 's#/Contents/Developer##; s#.*/##')"
           else id="${ImageOS:-unknown}"; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"; echo "toolchain id: $id"
+      - name: Assembler for libjpeg-turbo's SIMD code (optional; without it the library builds in C)
+        id: nasm
+        shell: bash
+        run: bash tools/ci-nasm.sh
       - name: Cache dependencies
         id: deps-cache
         uses: actions/cache@v4
         with:
           path: build/deps-install
-          key: deps-core-${{ matrix.name }}-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}
+          key: deps-core-${{ matrix.name }}-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}-${{ steps.nasm.outputs.have }}
       - name: Build dependencies (superbuild, pinned tags)
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
@@ -161,13 +165,17 @@ jobs:
       - name: Toolchain id (dependency cache key)
         id: tc
         run: echo "id=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Assembler for libjpeg-turbo's SIMD code (optional; without it the library builds in C)
+        id: nasm
+        shell: bash
+        run: bash tools/ci-nasm.sh
       # the key of Core linux-x64: same runner image, same Release build of the dependencies
       - name: Cache dependencies (shared with Core linux-x64)
         id: deps-cache
         uses: actions/cache@v4
         with:
           path: build/deps-install
-          key: deps-core-linux-x64-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}
+          key: deps-core-linux-x64-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}-${{ steps.nasm.outputs.have }}
       - name: Build dependencies (superbuild, pinned tags)
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
@@ -272,12 +280,16 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then id="${ImageOS}-$(xcrun --show-sdk-path | sed 's#.*/##; s#[^A-Za-z0-9.]#_#g')-$(xcode-select -p | sed 's#/Contents/Developer##; s#.*/##')"
           else id="${ImageOS:-unknown}"; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"; echo "toolchain id: $id"
+      - name: Assembler for libjpeg-turbo's SIMD code (optional; without it the library builds in C)
+        id: nasm
+        shell: bash
+        run: bash tools/ci-nasm.sh
       - name: Cache dependencies
         id: deps-cache
         uses: actions/cache@v4
         with:
           path: build/deps-install
-          key: deps-app-${{ matrix.name }}-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}
+          key: deps-app-${{ matrix.name }}-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}-${{ steps.nasm.outputs.have }}
       - name: Build dependencies (superbuild, pinned tags)
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |

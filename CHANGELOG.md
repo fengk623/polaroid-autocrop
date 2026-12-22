@@ -43,6 +43,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   longer thresholds the picture again and keeps the faint areas that hold a strong pixel without numbering
   every area (that photo, timed on a slower day of the same machine: 1.1 s → 0.8 s; 17 MB less memory at the
   peak). The boxes are the same as before.
+- JPEG speed: JPEG files are read and written with the processor's vector instructions (libjpeg-turbo's own
+  SIMD code, which gives the same pixels and the same files as before). A 20 MP phone photo opens in 0.15 s
+  instead of 0.24 s, and `fkcli export` of its print as a JPEG, detection included, takes 1.9 s instead of
+  2.8 s (measured on Linux).
 - Camera raw, PNG, JPEG, WebP and HEIC scans: a job that opens a scan which is open already (snapping an
   edge, the composite preview, a new detection or an export while the scan is shown at 100 %) takes the
   decoded picture that is in memory instead of decoding the file again (a 26 MP camera raw file: 4 s each

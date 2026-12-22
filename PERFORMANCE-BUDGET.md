@@ -816,5 +816,59 @@ Left in a pass after this (instructions for the phone photo, one thread): the nu
 components with their outlines 1.45 G, the hole fill 0.75 G, dilation 0.74 G (§3.15); outside the
 passes the Lab conversion 2.70 G (§3.17) and the picture search inside a print 4.69 G (§3.16).
 
+### 3.19 JPEG files: libjpeg-turbo with its SIMD code (U084), cloud Linux VM
+Machine as in §3.7 (its processor has AVX2), measured on 2026-12-22. Before = ef5b012 (libjpeg-turbo 3.2.1
+built with `-DWITH_SIMD=OFF`), after = this commit on it (the same library with its SIMD
+code); the two builds were timed in turns.
+
+After §3.18, opening the file was the largest single step of a phone photo that the earlier units had not
+touched: 3.0 G of the 17.3 G instructions of `fkcli detect` on one thread, in libjpeg-turbo's C code for
+the inverse DCT (1.48 G), the colour conversion (0.47 G) and the chroma upsampling. The library ships SIMD
+code for exactly these steps (SSE2 and AVX2 on x86-64, chosen when the program runs; NEON on arm64), written
+to give the results of its C code bit for bit. The dependency build had it switched off.
+
+Now `cmake/deps` builds libjpeg-turbo with it (`FK_JPEG_SIMD`, default ON). The x86-64 code is assembly and
+needs NASM or Yasm when the dependencies are built; without one libjpeg-turbo warns and builds in C, so a
+missing tool gives a slower library and never a failed build (tried here with no assembler on the PATH). The
+NEON code is C with intrinsics. A universal macOS build compiles the library once per architecture and joins
+the slices with lipo, as for libwebp (#106), because libjpeg-turbo refuses two architectures in one build
+when its SIMD code is on.
+
+| Release, best of 5 to 10, builds in turns | Before | After |
+| --- | --- | --- |
+| Open `polaroid_19.jpg` (phone photo, 4096 × 5008, 4:2:0), `fkcli bench reopen` | 0.239 s | 0.150 s (−37 %) |
+| Open `32840025.jpg` (3129 × 2074) | 0.116 s | 0.090 s (−22 %) |
+| Open `polaroid_22.jpg` (1020 × 1240), a crop of 1800 px | 0.019 s, 0.013 s | 0.013 s, 0.008 s |
+| `fkcli detect --expected 0 polaroid_19.jpg`, whole run | 1.18 s | 1.04 s (−12 %) |
+| `fkcli detect --expected 0 32840025.jpg`, whole run | 1.29 s | 1.22 s (−6 %) |
+| `fkcli export polaroid_19.jpg --what print --format jpg` (one 13.3 MB JPEG), whole run | 2.76 s | 1.85 s (−33 %) |
+| The library alone on that photo: `djpeg`; `cjpeg -quality 92 -optimize` | 0.230 s; 0.308 s | 0.136 s; 0.131 s |
+| Instructions, `fkcli detect polaroid_19.jpg`, one thread (callgrind) | 17.27 G | 15.61 G (−10 %) |
+| Size of `fkcli` (Linux x86-64, Release) | 5.95 MB | 6.16 MB (+0.21 MB) |
+
+In the instruction counts the inverse DCT goes from 1.48 G to 0.23 G and the colour conversion from 0.47 G
+to 0.07 G; reading the Huffman codes (0.95 G) has no SIMD code and stays. Exports of scans change little
+(`corp11/scan_0020.tif`, three prints as JPEG: 2.28 → 2.23 s, best of 3), since their JPEGs are small beside the rest
+of the run. Peak memory is unchanged. Nothing here was measured on Windows or macOS.
+
+Same results:
+- The library alone: 1083 JPEG files of the test sets (real photos, scans, fixture crops) decode to the same
+  pixels with and without the SIMD code. 5488 more cases made for this: 7 pictures from 1 × 1 to 1800 × 1433
+  pixels × 8 chroma layouts × 4 qualities × baseline, progressive, restart markers, arithmetic coding,
+  grey, fast DCT and optimised tables, each written by both builds (same bytes) and read by both at full
+  size, without fancy upsampling and at half size (same pixels), also with the SIMD code held to SSE2
+  (`JSIMD_FORCESSE2=1`) and switched off when the program runs (`JSIMD_FORCENONE=1`). No case differs.
+- FrameKeeper: the detection JSON without timings is identical to ef5b012 for 395 single files, 273 corpus
+  scans, the 105 real files and the 720 single prints in a margin; three exports as JPEG (the photo's
+  print, that scan's three prints and its three pictures) are the same files byte for byte.
+- `Jpeg.PixelsAndBytesAreTheSameOnEveryBuild` holds SHA-256 digests taken with the C build: of the pixels of
+  eight small files, one per chroma layout (`tests/data/jpeg`), and of a real phone picture, and of the
+  bytes and the pixels of five pictures written as the exporter writes them. It passes with the C library
+  and with the SIMD library, and CI runs it on Linux and Windows (SSE2 / AVX2) and on macOS (NEON), where
+  nothing could be compared by hand. Six seeded errors in `image_file.cpp` (fast DCT in the reader or the
+  writer, plain chroma upsampling, standard Huffman tables, quality one lower, block smoothing off): five
+  fail the test; block smoothing changes nothing in complete files.
+- Core tests 390 of 390 with the SIMD library.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

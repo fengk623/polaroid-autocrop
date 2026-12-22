@@ -44,7 +44,9 @@ keep the scanner's DPI tag; use a template when you scan with the same jig every
 ## Build from source
 
 Requirements: CMake ≥ 3.21, Ninja, a C++20 compiler (Xcode 15+, Visual Studio 2022, GCC 13+), Qt 6.5+
-(6.8.3 is what releases use), Git.
+(6.8.3 is what releases use), Git. Optional on x86-64: NASM 2.13+ or Yasm on the PATH, for libjpeg-turbo's
+SIMD code (a 20 MP JPEG opens in 0.15 s instead of 0.24 s; without it the library builds in C and gives the
+same results).
 
 ```sh
 cmake -S cmake/deps -B build/deps -G Ninja -DFK_DEPS_PREFIX=$PWD/build/deps-install   # pinned libraries

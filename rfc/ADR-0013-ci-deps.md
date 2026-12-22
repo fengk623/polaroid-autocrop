@@ -11,3 +11,8 @@ Status: Accepted · Date: 2026-10-28
   `release.yml` (tag: packages, smoke tests, checksums, draft release).
 - vcpkg was considered; rejected for now because the superbuild needs only seven small libraries and gives
   identical flags on all platforms with no extra tool.
+- 2026-12-22 (U084): libjpeg-turbo is built with its SIMD code. On x86-64 that needs one optional build tool,
+  NASM or Yasm; CI installs NASM where the runner has none (`tools/ci-nasm.sh`) and puts "nasm", "neon" or
+  "c" into the key of the dependency cache. Without the assembler the library builds in C with the same
+  results, so a missing tool never fails a build. A universal macOS build compiles libjpeg-turbo once per
+  architecture and joins the two with lipo, as it does libwebp.
