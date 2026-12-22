@@ -20,6 +20,9 @@ fk_add_gtest(test_tiff_io io core/test_tiff_io.cpp)
 fk_add_gtest(test_tiff_malformed io core/test_tiff_malformed.cpp)
 fk_add_gtest(test_png_jpeg io core/test_png_jpeg.cpp)
 target_link_libraries(test_png_jpeg PRIVATE WebP::webp WebP::libwebpmux)
+# U084: one small JPEG per chroma layout (tests/data/jpeg/README.md) and a real phone picture
+target_compile_definitions(test_png_jpeg PRIVATE FK_JPEG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/jpeg"
+                                                 FK_REAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/real")
 fk_add_gtest(test_dng_scan io core/test_dng_scan.cpp)
 fk_add_gtest(test_image_malformed io core/test_image_malformed.cpp)
 target_link_libraries(test_image_malformed PRIVATE WebP::webp WebP::libwebpmux)

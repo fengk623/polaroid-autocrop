@@ -65,12 +65,16 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then id="${ImageOS}-$(xcrun --show-sdk-path | sed 's#.*/##; s#[^A-Za-z0-9.]#_#g')-$(xcode-select -p | sed 's#/Contents/Developer##; s#.*/##')"
           else id="${ImageOS:-unknown}"; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"; echo "toolchain id: $id"
+      - name: Assembler for libjpeg-turbo's SIMD code (optional; without it the library builds in C)
+        id: nasm
+        shell: bash
+        run: bash tools/ci-nasm.sh universal
       - name: Cache dependencies
         id: deps-cache
         uses: actions/cache@v4
         with:
           path: build/deps-install
-          key: deps-macos-universal-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}
+          key: deps-macos-universal-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}-${{ steps.nasm.outputs.have }}
       - name: Dependencies (arm64 + x86_64)
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
@@ -206,12 +210,16 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then id="${ImageOS}-$(xcrun --show-sdk-path | sed 's#.*/##; s#[^A-Za-z0-9.]#_#g')-$(xcode-select -p | sed 's#/Contents/Developer##; s#.*/##')"
           else id="${ImageOS:-unknown}"; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"; echo "toolchain id: $id"
+      - name: Assembler for libjpeg-turbo's SIMD code (optional; without it the library builds in C)
+        id: nasm
+        shell: bash
+        run: bash tools/ci-nasm.sh
       - name: Cache dependencies
         id: deps-cache
         uses: actions/cache@v4
         with:
           path: build/deps-install
-          key: deps-windows-x64-rel-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}
+          key: deps-windows-x64-rel-${{ steps.tc.outputs.id }}-${{ hashFiles('cmake/deps/**') }}-${{ steps.nasm.outputs.have }}
       - name: Dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |

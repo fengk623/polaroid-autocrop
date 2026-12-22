@@ -63,6 +63,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   opening of the strong pixels and the filter decide. `CvMasks.ComponentsHoldingASeedAreKeptAsBefore` does
   the same for `cv::keepComponentsWith` on masks and seeds around 8, 16 and 64 pixels, and
   `Detection.DistanceFromTheBackgroundIsTheOneOfEachPixel` for the distances of stage A on 1 to 8 threads.
+- JPEG with libjpeg-turbo's SIMD code (U084): `Jpeg.PixelsAndBytesAreTheSameOnEveryBuild` holds digests taken
+  with the library's plain C code: the pixels of one small file per chroma layout (`tests/data/jpeg`: 4:2:0,
+  4:2:2, 4:4:0, 4:1:1, restart markers, progressive, grey) and of a real phone picture, and the bytes and
+  pixels of five pictures written as the exporter writes them. It must pass on every platform, whichever
+  SIMD code the build and the processor have (SSE2, AVX2, NEON, none).
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.
