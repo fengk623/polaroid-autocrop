@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "fk/color.hpp"
+#include "fk/hash.hpp"
 #include "fk/image_io.hpp"
 #include "fk/util.hpp"
 #include "support/test_support.hpp"
@@ -91,6 +92,95 @@ TEST(Jpeg, RejectsSixteenBit) {
     auto s = createSink(dir / "x.jpg", o);
     ASSERT_TRUE(s.ok());
     EXPECT_FALSE((*s)->begin({4, 4}, 3, 16).ok());
+}
+
+// U084: libjpeg-turbo's SIMD code (SSE2 and AVX2 on x86-64, NEON on arm64) is built in. A JPEG must still
+// open as the pixels the library's plain C code gives, and be written as the same bytes, on every platform:
+// the digests below were taken with the C build (cmake/deps with -DFK_JPEG_SIMD=OFF) on Linux x86-64.
+// tests/data/jpeg holds one small file per chroma layout, since each layout runs other SIMD routines;
+// polaroid_23-1k is a real phone picture (4:2:0).
+// A new libjpeg-turbo version may change the written bytes: compare the pixels of the files with those of the
+// version before, then replace the digests.
+namespace {
+std::string pixelDigest(const ImageBuffer& img) {
+    Sha256 h;
+    const std::string head = std::to_string(img.width()) + "x" + std::to_string(img.height()) + "x" +
+                             std::to_string(img.channels()) + "x" + std::to_string(img.bits()) + ":";
+    h.update(head.data(), head.size());
+    h.update(img.data(), img.rowBytes() * static_cast<size_t>(img.height()));
+    return h.finishHex();
+}
+} // namespace
+
+TEST(Jpeg, PixelsAndBytesAreTheSameOnEveryBuild) {
+    struct Opened {
+        const char* dir;
+        const char* file;
+        const char* pixels;
+    };
+    const Opened opened[] = {
+        {FK_JPEG_DIR, "s420.jpg", "df34544d12cf55a011efcd0389bc2e2a985dc1820c5841c8a2aa385cd2731bb0"},
+        {FK_JPEG_DIR, "s422.jpg", "be6fa117e95c3c1adbf4c4e9348e2a2ee66590148a7502761768a14ca8a4e52a"},
+        {FK_JPEG_DIR, "s440.jpg", "df3d83cce3be95ea06de4b24e970c83e49272d1d7d2e271b0e240101e1d0d13c"},
+        {FK_JPEG_DIR, "s411.jpg", "c4cc44a61a8236c6546825c0eefb579a76ffb7ffe88f0645e195214ca32ca326"},
+        {FK_JPEG_DIR, "s420-restart.jpg", "df34544d12cf55a011efcd0389bc2e2a985dc1820c5841c8a2aa385cd2731bb0"},
+        {FK_JPEG_DIR, "s420-progressive.jpg",
+         "3f55903053f7f6f003d0c70fd9f4773c45da4e20fc3a6fcd5ff6f2ce0b8f5015"},
+        {FK_JPEG_DIR, "s444-progressive.jpg",
+         "46ec272e05ad697c41633ef39d607d8217728db3b54808f1965fe5964d272911"},
+        {FK_JPEG_DIR, "gray.jpg", "94cd17912acc1acb3cbc85c25690f63613cc78eb17593a494c6d6ba82fa78cde"},
+        {FK_REAL_DIR, "polaroid_23-1k.jpg",
+         "216bede16a64312045d6b4a802f6a9ad352e2dbc81f17511f8deb8cef89644f2"},
+    };
+    for (const Opened& c : opened) {
+        auto img = readImageFile(std::filesystem::path(c.dir) / c.file);
+        ASSERT_TRUE(img.ok()) << c.file << ": " << img.error().detail;
+        EXPECT_EQ(pixelDigest(*img), c.pixels) << c.file;
+    }
+
+    // written as the exporter writes (4:4:4, optimised Huffman tables), then opened again
+    struct Written {
+        int w, h, channels, quality;
+        const char* bytes;
+        const char* pixels;
+    };
+    const Written written[] = {
+        {257, 131, 3, 92, "1bbd6c6768002aaf4114ec9447c824e84294c71051139ab10763421b4644ee19",
+         "19f79d8dd172783a7a1f224186f91a3743f614e47fdbaac3a818bc2430169521"},
+        {257, 131, 3, 100, "ae5c44e11ea0170bba513fa97fe4e109cd7336333fae319ee681f515ff8d6f5f",
+         "bf0fbc1fe6cd947ebc4d8a7a82107087dc8f4b5faddd0d3e81fa15b1e4b7406a"},
+        {64, 40, 3, 60, "80909e9de2050e90749a24eccef5d068d2d13a8a72157c873836d20220c72bdf",
+         "41751fa7b0bd2aa45f451aa445b073aa690050b3567e5809c75220e0614c2dee"},
+        {131, 257, 1, 92, "09bd0b15ef68944498c622d3cc92dd51ace37804fa1964edcd11062600562eac",
+         "e83b2a4e0f15872a810bb950a083b08b77a0f061d736a475482f4322787d8062"},
+        {1, 1, 3, 92, "225c6c1f811f4fb42c43bc7894a5ac863e4ab0ebe6a2b895ae77c3c3fb5e9e21",
+         "fdcfd48c16f2c7f37e5a2ab49f777d83d4c35b4e35397f0d9b95e729c08aa3b3"},
+    };
+    TempDir dir;
+    for (const Written& c : written) {
+        const std::string name = std::to_string(c.w) + "x" + std::to_string(c.h) + "x" +
+                                 std::to_string(c.channels) + " q" + std::to_string(c.quality);
+        // smooth colour with texture, like a picture: the pattern image alone is noise in every sample
+        ImageBuffer img = fk::test::makePatternImage(c.w, c.h, c.channels, 8, 5);
+        for (int64_t y = 0; y < img.height(); ++y)
+            for (int64_t x = 0; x < img.width(); ++x)
+                for (int ch = 0; ch < c.channels; ++ch) {
+                    uint8_t& v = img.row(y)[x * c.channels + ch];
+                    v = static_cast<uint8_t>(((x * 3 + y * 2 + ch * 60) % 200) + v % 24);
+                }
+        WriteOptions o;
+        o.format = FileFormat::jpeg;
+        o.bits = 8;
+        o.jpegQuality = c.quality;
+        const auto p = dir / (name + ".jpg");
+        ASSERT_TRUE(writeImage(p, img, o).ok()) << name;
+        auto sha = sha256File(p);
+        ASSERT_TRUE(sha.ok()) << name;
+        EXPECT_EQ(*sha, c.bytes) << name << " (file bytes)";
+        auto back = readImageFile(p);
+        ASSERT_TRUE(back.ok()) << name << ": " << back.error().detail;
+        EXPECT_EQ(pixelDigest(*back), c.pixels) << name << " (pixels)";
+    }
 }
 
 // F01 (U067): PNG and JPEG scans open like TIFF scans, by content, with names in any language

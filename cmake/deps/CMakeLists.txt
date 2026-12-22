@@ -86,15 +86,66 @@ ExternalProject_Add(libpng
              -DPNG_TOOLS=OFF -DPNG_FRAMEWORK=OFF -DPNG_HARDWARE_OPTIMIZATIONS=${_png_hw}
 )
 
-ExternalProject_Add(libjpeg
-  LIST_SEPARATOR |
-  GIT_REPOSITORY https://github.com/libjpeg-turbo/libjpeg-turbo.git
-  GIT_TAG ${FK_LIBJPEG_TAG}
-  GIT_SHALLOW ON
-  UPDATE_DISCONNECTED ON
-  CMAKE_ARGS ${_common_args} -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_SIMD=OFF
-             -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF
-)
+# U084: libjpeg-turbo with its SIMD code (SSE2 / AVX2 on x86-64, NEON on arm64), which gives the same pixels
+# and the same file bytes as its C code (tests/core/test_png_jpeg.cpp, Jpeg.PixelsAndBytesAreTheSameOnEveryBuild);
+# a 20 MP JPEG opens in 0.15 s instead of 0.24 s (PERFORMANCE-BUDGET.md §3.19). NEON needs nothing more; the
+# x86-64 code is assembly and needs NASM (2.13 or later) or Yasm on the PATH. Without one libjpeg-turbo warns
+# and builds in C: slower, same results, never a failed build.
+option(FK_JPEG_SIMD "libjpeg-turbo: build its SIMD code (x86-64 needs NASM or Yasm; without one it builds in C)" ON)
+set(_jpeg_args -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_SIMD=${FK_JPEG_SIMD} -DREQUIRE_SIMD=OFF
+               -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF)
+if(FK_JPEG_SIMD)
+  set(_jpeg_x86 OFF)
+  if(CMAKE_OSX_ARCHITECTURES)
+    if("x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
+      set(_jpeg_x86 ON)
+    endif()
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86|x86)$")
+    set(_jpeg_x86 ON)
+  endif()
+  if(_jpeg_x86)
+    find_program(FK_JPEG_ASSEMBLER NAMES nasm yasm)
+    if(FK_JPEG_ASSEMBLER)
+      message(STATUS "libjpeg-turbo: SIMD code for x86-64 with ${FK_JPEG_ASSEMBLER}")
+    else()
+      message(STATUS "libjpeg-turbo: no NASM or Yasm on the PATH, so its x86-64 code builds in C "
+                     "(JPEG files open and save more slowly, with the same results)")
+    endif()
+  endif()
+endif()
+if(FK_JPEG_SIMD AND CMAKE_OSX_ARCHITECTURES AND _narch GREATER 1)
+  # libjpeg-turbo refuses several architectures at once when its SIMD code is on. As for libwebp (#106):
+  # build each slice on its own and join the static libraries with lipo.
+  set(_jpeg_common ${_common_args})
+  list(FILTER _jpeg_common EXCLUDE REGEX "^-DCMAKE_(OSX_ARCHITECTURES|INSTALL_PREFIX)=")
+  set(_jpeg_slices "")
+  foreach(_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+    ExternalProject_Add(libjpeg_${_arch}
+      GIT_REPOSITORY https://github.com/libjpeg-turbo/libjpeg-turbo.git
+      GIT_TAG ${FK_LIBJPEG_TAG}
+      GIT_SHALLOW ON
+      UPDATE_DISCONNECTED ON
+      CMAKE_ARGS ${_jpeg_common} -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/jpeg-slices/${_arch}
+                 -DCMAKE_OSX_ARCHITECTURES=${_arch} ${_jpeg_args}
+    )
+    list(APPEND _jpeg_slices libjpeg_${_arch})
+  endforeach()
+  list(GET CMAKE_OSX_ARCHITECTURES 0 _jpeg_arch0)
+  add_custom_target(libjpeg ALL
+    COMMAND ${CMAKE_COMMAND} -DPREFIX=${FK_DEPS_PREFIX} -DSLICES=${CMAKE_BINARY_DIR}/jpeg-slices
+            "-DARCHS=${_archs}" -DFIRST=${_jpeg_arch0} -P ${CMAKE_CURRENT_SOURCE_DIR}/lipo-merge.cmake
+    DEPENDS ${_jpeg_slices}
+    VERBATIM)
+else()
+  ExternalProject_Add(libjpeg
+    LIST_SEPARATOR |
+    GIT_REPOSITORY https://github.com/libjpeg-turbo/libjpeg-turbo.git
+    GIT_TAG ${FK_LIBJPEG_TAG}
+    GIT_SHALLOW ON
+    UPDATE_DISCONNECTED ON
+    CMAKE_ARGS ${_common_args} ${_jpeg_args}
+  )
+endif()
 
 ExternalProject_Add(libtiff
   LIST_SEPARATOR |
