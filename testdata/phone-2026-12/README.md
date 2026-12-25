@@ -11,7 +11,7 @@ the pictures on some prints show small or turned-away figures; no face is recogn
 | phone-hand-1p.jpg | 3072 x 4096 | 1, held in the hand, thumb over one corner | 1 | 1, polaroid_600 0.60 |
 | phone-glass-1p.jpg | 3072 x 4080 | 1 whole + 1 cut off, on glass with a lamp reflection | 1 | 0 found |
 | phone-stone-1p.jpg | 3072 x 4080 | 1, near square-on | 1 | 1, polaroid_600 0.80 |
-| phone-bed-2p-close.jpg | 3072 x 4096 | 2 lying very close, white on white | 2 | 2 wrong boxes (0.13 off the image; instax_mini 0.52) |
+| phone-bed-2p-close.jpg | 3072 x 4096 | 2 lying very close, white on white; the lower card runs out of the photo at the bottom | 2 (1 card + 2 pictures) | 2 wrong boxes (0.13 off the image; instax_mini 0.52) |
 
 **Expected result.** Only prints that lie wholly in the photo count. Where the picture area is complete it
 should be boxed; where the card is complete too, the card should be boxed as well. A card that is in the
