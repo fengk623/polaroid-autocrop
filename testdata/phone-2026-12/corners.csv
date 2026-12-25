@@ -1,0 +1,13 @@
+file,card,area,corner_order,x1,y1,x2,y2,x3,y3,x4,y4,estimated
+phone-wood-3p-a.jpg,top-left (bottles),card,TL TR BR BL,177,776,1204,675,1284,1935,200,2018,
+phone-wood-3p-a.jpg,top-left (bottles),picture,TL TR BR BL,246,841,1141,749,1196,1666,263,1746,
+phone-wood-3p-a.jpg,right (window),card,TL TR BR BL,1236,1981,1929,1147,3020,1964,2305,2867,
+phone-wood-3p-a.jpg,right (window),picture,TL TR BR BL,1346,1978,1950,1245,2739,1851,2127,2619,
+phone-wood-3p-a.jpg,bottom-left (kitchen),card,TL TR BR BL,117,2555,1068,1960,1788,3146,796,3775,
+phone-wood-3p-a.jpg,bottom-left (kitchen),picture,TL TR BR BL,223,2586,1049,2066,1572,2933,715,3477,
+phone-wood-3p-b.jpg,top-left (bottles),card,TL TR BR BL,168,830,1302,699,1427,2086,235,2202,
+phone-wood-3p-b.jpg,top-left (bottles),picture,TL TR BR BL,246,900,1233,784,1326,1793,295,1901,
+phone-wood-3p-b.jpg,right (window),card,TL TR BR BL,1375,2137,2113,1200,3302,2089,2571,3083,BR (outside the photo; edges extended)
+phone-wood-3p-b.jpg,right (window),picture,TL TR BR BL,1494,2130,2133,1314,3006,1960,2371,2817,
+phone-wood-3p-b.jpg,bottom-left (kitchen),card,TL TR BR BL,163,2798,1189,2120,2019,3403,952,4122,BL (outside the photo; edges extended)
+phone-wood-3p-b.jpg,bottom-left (kitchen),picture,TL TR BR BL,278,2833,1135,2262,1790,3167,855,3799,TR (weaker edge)
