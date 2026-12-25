@@ -287,10 +287,12 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked,
-                   bool keepUnmeasured) {
+                   bool keepUnmeasured, double reachMm) {
     const ImageInfo& info = src.info();
     const double pxPerMm = dpi / 25.4;
-    const int half = 4 * proxyScale + 16;
+    const int widest = 4 * proxyScale + 16;
+    const int half =
+        reachMm > 0 ? std::clamp(static_cast<int>(std::lround(reachMm * pxPerMm)), 6, widest) : widest;
     // The proxy estimate may include a scanner shadow (~1 mm) along the edge: outer profiles reach 2 mm
     // further inside so that their inner end is real paper.
     const int extraIn = static_cast<int>(std::lround(2.0 * pxPerMm));

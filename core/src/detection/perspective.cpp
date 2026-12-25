@@ -10,8 +10,8 @@
 namespace fk::detail {
 namespace {
 
-/// An outline covers at least this share of the photo.
-constexpr double kMinShare = 0.02;
+/// An outline covers at least this share of the photo (49 prints in one photo: about 1.5 % each).
+constexpr double kMinShare = 0.008;
 /// A picture inside its paper frame: 49 prints in one photo leave each picture about 0.8 %.
 constexpr double kMinPictureShare = 0.003;
 
@@ -422,6 +422,46 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
     return best < std::numeric_limits<double>::max();
 }
 
+double longestSide(const DetectedItem& it) {
+    double longest = 0;
+    for (size_t i = 0; i < 4; ++i)
+        longest = std::max(longest, norm(it.outer.quad.p[(i + 1) % 4] - it.outer.quad.p[i]));
+    return longest;
+}
+/// The resolution at which a print would be 107 mm long: only for how far around a side refinement looks.
+double nominalDpi(const DetectedItem& it) {
+    return longestSide(it) * 25.4 / 107.0;
+}
+
+/// refineItems for prints of different sizes in one photo: each group of similar size with its own
+/// resolution, since a search as wide as the largest outline needs reaches the neighbours of a small one.
+Status refineBySize(ImageSource& src, std::vector<DetectedItem>& items, int proxyScale, double safetyPx,
+                    std::vector<RefineStats>& stats, const CancelToken& cancel) {
+    std::vector<size_t> order(items.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::vector<double> dpi;
+    for (const DetectedItem& it : items)
+        dpi.push_back(nominalDpi(it));
+    std::sort(order.begin(), order.end(),
+              [&](size_t a, size_t b) { return dpi[a] != dpi[b] ? dpi[a] > dpi[b] : a < b; });
+    stats.assign(items.size(), {});
+    for (size_t from = 0; from < order.size();) {
+        size_t to = from;
+        std::vector<DetectedItem> group;
+        while (to < order.size() && dpi[order[to]] * 1.3 >= dpi[order[from]])
+            group.push_back(items[order[to++]]);
+        std::vector<RefineStats> st;
+        FK_TRY(refineItems(src, group, dpi[order[from]], proxyScale, safetyPx, st, cancel, {}, nullptr, false,
+                           3.0));
+        for (size_t k = from; k < to; ++k) {
+            items[order[k]] = std::move(group[k - from]);
+            stats[order[k]] = st[k - from];
+        }
+        from = to;
+    }
+    return {};
+}
+
 } // namespace
 
 std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, double thr,
@@ -468,6 +508,7 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
         // holes first: a thin frame would not survive the opening that cuts bridges to other things
         cv::fillHoles(m);
         cv::openMask(m, static_cast<int>(std::max<int64_t>(2, side / 60)));
+        addOutlines(m, static_cast<double>(f), kMinShare, out); // cards a narrow gap apart, before it closes
         cv::closeMask(m, static_cast<int>(std::max<int64_t>(2, side / 80)));
         cv::fillHoles(m);
         addOutlines(m, static_cast<double>(f), kMinShare, out);
@@ -520,7 +561,6 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
     const ImageInfo& info = src.info();
     const SizeI photo{info.width, info.height};
     std::vector<DetectedItem> items;
-    double longest = 0;
     std::vector<Quad> pictures;
     std::vector<Quad> outlines = cardOutlines(lab, dist, thr, foreground, pictures);
     const size_t seen = outlines.size();
@@ -535,18 +575,15 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         it.outer = transformShape(Shape::fromQuad(outlines[k]), toPhoto);
         it.inner = k < seen ? expandShape(it.outer, -0.1 * std::sqrt(area(it.outer)))
                             : transformShape(Shape::fromQuad(placed[k - seen].picture), toPhoto);
-        for (size_t i = 0; i < 4; ++i)
-            longest = std::max(longest, norm(it.outer.quad.p[(i + 1) % 4] - it.outer.quad.p[i]));
         items.push_back(std::move(it));
     }
     std::vector<DetectedItem> out;
     std::vector<bool> fromPicture;
     if (items.empty()) return out;
-    const double dpi = longest * 25.4 / 107.0; // only for how far inside the paper refinement looks
     const std::vector<DetectedItem> found = items;
     std::vector<RefineStats> stats;
     if (params.refine) {
-        FK_TRY(refineItems(src, items, dpi, proxyScale, params.safetyMarginPx, stats, cancel, {}));
+        FK_TRY(refineBySize(src, items, proxyScale, params.safetyMarginPx, stats, cancel));
     }
     for (size_t i = 0; i < items.size(); ++i) {
         DetectedItem it = items[i];
@@ -571,7 +608,7 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
             it.upright = (4 - card->turns) % 4;
             it.inner = items[i].inner;
             it.innerConfidence = 0.7;
-            it.cornerRadiusPx = card->type->cornerRadiusMm * dpi / 25.4;
+            it.cornerRadiusPx = card->type->cornerRadiusMm * nominalDpi(it) / 25.4;
             it.reasons.clear();
         }
         double c = 0.8; // "check recommended" at best
@@ -612,7 +649,7 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
     if (params.refine && !out.empty()) {
         std::vector<DetectedItem> again = out; // the outlines stay as they are
         std::vector<RefineStats> innerStats;
-        FK_TRY(refineItems(src, again, dpi, proxyScale, params.safetyMarginPx, innerStats, cancel, {}));
+        FK_TRY(refineBySize(src, again, proxyScale, params.safetyMarginPx, innerStats, cancel));
         for (size_t i = 0; i < out.size(); ++i)
             if (out[i].inner.kind == ShapeKind::quad) { // a tilted circle is no circle: it stays as projected
                 out[i].inner = again[i].inner;

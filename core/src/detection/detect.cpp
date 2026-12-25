@@ -2421,10 +2421,12 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
                       r.items.end());
         r.items.push_back(std::move(t));
     }
-    if (params.maxCount > 0 && r.items.size() > static_cast<size_t>(params.maxCount)) {
+    // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
+    const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
+    if (params.maxCount > 0 && r.items.size() > most) {
         std::sort(r.items.begin(), r.items.end(),
                   [](const DetectedItem& a, const DetectedItem& b) { return area(a.outer) > area(b.outer); });
-        r.items.resize(static_cast<size_t>(params.maxCount));
+        r.items.resize(most);
     }
     orderReading(r.items);
     // the messages about the count speak of the prints there are now

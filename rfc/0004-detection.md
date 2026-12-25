@@ -119,11 +119,12 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
 2. **Cards around pictures.** For each film type and turn whose picture proportions fit within 15 %, the card is
    projected around the picture; it counts when ≥ 70 % of every side inside the photo shows an edge and the
    margins are plain paper. This finds cards that touch, have a covered corner, or lie on a white table.
-3. **Reading.** Sides are refined at full resolution (stage B). The card is straightened with its homography and
+3. **Reading.** Sides are refined at full resolution (stage B), outlines of similar size together and at most
+   3 mm to each side, so that small prints are not refined on their neighbours. The card is straightened with its homography and
    film type, turn and picture area are read there as on a scan (`detectInner`); quads and circles are mapped back
    exactly (a circle becomes the ellipse of its projected conic).
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
-   the same outline. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
+   the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
    only from averages 0.6 (`low_frame_contrast`).
 
 A print is returned only when its picture is complete in the photo (Scott, 2026-12-25). When the card is not, it

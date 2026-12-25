@@ -26,13 +26,14 @@ int usage() {
         << "  fkcli --version\n"
         << "  fkcli info <scan.tif>\n"
         << "  fkcli integrity <scan.tif>\n"
-        << "  fkcli detect <scan.tif> [--expected N] [--dpi D] [--no-refine] [--json out.json] [--overlay "
-           "out.png] [--detect-threads N]\n"
+        << "  fkcli detect <scan.tif> [--expected N] [--dpi D] [--no-refine] [--perspective]\n"
+        << "               [--json out.json] [--overlay out.png] [--detect-threads N]\n"
         << "  fkcli eval <corpus-dir> [--json report.json] [--enforce] [--overlays dir] [--limit N]\n"
         << "  fkcli realeval <gt.json>... --scans DIR [--json report.json] [--enforce]\n"
         << "  fkcli maskeval <scan.tif>... [--json report.json]   (composite mask at the image-area edge)\n"
         << "  fkcli export <scan.tif> --out-dir DIR [--what image|print] [--mode crop|straighten]\n"
         << "               [--format tif|png|jpg|dng] [--bits 8|16] [--upright] [--expected N]\n"
+        << "               [--perspective]   (prints photographed at an angle, corrected)\n"
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
            "memory)\n"
@@ -157,7 +158,8 @@ fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const s
 }
 
 int cmdExport(const Args& a) {
-    auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), true);
+    auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), true, 0,
+                           a.has("perspective"));
     if (!d) return fail(d.error());
     const auto dir = fk::pathFromUtf8(a.get("out-dir", "."));
     std::filesystem::create_directories(dir);
@@ -169,7 +171,15 @@ int cmdExport(const Args& a) {
         const auto fmt = formatFrom(a.get("format", "tif"));
         const auto out =
             fk::nextFreeVersionPath(dir, stem + "_" + fk::itemLabel(idx++) + kind, fk::fileExtension(fmt));
-        auto rep = fk::exportRegion(*d->src, makeRequest(it, a, out), {}, {});
+        fk::ExportRequest req = makeRequest(it, a, out);
+        if (std::find(it.reasons.begin(), it.reasons.end(), "perspective") != it.reasons.end()) {
+            const fk::FilmType* t = fk::findFilmType(it.filmTypeId);
+            const auto& info = d->src->info();
+            req.mode = fk::GeometryMode::straightened; // as the app does for a corrected print
+            req.perspectiveAspect = fk::perspectiveFrameAspect(req.frame, {info.width, info.height},
+                                                               t ? t->widthMm : 0, t ? t->heightMm : 0);
+        }
+        auto rep = fk::exportRegion(*d->src, req, {}, {});
         if (!rep) return fail(rep.error());
         reps.push_back({{"output", fk::pathToUtf8(rep->output)},
                         {"size", {rep->size.w, rep->size.h}},
