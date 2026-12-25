@@ -561,6 +561,18 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                 shift = o;
             }
             finalLines[s] = Line{L.p - perp(L.d) * (shift + safetyPx), L.d};
+            if (keepUnmeasured) {
+                // #140: a print that fills the scan has no edge to see there. What was measured at the scan's
+                // border is no edge when it puts the side outside the file: the side stays where it was.
+                const Line& f = finalLines[s];
+                const Vec2 mid = f.p + f.d * dot((a + b) * 0.5 - f.p, f.d);
+                if (mid.x < 0 || mid.y < 0 || mid.x > static_cast<double>(src.info().width) ||
+                    mid.y > static_cast<double>(src.info().height)) {
+                    finalLines[s] = keptLine;
+                    st.sidesKept++;
+                    continue;
+                }
+            }
             st.sideMeasured[static_cast<size_t>(s)] = true;
         }
         st.measured = linesTotal > 0;

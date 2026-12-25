@@ -3377,7 +3377,13 @@ void SelfTest::runDisplayProfile() {
         fk::CancelToken cancel;
         auto proxy = fk::buildProxy(**src, 3000, cancel, [](double, std::string_view) {});
         DisplayConverter conv;
-        if (!proxy || !conv.init((*src)->info(), &p)) return QImage();
+        // #139: the app reads an untagged colour scan through the bytes of its assumed profile (F12), which
+        // rounds a few pixels otherwise than the built-in sRGB
+        fk::ImageInfo info = (*src)->info();
+        if (info.icc.empty() && info.channels >= 3 &&
+            app_->settings().value(QStringLiteral("untaggedAs")).toString() == QLatin1String("srgb"))
+            info.icc = fk::standardProfile("srgb")->icc();
+        if (!proxy || !conv.init(info, &p)) return QImage();
         return conv.convertProxy(*proxy);
     };
     auto proxyFor = [&](const DisplayProfileInfo& p) { return proxyOf(scan_, p); };
@@ -3391,6 +3397,18 @@ void SelfTest::runDisplayProfile() {
                        std::abs(qBlue(p) - qBlue(q));
             }
         return sum / (3.0 * a.width() * a.height());
+    };
+    // #139: how the picture on screen differs from the expected one, for the report
+    auto shownAgainst = [&](const QImage& expected) {
+        const QImage& shown = app_->canvasScan().display;
+        if (shown == expected) return QStringLiteral("same picture");
+        if (shown.size() != expected.size())
+            return QStringLiteral("%1 × %2 px shown, %3 × %4 expected")
+                .arg(shown.width())
+                .arg(shown.height())
+                .arg(expected.width())
+                .arg(expected.height());
+        return QStringLiteral("picture differs by %1 levels on average").arg(meanDiff(shown, expected));
     };
     // waits, without running the UI thread, until a job has converted and its result is queued (large scans
     // take longer than any fixed pause)
@@ -3426,8 +3444,8 @@ void SelfTest::runDisplayProfile() {
     check(QStringLiteral("FK-011 setup: the scan shown for an sRGB monitor"),
           first && !srgbExpected.isNull() && app_->canvasScan().display == srgbExpected &&
               meanDiff(srgbExpected, wideExpected) > 0.5,
-          QStringLiteral("sRGB vs wide-gamut conversion differ by %1 levels")
-              .arg(meanDiff(srgbExpected, wideExpected)));
+          QStringLiteral("sRGB vs wide-gamut conversion differ by %1 levels; %2")
+              .arg(QString::number(meanDiff(srgbExpected, wideExpected)), shownAgainst(srgbExpected)));
     if (!first || srgbExpected.isNull()) {
         restore();
         return;
@@ -3539,7 +3557,7 @@ void SelfTest::runDisplayProfile() {
     app_->waitIdle(120000);
     QCoreApplication::processEvents();
     check(QStringLiteral("FK-011 back on the first monitor: the same picture as before"),
-          app_->canvasScan().display == srgbExpected);
+          app_->canvasScan().display == srgbExpected, shownAgainst(srgbExpected));
 
     // 4. a proxy converted for the old profile while it was being read is never shown: the window moves again
     // after the job converted (the UI thread does not run in between) and before its result arrives
@@ -3553,7 +3571,7 @@ void SelfTest::runDisplayProfile() {
               "FK-011 a proxy converted for the previous monitor is not shown (outdated, read again)"),
           converted && app_->jobRunner()->finalState(job) == QLatin1String("outdated") &&
               app_->canvasScan().display == srgbExpected,
-          app_->jobRunner()->finalState(job));
+          app_->jobRunner()->finalState(job) + QStringLiteral("; ") + shownAgainst(srgbExpected));
 
     // 5. the same for a full-resolution patch and a composite preview converted for the previous monitor
     {

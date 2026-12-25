@@ -405,6 +405,42 @@ TEST(Detection, SnapToEdgesLeavesAnUnmeasuredSideInPlace) {
             << "pulled, corner " << k;
 }
 
+// #140: a print that fills the scan has no edge to see; snapping leaves its box on the scan's border, however
+// often it is repeated. Before, the corners went outside the file and further out with every snap.
+TEST(Detection, SnapKeepsThePrintThatFillsTheScan) {
+    TempDir dir;
+    Scene s;
+    s.wMm = 53;
+    s.hMm = 85;
+    Card a;
+    a.cx = 26.5 * pxPerMm(s);
+    a.cy = 42.5 * pxPerMm(s);
+    a.angleDeg = 0.3;
+    // darker along part of the long sides, as where a print does not lie flat: some profiles see a step near
+    // the scan's border, the others see paper up to it
+    for (const double at : {0.0, 53.0})
+        a.patches.push_back({{at, 0, 1.0, 50}, {0.6, 0.6, 0.58}});
+    s.cards = {a};
+    const auto p = writeScene(dir, s, "full.tif");
+    auto src = openScan(p);
+    ASSERT_TRUE(src.ok());
+    const auto w = static_cast<double>((*src)->info().width), h = static_cast<double>((*src)->info().height);
+    DetectedItem it;
+    it.outer = Shape::fromQuad(rectQuad(0, 0, w, h));
+    it.inner = Shape::fromQuad(rectQuad(0.08 * w, 0.08 * h, 0.92 * w, 0.78 * h));
+    const Shape whole = it.outer;
+    CancelToken c;
+    for (int n = 1; n <= 3; ++n) {
+        auto r = snapToEdges(**src, it, pxPerMm(s) * 25.4, c, &whole);
+        ASSERT_TRUE(r.ok());
+        it = *r;
+        for (size_t k = 0; k < 4; ++k) {
+            EXPECT_NEAR(it.outer.quad.p[k].x, whole.quad.p[k].x, 0.5) << "snap " << n << ", corner " << k;
+            EXPECT_NEAR(it.outer.quad.p[k].y, whole.quad.p[k].y, 0.5) << "snap " << n << ", corner " << k;
+        }
+    }
+}
+
 // #128: snapping keeps a side the user moved in onto the true edge (detection was too large there), and a box
 // moved onto another print snaps to that print, although the detected outline is passed
 TEST(Detection, SnapKeepsASideTheUserMovedInFromADetectionThatWasTooLarge) {

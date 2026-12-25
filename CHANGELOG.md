@@ -179,6 +179,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   straight above. Settings ▸ "Correct perspective automatically" does so for every detection; it is off by
   default, and off means the same results as before. Each such print has its own check box in the right rail. A
   card that runs out of the photo gets only its image area boxed.
+- Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
+  further with every snap (#140).
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch
