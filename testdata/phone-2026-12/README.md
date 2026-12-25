@@ -1,24 +1,31 @@
-# Phone photos of Polaroid prints, taken at an angle (for perspective correction)
+# Phone photos of Polaroid prints (for perspective correction)
 
-Two phone photos of the same three Polaroid 600 prints lying on an oak table, shot at an angle,
-so each card appears as a tilted, keystoned quadrilateral rather than a rectangle. No people are shown.
+Six phone photos of Polaroid 600 prints, most of them shot at an angle, so each card appears as a tilted,
+keystoned quadrilateral rather than a rectangle. Hands and a shoe appear at the edges of one photo and
+the pictures on some prints show small or turned-away figures; no face is recognisable.
 
-| file | size | prints | notes |
-|---|---|---|---|
-| phone-wood-3p-a.jpg | 3072 x 4096 | 3 whole | strong perspective, top edges at about -6, -50 and -32 deg |
-| phone-wood-3p-b.jpg | 3072 x 4096 | 3 (2 with a corner outside the photo) | same cards, another angle (about -7, -52, -33 deg) |
+| file | size | prints in photo | expected | a1201b9 (178.1) |
+|---|---|---|---|---|
+| phone-wood-3p-a.jpg | 3072 x 4096 | 3, strong perspective, cards at -6/-50/-32 deg | 3 | 0 found |
+| phone-wood-3p-b.jpg | 3072 x 4096 | 3, two cards with a corner outside the photo | 3 (1 card + 3 pictures) | 0 found |
+| phone-hand-1p.jpg | 3072 x 4096 | 1, held in the hand, thumb over one corner | 1 | 1, polaroid_600 0.60 |
+| phone-glass-1p.jpg | 3072 x 4080 | 1 whole + 1 cut off, on glass with a lamp reflection | 1 | 0 found |
+| phone-stone-1p.jpg | 3072 x 4080 | 1, near square-on | 1 | 1, polaroid_600 0.80 |
+| phone-bed-2p-close.jpg | 3072 x 4096 | 2 lying very close, white on white | 2 | 2 wrong boxes (0.13 off the image; instax_mini 0.52) |
 
-**Expected:** 3 prints in each photo, type polaroid_600, each box following the card's four corners (not an
-upright rectangle). After perspective correction each card should come out as an upright 88 x 107 mm print.
+**Expected result.** Only prints that lie wholly in the photo count. Where the picture area is complete it
+should be boxed; where the card is complete too, the card should be boxed as well. A card that is in the
+photo but has one corner covered (by a thumb, say) still counts, with that corner estimated.
+Type polaroid_600 for all. After perspective correction each card should come out as an upright
+88 x 107 mm print.
 
-**Measured corners:** `corners.csv` gives the card and the picture area of every card in original pixels
-(origin top-left, x right, y down), clockwise from the print's own top-left (the thick margin is the
-bottom). They were found by fitting straight lines to the card edges (residual under 1 px on most edges)
-and checked by eye; corners marked "estimated" lie outside the photo or on a weak edge.
+**Measured corners.** `corners.csv` gives the card and the picture area of every print in original pixels
+(origin top-left, x right, y down), clockwise from the print's own top-left (the thick margin is its
+bottom; in phone-bed-2p-close both prints lie turned, thick margin on the left). They come from straight
+lines fitted to the edges (residual under 1.5 px on most edges) and were checked by eye. Corners marked
+"estimated" or "less sure" lie outside the photo, under a finger, or on a weak white-on-white edge.
 
-**Build a1201b9 (178.1):** `fkcli detect --expected 0` finds 0 prints in both (`no_prints_found`).
-
-The files are the camera JPEGs with metadata removed without re-encoding: Exif, the multi-picture (MPF)
-second image, vendor APP4/APP6 blocks and comments were dropped; the Display P3 ICC profile and the
-compressed picture data are unchanged (decoded pixels identical to the camera file). `labels.csv` has
-per-file labels, `SHA256SUMS` the checksums.
+**Files.** Camera JPEGs with metadata removed without re-encoding: Exif, the multi-picture (MPF) second
+image, vendor APP4/APP6 blocks and comments are gone, and the device-maker field of the ICC header is
+blanked. The Display P3 profile and the compressed picture data are unchanged (decoded pixels identical
+to the camera files). `labels.csv` has per-file labels, `SHA256SUMS` the checksums.

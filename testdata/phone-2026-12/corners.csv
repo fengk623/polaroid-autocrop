@@ -7,7 +7,17 @@ phone-wood-3p-a.jpg,bottom-left (kitchen),card,TL TR BR BL,117,2555,1068,1960,17
 phone-wood-3p-a.jpg,bottom-left (kitchen),picture,TL TR BR BL,223,2586,1049,2066,1572,2933,715,3477,
 phone-wood-3p-b.jpg,top-left (bottles),card,TL TR BR BL,168,830,1302,699,1427,2086,235,2202,
 phone-wood-3p-b.jpg,top-left (bottles),picture,TL TR BR BL,246,900,1233,784,1326,1793,295,1901,
-phone-wood-3p-b.jpg,right (window),card,TL TR BR BL,1375,2137,2113,1200,3302,2089,2571,3083,BR (outside the photo; edges extended)
+phone-wood-3p-b.jpg,right (window),card,TL TR BR BL,1375,2137,2113,1200,3302,2089,2571,3083,"BR outside the photo (edges extended); not expected as a card"
 phone-wood-3p-b.jpg,right (window),picture,TL TR BR BL,1494,2130,2133,1314,3006,1960,2371,2817,
-phone-wood-3p-b.jpg,bottom-left (kitchen),card,TL TR BR BL,163,2798,1189,2120,2019,3403,952,4122,BL (outside the photo; edges extended)
+phone-wood-3p-b.jpg,bottom-left (kitchen),card,TL TR BR BL,163,2798,1189,2120,2019,3403,952,4122,"BL outside the photo (edges extended); not expected as a card"
 phone-wood-3p-b.jpg,bottom-left (kitchen),picture,TL TR BR BL,278,2833,1135,2262,1790,3167,855,3799,TR (weaker edge)
+phone-hand-1p.jpg,the print,card,TL TR BR BL,365,1085,2593,1213,2486,3743,326,3710,"BL (under the thumb; edges extended)"
+phone-hand-1p.jpg,the print,picture,TL TR BR BL,512,1261,2464,1377,2351,3250,480,3228,
+phone-glass-1p.jpg,left (whole print),card,TL TR BR BL,74,1428,1763,1399,1788,3524,47,3489,
+phone-glass-1p.jpg,left (whole print),picture,TL TR BR BL,172,1546,1633,1517,1677,3074,156,3062,
+phone-stone-1p.jpg,the print,card,TL TR BR BL,501,1235,2505,1263,2511,3701,465,3699,
+phone-stone-1p.jpg,the print,picture,TL TR BR BL,625,1379,2370,1398,2390,3191,607,3197,
+phone-bed-2p-close.jpg,top,card,TL TR BR BL,2716,202,2718,2017,485,2000,532,185,"BR and BL less sure (white on white)"
+phone-bed-2p-close.jpg,top,picture,TL TR BR BL,2589,317,2589,1894,958,1883,973,296,
+phone-bed-2p-close.jpg,bottom,card,TL TR BR BL,2616,2320,2361,3970,107,3875,397,1979,"TR and BR less sure (white on white)"
+phone-bed-2p-close.jpg,bottom,picture,TL TR BR BL,2467,2416,2223,3995,605,3742,840,2172,
