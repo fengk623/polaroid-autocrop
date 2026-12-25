@@ -217,6 +217,26 @@ EdgeFit fitToEdges(const LabImage& lab, const Quad& q) {
     return out;
 }
 
+/// How often the values turn by `atLeast` or more: 0 while they only rise or only fall.
+int turningPoints(const std::vector<double>& v, double atLeast) {
+    int turns = 0, way = 0;
+    double high = v.front(), low = v.front();
+    for (const double x : v) {
+        high = std::max(high, x);
+        low = std::min(low, x);
+        if (way >= 0 && x <= high - atLeast) {
+            turns += way > 0;
+            way = -1;
+            low = x;
+        } else if (way <= 0 && x >= low + atLeast) {
+            turns += way < 0;
+            way = 1;
+            high = x;
+        }
+    }
+    return turns;
+}
+
 /// Whether the ring between a picture and the card around it is plain paper: the lightness along the middle
 /// of each margin, averaged in pieces, changes evenly (within 3 of a straight line through each half of it,
 /// for paper that does not lie flat) and by no more than 25, and by no more than 30 over all four margins. A
@@ -244,7 +264,7 @@ bool plainMargins(const LabImage& lab, const Quad& picture, const Quad& card) {
             if (n) light.push_back(sum / n);
         }
         if (light.size() < 6) continue;
-        if (cv::quantile(light, 0.9) - cv::quantile(light, 0.1) > 25.0) {
+        if (cv::quantile(light, 0.9) - cv::quantile(light, 0.1) > 40.0) {
             if (++covered > 1) return false;
             continue;
         }
@@ -263,13 +283,13 @@ bool plainMargins(const LabImage& lab, const Quad& picture, const Quad& card) {
             for (size_t k = from; k < to; ++k)
                 off.push_back(std::abs(light[k] - mean - up / sq * (static_cast<double>(k - from) - mid)));
         }
-        if (cv::quantile(off, 0.8) > 3.0) {
+        if (cv::quantile(off, 0.8) > 3.0 && turningPoints(light, 6.0) > 1) {
             if (++covered > 1) return false;
             continue;
         }
         all.insert(all.end(), light.begin(), light.end());
     }
-    return !all.empty() && cv::quantile(all, 0.95) - cv::quantile(all, 0.05) <= 30.0;
+    return !all.empty() && cv::quantile(all, 0.95) - cv::quantile(all, 0.05) <= 45.0;
 }
 
 /// A card placed around a picture area: its film type is the one whose layout fits.
@@ -465,6 +485,31 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
         if (v == &light) cut(*v, first, false);
         if (upper.size() > v->size() / 20) cut(*v, cv::otsuThreshold(upper, 100.0), true);
         if (v == &light && lower.size() > v->size() / 20) cut(*v, cv::otsuThreshold(lower, 100.0), false);
+    }
+    // A picture whose bright side is as light as its paper: the edge around it still encloses it. So: the
+    // even areas of the photo, and what each of them runs around.
+    std::vector<float> edge(light.size(), 100.0f);
+    for (int64_t y = 1; y + 1 < h; ++y)
+        for (int64_t x = 1; x + 1 < w; ++x) {
+            const auto i = static_cast<size_t>(y * w + x), row = static_cast<size_t>(w);
+            edge[i] =
+                std::max(std::abs(light[i + 1] - light[i - 1]), std::abs(light[i + row] - light[i - row]));
+        }
+    for (const float level : {3.0f, 6.0f}) {
+        cv::Mask even(w, h);
+        for (size_t i = 0; i < edge.size(); ++i)
+            even.v[i] = edge[i] < level ? 1 : 0;
+        std::vector<int32_t> labels;
+        const auto parts = cv::connectedComponents(even, labels);
+        for (size_t k = 0; k < parts.size(); ++k) {
+            if (static_cast<double>(parts[k].area) < kMinPictureShare * static_cast<double>(w * h)) continue;
+            cv::Mask holes(w, h);
+            for (size_t i = 0; i < labels.size(); ++i)
+                holes.v[i] = labels[i] == parts[k].label ? 0 : 1;
+            keepEnclosed(holes);
+            cv::openMask(holes, static_cast<int>(std::max<int64_t>(1, side / 200)));
+            addOutlines(holes, static_cast<double>(f), kMinPictureShare, pictures);
+        }
     }
     return out;
 }

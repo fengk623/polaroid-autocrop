@@ -114,7 +114,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
 1. **Outlines.** The proxy, averaged to about 1200 px, is cut at several levels of the distance from the
    background, of lightness and of whiteness (L* − 1.5 C*, paper on wood). A part whose hull is a quadrilateral
    that it fills (≥ 93 %) is a card outline; each side is the line most of the part's boundary lies on, so a lamp
-   reflection or a finger does not bend it. What such a part encloses is a possible **picture area**.
+   reflection or a finger does not bend it. What such a part encloses is a possible
+   **picture area**, and so is what an even area of the photo runs around (white paper on a white table).
 2. **Cards around pictures.** For each film type and turn whose picture proportions fit within 15 %, the card is
    projected around the picture; it counts when ≥ 70 % of every side inside the photo shows an edge and the
    margins are plain paper. This finds cards that touch, have a covered corner, or lie on a white table.

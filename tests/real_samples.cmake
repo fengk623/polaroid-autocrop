@@ -26,11 +26,13 @@
 # -72dpi: the same pixels tagged 72 dpi (the refined card's shape gives the resolution).
 # phone-*: Scott's phone photos of Polaroid 600 prints on wood and on glass, at an angle, scaled to 2k, no DPI tag
 # (public with Scott's consent, 2026-12-25; branch testdata/phone-2026-12), detected with --perspective ("persp").
-# In wood-3p-b two of the cards run out of the photo.
+# In wood-3p-b two of the cards run out of the photo. bed: white paper on white bedding with a hard shadow, one
+# corner outside the photo ("cutoff").
 set(cases
   "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
   "phone-wood-3p-b-2k.jpg|3|polaroid_600|persp"
   "phone-glass-1p-2k.jpg|1|-|persp"
+  "phone-bed-1p-2k.jpg|1|polaroid_600|cutoff"
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
   "polaroid_22.jpg|1|polaroid_600"
@@ -60,7 +62,7 @@ foreach(c IN LISTS cases)
   list(GET parts 0 file)
   list(GET parts 1 want)
   set(flags "")
-  if(c MATCHES "persp$")
+  if(c MATCHES "(persp|cutoff)$")
     set(flags "--perspective")
   endif()
   execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 ${flags} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
@@ -98,6 +100,12 @@ foreach(c IN LISTS cases)
       string(JSON reasons GET "${out}" items 0 reasons)
       if(NOT reasons MATCHES "perspective")
         message(FATAL_ERROR "${file}: not recognised as photographed at an angle")
+      endif()
+    endif()
+    if(check STREQUAL "cutoff")
+      string(JSON reasons GET "${out}" items 0 reasons)
+      if(NOT reasons MATCHES "frame_cut_off")
+        message(FATAL_ERROR "${file}: the card runs out of the photo, which was not noticed")
       endif()
     endif()
     if(check STREQUAL "inside")
