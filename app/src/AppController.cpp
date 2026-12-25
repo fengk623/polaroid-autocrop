@@ -522,7 +522,8 @@ const QVariantMap& settingDefaults() {
         {"jpegQuality", 95},
         {"writeSidecar", false}, // portable .fk.json beside exports (UX-07: optional)
         {"expectedCount", 4},
-        {"autoCount", true},             // UX-01: new scans are counted automatically
+        {"autoPerspective", false}, // photos of prints: detect at any angle and correct (Scott 2026-12-25)
+        {"autoCount", true},        // UX-01: new scans are counted automatically
         {"shiftSwitchesBoundary", true}, // UX-03: a Shift tap switches Outer/Inner
         {"canvasSurround", "medium"},    // F17 A19: image surround (Theme.surroundKeys)
         // navigator panel (Scott 2026-12-18): collapsed to a button, or floating at (x, y) = its bottom-right
@@ -2834,10 +2835,11 @@ struct AppController::DetectResult {
     std::string changeReason;
     std::string fullSha256; ///< computed while opening a scan whose fingerprint had none (older projects)
     fk::MetadataSet meta;
+    bool perspective = false; ///< asked for with Correct Perspective
 };
 
 void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
-                                bool replaceManual) {
+                                bool replaceManual, bool perspective) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     if (pendingRedetect_.erase(scanId)) Q_EMIT redetectReviewChanged(); // a newer detection replaces it
@@ -2847,7 +2849,9 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     const fk::Fingerprint known = s->fingerprint;
     const int expected = s->autoCount ? 0 : s->expectedCount; // 0: no count warning (UX-01)
     const double safety = settings_.value("safetyMargin").toDouble();
+    const bool anyAngle = perspective || settings_.value("autoPerspective").toBool();
     auto res = std::make_shared<DetectResult>();
+    res->perspective = perspective;
     const JobSnapshot snap = snapshotFor(scanId, {});
     const QString title = tr("Detecting prints — %1").arg(QFileInfo(toQ(path)).fileName());
     // Audit-perf #2: the picture is shown as soon as the proxy is read, before detection ends (the state
@@ -2884,7 +2888,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     }();
     detectJobs_[scanId] = jobs_->start(
         Lane::detect, title,
-        [res, path, expected, safety, tmpl, known, showProxy, failFingerprint, uiThread,
+        [res, path, expected, safety, tmpl, anyAngle, known, showProxy, failFingerprint, uiThread,
          assumed](JobContext& ctx) {
             // FK-007: a scan detected before must still be the same file (its exports refer to it)
             if (!known.quickSha256.empty()) {
@@ -2944,6 +2948,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             p.expectedCount = expected;
             p.safetyMarginPx = safety;
             p.tmpl = tmpl.get();
+            p.perspective = anyAngle;
             auto det = fk::detectPrints(**src, *proxy, p, ctx.cancel, [&](double f, std::string_view) {
                 ctx.progress(0.5 + 0.5 * f, tr("Detecting"));
             });
@@ -3106,6 +3111,23 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
             notify(tr("%1: %n print(s) not found again were removed.", nullptr,
                       static_cast<int>(m.removedIds.size()))
                        .arg(name));
+    }
+    if (res.perspective) {
+        // prints whose boundaries were set by hand keep them: those at an angle are corrected as well
+        int corrected = 0;
+        for (auto& it : s->items) {
+            if (!it.perspective && it.outerSource == fk::BoundarySource::manual &&
+                fk::perspectiveAngle(it.outer.quad) >= fk::kTiltedPrintAngle) {
+                pushUndo(it);
+                it.perspective = true;
+                invalidateItem(it.itemId);
+            }
+            corrected += it.perspective ? 1 : 0;
+        }
+        if (corrected > 0)
+            notify(tr("%1: perspective corrected for %n print(s).", nullptr, corrected).arg(name));
+        else if (!s->items.empty())
+            notify(tr("%1: no print here was photographed at an angle.").arg(name));
     }
     for (const auto& w : s->warnings) {
         const QString q = toQ(w);
@@ -3351,7 +3373,12 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
         }
         tmpl = std::make_shared<fk::Template>(*t);
     }
-    startDetect(toStd(scanId), tmpl, replaceManual);
+    startDetect(toStd(scanId), tmpl, replaceManual, false);
+}
+
+void AppController::correctPerspective(const QString& scanId) {
+    if (!canEdit() || !findScan(toStd(scanId))) return;
+    startDetect(toStd(scanId), nullptr, false, true);
 }
 
 void AppController::setScanCount(const QString& scanId, bool autoCount, int expectedCount) {
@@ -3496,8 +3523,9 @@ void AppController::stepScan(int delta) {
 // ---- edits / undo --------------------------------------------------------------------------------------
 
 AppController::Snapshot AppController::snap(const fk::ItemRecord& it) const {
-    return {it.outer, it.inner,          it.outerSource,       it.innerSource, it.upright,      it.reviewed,
-            0,        it.composite.mask, it.composite.maskSet, it.excluded,    it.uprightSource};
+    return {
+        it.outer, it.inner,          it.outerSource,       it.innerSource, it.upright,       it.reviewed,
+        0,        it.composite.mask, it.composite.maskSet, it.excluded,    it.uprightSource, it.perspective};
 }
 
 void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
@@ -3509,6 +3537,7 @@ void AppController::restore(fk::ItemRecord& it, const Snapshot& s) {
     it.uprightSource = s.uprightSource;
     it.reviewed = s.reviewed;
     it.excluded = s.excluded;
+    it.perspective = s.perspective;
     it.composite.mask = s.mask;
     it.composite.maskSet = s.maskSet;
 }
@@ -3993,6 +4022,16 @@ void AppController::setReviewedWithSelection(const QString& itemId, bool reviewe
     if (changed) touch(false);
 }
 
+void AppController::setPerspective(const QString& itemId, bool corrected) {
+    if (!canEdit()) return;
+    fk::ItemRecord* it = findItemMut(toStd(itemId));
+    if (!it || it->perspective == corrected) return;
+    pushUndo(*it);
+    it->perspective = corrected;
+    invalidateItem(it->itemId);
+    touch(false);
+}
+
 void AppController::setExcluded(const QString& itemId, bool excluded) {
     if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
@@ -4304,6 +4343,8 @@ QVariantMap AppController::currentItem() const {
     m["outerHeightPx"] = hpx;
     m["outerWidthMm"] = dpi > 0 ? wpx / dpi * 25.4 : 0.0;
     m["outerHeightMm"] = dpi > 0 ? hpx / dpi * 25.4 : 0.0;
+    m["perspective"] = it->perspective;
+    m["perspectiveDeg"] = fk::perspectiveAngle(q) * 180.0 / 3.14159265358979323846;
     m["angleDeg"] = fk::frameAngle(q) * 180.0 / 3.14159265358979323846;
     // W-11 remark (#69): the inner size is the size the image area will be exported at (the core's plan:
     // straightened, turned upright), not the scan-aligned bounding box of a tilted print
@@ -4972,7 +5013,9 @@ QVariantMap AppController::outputPlan(const fk::ItemRecord& it, bool fullPrint) 
             {"icc", toQ(p->iccDescription)},
             {"resampled", p->geometry.resampled},
             {"interpolation", toQ(p->interpolation)},
-            {"geometry", straight
+            {"geometry", req.perspectiveAspect
+                             ? tr("perspective corrected (resampled with %1)").arg(toQ(p->interpolation))
+                         : straight
                              ? tr("straightened (rotated %1°, resampled with %2)")
                                    .arg(p->geometry.angleRad * 180.0 / 3.14159265358979323846, 0, 'f', 2)
                                    .arg(toQ(p->interpolation))
@@ -4989,11 +5032,12 @@ fk::ExportRequest AppController::baseExportRequest(const fk::ItemRecord& it, boo
     r.target = fullPrint ? fk::ExportTarget::full_print : fk::ExportTarget::image_area;
     r.region = fullPrint ? it.outer : it.inner;
     r.frame = it.outer.quad;
-    r.mode = settings_.value("geometryMode").toString() == QLatin1String("straighten")
+    const fk::ScanRecord* sc = scanOf(it.itemId);
+    if (sc) r.perspectiveAspect = fk::itemPerspectiveAspect(*sc, it);
+    r.mode = r.perspectiveAspect || settings_.value("geometryMode").toString() == QLatin1String("straighten")
                  ? fk::GeometryMode::straightened
                  : fk::GeometryMode::pixel_crop;
     // UX-04: the print's own upright, or (uprights off) as the canvas shows the scan — never both
-    const fk::ScanRecord* sc = scanOf(it.itemId);
     r.upright = sc ? fk::exportTurns(*sc, it, settings_.value("applyUpright").toBool())
                    : (settings_.value("applyUpright").toBool() ? it.upright : 0);
     r.write.format = formatOf(settings_.value("exportFormat").toString());
@@ -6075,7 +6119,9 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     req.color = exportColorPolicy(st, w.scan);   // F12 (U066): the working color space
                     o.mask = req.mask;
                     req.strokes = w.item.composite.strokes;
-                    req.outputMode = st.value("geometryMode").toString() == QLatin1String("straighten")
+                    req.perspectiveAspect = fk::itemPerspectiveAspect(w.scan, w.item);
+                    req.outputMode = req.perspectiveAspect || st.value("geometryMode").toString() ==
+                                                                  QLatin1String("straighten")
                                          ? fk::GeometryMode::straightened
                                          : fk::GeometryMode::pixel_crop;
                     req.upright = fk::exportTurns(w.scan, w.item, st.value("applyUpright").toBool());

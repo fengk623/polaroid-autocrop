@@ -120,7 +120,7 @@ Result<ExportPlan> planExport(const ImageInfo& in, const ExportRequest& req) {
     plan.outChannels = lay->outCh;
     plan.outBits = lay->outBits;
     plan.geometry = computeExportGeometry(req.region, req.frame, req.mode, req.upright, req.standardSize,
-                                          {in.width, in.height});
+                                          {in.width, in.height}, req.perspectiveAspect);
     if (plan.geometry.outSize.w <= 0 || plan.geometry.outSize.h <= 0 || plan.geometry.sourceRect.empty())
         return makeError(Errc::invalid_argument, "The boundary lies outside the scan");
     auto& r = plan.notExactReasons;

@@ -170,6 +170,7 @@ RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::v
             it.outer = fresh.outer;
             it.cornerRadiusPx = fresh.cornerRadiusPx;
             it.outerSource = fresh.outerSource;
+            it.perspective = fresh.perspective;
         }
         if (!keepInner) {
             it.inner = fresh.inner;
@@ -189,7 +190,7 @@ RedetectResult mergeRedetection(const std::vector<ItemRecord>& old, const std::v
         const bool reshaped = !(it.outer == was.outer) || !(it.inner == was.inner);
         const bool turned = it.upright != was.upright;
         if (reshaped) it.reviewed = fresh.reviewed; // the user reviewed other boundaries
-        if (reshaped || turned) r.changedIds.push_back(it.itemId);
+        if (reshaped || turned || it.perspective != was.perspective) r.changedIds.push_back(it.itemId);
         usedIndex.insert(it.index);
         r.keptIds.push_back(it.itemId);
         r.items.push_back(std::move(it));

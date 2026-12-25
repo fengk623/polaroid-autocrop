@@ -116,6 +116,22 @@ TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
     EXPECT_TRUE(r.unknownJson.empty() || r.unknownJson.find("detected") == std::string::npos);
 }
 
+// Scott 2026-12-25: the perspective correction of a print is kept with the project, written only when it is
+// on
+TEST(Project, PerspectiveRoundTripsAndIsOffInOlderFiles) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    p.scans[0].items[0].perspective = true;
+    const auto file = dir / "p.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    EXPECT_TRUE(q->scans[0].items[0].perspective);
+    EXPECT_FALSE(q->scans[0].items[1].perspective);
+    EXPECT_EQ(q->scans[0].items[0].unknownJson.find("perspective"), std::string::npos);
+    EXPECT_FALSE(itemPerspectiveAspect(q->scans[0], q->scans[0].items[1]).has_value());
+}
+
 // M-10: where an upright came from is kept with the project; files written before the key read as automatic
 TEST(Project, UprightSourceRoundTripsAndDefaultsToAutomatic) {
     TempDir dir;

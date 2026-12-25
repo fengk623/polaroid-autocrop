@@ -75,9 +75,10 @@ static_assert(v(fk::EditHandle::corner) == 0 && v(fk::EditHandle::edge) == 1 &&
               v(fk::EditHandle::move) == 2 && v(fk::EditHandle::center) == 3 &&
               v(fk::EditHandle::radiusX) == 4 && v(fk::EditHandle::radiusY) == 5);
 static_assert(fk::kMinEditSize == 4.0);
-static_assert(std::is_same_v<decltype(&fk::computeExportGeometry),
-                             fk::ExportGeometry (*)(const fk::Shape&, const fk::Quad&, fk::GeometryMode, int,
-                                                    std::optional<fk::SizeI>, fk::SizeI)>);
+static_assert(
+    std::is_same_v<decltype(&fk::computeExportGeometry),
+                   fk::ExportGeometry (*)(const fk::Shape&, const fk::Quad&, fk::GeometryMode, int,
+                                          std::optional<fk::SizeI>, fk::SizeI, std::optional<double>)>);
 static_assert(std::is_same_v<decltype(&fk::maskWeight),
                              double (*)(const fk::Shape&, const fk::MaskParams&, double, double)>);
 static_assert(

@@ -78,6 +78,7 @@ struct CompositeRequest {
     MaskParams mask{};
     std::vector<MaskStroke> strokes;
     GeometryMode outputMode = GeometryMode::pixel_crop;
+    std::optional<double> perspectiveAspect; ///< as ExportRequest::perspectiveAspect
     int upright = 0;
     WriteOptions write{};
     /// The user's consent to write fewer bits than the scan has (JPEG, `write.bits` 8 from a 16-bit scan);

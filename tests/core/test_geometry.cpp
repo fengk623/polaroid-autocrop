@@ -370,3 +370,125 @@ TEST(Geometry, QuarterTurnsAreExactPermutations) {
     // one clockwise turn: the top-left corner goes to the top right
     EXPECT_EQ(quarterTurnMatrix(1, w, h).apply({0, 0}), (Vec2{h, 0}));
 }
+
+namespace {
+/// A w×h mm rectangle on a table, photographed by a pinhole camera (focal `f` px, optical axis at the centre
+/// of a W×H photo) tilted by `tilt` about the x axis and turned by `turn` in the table's plane.
+Quad photographed(double w, double h, double tilt, double turn, double f, SizeI photo) {
+    std::array<Vec2, 4> p;
+    const double corners[4][2] = {{-w / 2, -h / 2}, {w / 2, -h / 2}, {w / 2, h / 2}, {-w / 2, h / 2}};
+    for (int i = 0; i < 4; ++i) {
+        const double x0 = corners[i][0] * std::cos(turn) - corners[i][1] * std::sin(turn);
+        const double y0 = corners[i][0] * std::sin(turn) + corners[i][1] * std::cos(turn);
+        // camera 400 mm away; the table tilted about the camera's x axis
+        const double y = y0 * std::cos(tilt), z = 400.0 + y0 * std::sin(tilt);
+        p[static_cast<size_t>(i)] = {0.5 * static_cast<double>(photo.w) + f * x0 / z,
+                                     0.5 * static_cast<double>(photo.h) + f * y / z};
+    }
+    return normalizeQuad(p);
+}
+} // namespace
+
+TEST(Geometry, RectifiedAspectRecoversAPrintPhotographedAtAnAngle) {
+    const SizeI photo{4000, 3000};
+    const double want = 88.0 / 107.0;
+    for (double tilt : {0.1, 0.3, 0.5, 0.7})
+        for (double turn : {0.0, 0.1, -0.2, 0.5})
+            for (double f : {2400.0, 3000.0, 4200.0}) {
+                SCOPED_TRACE(::testing::Message() << tilt << " " << turn << " " << f);
+                const Quad q = photographed(88, 107, tilt, turn, f, photo);
+                EXPECT_GT(perspectiveAngle(q), kPerspectiveMinAngle);
+                // with the focal length of the file's EXIF
+                const auto a = rectifiedAspect(q, photo, f);
+                ASSERT_TRUE(a.has_value());
+                EXPECT_NEAR(*a, want, 0.001 * want);
+                // the card's own proportions when the film type is known, whatever the focal length
+                const auto card = perspectiveFrameAspect(q, photo, 88, 107);
+                ASSERT_TRUE(card.has_value());
+                if (tilt <= 0.5) {
+                    EXPECT_DOUBLE_EQ(*card, want);
+                }
+            }
+    // both pairs of sides converge: the quad alone gives the focal length
+    const auto a = rectifiedAspect(photographed(88, 107, 0.6, 0.5, 2400, photo), photo);
+    ASSERT_TRUE(a.has_value());
+    EXPECT_NEAR(*a, want, 0.001 * want);
+    // seen straight on: nothing to correct
+    EXPECT_FALSE(perspectiveFrameAspect(photographed(88, 107, 0, 0.1, 3000, photo), photo, 88, 107));
+}
+
+TEST(Geometry, PerspectiveExportKeepsTheCardsProportions) {
+    const SizeI photo{4000, 3000};
+    const Quad frame = photographed(88, 107, 0.6, 0.05, 2800, photo);
+    const Shape region = Shape::fromQuad(frame);
+    const double want = 88.0 / 107.0;
+    const auto shape = [](const ExportGeometry& g) {
+        return static_cast<double>(g.outSize.w) / static_cast<double>(g.outSize.h);
+    };
+    const auto plain =
+        computeExportGeometry(region, frame, GeometryMode::straightened, 0, std::nullopt, photo);
+    EXPECT_GT(std::abs(shape(plain) / want - 1.0), 0.05);
+    const auto aspect = perspectiveFrameAspect(frame, photo, 88, 107);
+    const auto fixed =
+        computeExportGeometry(region, frame, GeometryMode::straightened, 0, std::nullopt, photo, aspect);
+    EXPECT_NEAR(shape(fixed), want, 0.003);
+    // the frame's corners land on the output's corners
+    const Vec2 c0 = fixed.scanToOut.apply(frame.p[0]), c2 = fixed.scanToOut.apply(frame.p[2]);
+    EXPECT_NEAR(c0.x, 0, 1e-6);
+    EXPECT_NEAR(c0.y, 0, 1e-6);
+    EXPECT_NEAR(c2.x, static_cast<double>(fixed.outSize.w), 1e-6);
+    EXPECT_NEAR(c2.y, static_cast<double>(fixed.outSize.h), 1e-6);
+    // the picture area (79 x 79 mm, 4.5 mm from the left, 6 mm from the top) comes out square
+    const auto toFrame = squareToQuad(frame);
+    ASSERT_TRUE(toFrame.has_value());
+    Quad inner;
+    const double at[4][2] = {{4.5, 6}, {83.5, 6}, {83.5, 85}, {4.5, 85}};
+    for (size_t i = 0; i < 4; ++i)
+        inner.p[i] = toFrame->apply({at[i][0] / 88.0, at[i][1] / 107.0});
+    const auto image = computeExportGeometry(Shape::fromQuad(inner), frame, GeometryMode::straightened, 0,
+                                             std::nullopt, photo, aspect);
+    EXPECT_NEAR(shape(image), 1.0, 0.003);
+}
+
+// The conic of an ellipse seen through a projective map: every point of the ellipse lands on the result.
+TEST(Geometry, ProjectShapeMapsAnEllipseExactly) {
+    const auto m = squareToQuad(photographed(88, 107, 0.6, 0.4, 2800, {4000, 3000}));
+    ASSERT_TRUE(m.has_value());
+    const Ellipse e{{0.5, 0.42}, 0.42, 0.36, 0.3};
+    const auto seen = projectShape(Shape::fromEllipse(e), *m);
+    ASSERT_TRUE(seen.has_value());
+    ASSERT_EQ(seen->kind, ShapeKind::ellipse);
+    const Ellipse& s = seen->ellipse;
+    for (int k = 0; k < 24; ++k) {
+        const double t = k * std::numbers::pi / 12;
+        const double x = e.rx * std::cos(t), y = e.ry * std::sin(t);
+        const Vec2 p = m->apply({e.c.x + x * std::cos(e.angleRad) - y * std::sin(e.angleRad),
+                                 e.c.y + x * std::sin(e.angleRad) + y * std::cos(e.angleRad)});
+        const Vec2 d = p - s.c;
+        const double u = (d.x * std::cos(s.angleRad) + d.y * std::sin(s.angleRad)) / s.rx;
+        const double v = (d.y * std::cos(s.angleRad) - d.x * std::sin(s.angleRad)) / s.ry;
+        EXPECT_NEAR(std::hypot(u, v), 1.0, 1e-9);
+    }
+    // and back again
+    const auto back = projectShape(*seen, Mat3::scale(1000, 1000) * *m->inverse());
+    ASSERT_TRUE(back.has_value());
+    EXPECT_NEAR(back->ellipse.c.x, 1000 * e.c.x, 1e-6);
+    EXPECT_NEAR(back->ellipse.rx * back->ellipse.ry, 1e6 * e.rx * e.ry, 1e-3);
+}
+
+TEST(Geometry, PerspectiveExportOfARoundPictureIsSquare) {
+    const SizeI photo{4000, 3000};
+    const Quad frame = photographed(88, 107, 0.6, 0.05, 2800, photo);
+    const auto toFrame = squareToQuad(frame);
+    ASSERT_TRUE(toFrame.has_value());
+    // a circle of 38 mm radius on the card
+    const auto seen = projectShape(Shape::fromEllipse({{44, 45}, 38, 38, 0}),
+                                   *toFrame * Mat3::scale(1.0 / 88.0, 1.0 / 107.0));
+    ASSERT_TRUE(seen.has_value());
+    const auto g = computeExportGeometry(*seen, frame, GeometryMode::straightened, 0, std::nullopt, photo,
+                                         perspectiveFrameAspect(frame, photo, 88, 107));
+    EXPECT_NEAR(static_cast<double>(g.outSize.w) / static_cast<double>(g.outSize.h), 1.0, 0.004);
+    const Vec2 c = g.scanToOut.apply(toFrame->apply({44.0 / 88.0, 45.0 / 107.0}));
+    EXPECT_NEAR(c.x, 0.5 * static_cast<double>(g.outSize.w), 1.0);
+    EXPECT_NEAR(c.y, 0.5 * static_cast<double>(g.outSize.h), 1.0);
+}

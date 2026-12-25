@@ -300,6 +300,10 @@ class AppController : public QObject {
     Q_INVOKABLE void setItemMaskWidthLive(const QString& itemId, double width);
     Q_INVOKABLE void endMaskEdit(const QString& itemId, bool commit);
     Q_INVOKABLE void setReviewed(const QString& itemId, bool reviewed);
+    /// One click for a photo of prints: detects the scan's prints at any angle and corrects the perspective
+    /// of those photographed at one, whatever the "autoPerspective" setting.
+    Q_INVOKABLE void correctPerspective(const QString& scanId);
+    Q_INVOKABLE void setPerspective(const QString& itemId, bool corrected);
     Q_INVOKABLE void setExcluded(const QString& itemId, bool excluded);
     Q_INVOKABLE void reviewAndNext();
     /// Scott 2026-12-18: marks (or unmarks) the print, or every selected print when it is one of them, in one
@@ -500,6 +504,7 @@ class AppController : public QObject {
         bool maskSet = false;
         bool excluded = false;                                          ///< U040: Exclude is an undo step
         fk::UprightSource uprightSource = fk::UprightSource::automatic; ///< M-10
+        bool perspective = false;
     };
     struct UndoState {
         std::vector<Snapshot> undo, redo;
@@ -526,7 +531,7 @@ class AppController : public QObject {
     /// preview is not in memory: the file's picture is turned, or dropped when it shows other boundaries.
     void followDiskItemThumbs(const fk::ScanRecord& s);
     void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
-                     bool replaceManual = false);
+                     bool replaceManual = false, bool perspective = false);
     /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
     bool canEdit();
     // ---- F17 H2: identity-preserving re-detection ----

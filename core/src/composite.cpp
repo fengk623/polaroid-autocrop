@@ -156,7 +156,7 @@ struct Renderer {
         if (!isValid(req.outerRegion) || !isValid(req.inner))
             return makeError(Errc::invalid_argument, "Invalid boundary");
         g = computeExportGeometry(req.outerRegion, req.frame, req.outputMode, req.upright, std::nullopt,
-                                  {info.width, info.height});
+                                  {info.width, info.height}, req.perspectiveAspect);
         outToScan = g.outToScan;
         outSize = g.outSize;
         exactScan = !g.resampled;

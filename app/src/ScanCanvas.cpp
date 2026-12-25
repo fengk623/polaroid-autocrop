@@ -583,6 +583,7 @@ QByteArray ScanCanvas::overlaySignature() const {
         put(static_cast<int>(it->innerSource));
         put(!it->reviewed && it->confidence < fk::kLowConfidence);
         put(it->excluded);
+        put(std::find(it->reasons.begin(), it->reasons.end(), "frame_cut_off") != it->reasons.end());
         put(std::any_of(it->edits.begin(), it->edits.end(),
                         [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); }));
     }
@@ -860,6 +861,12 @@ void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
                                           [](const fk::EditVersion& e) { return !e.relinkedPath.empty(); });
         fk::Shape outer = it->outer, inner = it->inner;
         if (dragging_ && it->itemId == dragItem_) (dragOuter_ ? outer : inner) = dragShape_;
+        // A print whose card runs out of the photo has an estimated outline: only its picture is boxed (Scott
+        // 2026-12-25), unless the outline is being edited.
+        const bool frameCutOff =
+            it->outerSource == fk::BoundarySource::automatic &&
+            std::find(it->reasons.begin(), it->reasons.end(), "frame_cut_off") != it->reasons.end();
+        const bool showOuter = !frameCutOff || (isCur && tool_ == QLatin1String("outer"));
         // outer
         QPen po(low                                             ? kLow
                 : it->outerSource == fk::BoundarySource::manual ? kManual
@@ -871,7 +878,7 @@ void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
         else if (it->outerSource == fk::BoundarySource::manual)
             po.setDashPattern({6, 4});
         if (it->excluded) po.setColor(QColor(160, 160, 160, 160));
-        drawShape(p, outer, po, false);
+        if (showOuter) drawShape(p, outer, po, false);
         // inner
         QPen pi(low                                             ? kLow
                 : it->innerSource == fk::BoundarySource::manual ? kManual

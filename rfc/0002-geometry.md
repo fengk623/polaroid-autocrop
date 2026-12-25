@@ -60,3 +60,13 @@ overlays and tests.
 Canvas overlays, navigator, thumbnails, export preview, export and composite call these functions
 (no re-implementation in QML or app code). A consistency test (not built; planned) would render an
 overlay rasterisation and an export of the same shape and compares extents.
+
+## Perspective correction (`perspectiveAspect`, since 1.0.0-rc.3)
+A quad's straightening maps its corners onto a rectangle; its size comes from the side lengths, so a print
+photographed at an angle keeps its foreshortened proportions. With `perspectiveAspect` (width : height of the
+frame seen straight on) the region is measured in the rectangle the frame shows instead, whose longer side is as
+long as the frame's longest side in the photo; a round region gives the square around its circle.
+`perspectiveFrameAspect` returns the film type's own proportions when the outline shows them within 15 %, else what
+the outline shows (`rectifiedAspect`: Zhang and He 2004, with a phone's 26 mm-equivalent focal length where the
+outline does not determine it), and nothing below 0.5° (scanner shear). `ItemRecord::perspective` turns it on per
+print; such a print is straightened also when the geometry setting is Pixel crop.

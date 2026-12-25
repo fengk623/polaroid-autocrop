@@ -109,6 +109,26 @@ the inner quad uses found edges, the prior elsewhere (`inner_prior_fallback`). L
 > max(1.5 mm, 35 %) → `inner_asymmetric`. Round frames: radial refinement on the proxy, circle prior otherwise
 (`inner_circle_prior`). Orientation = the type's upright border layout (widest border at the bottom).
 
+## Photos of prints at any angle (`DetectParams::perspective`, off by default; since 1.0.0-rc.3)
+Off = the results above, unchanged. On, after the passes above (`core/src/detection/perspective.cpp`):
+1. **Outlines.** The proxy, averaged to about 1200 px, is cut at several levels of the distance from the
+   background, of lightness and of whiteness (L* − 1.5 C*, paper on wood). A part whose hull is a quadrilateral
+   that it fills (≥ 93 %) is a card outline; each side is the line most of the part's boundary lies on, so a lamp
+   reflection or a finger does not bend it. What such a part encloses is a possible **picture area**.
+2. **Cards around pictures.** For each film type and turn whose picture proportions fit within 15 %, the card is
+   projected around the picture; it counts when ≥ 70 % of every side inside the photo shows an edge and the
+   margins are plain paper. This finds cards that touch, have a covered corner, or lie on a white table.
+3. **Reading.** Sides are refined at full resolution (stage B). The card is straightened with its homography and
+   film type, turn and picture area are read there as on a scan (`detectInner`); quads and circles are mapped back
+   exactly (a circle becomes the ellipse of its projected conic).
+4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
+   the same outline. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
+   only from averages 0.6 (`low_frame_contrast`).
+
+A print is returned only when its picture is complete in the photo (Scott, 2026-12-25). When the card is not, it
+gets `frame_cut_off`: the outline is where the film type puts it (0.55 when a whole side is outside) and the app
+draws only the picture's box.
+
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6
 `refine_residual`), residual spread > 3 px ×0.8, unrefined sides ×0.6, rectangularity < 0.9 ×0.8, split ×0.55,

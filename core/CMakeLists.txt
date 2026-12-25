@@ -28,6 +28,7 @@ set(FK_CORE_SOURCES
   src/detection/film_types.cpp
   src/detection/detect.cpp
   src/detection/refine.cpp
+  src/detection/perspective.cpp
   src/pixel_ops.cpp
   src/parallel_read.cpp
   src/relink.cpp

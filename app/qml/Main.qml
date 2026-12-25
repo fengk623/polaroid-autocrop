@@ -111,6 +111,8 @@ ApplicationWindow {
             if (info.prints > 0) redetectConfirm.ask({ scan: scanId, tmpl: tmpl || "", all: false, info: info })
             else App.detectScan(scanId, tmpl || "", false)
         }
+        // one click: no question first (prints found again keep everything; ones that are not are asked about)
+        function correctPerspective(scanId) { App.correctPerspective(scanId) }
         function detectAll(tmpl) { redetectConfirm.ask({ scan: "", tmpl: tmpl || "", all: true, info: App.scanDataInfo("") }) }
         // F17 H4: removing a scan asks first and says what goes with it (refused read-only)
         function removeScan(scanId) {

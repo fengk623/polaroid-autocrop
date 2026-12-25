@@ -445,6 +445,7 @@ json itemJson(const ItemRecord& it) {
           {"lastOutputAt", it.composite.lastOutputAt}}},
         {"finalExport", it.finalExport},
         {"history", {{"undo", it.undo}, {"redo", it.redo}}}};
+    if (it.perspective) out["perspective"] = true;
     if (!it.library.empty()) out["library"] = libraryMetaJson(it.library);
     if (it.detectedOuter && it.detectedInner)
         out["detected"] = {{"outer", shapeJson(*it.detectedOuter)}, {"inner", shapeJson(*it.detectedInner)}};
@@ -463,6 +464,7 @@ ItemRecord itemFrom(const json& j) {
     it.cornerRadiusPx = j.at("outer").value("cornerRadiusPx", 0.0);
     it.inner = shapeFrom(j.at("inner"));
     it.innerSource = boundarySourceFrom(j.at("inner").value("source", "auto"));
+    it.perspective = j.value("perspective", false);
     it.upright = j.value("upright", 0);
     // M-10: absent in files before 1.0.0-rc.3 — automatic (see docs/project-format.md for why)
     it.uprightSource = uprightSourceFrom(j.value("uprightSource", "auto"));
@@ -983,6 +985,7 @@ ItemRecord itemFromDetection(const DetectedItem& d, int index) {
     it.innerConfidence = d.innerConfidence;
     it.reasons = d.reasons;
     it.reviewed = false; // W-12 (#70): a person's mark only; detection never sets it, however confident
+    it.perspective = std::find(d.reasons.begin(), d.reasons.end(), "perspective") != d.reasons.end();
     const bool templ = std::find(d.reasons.begin(), d.reasons.end(), "template") != d.reasons.end();
     it.outerSource = it.innerSource = templ ? BoundarySource::templated : BoundarySource::automatic;
     return it;

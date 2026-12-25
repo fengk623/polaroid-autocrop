@@ -8,10 +8,14 @@
 #include "SelfTest.hpp"
 #include "util.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QQuickItem>
 #include <QUrl>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <utility>
@@ -143,6 +147,65 @@ void SelfTest::runScanFormats() {
               "detection finds as many prints as in the TIFF"),
           img && expected > 0 && bad.isEmpty(),
           QStringLiteral("expected %1; %2").arg(expected).arg(bad.join(QStringLiteral("; "))));
+}
+
+// Scott 2026-12-25: perspective correction. On a flat scan the one click changes no print; a print whose
+// outline is set at an angle is then corrected by it, exports with its card's proportions, and can be
+// switched back.
+void SelfTest::runPerspective() {
+    app_->newProject();
+    app_->importScans({QUrl::fromLocalFile(scan_)});
+    app_->waitIdle(300000);
+    const auto items = [&]() -> const std::vector<fk::ItemRecord>& {
+        static const std::vector<fk::ItemRecord> none;
+        return app_->project().scans.empty() ? none : app_->project().scans.front().items;
+    };
+    const auto settle = [] {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 250)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    };
+    const auto corrected = [&] {
+        return std::count_if(items().begin(), items().end(),
+                             [](const fk::ItemRecord& it) { return it.perspective; });
+    };
+    if (items().empty()) {
+        check(QStringLiteral("PERSP the fixture scan has prints"), false);
+        return;
+    }
+    const size_t count = items().size();
+    const QString scanId = toQ(app_->project().scans.front().scanId);
+    app_->correctPerspective(scanId);
+    app_->waitIdle(300000);
+    check(QStringLiteral("PERSP Correct Perspective on a flat scan keeps its prints and corrects none"),
+          items().size() == count && corrected() == 0,
+          QStringLiteral("%1 -> %2 prints, %3 corrected").arg(count).arg(items().size()).arg(corrected()));
+
+    const QString id = toQ(items().front().itemId);
+    app_->selectItem(id);
+    const fk::Quad q = items().front().outer.quad;
+    const double in = 0.06 * fk::norm(q.p[1] - q.p[0]);
+    app_->setOuterNumeric(id, 0, q.p[0].x + in, q.p[0].y);
+    app_->setOuterNumeric(id, 1, q.p[1].x - in, q.p[1].y);
+    app_->setSetting(QStringLiteral("rightTab"), 0);
+    settle();
+    QQuickItem* box = findItem(QStringLiteral("perspectiveCheck"));
+    const QVariantMap before = app_->currentItem();
+    const bool shown = box && box->isVisible() && !box->property("checked").toBool();
+    app_->setPerspective(id, true);
+    settle();
+    const QVariantMap after = app_->currentItem();
+    check(QStringLiteral(
+              "PERSP a print with an outline at an angle offers the correction; it changes the export"),
+          shown && box->property("checked").toBool() && corrected() == 1 &&
+              before.value(QStringLiteral("exportPlan")) != after.value(QStringLiteral("exportPlan")),
+          QStringLiteral("angle %1°").arg(after.value(QStringLiteral("perspectiveDeg")).toDouble()));
+    app_->undo();
+    check(QStringLiteral("PERSP switching the correction is one undo step"),
+          corrected() == 0 && items().front().outerSource == fk::BoundarySource::manual);
+    app_->newProject();
+    app_->waitIdle(300000);
 }
 
 // Windows test finding (2026-12-18): with FK_SETTINGS_DIR set, Qt's caches stay out of the user's folders

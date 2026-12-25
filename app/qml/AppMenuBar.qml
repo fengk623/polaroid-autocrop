@@ -117,6 +117,7 @@ MenuBar {
         Item2 { text: qsTr("Reset to Detected"); onTriggered: App.resetToDetected(App.currentItemId) }
         MenuSeparator {}
         Item2 { text: qsTr("Detect Again"); enabled: App.currentScanId.length > 0; onTriggered: cmd.detectAgain(App.currentScanId, "") }
+        Item2 { objectName: "menuCorrectPerspective"; text: qsTr("Correct Perspective"); enabled: App.currentScanId.length > 0; onTriggered: cmd.correctPerspective(App.currentScanId) }
         Item2 { action: Action { text: qsTr("Show Scan in Explorer"); shortcut: "Ctrl+Alt+R"; onTriggered: App.revealInFileManager(App.currentScan.path) } }
     }
     Menu2 {

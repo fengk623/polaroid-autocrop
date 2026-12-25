@@ -1,0 +1,598 @@
+// Prints photographed at an angle: four-sided outlines, straightened before they are read.
+#include "detect_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <numeric>
+
+namespace fk::detail {
+namespace {
+
+/// An outline covers at least this share of the photo.
+constexpr double kMinShare = 0.02;
+/// A picture inside its paper frame: 49 prints in one photo leave each picture about 0.8 %.
+constexpr double kMinPictureShare = 0.003;
+
+/// The quadrilateral around a convex hull: the side whose removal adds the least area goes first, until four
+/// are left; each is then fitted to the hull's boundary along it (rounded corners left out).
+/// Something that touches the card (a reflection, a finger, a neighbour) bends the hull, not most of the
+/// side: each side is the line that most of the outline along it lies on.
+std::optional<Quad> quadAround(const std::vector<Vec2>& outline) {
+    std::vector<Vec2> hull = cv::convexHull(outline);
+    if (hull.size() < 4) return std::nullopt;
+    while (hull.size() > 4) {
+        const size_t n = hull.size();
+        double best = std::numeric_limits<double>::max();
+        size_t side = n;
+        Vec2 corner;
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2 a = hull[(i + n - 1) % n], b = hull[i], c = hull[(i + 1) % n], d = hull[(i + 2) % n];
+            // the sides before and after b–c, extended, must meet beyond it
+            const Vec2 u = b - a, v = c - d;
+            const double den = cross(u, v);
+            if (std::abs(den) < 1e-12) continue;
+            const double t = cross(c - b, v) / den, s = cross(c - b, u) / den;
+            if (t < 0 || s < 0) continue;
+            const Vec2 x = b + u * t;
+            const double added = 0.5 * std::abs(cross(x - b, c - b));
+            if (added < best) {
+                best = added;
+                side = i;
+                corner = x;
+            }
+        }
+        if (side == n) return std::nullopt;
+        hull[side] = corner;
+        hull.erase(hull.begin() + static_cast<std::ptrdiff_t>((side + 1) % n));
+    }
+    std::array<Line, 4> lines;
+    for (size_t i = 0; i < 4; ++i) {
+        const Vec2 a = hull[i], b = hull[(i + 1) % 4];
+        const double len = norm(b - a);
+        if (len < 16) return std::nullopt;
+        const Line l{a, normalized(b - a)};
+        std::vector<Vec2> near;
+        for (const Vec2 p : outline) {
+            const double t = dot(p - a, l.d);
+            if (t > 0.1 * len && t < 0.9 * len && std::abs(signedDistance(l, p)) < 0.12 * len)
+                near.push_back(p);
+        }
+        // the line through two of up to 40 of these points that has the most points within 1.5 px
+        const size_t every = std::max<size_t>(1, near.size() / 40);
+        size_t most = 0;
+        Line best = l;
+        for (size_t m = 0; m < near.size(); m += every)
+            for (size_t k = m + every; k < near.size(); k += every) {
+                if (norm(near[k] - near[m]) < 0.3 * len) continue;
+                const Line through{near[m], normalized(near[k] - near[m])};
+                if (std::abs(dot(through.d, l.d)) < 0.9) continue;
+                const auto on = static_cast<size_t>(std::count_if(near.begin(), near.end(), [&](Vec2 p) {
+                    return std::abs(signedDistance(through, p)) < 1.5;
+                }));
+                if (on > most) {
+                    most = on;
+                    best = through;
+                }
+            }
+        std::erase_if(near, [&](Vec2 p) { return std::abs(signedDistance(best, p)) >= 1.5; });
+        const auto fit = near.size() >= 8 ? cv::fitLineRobust(near) : std::nullopt;
+        lines[i] = fit ? *fit : best;
+    }
+    std::array<Vec2, 4> c;
+    for (size_t i = 0; i < 4; ++i) {
+        const auto x = intersect(lines[(i + 3) % 4], lines[i]);
+        if (!x) return std::nullopt;
+        c[i] = *x;
+    }
+    return normalizeQuad(c);
+}
+
+/// A card seen from in front of the table: convex, no corner sharper than 50° or flatter than 130°, and the
+/// two sides of each pair not more than 1 : 1.8.
+bool looksLikeACard(const Quad& q) {
+    if (!isConvex(q)) return false;
+    std::array<double, 4> len{};
+    for (size_t i = 0; i < 4; ++i)
+        len[i] = norm(q.p[(i + 1) % 4] - q.p[i]);
+    for (size_t i = 0; i < 4; ++i) {
+        const Vec2 a = q.p[(i + 3) % 4] - q.p[i], b = q.p[(i + 1) % 4] - q.p[i];
+        const double angle = std::atan2(std::abs(cross(a, b)), dot(a, b));
+        if (angle < 50 * std::numbers::pi / 180 || angle > 130 * std::numbers::pi / 180) return false;
+    }
+    const auto within = [](double a, double b) { return std::max(a, b) <= 1.8 * std::min(a, b); };
+    return within(len[0], len[2]) && within(len[1], len[3]);
+}
+
+bool sideOnBorder(const Quad& q, int64_t w, int64_t h) {
+    const double nearBy = 0.01 * static_cast<double>(std::min(w, h)) + 1;
+    for (size_t i = 0; i < 4; ++i) {
+        const Vec2 m = (q.p[i] + q.p[(i + 1) % 4]) * 0.5;
+        if (std::min({m.x, m.y, static_cast<double>(w) - m.x, static_cast<double>(h) - m.y}) < nearBy)
+            return true;
+    }
+    return false;
+}
+
+void addOutlines(const cv::Mask& mask, double toProxy, double minShare, std::vector<Quad>& out) {
+    std::vector<int32_t> labels;
+    const int64_t margin = 1;
+    for (const auto& c : cv::connectedComponents(mask, labels)) {
+        if (static_cast<double>(c.area) < minShare * static_cast<double>(mask.w * mask.h)) continue;
+        const bool cut = c.x0 < margin || c.y0 < margin || c.x1 >= mask.w - margin || c.y1 >= mask.h - margin;
+        const auto q = quadAround(c.boundaryCorners);
+        if (!q || !looksLikeACard(*q)) continue;
+        // a corner may lie outside the photo, but the photo's own border is not a side of a card
+        if (cut && sideOnBorder(*q, mask.w, mask.h)) continue;
+        // rounded corners and a rough edge leave a card about 98 % of its quadrilateral
+        const double filled = static_cast<double>(c.area) / area(Shape::fromQuad(*q));
+        if (filled < 0.93 || filled > 1.05) continue;
+        Quad p = *q;
+        for (auto& v : p.p)
+            v = v * toProxy;
+        const Shape s = Shape::fromQuad(p);
+        const bool known = std::any_of(out.begin(), out.end(), [&](const Quad& o) {
+            const double ratio = area(s) / area(Shape::fromQuad(o));
+            double apart = 0;
+            for (size_t i = 0; i < 4; ++i)
+                apart = std::max(apart, norm(o.p[i] - p.p[i]));
+            return std::abs(ratio - 1.0) < 0.03 && apart < 0.02 * std::sqrt(area(s));
+        });
+        if (!known) out.push_back(p);
+    }
+}
+
+/// How much of an outline shows an edge: each side in 12 pieces, averaged along the side, with a step of 2 ΔE
+/// or more across it within 1.5 % of the print's size. `support` is the share of the side that shows least;
+/// `outline` has the sides moved to those steps. Pieces outside the photo do not count; at least two sides
+/// have to be mostly inside.
+struct EdgeFit {
+    double support = 0;
+    Quad outline{};
+    bool cutOff = false; ///< part of it lies outside the photo
+    int judged = 0;      ///< sides that are mostly inside
+};
+EdgeFit fitToEdges(const LabImage& lab, const Quad& q) {
+    constexpr int kPieces = 12, kReach = 10, kAlong = 24;
+    const double step = std::max(0.5, 0.0015 * std::sqrt(area(Shape::fromQuad(q))));
+    EdgeFit out{1.0, q, false, 0};
+    std::array<Line, 4> lines;
+    for (size_t s = 0; s < 4; ++s) {
+        const Vec2 a = q.p[s], b = q.p[(s + 1) % 4];
+        const Vec2 n = perp(normalized(b - a));
+        std::vector<Vec2> steps;
+        int inside = 0;
+        for (int k = 0; k < kPieces; ++k) {
+            const auto within = [&](double t) {
+                const Vec2 p = a + (b - a) * t;
+                const double m = (kReach + 1) * step;
+                return p.x > m && p.y > m && p.x < static_cast<double>(lab.w) - m &&
+                       p.y < static_cast<double>(lab.h) - m;
+            };
+            if (!within(0.05 + 0.9 * k / kPieces) || !within(0.05 + 0.9 * (k + 1.0) / kPieces)) continue;
+            ++inside;
+            std::array<std::array<double, 3>, 2 * kReach + 1> mean{};
+            for (int d = -kReach; d <= kReach; ++d)
+                for (int i = 0; i < kAlong; ++i) {
+                    const double t = 0.05 + 0.9 * (k + (i + 0.5) / kAlong) / kPieces;
+                    const Vec2 p = a + (b - a) * t + n * (d * step);
+                    float v[3];
+                    sampleLab(lab, p, v);
+                    for (size_t c = 0; c < 3; ++c)
+                        mean[static_cast<size_t>(d + kReach)][c] += v[c] / kAlong;
+                }
+            double most = 0, where = 0;
+            for (size_t d = 0; d + 3 < mean.size(); ++d) {
+                double e = 0;
+                for (size_t c = 0; c < 3; ++c)
+                    e += (mean[d + 3][c] - mean[d][c]) * (mean[d + 3][c] - mean[d][c]);
+                if (std::sqrt(e) > most) {
+                    most = std::sqrt(e);
+                    where = static_cast<double>(d) + 1.5 - kReach;
+                }
+            }
+            if (most >= 2.0)
+                steps.push_back(a + (b - a) * (0.05 + 0.9 * (k + 0.5) / kPieces) + n * (where * step));
+        }
+        if (2 * inside >= kPieces) {
+            ++out.judged;
+            out.support = std::min(out.support, static_cast<double>(steps.size()) / inside);
+        }
+        const auto fit = steps.size() >= 6 ? cv::fitLineRobust(steps) : std::nullopt;
+        lines[s] = fit ? *fit : Line{a, normalized(b - a)};
+    }
+    if (out.judged < 2) return {0.0, q, true, out.judged};
+    std::array<Vec2, 4> c;
+    for (size_t s = 0; s < 4; ++s) {
+        const auto x = intersect(lines[(s + 3) % 4], lines[s]);
+        if (!x) return out;
+        c[s] = *x;
+    }
+    if (const Quad moved = normalizeQuad(c); looksLikeACard(moved)) out.outline = moved;
+    const double slack = 3 * step;
+    for (const Vec2 v : out.outline.p)
+        out.cutOff |= v.x < -slack || v.y < -slack || v.x > static_cast<double>(lab.w) + slack ||
+                      v.y > static_cast<double>(lab.h) + slack;
+    return out;
+}
+
+/// Whether the ring between a picture and the card around it is plain paper: the lightness along the middle
+/// of each margin, averaged in pieces, changes evenly (within 3 of a straight line through each half of it,
+/// for paper that does not lie flat) and by no more than 25, and by no more than 30 over all four margins. A
+/// patterned table goes up and down. Something may lie on one of the margins (a thumb).
+bool plainMargins(const LabImage& lab, const Quad& picture, const Quad& card) {
+    std::vector<double> all;
+    int covered = 0;
+    for (size_t s = 0; s < 4; ++s) {
+        const Vec2 a = (picture.p[s] + card.p[s]) * 0.5,
+                   b = (picture.p[(s + 1) % 4] + card.p[(s + 1) % 4]) * 0.5;
+        std::vector<double> light;
+        for (int k = 0; k < 24; ++k) {
+            double sum = 0;
+            int n = 0;
+            for (int i = 0; i < 8; ++i) {
+                const Vec2 p = a + (b - a) * ((k + (i + 0.5) / 8) / 24);
+                if (p.x < 0 || p.y < 0 || p.x >= static_cast<double>(lab.w) ||
+                    p.y >= static_cast<double>(lab.h))
+                    continue;
+                float v[3];
+                sampleLab(lab, p, v);
+                sum += v[0];
+                ++n;
+            }
+            if (n) light.push_back(sum / n);
+        }
+        if (light.size() < 6) continue;
+        if (cv::quantile(light, 0.9) - cv::quantile(light, 0.1) > 25.0) {
+            if (++covered > 1) return false;
+            continue;
+        }
+        std::vector<double> off;
+        const size_t half = light.size() / 2;
+        for (const auto& [from, to] : {std::pair{size_t{0}, half}, std::pair{half, light.size()}}) {
+            const double n = static_cast<double>(to - from), mid = (n - 1) / 2;
+            double mean = 0, up = 0, sq = 0;
+            for (size_t k = from; k < to; ++k)
+                mean += light[k] / n;
+            for (size_t k = from; k < to; ++k) {
+                const double x = static_cast<double>(k - from) - mid;
+                up += x * (light[k] - mean);
+                sq += x * x;
+            }
+            for (size_t k = from; k < to; ++k)
+                off.push_back(std::abs(light[k] - mean - up / sq * (static_cast<double>(k - from) - mid)));
+        }
+        if (cv::quantile(off, 0.8) > 3.0) {
+            if (++covered > 1) return false;
+            continue;
+        }
+        all.insert(all.end(), light.begin(), light.end());
+    }
+    return !all.empty() && cv::quantile(all, 0.95) - cv::quantile(all, 0.05) <= 30.0;
+}
+
+/// A card placed around a picture area: its film type is the one whose layout fits.
+struct PlacedCard {
+    Quad picture{}, outline{};
+    const FilmType* type = nullptr;
+    int turns = 0; ///< CW quarter turns from upright to how the card lies
+    bool cutOff = false;
+    int sidesSeen = 0;
+};
+
+/// White paper on a white table: only the picture stands out. An outline that has the proportions of a film
+/// type's picture area gives the card around it, where the photo shows an edge along its sides. Cards that
+/// touch or overlap, or whose corner is covered or outside the photo, are found the same way.
+std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vector<Quad>& pictures) {
+    std::vector<PlacedCard> cards;
+    const SizeI photo{lab.w, lab.h};
+    for (const Quad& picture : pictures) {
+        const auto shown = rectifiedAspect(picture, photo);
+        const auto unit = squareToQuad(picture);
+        if (!shown || !unit) continue;
+        double best = 0.7;
+        PlacedCard card;
+        for (const FilmType& t : builtinFilmTypes()) {
+            if (t.innerShape != ShapeKind::quad) continue;
+            for (int turns = 0; turns < 4; ++turns) {
+                const bool swap = turns % 2 != 0;
+                const double iw = swap ? t.imageHeightMm : t.imageWidthMm,
+                             ih = swap ? t.imageWidthMm : t.imageHeightMm;
+                if (std::abs(std::log(*shown / (iw / ih))) > std::log(1.15)) continue;
+                const double right = t.widthMm - t.imageLeftMm - t.imageWidthMm,
+                             bottom = t.heightMm - t.imageTopMm - t.imageHeightMm;
+                // the margins left, top, right, bottom of the picture as the card lies
+                const std::array<double, 4> m{t.imageLeftMm, t.imageTopMm, right, bottom};
+                const auto at = [&](int k) { return m[static_cast<size_t>((k + 4 - turns) % 4)]; };
+                const Quad mm = rectQuad(-at(0), -at(1), iw + at(2), ih + at(3));
+                const auto around =
+                    projectShape(Shape::fromQuad(mm), *unit * Mat3::scale(1.0 / iw, 1.0 / ih));
+                if (!around || !looksLikeACard(around->quad)) continue;
+                const EdgeFit fit = fitToEdges(lab, around->quad);
+                if (fit.support > best && plainMargins(lab, picture, fit.outline)) {
+                    best = fit.support;
+                    card = {picture, fit.outline, &t, turns, fit.cutOff, fit.judged};
+                }
+            }
+        }
+        if (card.type) cards.push_back(card);
+    }
+    return cards;
+}
+
+/// Clears the parts of the mask that reach the photo's border.
+void keepEnclosed(cv::Mask& m) {
+    cv::Mask rest(m.w, m.h);
+    for (size_t i = 0; i < m.v.size(); ++i)
+        rest.v[i] = m.v[i] ? 0 : 1;
+    cv::fillHoles(rest); // everything not connected to the border through `m`
+    for (size_t i = 0; i < m.v.size(); ++i)
+        if (!rest.v[i]) m.v[i] = 0;
+}
+
+/// The photo seen square to `card` (proxy px): the card's rectangle, w × h px, with `border` px around it.
+LabImage straightened(const LabImage& lab, const Mat3& rectToPhoto, int64_t w, int64_t h, int64_t border) {
+    LabImage out;
+    out.w = w + 2 * border;
+    out.h = h + 2 * border;
+    out.v.resize(static_cast<size_t>(out.w * out.h * 3));
+    for (int64_t y = 0; y < out.h; ++y)
+        for (int64_t x = 0; x < out.w; ++x) {
+            const Vec2 p = rectToPhoto.apply(
+                {static_cast<double>(x - border) + 0.5, static_cast<double>(y - border) + 0.5});
+            sampleLab(lab, p, &out.v[static_cast<size_t>((y * out.w + x) * 3)]);
+        }
+    return out;
+}
+
+/// Film type, orientation and picture area of a print whose outline in the photo is known.
+/// `known`: read it as this type only.
+bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType* known, DetectedItem& it) {
+    const Quad& q = it.outer.quad;
+    const auto shown = rectifiedAspect(q, photo);
+    if (!shown) return false;
+    Quad pq = q;
+    double longest = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        pq.p[i] = q.p[i] / static_cast<double>(proxyScale);
+        longest = std::max(longest, norm(q.p[(i + 1) % 4] - q.p[i]) / static_cast<double>(proxyScale));
+    }
+    const auto unit = squareToQuad(pq);
+    if (!unit) return false;
+    double best = std::numeric_limits<double>::max();
+    for (const FilmType& t : builtinFilmTypes()) {
+        if (known && &t != known) continue;
+        for (const bool turned : {false, true}) {
+            const double wmm = turned ? t.heightMm : t.widthMm, hmm = turned ? t.widthMm : t.heightMm;
+            // The proportions depend on the focal length, which a photo taken square to one side of the
+            // print does not show: a card within 20 % is tried, and the further off the worse.
+            const double off = std::abs(std::log(*shown / (wmm / hmm)));
+            if (off > std::log(1.2)) continue;
+            const double pxPerMm = longest / std::max(wmm, hmm);
+            const auto w = static_cast<int64_t>(std::lround(wmm * pxPerMm)),
+                       h = static_cast<int64_t>(std::lround(hmm * pxPerMm)),
+                       border = static_cast<int64_t>(std::lround(4 * pxPerMm)) + 2;
+            const Mat3 cardToPhoto =
+                *unit * Mat3::scale(1.0 / static_cast<double>(w), 1.0 / static_cast<double>(h));
+            const LabImage flat = straightened(lab, cardToPhoto, w, h, border);
+            cv::RotRect r;
+            r.w = static_cast<double>(w);
+            r.h = static_cast<double>(h);
+            r.c = {static_cast<double>(border) + r.w / 2, static_cast<double>(border) + r.h / 2};
+            const CardReading c = readCard(flat, r, 1.0 / pxPerMm);
+            const FilmType* found = findFilmType(c.filmTypeId);
+            // a neighbouring card size is read with its own proportions in its own turn
+            if (!found || found->widthMm != t.widthMm || found->heightMm != t.heightMm) continue;
+            const double score = c.typeScore + 10.0 * off;
+            if (score >= best) continue;
+            const double b = static_cast<double>(border), s = static_cast<double>(proxyScale);
+            const auto inner =
+                projectShape(c.inner, Mat3::scale(s, s) * cardToPhoto * Mat3::translate(-b, -b));
+            if (!inner) continue;
+            best = score;
+            it.filmTypeId = c.filmTypeId;
+            it.upright = (4 - c.quarterTurns) % 4;
+            it.inner = *inner;
+            it.innerConfidence = c.innerConfidence;
+            it.cornerRadiusPx = found->cornerRadiusMm * pxPerMm * s;
+            it.reasons = c.reasons;
+        }
+    }
+    return best < std::numeric_limits<double>::max();
+}
+
+} // namespace
+
+std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, double thr,
+                               const cv::Mask& foreground, std::vector<Quad>& pictures) {
+    std::vector<Quad> out;
+    addOutlines(foreground, 1.0, kMinShare, out);
+    // The foreground keeps weak pixels, which on a photo with a light falloff join the print to the border;
+    // and a paper frame may differ from the table in lightness alone. So: the distance from the table and
+    // the lightness, averaged to about 1200 px, cut at a few levels.
+    const int64_t f = std::max<int64_t>(1, (std::max(lab.w, lab.h) + 1199) / 1200);
+    const int64_t w = lab.w / f, h = lab.h / f;
+    if (w < 64 || h < 64) return out;
+    std::vector<float> light(static_cast<size_t>(w * h)), away(static_cast<size_t>(w * h)),
+        white(static_cast<size_t>(w * h));
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x) {
+            double sum = 0, far = 0, colour = 0;
+            for (int64_t j = 0; j < f; ++j)
+                for (int64_t i = 0; i < f; ++i) {
+                    const float* v = lab.at(x * f + i, y * f + j);
+                    sum += v[0];
+                    colour += std::hypot(v[1], v[2]);
+                    far += std::min(dist.at(x * f + i, y * f + j), 100.0f);
+                }
+            const double n = static_cast<double>(f * f);
+            light[static_cast<size_t>(y * w + x)] = static_cast<float>(sum / n);
+            white[static_cast<size_t>(y * w + x)] =
+                static_cast<float>(std::clamp((sum - 1.5 * colour) / n, 0.0, 100.0));
+            away[static_cast<size_t>(y * w + x)] = static_cast<float>(far / n);
+        }
+    const int64_t side = std::min(w, h);
+    const auto cut = [&](const std::vector<float>& v, double level, bool above) {
+        cv::Mask m(w, h);
+        for (size_t i = 0; i < v.size(); ++i)
+            m.v[i] = (v[i] > level) == above ? 1 : 0;
+        // what the paper encloses: the pictures, which stay apart where the cards touch or overlap
+        cv::Mask holes(w, h);
+        for (size_t i = 0; i < v.size(); ++i)
+            holes.v[i] = m.v[i] ? 0 : 1;
+        keepEnclosed(holes);
+        cv::fillHoles(holes);
+        cv::openMask(holes, static_cast<int>(std::max<int64_t>(1, side / 200)));
+        addOutlines(holes, static_cast<double>(f), kMinPictureShare, pictures);
+        // holes first: a thin frame would not survive the opening that cuts bridges to other things
+        cv::fillHoles(m);
+        cv::openMask(m, static_cast<int>(std::max<int64_t>(2, side / 60)));
+        cv::closeMask(m, static_cast<int>(std::max<int64_t>(2, side / 80)));
+        cv::fillHoles(m);
+        addOutlines(m, static_cast<double>(f), kMinShare, out);
+    };
+    for (const double k : {0.5, 1.0, 2.0})
+        cut(away, k * thr, true);
+    // light, dark and white (light without colour: paper on wood), each at the split of the whole photo and
+    // at the splits of its two halves
+    for (const auto* v : {&light, &white}) {
+        const double first = cv::otsuThreshold(*v, 100.0);
+        std::vector<float> upper, lower;
+        for (const float x : *v)
+            (x > first ? upper : lower).push_back(x);
+        cut(*v, first, true);
+        if (v == &light) cut(*v, first, false);
+        if (upper.size() > v->size() / 20) cut(*v, cv::otsuThreshold(upper, 100.0), true);
+        if (v == &light && lower.size() > v->size() / 20) cut(*v, cv::otsuThreshold(lower, 100.0), false);
+    }
+    return out;
+}
+
+Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage& lab, const cv::ImageF& dist,
+                                               double thr, const cv::Mask& foreground, int proxyScale,
+                                               const DetectParams& params, const CancelToken& cancel) {
+    const ImageInfo& info = src.info();
+    const SizeI photo{info.width, info.height};
+    std::vector<DetectedItem> items;
+    double longest = 0;
+    std::vector<Quad> pictures;
+    std::vector<Quad> outlines = cardOutlines(lab, dist, thr, foreground, pictures);
+    const size_t seen = outlines.size();
+    // an outline may itself be a picture whose paper is as white as the table
+    pictures.insert(pictures.end(), outlines.begin(), outlines.end());
+    const std::vector<PlacedCard> placed = cardsAroundPictures(lab, pictures);
+    for (const PlacedCard& p : placed)
+        outlines.push_back(p.outline);
+    const Mat3 toPhoto = Mat3::scale(proxyScale, proxyScale);
+    for (size_t k = 0; k < outlines.size(); ++k) {
+        DetectedItem it;
+        it.outer = transformShape(Shape::fromQuad(outlines[k]), toPhoto);
+        it.inner = k < seen ? expandShape(it.outer, -0.1 * std::sqrt(area(it.outer)))
+                            : transformShape(Shape::fromQuad(placed[k - seen].picture), toPhoto);
+        for (size_t i = 0; i < 4; ++i)
+            longest = std::max(longest, norm(it.outer.quad.p[(i + 1) % 4] - it.outer.quad.p[i]));
+        items.push_back(std::move(it));
+    }
+    std::vector<DetectedItem> out;
+    std::vector<bool> fromPicture;
+    if (items.empty()) return out;
+    const double dpi = longest * 25.4 / 107.0; // only for how far inside the paper refinement looks
+    const std::vector<DetectedItem> found = items;
+    std::vector<RefineStats> stats;
+    if (params.refine) {
+        FK_TRY(refineItems(src, items, dpi, proxyScale, params.safetyMarginPx, stats, cancel, {}));
+    }
+    for (size_t i = 0; i < items.size(); ++i) {
+        DetectedItem it = items[i];
+        const PlacedCard* card = i < seen ? nullptr : &placed[i - seen];
+        // White paper on a white table: the step at the edge is too faint for the lines of the refinement,
+        // but the averages along the sides have shown it.
+        const bool faint = card && params.refine && (!stats[i].measured || stats[i].validFraction < 0.8);
+        if (card && (faint || card->cutOff)) it.outer = found[i].outer;
+        // a side refined on something else in the photo: keep the outline as it was found
+        double moved = 0;
+        for (size_t k = 0; k < 4; ++k)
+            moved = std::max(moved, norm(it.outer.quad.p[k] - normalizeQuad(found[i].outer.quad.p).p[k]));
+        const bool strayed = moved > 0.03 * std::sqrt(area(found[i].outer));
+        if (strayed) it.outer = found[i].outer;
+        if (!looksLikeACard(it.outer.quad)) continue;
+        // it was placed around a picture, so that picture must be found in it
+        if (!readTilted(lab, proxyScale, photo, card ? card->type : nullptr, it) ||
+            (card &&
+             std::find(it.reasons.begin(), it.reasons.end(), "inner_prior_fallback") != it.reasons.end())) {
+            if (!card || faint) continue; // a faint outline counts only with its picture found in it
+            it.filmTypeId = card->type->id;
+            it.upright = (4 - card->turns) % 4;
+            it.inner = items[i].inner;
+            it.innerConfidence = 0.7;
+            it.cornerRadiusPx = card->type->cornerRadiusMm * dpi / 25.4;
+            it.reasons.clear();
+        }
+        double c = 0.8; // "check recommended" at best
+        if (card && card->cutOff) {
+            // the picture is complete, the card is not: its outline is where the film type puts it
+            it.reasons.push_back("frame_cut_off");
+            if (card->sidesSeen < 4) c = 0.55; // then the film type is a guess as well
+        } else if (faint) {
+            c = 0.6;
+            it.reasons.push_back("low_frame_contrast");
+        } else if (params.refine && stats[i].measured) {
+            it.contrast = stats[i].contrast;
+            if (stats[i].validFraction < 0.6 || strayed) {
+                c *= 0.6;
+                it.reasons.push_back("refine_residual");
+            }
+            if (stats[i].contrast < 5.0) {
+                c *= 0.3;
+                it.reasons.push_back("low_contrast");
+            }
+        }
+        // neither the edge nor the picture is clear: something else in the photo
+        const auto has = [&](const char* x) {
+            return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+        };
+        if ((has("inner_prior_fallback") || has("inner_circle_prior")) &&
+            (has("refine_residual") || has("low_contrast")))
+            continue;
+        it.outerConfidence = c;
+        // a faint outline is only known to a pixel or two, which alone can look like a slight tilt
+        if (perspectiveAngle(it.outer.quad) >= (faint ? 2.0 : 1.0) * kTiltedPrintAngle)
+            it.reasons.push_back("perspective");
+        out.push_back(std::move(it));
+        fromPicture.push_back(card != nullptr);
+    }
+    if (cancel.cancelled()) return cancelledError();
+    // the picture area at full resolution, from where the straightened card shows it
+    if (params.refine && !out.empty()) {
+        std::vector<DetectedItem> again = out; // the outlines stay as they are
+        std::vector<RefineStats> innerStats;
+        FK_TRY(refineItems(src, again, dpi, proxyScale, params.safetyMarginPx, innerStats, cancel, {}));
+        for (size_t i = 0; i < out.size(); ++i)
+            if (out[i].inner.kind == ShapeKind::quad) { // a tilted circle is no circle: it stays as projected
+                out[i].inner = again[i].inner;
+                out[i].innerConfidence = again[i].innerConfidence;
+            }
+    }
+    for (auto& it : out)
+        it.confidence = std::min(it.outerConfidence, it.innerConfidence);
+    // Several outlines of one print: the surer one, then the one whose film type fits the picture found
+    // first, then the larger.
+    std::vector<size_t> order(out.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        if (out[a].confidence != out[b].confidence) return out[a].confidence > out[b].confidence;
+        if (fromPicture[a] != fromPicture[b]) return static_cast<bool>(fromPicture[a]);
+        const double sa = area(out[a].outer), sb = area(out[b].outer);
+        return sa != sb ? sa > sb : a < b;
+    });
+    std::vector<DetectedItem> kept;
+    for (const size_t i : order)
+        if (std::none_of(kept.begin(), kept.end(), [&](const DetectedItem& k) {
+                return contains(k.outer, centroid(out[i].outer)) || contains(out[i].outer, centroid(k.outer));
+            }))
+            kept.push_back(std::move(out[i]));
+    return kept;
+}
+
+} // namespace fk::detail

@@ -220,6 +220,7 @@ struct Candidate {
     const FilmType* type = nullptr;
     int quarterTurns = 0; ///< CW turns from upright to current
     double innerConf = 0;
+    double typeScore = 0;
     Shape innerLocal{}; ///< in rect-local coords (proxy px)
     std::vector<std::string> reasons;
 };
@@ -797,6 +798,7 @@ void detectInner(const LabImage& lab, Candidate& cand, double mmpp) {
     } else {
         cand.type = tc.type;
         cand.quarterTurns = tc.quarterTurns;
+        cand.typeScore = tc.score;
         int strong = 0, weak = 0;
         for (int i = 0; i < 4; ++i) {
             if (tc.type->innerShape == ShapeKind::ellipse) {
@@ -2184,7 +2186,7 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
         auto cardScore = [](const DetectionResult& d) {
             const bool placed = std::any_of(d.items.begin(), d.items.end(), [](const DetectedItem& it) {
                 return std::any_of(it.reasons.begin(), it.reasons.end(), [](const std::string& x) {
-                    return x == "inner_prior_fallback" || x == "inner_circle_prior";
+                    return x == "inner_prior_fallback" || x == "inner_circle_prior" || x == "refine_residual";
                 });
             });
             return probeScore(d) - (placed ? 0.05 : 0.0);
@@ -2390,6 +2392,58 @@ Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Pr
     }
     return std::optional<DetectionResult>{std::move(*t)};
 }
+/// Whether the print `t`, found at an angle, is a better reading than `it`, which the search for rectangles
+/// found in the same place: the surer one, or as sure with the same outline and its picture area found. The
+/// picture of a flat print can look like a tilted card: a part of a surer print is not one.
+bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it) {
+    if (t.confidence > it.confidence) return true;
+    if (t.confidence < it.confidence ||
+        std::find(t.reasons.begin(), t.reasons.end(), "perspective") == t.reasons.end())
+        return false;
+    const double ratio = area(t.outer) / area(it.outer);
+    const bool pictureFound = std::none_of(t.reasons.begin(), t.reasons.end(), [](const std::string& x) {
+        return x == "inner_prior_fallback" || x == "inner_circle_prior" || x == "refine_residual";
+    });
+    return pictureFound && ratio > 0.93 && ratio < 1.07;
+}
+
+/// The prints found at an angle take the place of whatever the search for rectangles made of them.
+void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params) {
+    const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {
+        return contains(a.outer, centroid(b.outer)) || contains(b.outer, centroid(a.outer));
+    };
+    for (auto& t : tilted) {
+        if (std::any_of(r.items.begin(), r.items.end(),
+                        [&](const DetectedItem& it) { return overlap(t, it) && !tiltedIsBetter(t, it); }))
+            continue;
+        r.items.erase(std::remove_if(r.items.begin(), r.items.end(),
+                                     [&](const DetectedItem& it) { return overlap(t, it); }),
+                      r.items.end());
+        r.items.push_back(std::move(t));
+    }
+    if (params.maxCount > 0 && r.items.size() > static_cast<size_t>(params.maxCount)) {
+        std::sort(r.items.begin(), r.items.end(),
+                  [](const DetectedItem& a, const DetectedItem& b) { return area(a.outer) > area(b.outer); });
+        r.items.resize(static_cast<size_t>(params.maxCount));
+    }
+    orderReading(r.items);
+    // the messages about the count speak of the prints there are now
+    auto& w = r.warnings;
+    w.erase(std::remove_if(w.begin(), w.end(),
+                           [](const std::string& x) {
+                               return x == "no_prints_found" || x.rfind("count_mismatch", 0) == 0;
+                           }),
+            w.end());
+    const int n = static_cast<int>(r.items.size());
+    const bool off = params.expectedCount > 0 && n != params.expectedCount;
+    for (auto& it : r.items) {
+        std::erase(it.reasons, "count_mismatch");
+        if (off) it.reasons.push_back("count_mismatch");
+    }
+    if (off)
+        w.push_back("count_mismatch: found " + std::to_string(n) + ", expected " +
+                    std::to_string(params.expectedCount));
+}
 } // namespace
 
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
@@ -2400,6 +2454,14 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         auto c = recheckOneCard(src, proxy, params, cancel, *r);
         if (!c) return c.error();
         if (*c) r = std::move(**c);
+    }
+    if (r && params.perspective && !params.tmpl && proxy.width >= 16 && proxy.height >= 16) {
+        const StageA sa = stageA(proxy);
+        const int unit = static_cast<int>(std::max<int64_t>(1, std::min(sa.lab.w, sa.lab.h) / 400));
+        const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
+        auto tilted = detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, proxy.scale, params, cancel);
+        if (!tilted) return tilted.error();
+        if (!tilted->empty()) replaceByTilted(*r, std::move(*tilted), params);
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
@@ -2473,7 +2535,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
         if (os <= 0 || cs <= 0) return 1.0;
         double fit = std::abs((ol / os) / (cl / cs) - 1.0);
         const bool innerPlaced = std::any_of(it.reasons.begin(), it.reasons.end(), [](const std::string& x) {
-            return x == "inner_prior_fallback" || x == "inner_circle_prior";
+            return x == "inner_prior_fallback" || x == "inner_circle_prior" || x == "refine_residual";
         });
         if (!innerPlaced && it.inner.kind == ShapeKind::quad) {
             const auto& p = it.inner.quad.p;
@@ -3151,6 +3213,21 @@ Template makeTemplate(const std::vector<DetectedItem>& items, SizeI scanSize, do
 } // namespace fk
 
 namespace fk::detail {
+CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp) {
+    Candidate c;
+    c.rect = card;
+    detectInner(lab, c, mmpp);
+    CardReading r;
+    if (c.type) r.filmTypeId = c.type->id;
+    r.quarterTurns = c.quarterTurns;
+    r.typeScore = c.typeScore;
+    r.innerConfidence = c.innerConf;
+    r.inner = transformShape(c.innerLocal, Mat3::translate(card.c.x, card.c.y) * Mat3::rotate(card.angle) *
+                                               Mat3::translate(-card.w / 2, -card.h / 2));
+    r.reasons = std::move(c.reasons);
+    return r;
+}
+
 const TypeEnding& pickTypeEnding(const std::vector<TypeEnding>& endings, bool& uncertain) {
     // #131 (Windows, Scott's Instax Square 0109 with a 5 or 8 % dark margin): at the Polaroid guess the
     // picture area was not found, and the card's shape alone fitted Polaroid (0.006) better than card and

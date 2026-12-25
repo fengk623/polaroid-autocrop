@@ -64,9 +64,13 @@ struct Template {
 struct DetectParams {
     int expectedCount = 4; ///< 0 = count automatically (UX-01): no count warning, only the upper-limit one
     int maxCount = 12;
-    bool refine = true;             ///< stage B full-resolution refinement
-    double safetyMarginPx = 1.0;    ///< extra outward expansion after containment
-    double dpiOverride = 0;         ///< use instead of file DPI when > 0
+    bool refine = true;          ///< stage B full-resolution refinement
+    double safetyMarginPx = 1.0; ///< extra outward expansion after containment
+    double dpiOverride = 0;      ///< use instead of file DPI when > 0
+    /// Photos of prints not taken square to them: outlines with four free corners are found as well, with the
+    /// film type and the picture area read after the perspective is removed. Prints seen straight on are
+    /// found as without it.
+    bool perspective = false;
     const Template* tmpl = nullptr; ///< apply a jig template instead of free detection
 };
 

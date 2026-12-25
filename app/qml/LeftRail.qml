@@ -284,6 +284,14 @@ Rectangle {
                             onClicked: cmd.detectAgain(App.currentScanId, methodCombo.currentValue)
                         }
                         FkButton {
+                            objectName: "correctPerspectiveButton"
+                            text: qsTr("Correct perspective")
+                            enabled: App.currentScanId.length > 0 && App.currentScan.state !== "detecting"
+                            onClicked: cmd.correctPerspective(App.currentScanId)
+                            ToolTip.visible: hovered; ToolTip.delay: 600
+                            ToolTip.text: qsTr("For photos of prints: finds prints at any angle and straightens them for export")
+                        }
+                        FkButton {
                             text: qsTr("All scans")
                             enabled: App.counts.scans > 1
                             onClicked: cmd.detectAll(methodCombo.currentValue)

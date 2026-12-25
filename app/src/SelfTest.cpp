@@ -5139,6 +5139,10 @@ void SelfTest::runFreezeRegression() {
         QQuickItem* defaultCount = findItem(QStringLiteral("defaultAutoCount"));
         check(QStringLiteral("FREEZE H01 Ctrl+, opens Settings (appearance, language, default print count)"),
               settingsOpen && defaultCount && defaultCount->isVisible());
+        QQuickItem* autoPerspective = findItem(QStringLiteral("autoPerspectiveSetting"));
+        check(QStringLiteral("PERSP Settings has the automatic perspective correction, off by default"),
+              autoPerspective && autoPerspective->isVisible() &&
+                  !autoPerspective->property("checked").toBool());
         // F18 A3: System, 简体中文, 繁體中文, English, 日本語
         QQuickItem* languageCombo = findItem(QStringLiteral("languageSetting"));
         const QVariantList languages =
@@ -8284,6 +8288,7 @@ int SelfTest::run() {
     runLows();             // U050
     runLowsText();         // U050 (also in the text scenario)
     runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
+    runPerspective();      // perspective correction of photographed prints
     runScanFormats();      // F01 U067: JPEG and PNG scans
     runCacheFolders();     // Windows test 2026-12-18
     runReviewMarks();      // W-12 (Windows acceptance)

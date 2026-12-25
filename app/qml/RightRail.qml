@@ -45,6 +45,8 @@ Rectangle {
             "film_type_uncertain": qsTr("another film type fits almost as well"),
             "scan_margin_trimmed": qsTr("scanner margin trimmed"),
             "count_mismatch": qsTr("print count differs from expected"),
+            "perspective": qsTr("photographed at an angle"),
+            "frame_cut_off": qsTr("the card runs out of the photo; only its image area is boxed"),
             "template": qsTr("from template"),
             "template_snap_far": qsTr("template position moved far")
         }
@@ -209,6 +211,16 @@ Rectangle {
                         FieldRow {
                             label: qsTr("Tilt"); labelWidth: rail.lw
                             Text { text: (rail.it.angleDeg || 0).toFixed(2) + "°"; font.pixelSize: Theme.fontBody; font.features: { "tnum": 1 }; color: Theme.textPrimary }
+                        }
+                        // Only where it does something: a print seen straight on has no perspective to correct
+                        FkCheck {
+                            objectName: "perspectiveCheck"
+                            visible: rail.it.perspective === true || (rail.it.perspectiveDeg || 0) >= 1
+                            text: qsTr("Correct perspective")
+                            checked: rail.it.perspective === true
+                            onToggled: App.setPerspective(rail.it.id, checked)
+                            ToolTip.visible: hovered; ToolTip.delay: 600
+                            ToolTip.text: qsTr("Exports this print as if photographed from straight above. The photo itself is not changed.")
                         }
                         Repeater {
                             model: 4

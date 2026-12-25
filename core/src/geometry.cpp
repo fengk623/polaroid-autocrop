@@ -348,6 +348,47 @@ std::optional<Shape> editShape(const Shape& start, const EditInput& in) {
     return s;
 }
 
+std::optional<Shape> projectShape(const Shape& s, const Mat3& m) {
+    const auto depth = [&](Vec2 p) { return m.m[6] * p.x + m.m[7] * p.y + m.m[8]; };
+    const RectD b = boundsOf(s);
+    const double d0 = depth(centroid(s));
+    for (const Vec2 p : rectQuad(b.x0, b.y0, b.x1, b.y1).p)
+        if (!(depth(p) * d0 > 0)) return std::nullopt;
+    if (s.kind == ShapeKind::quad) {
+        std::array<Vec2, 4> c;
+        for (size_t i = 0; i < 4; ++i)
+            c[i] = m.apply(s.quad.p[i]);
+        const Shape out = Shape::fromQuad(normalizeQuad(c));
+        return isValid(out) ? std::optional<Shape>(out) : std::nullopt;
+    }
+    // the unit circle's conic diag(1, 1, −1) seen through T = m · (unit circle → ellipse): T^-T C T^-1
+    const Mat3 t = m * Mat3::translate(s.ellipse.c.x, s.ellipse.c.y) * Mat3::rotate(s.ellipse.angleRad) *
+                   Mat3::scale(s.ellipse.rx, s.ellipse.ry);
+    const auto inv = t.inverse();
+    if (!inv) return std::nullopt;
+    const auto& k = inv->m;
+    const auto el = [&](size_t i, size_t j) {
+        return k[i] * k[j] + k[3 + i] * k[3 + j] - k[6 + i] * k[6 + j];
+    };
+    const double a = el(0, 0), h = el(0, 1), d = el(1, 1), f = el(0, 2), g = el(1, 2), c = el(2, 2);
+    const double det = a * d - h * h;
+    if (!(det > 0)) return std::nullopt;
+    const Vec2 centre{(h * g - d * f) / det, (h * f - a * g) / det};
+    const double level = -(f * centre.x + g * centre.y + c);
+    const double mean = 0.5 * (a + d), diff = std::hypot(0.5 * (a - d), h);
+    const double big = level / (mean - diff), small = level / (mean + diff);
+    if (!(big > 0) || !(small > 0)) return std::nullopt;
+    // the long axis: the direction of the conic's smaller eigenvalue; the rx axis stays within 45° of x
+    double angle = diff < 1e-15 * std::abs(mean) ? 0.0 : 0.5 * std::atan2(-2 * h, d - a);
+    double rx = std::sqrt(big), ry = std::sqrt(small);
+    if (std::abs(angle) > std::numbers::pi / 4) {
+        angle -= std::copysign(std::numbers::pi / 2, angle);
+        std::swap(rx, ry);
+    }
+    const Shape out = Shape::fromEllipse({centre, rx, ry, angle});
+    return isValid(out) ? std::optional<Shape>(out) : std::nullopt;
+}
+
 double area(const Shape& s) {
     if (s.kind == ShapeKind::ellipse) return kPi * s.ellipse.rx * s.ellipse.ry;
     double a = 0;
@@ -417,8 +458,7 @@ const char* maskModeName(MaskMode m) {
     return "hard_edge";
 }
 
-namespace {
-/// Projective map of the unit square onto `q` ((0,0)→p0, (1,0)→p1, (1,1)→p2, (0,1)→p3; Heckbert 1989).
+/// Heckbert 1989.
 std::optional<Mat3> squareToQuad(const Quad& q) {
     const double x0 = q.p[0].x, y0 = q.p[0].y, x1 = q.p[1].x, y1 = q.p[1].y;
     const double x2 = q.p[2].x, y2 = q.p[2].y, x3 = q.p[3].x, y3 = q.p[3].y;
@@ -431,10 +471,70 @@ std::optional<Mat3> squareToQuad(const Quad& q) {
     const double g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den;
     return Mat3{{x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1}};
 }
+
+namespace {
+/// Angle (radians, 0 to π/2) between two directions, either sense.
+double lineAngle(Vec2 a, Vec2 b) {
+    return std::atan2(std::abs(cross(a, b)), std::abs(dot(a, b)));
+}
 } // namespace
 
+double perspectiveAngle(const Quad& q) {
+    return std::max(lineAngle(q.p[1] - q.p[0], q.p[2] - q.p[3]), lineAngle(q.p[2] - q.p[1], q.p[3] - q.p[0]));
+}
+
+std::optional<double> rectifiedAspect(const Quad& q, SizeI image, std::optional<double> focalPx) {
+    using V3 = std::array<double, 3>;
+    const double u0 = 0.5 * static_cast<double>(image.w), v0 = 0.5 * static_cast<double>(image.h);
+    // corners relative to the optical axis; Zhang's m1 (0,0), m2 (w,0), m3 (0,h), m4 (w,h)
+    const auto hv = [&](Vec2 p) { return V3{p.x - u0, p.y - v0, 1.0}; };
+    const auto crs = [](const V3& a, const V3& b) {
+        return V3{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    const auto dt = [](const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const V3 m1 = hv(q.p[0]), m2 = hv(q.p[1]), m3 = hv(q.p[3]), m4 = hv(q.p[2]);
+    const V3 c14 = crs(m1, m4);
+    const double d2 = dt(crs(m2, m4), m3), d3 = dt(crs(m3, m4), m2);
+    if (std::abs(d2) < 1e-12 || std::abs(d3) < 1e-12) return std::nullopt;
+    const double k2 = dt(c14, m3) / d2, k3 = dt(c14, m2) / d3;
+    const V3 n2{k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]};
+    const V3 n3{k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]};
+    const double diag = std::hypot(static_cast<double>(image.w), static_cast<double>(image.h));
+    double f2 = 0;
+    // both pairs of sides converge by 2° or more: their two vanishing points give the focal length (a phone
+    // held square to one side of the print shows one only, and the focal length stays open)
+    const double kShown = 2.0 * std::numbers::pi / 180.0;
+    if (lineAngle(q.p[1] - q.p[0], q.p[2] - q.p[3]) >= kShown &&
+        lineAngle(q.p[2] - q.p[1], q.p[3] - q.p[0]) >= kShown && n2[2] * n3[2] != 0)
+        f2 = -(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2]);
+    // a focal length a phone or camera can have: ultra-wide to tele
+    if (!(f2 > 0) || std::sqrt(f2) < 0.25 * diag || std::sqrt(f2) > 6.0 * diag) {
+        const double f = focalPx && *focalPx > 0 ? *focalPx : kPhoneFocal * diag;
+        f2 = f * f;
+    }
+    if (!(f2 > 0)) return std::nullopt;
+    // |n|² in the rectangle's plane: n^T K^-T K^-1 n with K = diag(f, f, 1)
+    const auto len2 = [&](const V3& n) { return (n[0] * n[0] + n[1] * n[1]) / f2 + n[2] * n[2]; };
+    const double q2 = len2(n2), q3 = len2(n3);
+    if (!(q2 > 0) || !(q3 > 0)) return std::nullopt;
+    return std::sqrt(q2 / q3);
+}
+
+std::optional<double> perspectiveFrameAspect(const Quad& frame, SizeI image, double cardW, double cardH,
+                                             std::optional<double> focalPx) {
+    const Quad f = normalizeQuad(frame.p);
+    if (perspectiveAngle(f) < kPerspectiveMinAngle) return std::nullopt;
+    const auto shown = rectifiedAspect(f, image, focalPx);
+    if (!shown || cardW <= 0 || cardH <= 0) return shown;
+    const double up = cardW / cardH, turned = cardH / cardW;
+    const auto off = [&](double a) { return std::abs(std::log(*shown / a)); };
+    const double card = off(up) <= off(turned) ? up : turned;
+    return off(card) <= std::log(1.15) ? card : *shown;
+}
+
 ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, GeometryMode mode, int upright,
-                                     std::optional<SizeI> standard, SizeI scan) {
+                                     std::optional<SizeI> standard, SizeI scan,
+                                     std::optional<double> perspectiveAspect) {
     ExportGeometry g;
     g.mode = mode;
     g.upright = ((upright % 4) + 4) % 4;
@@ -458,10 +558,40 @@ ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, Geo
     // output's edges — so "image only" holds no frame even when the window is not a perfect rectangle in the
     // scan (scanner shear, measured 0.3° on real scans) or its angle differs from the frame's. One
     // resampling, as before; earlier exports keep the matrices stored with them.
+    // A print photographed at an angle: the region's size in the rectangle the frame shows (its longer side
+    // as long as the frame's longest), not its foreshortened size in the photo. A round image area is the
+    // square around its circle in that rectangle.
+    std::optional<Quad> exact;
+    std::array<double, 2> size{};
     if (region.kind == ShapeKind::quad) {
-        const Quad q = normalizeQuad(region.quad.p);
-        const double wd = (norm(q.p[1] - q.p[0]) + norm(q.p[2] - q.p[3])) / 2;
-        const double hd = (norm(q.p[3] - q.p[0]) + norm(q.p[2] - q.p[1])) / 2;
+        exact = normalizeQuad(region.quad.p);
+        size = quadSideLengths(*exact);
+    }
+    if (perspectiveAspect && *perspectiveAspect > 0) {
+        const Quad f = normalizeQuad(frame.p);
+        const double longest = std::max(
+            {norm(f.p[1] - f.p[0]), norm(f.p[2] - f.p[3]), norm(f.p[2] - f.p[1]), norm(f.p[3] - f.p[0])});
+        const double fw = longest * std::min(1.0, *perspectiveAspect),
+                     fh = longest / std::max(1.0, *perspectiveAspect);
+        const auto unit = squareToQuad(f);
+        const Mat3 fromCard = unit ? *unit * Mat3::scale(1.0 / fw, 1.0 / fh) : Mat3::identity();
+        const auto toCard = unit ? fromCard.inverse() : std::nullopt;
+        if (const auto flat = toCard ? projectShape(region, *toCard) : std::nullopt) {
+            if (flat->kind == ShapeKind::quad) {
+                size = quadSideLengths(flat->quad);
+            } else {
+                const RectD b = boundsOf(*flat);
+                if (const auto box =
+                        projectShape(Shape::fromQuad(rectQuad(b.x0, b.y0, b.x1, b.y1)), fromCard)) {
+                    exact = box->quad;
+                    size = {b.width(), b.height()};
+                }
+            }
+        }
+    }
+    if (exact) {
+        const Quad q = *exact;
+        const double wd = size[0], hd = size[1];
         double scale = 1.0;
         if (mode == GeometryMode::standard_size && standard && standard->w > 0 && standard->h > 0) {
             const double tw = static_cast<double>(swap ? standard->h : standard->w);
@@ -478,7 +608,7 @@ ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, Geo
                 g.scanToOut = up * *toBox;
                 g.outToScan = *g.scanToOut.inverse();
                 g.outSize = swap ? SizeI{bh, bw} : SizeI{bw, bh};
-                RectI src = boundingRect(region);
+                RectI src = boundingRect(Shape::fromQuad(q));
                 const int sup = static_cast<int>(std::ceil(kResampleSupport / std::min(1.0, scale)));
                 const int64_t x0 = std::clamp<int64_t>(src.x - sup, 0, scan.w),
                               y0 = std::clamp<int64_t>(src.y - sup, 0, scan.h);

@@ -174,6 +174,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   they show the "No prints found" triangle.
 - A scan with no print found shows a yellow warning triangle on its thumbnail ("No prints found" on hover)
   instead of a toast.
+- Photos of prints: **Correct perspective** (left rail ▸ Detection, and the menu) finds prints photographed at an
+  angle, also several in one photo, and exports them with their true proportions, as if photographed from
+  straight above. Settings ▸ "Correct perspective automatically" does so for every detection; it is off by
+  default, and off means the same results as before. Each such print has its own check box in the right rail. A
+  card that runs out of the photo gets only its image area boxed.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

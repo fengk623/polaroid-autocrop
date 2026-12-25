@@ -260,10 +260,19 @@ constexpr double kAspectTolerance =
     0.005; // the same tolerance as for scaling any graded file (composite.cpp)
 } // namespace
 
+std::optional<double> itemPerspectiveAspect(const ScanRecord& s, const ItemRecord& it) {
+    if (!it.perspective) return std::nullopt;
+    const FilmType* t = findFilmType(it.filmType);
+    return perspectiveFrameAspect(it.outer.quad, {s.info.width, s.info.height}, t ? t->widthMm : 0,
+                                  t ? t->heightMm : 0);
+}
+
 ExportGeometry alignmentGeometry(const ScanRecord& s, const ItemRecord& it, SizeI graded) {
     const SizeI scan{s.info.width, s.info.height};
-    const ExportGeometry straight = computeExportGeometry(it.inner, it.outer.quad, GeometryMode::straightened,
-                                                          it.upright, std::nullopt, scan);
+    const ExportGeometry straight =
+        computeExportGeometry(it.inner, it.outer.quad, GeometryMode::straightened, it.upright, std::nullopt,
+                              scan, itemPerspectiveAspect(s, it));
+    if (itemPerspectiveAspect(s, it)) return straight; // its exports are corrected in every geometry setting
     if (graded.w <= 0 || graded.h <= 0) return straight;
     const ExportGeometry crop = computeExportGeometry(it.inner, it.outer.quad, GeometryMode::pixel_crop,
                                                       it.upright, std::nullopt, scan);
@@ -279,7 +288,8 @@ ExportGeometry alignmentGeometry(const ScanRecord& s, const ItemRecord& it, Size
                                  const Signature& gradedSignature) {
     const ExportGeometry first = alignmentGeometry(s, it, graded);
     const SizeI scan{s.info.width, s.info.height};
-    if (sameSize(graded, first.outSize) || !gradedSignature.valid) return first;
+    if (sameSize(graded, first.outSize) || !gradedSignature.valid || itemPerspectiveAspect(s, it))
+        return first;
     const ExportGeometry other = computeExportGeometry(
         it.inner, it.outer.quad,
         first.mode == GeometryMode::pixel_crop ? GeometryMode::straightened : GeometryMode::pixel_crop,

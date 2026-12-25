@@ -124,6 +124,32 @@ template <class Make, class Take> void inOrderAtOnce(size_t n, size_t atOnce, Ma
     }
 }
 
+/// What stage A reads inside one card's rectangle: film type, orientation and picture area.
+struct CardReading {
+    std::string filmTypeId; ///< empty: no film type of this size
+    int quarterTurns = 0;   ///< CW turns from upright to how the rectangle shows the card
+    double typeScore = 0;   ///< chooseType's score, lower = better
+    double innerConfidence = 0;
+    Shape inner{}; ///< in the coordinates of `lab`
+    std::vector<std::string> reasons;
+};
+CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp);
+
+/// Four-sided outlines of card-like things in a photo (proxy px): the parts of `foreground` and the bright
+/// or dark parts of `lab` (`dist`: ΔE from the background, `thr` its threshold) whose hull is a quadrilateral
+/// that they fill. `pictures` receives what such a
+/// part encloses: the outlines of possible picture areas.
+std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, double thr,
+                               const cv::Mask& foreground, std::vector<Quad>& pictures);
+
+/// Prints in a photo (DetectParams::perspective): each outline is refined at full resolution, its perspective
+/// removed, and film type and picture area are read in the straightened card. Prints whose opposite sides
+/// differ by 1° or more get the reason "perspective". A print whose picture is complete but whose card is not
+/// gets "frame_cut_off"; one whose picture is cut by the photo's border is not returned.
+Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage& lab, const cv::ImageF& dist,
+                                               double thr, const cv::Mask& foreground, int proxyScale,
+                                               const DetectParams& params, const CancelToken& cancel);
+
 struct RefineStats {
     double validFraction = 0; ///< fraction of outer profile lines with a detectable edge
     double contrast = 0;      ///< median paper/background distance divided by noise

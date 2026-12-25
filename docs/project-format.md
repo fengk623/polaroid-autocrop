@@ -43,6 +43,10 @@ All files: UTF-8 JSON, LF, 2-space indent, keys in lower camelCase. Unknown keys
 detecting a scan again keeps the index, label and id of every print found again and gives new prints the
 smallest free index, so indices can have gaps; versions before read such projects unchanged (RFC-0004
 §Re-detection).
+`items[].perspective` (since 1.0.0-rc.3, optional, written only when true): the print was photographed at an
+angle and its exports are corrected to the card's own proportions, whatever the export geometry. Absent = false;
+older versions keep the key and export the print as before.
+
 `items[].uprightSource` (since 1.0.0-rc.3, M-10, RFC-0004 §Re-detection): where the print's `upright` came
 from — `auto` (detection gave it) or `manual` (the user turned the print: Turn This Print Upright). Detecting the
 scan again gives an automatic upright the new detection's upright; a manual one is kept unless the user ticks

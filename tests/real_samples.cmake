@@ -24,7 +24,13 @@
 # synthetic-instax-wide-black-cream-e12: a dark picture in a black frame is no round picture area (#136).
 # synthetic-polaroid-600-colour-dark-e18: a true tag rescaled by a first box 6 % too large (#137);
 # -72dpi: the same pixels tagged 72 dpi (the refined card's shape gives the resolution).
+# phone-*: Scott's phone photos of Polaroid 600 prints on wood and on glass, at an angle, scaled to 2k, no DPI tag
+# (public with Scott's consent, 2026-12-25; branch testdata/phone-2026-12), detected with --perspective ("persp").
+# In wood-3p-b two of the cards run out of the photo.
 set(cases
+  "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
+  "phone-wood-3p-b-2k.jpg|3|polaroid_600|persp"
+  "phone-glass-1p-2k.jpg|1|-|persp"
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
   "polaroid_22.jpg|1|polaroid_600"
@@ -53,7 +59,11 @@ foreach(c IN LISTS cases)
   string(REPLACE "|" ";" parts "${c}")
   list(GET parts 0 file)
   list(GET parts 1 want)
-  execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 OUTPUT_VARIABLE out RESULT_VARIABLE rc)
+  set(flags "")
+  if(c MATCHES "persp$")
+    set(flags "--perspective")
+  endif()
+  execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 ${flags} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "${file}: fkcli detect failed (${rc})")
   endif()
@@ -82,6 +92,12 @@ foreach(c IN LISTS cases)
       string(JSON reasons GET "${out}" items 0 reasons)
       if(reasons MATCHES "print_fills_scan")
         message(FATAL_ERROR "${file}: the whole file was taken as the print")
+      endif()
+    endif()
+    if(check STREQUAL "persp")
+      string(JSON reasons GET "${out}" items 0 reasons)
+      if(NOT reasons MATCHES "perspective")
+        message(FATAL_ERROR "${file}: not recognised as photographed at an angle")
       endif()
     endif()
     if(check STREQUAL "inside")

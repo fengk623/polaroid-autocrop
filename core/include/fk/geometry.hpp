@@ -102,6 +102,9 @@ double signedDistance(const Shape& s, Vec2 p);
 Shape expandShape(const Shape& s, double px);
 /// Affine maps only. A circle stays an exact circle under maps that keep it round (rotation, uniform scale).
 Shape transformShape(const Shape& s, const Mat3& m);
+/// Projective maps: a quad's corners, and an ellipse as the ellipse it is seen as (exact, by its conic).
+/// nullopt when part of the shape would lie beyond the map's horizon or the result is not a valid shape.
+std::optional<Shape> projectShape(const Shape& s, const Mat3& m);
 double area(const Shape& s);
 Vec2 centroid(const Shape& s);
 /// Tilt of the frame in radians, clockwise positive, in (-π/4, π/4].
@@ -109,6 +112,25 @@ double frameAngle(const Quad& q);
 /// Average side lengths: {width (p0→p1, p3→p2), height (p1→p2, p0→p3)}.
 std::array<double, 2> quadSideLengths(const Quad& q);
 Quad rectQuad(double x0, double y0, double x1, double y1);
+/// Largest angle (radians) between opposite sides of `q`: 0 for a parallelogram, larger the more the quad is
+/// a rectangle seen at an angle (a phone photo of a print).
+double perspectiveAngle(const Quad& q);
+/// Width / height (p0→p1 over p1→p2) of the rectangle that `q` shows in a photo of size `image`, with the
+/// optical axis at the photo's centre and square pixels (Zhang & He 2004, "whiteboard scanning"). The focal
+/// length comes from the quad when both pairs of sides converge enough to show it; else `focalPx` (from EXIF)
+/// or a phone's main camera (kPhoneFocal of the diagonal). nullopt for a degenerate quad.
+std::optional<double> rectifiedAspect(const Quad& q, SizeI image,
+                                      std::optional<double> focalPx = std::nullopt);
+/// Focal length of a phone's main camera (26 mm equivalent) as a part of the photo's diagonal.
+inline constexpr double kPhoneFocal = 26.0 / 43.27;
+/// The aspect for computeExportGeometry's `perspectiveAspect`: nullopt for a frame seen straight on; else the
+/// card's own proportions (`cardW` × `cardH` mm, either way round) when the quad shows them within 15 %, and
+/// what the quad shows for an unknown card (0 × 0) or another shape.
+std::optional<double> perspectiveFrameAspect(const Quad& frame, SizeI image, double cardW, double cardH,
+                                             std::optional<double> focalPx = std::nullopt);
+/// Projective map of the unit square onto `q` ((0,0)→p0, (1,0)→p1, (1,1)→p2, (0,1)→p3), nullopt when `q` is
+/// degenerate.
+std::optional<Mat3> squareToQuad(const Quad& q);
 /// `k` quarter turns clockwise of a w×h image: maps its coordinates to the turned image's (exact: integer
 /// permutations of pixel corners). Used for export upright and the whole-scan view rotation (UX-04).
 Mat3 quarterTurnMatrix(int k, double w, double h);
@@ -165,8 +187,18 @@ struct ExportGeometry {
 /// Kernel support (pixels) added around resampled source rectangles (Lanczos-3).
 inline constexpr int kResampleSupport = 4;
 
+/// `perspectiveAspect` (straightened and standard size only; from perspectiveFrameAspect): width / height of
+/// the rectangle a frame photographed at an angle shows. The output then takes the region's size in that
+/// rectangle, so the print keeps its proportions instead of its foreshortened ones. The mapping itself is the
+/// same with and without it: the region's quad onto the output rectangle.
 ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, GeometryMode mode, int upright,
-                                     std::optional<SizeI> standard, SizeI scan);
+                                     std::optional<SizeI> standard, SizeI scan,
+                                     std::optional<double> perspectiveAspect = std::nullopt);
+/// Opposite sides that differ by this much or more: a print photographed at an angle (scanner shear reaches
+/// 0.3°).
+inline constexpr double kTiltedPrintAngle = 1.0 * 3.14159265358979323846 / 180.0;
+/// Below this angle between opposite sides (radians, 0.5°) a quad is taken as seen straight on.
+inline constexpr double kPerspectiveMinAngle = 0.5 * 3.14159265358979323846 / 180.0;
 
 // ---- masks ---------------------------------------------------------------------------------
 enum class MaskMode : int { hard_edge = 0, feather = 1, preserve_edge = 2 };

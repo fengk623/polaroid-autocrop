@@ -98,6 +98,13 @@ FkDialog {
             color: Theme.textTertiary
             text: qsTr("For new scans. Each scan can be changed in the left rail.")
         }
+        // Scott 2026-12-25: off by default; one photo can be corrected any time (left rail, Detection)
+        FkCheck {
+            objectName: "autoPerspectiveSetting"
+            text: qsTr("Correct perspective automatically (phone photos of prints)")
+            checked: App.settings.autoPerspective === true
+            onToggled: App.setSetting("autoPerspective", checked)
+        }
         // UX-08: the mask new prints get; each print keeps its own (right rail)
         FieldRow {
             label: qsTr("Mask for new prints"); labelWidth: 110

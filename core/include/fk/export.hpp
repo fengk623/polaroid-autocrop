@@ -37,6 +37,9 @@ struct ExportRequest {
     GeometryMode mode = GeometryMode::pixel_crop;
     int upright = 0;
     std::optional<SizeI> standardSize;
+    /// Width : height of the frame seen straight on (perspectiveFrameAspect), for a print photographed at an
+    /// angle: with GeometryMode::straightened the output has the print's own proportions.
+    std::optional<double> perspectiveAspect;
     WriteOptions write; ///< format, bits, compression…; icc/dpi/xmp/meta are filled by the pipeline
     ColorPolicy color;
     PrivacyPreset privacy = PrivacyPreset::keep_all_safe;

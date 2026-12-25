@@ -149,6 +149,9 @@ struct ItemRecord {
     /// U040: the boundaries detection (or a template) last found, kept with the project so that Reset to
     /// Detected still works after the project is saved and opened again; empty in projects of older versions.
     std::optional<Shape> detectedOuter, detectedInner;
+    /// The print was photographed at an angle and its exports are corrected (straightened, with the card's
+    /// own proportions), whatever the export geometry setting. Written only when set.
+    bool perspective = false;
     int upright = 0;
     /// M-10: projects written before the field read as automatic (docs/project-format.md §Items)
     UprightSource uprightSource = UprightSource::automatic;
@@ -429,6 +432,9 @@ RelinkAssessment assessRelink(const RelinkInput& in, const Project& p, const std
 /// Geometry of a new alignment for a graded image of size `graded`: the print's current Inner, straightened
 /// or as a pixel crop — whichever aspect ratio is closer to the graded image's (either orientation) — upright
 /// applied. An unresized export (same size) decides first.
+/// The frame's proportions for the export of a print with `perspective` set (from its film type's card where
+/// the outline fits it); nullopt when the correction is off or the print is seen straight on.
+std::optional<double> itemPerspectiveAspect(const ScanRecord& s, const ItemRecord& it);
 ExportGeometry alignmentGeometry(const ScanRecord& s, const ItemRecord& it, SizeI graded = {});
 /// As above; when both shapes fit a resized graded file, the one whose picture (sampled from `preview`,
 /// `downscale` times smaller than the scan) matches `gradedSignature` better.
