@@ -177,6 +177,22 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
 /// first (#145). Where two fit almost equally well, the print says so and is less sure.
 void typeByLayout(DetectedItem& it, SizeI photo);
 
+/// A pixel of the file that the refinement reads, and the sample it is for.
+struct PixelNeed {
+    int64_t y, x;
+    uint32_t sample; ///< global sample index
+};
+/// Orders the needs by row and, within a row, by column, as the pass through the file takes them. Which of
+/// two needs of one pixel comes first is not fixed (both get that pixel). Rows are counted instead of
+/// compared (U089): sorting all needs by comparison took 7 % of the detection of a phone photo.
+void sortByRowAndColumn(std::vector<PixelNeed>& needs);
+
+/// The line through two of up to 40 of the points `near` (every k-th of them, at least 0.3 `len` apart and
+/// within 26° of `side`) that has the most points within 1.5 px; of lines with as many, the first; `side`
+/// where there is none. For the sides of a card's outline in a photo (U089: the count of a line ends as soon
+/// as it cannot be the most).
+Line lineThroughMost(const std::vector<Vec2>& near, const Line& side, double len);
+
 struct RefineStats {
     double validFraction = 0; ///< fraction of outer profile lines with a detectable edge
     double contrast = 0;      ///< median paper/background distance divided by noise

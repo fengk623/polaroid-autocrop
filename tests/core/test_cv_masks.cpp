@@ -7,9 +7,12 @@
 #include "detection/cv.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace fk;
@@ -429,4 +432,210 @@ TEST(CvMasks, HolesAreFilledAsBefore) {
                     filled += src.v[i] == 0 && got.v[i] == 1 ? 1 : 0;
             }
     EXPECT_GT(filled, 500); // there were holes to fill
+}
+
+// U089: the robust line fit leaves a candidate line as soon as it cannot beat the best one, and takes its
+// medians without copying. The fit as it was before (commit 6872076) is kept here, word for word, as the
+// oracle: line and weights must be the same bit for bit.
+namespace {
+double oldMedian(std::vector<double> v) {
+    if (v.empty()) return 0;
+    const size_t n = v.size() / 2;
+    std::nth_element(v.begin(), v.begin() + n, v.end());
+    double m = v[n];
+    if (v.size() % 2 == 0) {
+        const double lo = *std::max_element(v.begin(), v.begin() + n);
+        m = 0.5 * (m + lo);
+    }
+    return m;
+}
+std::optional<Line> oldFitLineRobust(const std::vector<Vec2>& pts, std::vector<double>* weightsOut) {
+    if (pts.size() < 2) return std::nullopt;
+    std::vector<double> w(pts.size(), 1.0);
+    Line line{};
+    // Least-median-of-squares initialisation over deterministic point pairs: IRLS started from a plain
+    // least-squares fit can settle on a compromise when gross outliers pull the first estimate.
+    if (pts.size() >= 6) {
+        const size_t n = pts.size();
+        double bestMed = std::numeric_limits<double>::max();
+        Line best{};
+        std::vector<double> absr(n);
+        const size_t K = std::min<size_t>(64, n);
+        for (size_t k = 0; k < K; ++k) {
+            const size_t i = k * n / K;
+            for (const size_t off : {n / 2, n / 3, n / 5 + 1}) {
+                const size_t j = (i + off) % n;
+                const Vec2 d = pts[j] - pts[i];
+                const double len = std::hypot(d.x, d.y);
+                if (len < 1e-9) continue;
+                const Line cand{pts[i], {d.x / len, d.y / len}};
+                for (size_t q = 0; q < n; ++q)
+                    absr[q] = std::abs(signedDistance(cand, pts[q]));
+                const double med = oldMedian(absr);
+                if (med < bestMed) {
+                    bestMed = med;
+                    best = cand;
+                }
+            }
+        }
+        if (bestMed < std::numeric_limits<double>::max()) {
+            const double s0 = std::max(0.25, 1.4826 * bestMed), c0 = 4.685 * s0;
+            for (size_t q = 0; q < n; ++q) {
+                const double u = signedDistance(best, pts[q]) / c0;
+                w[q] = std::abs(u) < 1 ? (1 - u * u) * (1 - u * u) : 0.0;
+            }
+        }
+    }
+    for (int iter = 0; iter < 12; ++iter) {
+        double sw = 0, mx = 0, my = 0;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            sw += w[i];
+            mx += w[i] * pts[i].x;
+            my += w[i] * pts[i].y;
+        }
+        if (sw <= 0) return std::nullopt;
+        mx /= sw;
+        my /= sw;
+        double sxx = 0, sxy = 0, syy = 0;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const double dx = pts[i].x - mx, dy = pts[i].y - my;
+            sxx += w[i] * dx * dx;
+            sxy += w[i] * dx * dy;
+            syy += w[i] * dy * dy;
+        }
+        const double theta = 0.5 * std::atan2(2 * sxy, sxx - syy);
+        line = Line{{mx, my}, {std::cos(theta), std::sin(theta)}};
+        std::vector<double> res(pts.size());
+        for (size_t i = 0; i < pts.size(); ++i)
+            res[i] = signedDistance(line, pts[i]);
+        std::vector<double> absr(res.size());
+        for (size_t i = 0; i < res.size(); ++i)
+            absr[i] = std::abs(res[i]);
+        const double s = std::max(0.25, 1.4826 * oldMedian(absr));
+        const double c = 4.685 * s;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const double u = res[i] / c;
+            w[i] = std::abs(u) < 1 ? (1 - u * u) * (1 - u * u) : 0.0;
+        }
+    }
+    if (weightsOut) *weightsOut = w;
+    return line;
+}
+
+std::vector<Vec2> pointsNearALine(std::mt19937& rng, size_t n, double noise, double outliers) {
+    std::uniform_real_distribution<double> u(0, 1);
+    std::normal_distribution<double> g(0, 1);
+    const double angle = u(rng) * 6.283185307179586, x0 = 2000 * u(rng), y0 = 2000 * u(rng);
+    std::vector<Vec2> pts;
+    for (size_t i = 0; i < n; ++i) {
+        const double t = 800 * u(rng) - 400;
+        Vec2 p{x0 + t * std::cos(angle) - noise * g(rng) * std::sin(angle),
+               y0 + t * std::sin(angle) + noise * g(rng) * std::cos(angle)};
+        if (u(rng) < outliers) p = {x0 + 800 * u(rng) - 400, y0 + 800 * u(rng) - 400};
+        pts.push_back(p);
+    }
+    return pts;
+}
+
+void expectSameFit(const std::vector<Vec2>& pts, const std::string& what) {
+    std::vector<double> w, oldW;
+    const auto l = cv::fitLineRobust(pts, &w);
+    const auto o = oldFitLineRobust(pts, &oldW);
+    ASSERT_EQ(l.has_value(), o.has_value()) << what;
+    EXPECT_EQ(w, oldW) << what;
+    if (!l) return;
+    EXPECT_EQ(l->p.x, o->p.x) << what;
+    EXPECT_EQ(l->p.y, o->p.y) << what;
+    EXPECT_EQ(l->d.x, o->d.x) << what;
+    EXPECT_EQ(l->d.y, o->d.y) << what;
+}
+} // namespace
+
+TEST(CvLines, RobustLineFitIsTheEarlierOneBitForBit) {
+    std::mt19937 rng(89);
+    int fits = 0;
+    // few and many points, odd and even numbers of them, clean edges and edges with many points elsewhere
+    for (const size_t n :
+         {0u, 1u, 2u, 5u, 6u, 7u, 8u, 9u, 16u, 63u, 64u, 65u, 100u, 101u, 500u, 1501u, 4000u})
+        for (const double noise : {0.0, 0.3, 2.0})
+            for (const double outliers : {0.0, 0.1, 0.45, 0.8}) {
+                expectSameFit(pointsNearALine(rng, n, noise, outliers),
+                              std::to_string(n) + " points, noise " + std::to_string(noise) + ", outliers " +
+                                  std::to_string(outliers));
+                ++fits;
+            }
+    // the same point many times (pairs of no length), whole-pixel positions with many equal distances, two
+    // edges in one set
+    expectSameFit(std::vector<Vec2>(40, Vec2{3, 4}), "one point 40 times");
+    std::vector<Vec2> steps;
+    for (int i = 0; i < 300; ++i)
+        steps.push_back({static_cast<double>(i), static_cast<double>(i / 7)});
+    expectSameFit(steps, "a staircase");
+    std::vector<Vec2> corner;
+    for (int i = 0; i < 200; ++i) {
+        corner.push_back({static_cast<double>(i), 10.0});
+        if (i % 2 == 0) corner.push_back({200.0, 10.0 + i});
+    }
+    expectSameFit(corner, "two sides of a corner");
+    EXPECT_EQ(fits, 17 * 3 * 4);
+}
+
+TEST(CvLines, MedianInPlaceIsTheMedian) {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(-50, 50);
+    for (const size_t n : {0u, 1u, 2u, 3u, 4u, 9u, 10u, 257u, 1000u}) {
+        std::vector<double> v(n);
+        for (double& x : v)
+            x = std::round(u(rng)); // many equal values
+        std::vector<double> inPlace = v;
+        EXPECT_EQ(cv::medianInPlace(inPlace), oldMedian(v)) << n;
+        EXPECT_EQ(cv::median(v), oldMedian(v)) << n;
+        std::sort(inPlace.begin(), inPlace.end());
+        std::sort(v.begin(), v.end());
+        EXPECT_EQ(inPlace, v) << n; // the same values, in another order
+    }
+}
+
+TEST(CvLines, CountNearALineEndsOnlyWhenItCannotBeTheMost) {
+    std::mt19937 rng(11);
+    int more = 0, notMore = 0, endedEarly = 0;
+    for (int round = 0; round < 400; ++round) {
+        const size_t n = static_cast<size_t>(rng() % 300);
+        const std::vector<Vec2> pts = pointsNearALine(rng, n, 1.0, 0.3);
+        const std::vector<Vec2> two = pointsNearALine(rng, 2, 0.0, 0.0);
+        const Vec2 d = two[1] - two[0];
+        const double len = std::hypot(d.x, d.y);
+        if (len < 1) continue;
+        // through two of the points for half of the rounds, anywhere for the others
+        const Line l = round % 2 == 0 && n >= 2 ? Line{pts[0], normalized(pts[n - 1] - pts[0])}
+                                                : Line{two[0], {d.x / len, d.y / len}};
+        const auto all = static_cast<size_t>(std::count_if(
+            pts.begin(), pts.end(), [&](Vec2 p) { return std::abs(signedDistance(l, p)) < 1.5; }));
+        for (const size_t toBeat : {size_t{0}, all / 2, all > 0 ? all - 1 : 0, all, all + 1, n, n + 5}) {
+            const size_t got = cv::countNearLine(pts, l, 1.5, toBeat);
+            if (all > toBeat) {
+                EXPECT_EQ(got, all) << round;
+                ++more;
+            } else {
+                EXPECT_LE(got, toBeat) << round;
+                EXPECT_LE(got, all) << round;
+                ++notMore;
+                endedEarly += got < all;
+            }
+        }
+    }
+    EXPECT_GT(more, 300);
+    EXPECT_GT(notMore, 300);
+    EXPECT_GT(endedEarly, 100);
+    // a point at the distance itself is not near
+    const Line along{{0, 0}, {1, 0}};
+    std::vector<Vec2> rows;
+    for (int i = 0; i < 20; ++i) {
+        rows.push_back({static_cast<double>(i), 1.5});
+        rows.push_back({static_cast<double>(i), -1.5});
+    }
+    EXPECT_EQ(cv::countNearLine(rows, along, 1.5, 0), 0u);
+    for (int i = 0; i < 7; ++i)
+        rows.push_back({static_cast<double>(i), i % 2 == 0 ? 1.25 : -1.25});
+    EXPECT_EQ(cv::countNearLine(rows, along, 1.5, 0), 7u);
 }

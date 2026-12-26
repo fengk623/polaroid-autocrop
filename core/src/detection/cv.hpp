@@ -30,6 +30,8 @@ struct ImageF {
 };
 
 double median(std::vector<double> v);
+/// The same value without a copy; the order of `v` is not kept.
+double medianInPlace(std::vector<double>& v);
 /// Median absolute deviation scaled to σ (×1.4826).
 double madSigma(const std::vector<double>& v, double med);
 double quantile(std::vector<double> v, double q);
@@ -81,6 +83,9 @@ RotRect minAreaRect(const std::vector<Vec2>& hull);
 
 /// Robust total-least-squares line (Tukey IRLS). Needs ≥ 2 points.
 std::optional<Line> fitLineRobust(const std::vector<Vec2>& pts, std::vector<double>* weightsOut = nullptr);
+/// How many of `pts` lie less than `dist` from the line, when that is more than `toBeat`. When it is not,
+/// the count ends as soon as that is certain and the result is some number that is not more than `toBeat`.
+size_t countNearLine(const std::vector<Vec2>& pts, const Line& l, double dist, size_t toBeat);
 
 struct Circle {
     Vec2 c{};

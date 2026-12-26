@@ -20,6 +20,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <set>
 #include <string>
 
@@ -2145,6 +2146,125 @@ TEST(Detection, RoundSearchOnlyWhereNeededGivesTheSame) {
     EXPECT_LE(tiltedNeeded, photos.size()); // one for each photo, also for the one of three prints
     EXPECT_EQ(tiltedPrints, 7u);
     EXPECT_EQ(tiltedRound, 3u);
+}
+
+// U089: the pixels that the refinement reads are put in the order of the file by counting their rows. The
+// order must be the one the comparison sort gave (row, then column), with every need still there.
+TEST(Detection, PixelNeedsAreOrderedByRowAndColumn) {
+    std::mt19937 rng(89);
+    const auto check = [](std::vector<detail::PixelNeed> needs, const std::string& what) {
+        std::vector<detail::PixelNeed> sorted = needs;
+        std::sort(sorted.begin(), sorted.end(), [](const detail::PixelNeed& a, const detail::PixelNeed& b) {
+            return a.y < b.y || (a.y == b.y && a.x < b.x);
+        });
+        detail::sortByRowAndColumn(needs);
+        ASSERT_EQ(needs.size(), sorted.size()) << what;
+        std::vector<uint32_t> samples, samplesBefore;
+        for (size_t i = 0; i < needs.size(); ++i) {
+            EXPECT_EQ(needs[i].y, sorted[i].y) << what << ", " << i;
+            EXPECT_EQ(needs[i].x, sorted[i].x) << what << ", " << i;
+            samples.push_back(needs[i].sample);
+            samplesBefore.push_back(sorted[i].sample);
+        }
+        // each need once: sample numbers are unique in what the refinement makes
+        std::sort(samples.begin(), samples.end());
+        std::sort(samplesBefore.begin(), samplesBefore.end());
+        EXPECT_EQ(samples, samplesBefore) << what;
+        // needs of one pixel keep that pixel, whichever comes first
+        std::sort(needs.begin(), needs.end(),
+                  [](const detail::PixelNeed& a, const detail::PixelNeed& b) { return a.sample < b.sample; });
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const detail::PixelNeed& a, const detail::PixelNeed& b) { return a.sample < b.sample; });
+        for (size_t i = 0; i < needs.size(); ++i) {
+            EXPECT_EQ(needs[i].y, sorted[i].y) << what;
+            EXPECT_EQ(needs[i].x, sorted[i].x) << what;
+        }
+    };
+    check({}, "none");
+    check({{7, 3, 0}}, "one");
+    check({{5, 1, 0}, {5, 1, 1}, {5, 0, 2}, {5, 1, 3}}, "one row, one pixel three times");
+    for (const int rows : {1, 2, 64, 3000})
+        for (const int columns : {1, 5, 4000})
+            for (const size_t n : {2u, 17u, 1000u, 50000u}) {
+                std::vector<detail::PixelNeed> needs;
+                // rows far from zero, as in the lower part of a scan
+                for (size_t i = 0; i < n; ++i)
+                    needs.push_back({90000 + static_cast<int64_t>(rng() % static_cast<uint32_t>(rows)),
+                                     static_cast<int64_t>(rng() % static_cast<uint32_t>(columns)),
+                                     static_cast<uint32_t>(i)});
+                check(needs, std::to_string(rows) + " rows, " + std::to_string(columns) + " columns, " +
+                                 std::to_string(n) + " needs");
+            }
+    // the lines across a side: runs of neighbouring pixels, already in order or in reverse
+    std::vector<detail::PixelNeed> runs;
+    for (int line = 0; line < 200; ++line)
+        for (int t = 0; t < 41; ++t)
+            runs.push_back(
+                {line % 2 == 0 ? 100 + t : 140 - t, 50 + 3 * line, static_cast<uint32_t>(runs.size())});
+    check(runs, "lines across a side");
+}
+
+// U089: the line of a card's side in a photo is the one with the most outline points near it. The count of a
+// line now ends once it cannot be the most; the line taken must be the one the full counts gave, where two or
+// three lines have nearly as many points too.
+TEST(Detection, TheLineOfASideIsTheOneTheFullCountsGave) {
+    // the search as it was before U089, word for word
+    const auto before = [](const std::vector<Vec2>& near, const Line& l, double len) {
+        const size_t every = std::max<size_t>(1, near.size() / 40);
+        size_t most = 0;
+        Line best = l;
+        for (size_t m = 0; m < near.size(); m += every)
+            for (size_t k = m + every; k < near.size(); k += every) {
+                if (norm(near[k] - near[m]) < 0.3 * len) continue;
+                const Line through{near[m], normalized(near[k] - near[m])};
+                if (std::abs(dot(through.d, l.d)) < 0.9) continue;
+                const auto on = static_cast<size_t>(std::count_if(near.begin(), near.end(), [&](Vec2 p) {
+                    return std::abs(signedDistance(through, p)) < 1.5;
+                }));
+                if (on > most) {
+                    most = on;
+                    best = through;
+                }
+            }
+        return best;
+    };
+    std::mt19937 rng(189);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    std::normal_distribution<double> bell(0.0, 1.0);
+    int otherThanTheSide = 0, changedLater = 0;
+    for (int round = 0; round < 300; ++round) {
+        const double len = 60 + 900 * unit(rng);
+        const double turn = 6.28 * unit(rng);
+        const Line side{{500 * unit(rng), 500 * unit(rng)}, {std::cos(turn), std::sin(turn)}};
+        // the outline of a side: points along up to three lines a few pixels and degrees apart, and strays
+        const size_t n = round < 6 ? static_cast<size_t>(round) : 8 + static_cast<size_t>(rng() % 900);
+        const int lines = 1 + round % 3;
+        std::array<double, 3> off{}, slope{};
+        for (int i = 0; i < lines; ++i) {
+            off[static_cast<size_t>(i)] = 6 * (unit(rng) - 0.5);
+            slope[static_cast<size_t>(i)] = 0.05 * (unit(rng) - 0.5);
+        }
+        const double noise = round % 4 == 0 ? 0.0 : 1.2 * unit(rng);
+        std::vector<Vec2> near;
+        for (size_t i = 0; i < n; ++i) {
+            const double t = len * (0.1 + 0.8 * static_cast<double>(i) / static_cast<double>(n));
+            const size_t which = static_cast<size_t>(rng() % static_cast<uint32_t>(lines));
+            const double across = unit(rng) < 0.1 ? 0.2 * len * (unit(rng) - 0.5)
+                                                  : off[which] + slope[which] * t + noise * bell(rng);
+            near.push_back(side.p + side.d * t + perp(side.d) * across);
+        }
+        const Line was = before(near, side, len);
+        const Line is = detail::lineThroughMost(near, side, len);
+        EXPECT_EQ(is.p.x, was.p.x) << round;
+        EXPECT_EQ(is.p.y, was.p.y) << round;
+        EXPECT_EQ(is.d.x, was.d.x) << round;
+        EXPECT_EQ(is.d.y, was.d.y) << round;
+        otherThanTheSide += was.p.x != side.p.x || was.d.x != side.d.x;
+        // the first line that was tried is not the one taken: later lines had to be counted right too
+        if (!near.empty()) changedLater += was.p.x != near[0].x || was.p.y != near[0].y;
+    }
+    EXPECT_GT(otherThanTheSide, 280);
+    EXPECT_GT(changedLater, 100);
 }
 
 TEST(Detection, TemplateReproducesItems) {
