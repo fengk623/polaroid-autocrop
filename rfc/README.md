@@ -38,3 +38,4 @@
 | RFC-0015 | Diagnostics and memory accounting | Accepted |
 | RFC-0016 | Synthetic test fixtures and detection metrics | Accepted |
 | RFC-0017 | Save semantics, recovery snapshots and backups (FK-001, FK-008) | Accepted |
+| RFC-0019 | Source of a file, reducing reflected light | Accepted |

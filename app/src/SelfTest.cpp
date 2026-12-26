@@ -7345,6 +7345,8 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("loupe")) { // U034: the library bar, empty states and single view alone
         runLibraryLoupe();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("source")) { // where a file comes from, on its own
+        runCaptureSource();
     } else if (name == QLatin1String("perspective")) { // prints photographed at an angle, on their own
         runPerspective();
         rc = allOk_ ? 0 : 1;
@@ -8309,6 +8311,7 @@ int SelfTest::run() {
     runLows();             // U050
     runLowsText();         // U050 (also in the text scenario)
     runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
+    runCaptureSource();    // where a file comes from, and reducing glare (RFC-0019)
     runPerspective();      // perspective correction of photographed prints
     runScanFormats();      // F01 U067: JPEG and PNG scans
     runCacheFolders();     // Windows test 2026-12-18

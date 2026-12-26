@@ -1,6 +1,7 @@
 // Export pipeline (RFC-0005): geometry → read → (resample) → (colour once) → (depth) → sink → verify.
 #include "fk/export.hpp"
 
+#include "fk/glare.hpp"
 #include "fk/hash.hpp"
 #include "fk/util.hpp"
 #include "output_stage.hpp"
@@ -11,6 +12,9 @@
 #include <cstdio>
 
 namespace fk {
+namespace {
+constexpr const char* kGlareReason = "reflected light reduced";
+}
 
 const char* exportTargetName(ExportTarget t) {
     return t == ExportTarget::image_area ? "image_area" : "full_print";
@@ -126,6 +130,7 @@ Result<ExportPlan> planExport(const ImageInfo& in, const ExportRequest& req) {
     auto& r = plan.notExactReasons;
     if (req.mode == GeometryMode::straightened) r.push_back("resampled: straightened");
     if (req.mode == GeometryMode::standard_size) r.push_back("resampled: scaled to standard size");
+    if (req.reduceGlareIn) r.push_back(kGlareReason);
     if (lay->outBits < lay->srcBits) r.push_back("bit depth reduced to 8-bit");
     if (req.color.kind == ColorPolicy::convert) r.push_back("colour converted to another profile");
     if (req.write.format == FileFormat::jpeg) r.push_back("lossy JPEG compression");
@@ -178,6 +183,19 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
     rep.notExactReasons = plan.notExactReasons;
     rep.geometry = g;
 
+    std::optional<GlareMap> glare;
+    if (req.reduceGlareIn) {
+        auto found = estimateGlare(src, *req.reduceGlareIn, cancel);
+        if (!found) return found.error();
+        glare = std::move(*found);
+        if (!glare) {
+            std::erase(rep.notExactReasons, kGlareReason);
+            rep.frameBitExact = rep.notExactReasons.empty();
+            rep.notes.push_back("no reflected light found");
+        }
+    }
+    const double glareCurve = glare ? glareGamma(in) : 1.0;
+
     detail::OutputStage out;
     detail::OutputStage::Params op;
     op.srcInfo = &in;
@@ -216,6 +234,12 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
             const int64_t n = std::min(kBand, R.h - y);
             auto st = src.readRows(R.y + y, n, R.x, R.w, workBand->data(), workRow);
             if (!st) return fail(st.error());
+            if (glare)
+                detail::parallelFor(n, [&](int64_t r) {
+                    reduceGlare(*glare, glareCurve, g.outToScan, y + r,
+                                workBand->data() + static_cast<size_t>(r) * workRow, R.w, in.channels,
+                                in.bitsPerSample);
+                });
             auto e = out.writeRows(workBand->data(), n, workRow);
             if (!e) return fail(e.error());
             report(progress, 0.9 * static_cast<double>(y + n) / R.h, "export");
@@ -250,6 +274,7 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
                             detail::storeSample(row + u * srcPx + c * (bits / 8), bits, vals[c]);
                     }
                 }
+                if (glare) reduceGlare(*glare, glareCurve, g.outToScan, v, row, g.outSize.w, ch, bits);
             });
             auto e = out.writeRows(workBand->data(), n, workRow);
             if (!e) return fail(e.error());

@@ -35,6 +35,7 @@ set(FK_CORE_SOURCES
   src/relink_assess.cpp
   src/graded_profile.cpp
   src/output_stage.cpp
+  src/glare.cpp
   src/export.cpp
   src/composite.cpp
   src/project.cpp

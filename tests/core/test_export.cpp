@@ -77,6 +77,69 @@ TEST(Export, PixelCropIsBitExactAllDepths) {
         }
 }
 
+// RFC-0019: light added to a textured picture is mostly taken out, the frame around it keeps its pixels
+TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
+    TempDir dir;
+    auto made = ImageBuffer::create(640, 640, 3, 16);
+    ASSERT_TRUE(made.ok());
+    ImageBuffer clean = std::move(*made);
+    ImageBuffer lit = std::move(*ImageBuffer::create(640, 640, 3, 16));
+    const auto value = [](const ImageBuffer& im, int64_t x, int64_t y, int c) {
+        uint16_t v;
+        std::memcpy(&v, im.row(y) + (x * 3 + c) * 2, 2);
+        return v / 65535.0;
+    };
+    const auto inside = [](int64_t x, int64_t y) { return x >= 70 && x < 570 && y >= 70 && y < 570; };
+    for (int64_t y = 0; y < 640; ++y)
+        for (int64_t x = 0; x < 640; ++x) {
+            const bool dark = ((x / 9) + (y / 9)) % 2 == 0;
+            const double light =
+                inside(x, y)
+                    ? 0.3 * std::exp(-(std::pow((x - 400) / 110.0, 2) + std::pow((y - 250) / 110.0, 2)))
+                    : 0;
+            for (int c = 0; c < 3; ++c) {
+                const double v = inside(x, y) ? (dark ? 0.12 : 0.62) + 0.03 * c : 0.9;
+                const auto put = [&](ImageBuffer& im, double to) {
+                    const auto t = static_cast<uint16_t>(std::lround(to * 65535));
+                    std::memcpy(im.row(y) + (x * 3 + c) * 2, &t, 2);
+                };
+                put(clean, v);
+                put(lit, std::pow(std::min(1.0, std::pow(v, 2.2) + light), 1 / 2.2));
+            }
+        }
+    const Shape picture = Shape::fromQuad(rectQuad(70, 70, 570, 570));
+    const auto exported = [&](const ImageBuffer& im, const char* name) {
+        const auto scan = dir / (std::string(name) + ".tif");
+        fk::test::writeTestTiff(scan, im, {});
+        auto src = openTiff(scan);
+        EXPECT_TRUE(src.ok());
+        ExportRequest r = cropRequest(dir / (std::string(name) + "-out.tif"), 0, 0, 640, 640);
+        r.reduceGlareIn = picture;
+        auto rep = exportRegion(**src, r, {}, {});
+        EXPECT_TRUE(rep.ok());
+        return std::make_pair(*rep, std::move(*readImageFile(r.output)));
+    };
+    const auto [report, better] = exported(lit, "lit");
+    EXPECT_FALSE(report.frameBitExact);
+    double before = 0, after = 0;
+    for (int64_t y = 0; y < 640; ++y)
+        for (int64_t x = 0; x < 640; ++x)
+            for (int c = 0; c < 3; ++c) {
+                if (!inside(x, y)) {
+                    ASSERT_EQ(value(better, x, y, c), value(lit, x, y, c)) << x << "," << y;
+                    continue;
+                }
+                before += std::abs(value(lit, x, y, c) - value(clean, x, y, c));
+                after += std::abs(value(better, x, y, c) - value(clean, x, y, c));
+            }
+    EXPECT_LT(after, 0.55 * before);
+
+    // without reflected light the picture stays exactly as scanned, and the report says so
+    const auto [same, untouched] = exported(clean, "clean");
+    EXPECT_TRUE(same.frameBitExact);
+    EXPECT_EQ(0, std::memcmp(untouched.row(300), clean.row(300), clean.rowBytes()));
+}
+
 TEST(Export, LosslessUprightIsAPermutation) {
     auto s = makeScan(3, 16);
     auto src = openTiff(s->path);

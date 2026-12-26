@@ -58,6 +58,13 @@ void ScanCanvas::setApp(QObject* a) {
     app_ = c;
     if (app_) {
         connect(app_, &AppController::scanImageChanged, this, &ScanCanvas::onScanImage);
+        connect(app_, &AppController::glareChanged, this, [this](const QString& id) {
+            if (id != scanId_) return;
+            detail_ = QImage(); // the sharp patch still shows, or no longer shows, the reflections
+            reportBytes();
+            ++generation_;
+            scheduleDetail();
+        });
         connect(app_, &AppController::geometryChanged, this, &ScanCanvas::onGeometry);
         connect(app_, &AppController::currentChanged, this, [this] { update(); });
         connect(app_, &AppController::selectionChanged, this, [this] {

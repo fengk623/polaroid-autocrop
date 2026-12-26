@@ -1,0 +1,229 @@
+#include "fk/glare.hpp"
+
+#include "detection/detect_internal.hpp"
+#include "fk/memory.hpp"
+#include "pixel_ops.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+namespace fk {
+namespace {
+constexpr int kGrid = 64; ///< cells along each side of the picture
+constexpr int kSub = 6;   ///< samples along each side of a cell
+
+/// The picture area as a quad: itself, or the box around a round one.
+std::optional<Quad> quadAround(const Shape& s) {
+    if (!isValid(s)) return std::nullopt;
+    if (s.kind == ShapeKind::quad) return s.quad;
+    const RectD b = boundsOf(s);
+    return rectQuad(b.x0, b.y0, b.x1, b.y1);
+}
+
+double quantile(std::vector<float>& v, double q) {
+    const auto k = static_cast<size_t>(std::lround(q * static_cast<double>(v.size() - 1)));
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
+    return v[k];
+}
+
+using Grid = std::vector<float>;
+size_t cell(int x, int y) {
+    return static_cast<size_t>(y) * kGrid + static_cast<size_t>(x);
+}
+
+/// A quantile of the (2r + 1)² cells around each cell.
+Grid quantileAround(const Grid& g, int r, double q) {
+    Grid out(g.size());
+    std::vector<float> near;
+    for (int y = 0; y < kGrid; ++y)
+        for (int x = 0; x < kGrid; ++x) {
+            near.clear();
+            for (int j = std::max(0, y - r); j <= std::min(kGrid - 1, y + r); ++j)
+                for (int i = std::max(0, x - r); i <= std::min(kGrid - 1, x + r); ++i)
+                    near.push_back(g[cell(i, j)]);
+            out[cell(x, y)] = static_cast<float>(quantile(near, q));
+        }
+    return out;
+}
+
+/// Gaussian blur; the grid's border cells continue outwards.
+Grid blurred(const Grid& g, double sigma) {
+    const int r = static_cast<int>(std::ceil(3 * sigma));
+    std::vector<double> k(static_cast<size_t>(r) + 1);
+    double sum = 0;
+    for (int i = 0; i <= r; ++i) {
+        k[static_cast<size_t>(i)] = std::exp(-0.5 * i * i / (sigma * sigma));
+        sum += i ? 2 * k[static_cast<size_t>(i)] : k[0];
+    }
+    const auto pass = [&](const Grid& in, bool across) {
+        Grid out(in.size());
+        for (int y = 0; y < kGrid; ++y)
+            for (int x = 0; x < kGrid; ++x) {
+                double v = 0;
+                for (int i = -r; i <= r; ++i) {
+                    const int a = std::clamp((across ? x : y) + i, 0, kGrid - 1);
+                    v += k[static_cast<size_t>(std::abs(i))] * in[across ? cell(a, y) : cell(x, a)];
+                }
+                out[cell(x, y)] = static_cast<float>(v / sum);
+            }
+        return out;
+    };
+    return pass(pass(g, true), false);
+}
+} // namespace
+
+std::vector<Vec2> GlareMap::samplePoints(const Shape& picture) {
+    std::vector<Vec2> out;
+    const auto q = quadAround(picture);
+    const auto m = q ? squareToQuad(*q) : std::nullopt;
+    if (!m) return out;
+    out.reserve(static_cast<size_t>(kGrid * kGrid * kSub * kSub));
+    // a cell's samples follow each other
+    for (int y = 0; y < kGrid; ++y)
+        for (int x = 0; x < kGrid; ++x)
+            for (int j = 0; j < kSub; ++j)
+                for (int i = 0; i < kSub; ++i)
+                    out.push_back(m->apply({(x + (i + 0.5) / kSub) / kGrid, (y + (j + 0.5) / kSub) / kGrid}));
+    return out;
+}
+
+std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::vector<float>& darkest) {
+    constexpr size_t kPerCell = static_cast<size_t>(kSub) * kSub;
+    const auto q = quadAround(picture);
+    const auto m = q ? squareToQuad(*q) : std::nullopt;
+    const auto back = m ? m->inverse() : std::nullopt;
+    if (!back || darkest.size() != kPerCell * kGrid * kGrid) return std::nullopt;
+
+    // How dark the darkest and how bright the brightest things around each place are. Reflected light lifts
+    // the dark ones; an even part of the picture (a sky) has none, and says nothing about it.
+    Grid dark(static_cast<size_t>(kGrid) * kGrid), bright(dark.size());
+    std::vector<float> v;
+    for (size_t c = 0; c < dark.size(); ++c) {
+        const auto from = darkest.begin() + static_cast<std::ptrdiff_t>(c * kPerCell);
+        v.assign(from, from + static_cast<std::ptrdiff_t>(kPerCell));
+        dark[c] = static_cast<float>(quantile(v, 0.08));
+        bright[c] = static_cast<float>(quantile(v, 0.92));
+    }
+    dark = quantileAround(dark, 3, 0.06);
+    bright = quantileAround(bright, 3, 0.90);
+    Grid weight(dark.size());
+    for (size_t c = 0; c < dark.size(); ++c) {
+        const double t = std::clamp((bright[c] - dark[c] - 0.12) / 0.23, 0.0, 1.0);
+        weight[c] = static_cast<float>(t * t + 1e-4);
+        if (picture.kind == ShapeKind::ellipse) {
+            const double x = (static_cast<double>(c % kGrid) + 0.5) / kGrid - 0.5,
+                         y = (static_cast<double>(c / kGrid) + 0.5) / kGrid - 0.5;
+            if (std::hypot(x, y) > 0.46) weight[c] = 0; // the frame in the corners of the box
+        }
+    }
+    // the level that the picture's own dark parts have: the darker third of the places that show it
+    std::vector<size_t> order(dark.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return dark[a] < dark[b]; });
+    const double all = std::accumulate(weight.begin(), weight.end(), 0.0);
+    double seen = 0, own = 0;
+    for (const size_t c : order) {
+        own = dark[c];
+        seen += weight[c];
+        if (seen >= 0.3 * all) break;
+    }
+    Grid lifted(dark.size());
+    for (size_t c = 0; c < dark.size(); ++c)
+        lifted[c] = weight[c] * static_cast<float>(std::max(0.0, dark[c] - own));
+    const Grid sum = blurred(lifted, 0.07 * kGrid), known = blurred(weight, 0.07 * kGrid);
+    GlareMap out;
+    out.picture_ = picture;
+    out.box_ = boundsOf(picture);
+    out.toGrid_ = Mat3::scale(kGrid, kGrid) * *back;
+    out.light_.resize(dark.size());
+    for (size_t c = 0; c < dark.size(); ++c)
+        out.light_[c] = 0.95f * std::min(sum[c] / (known[c] + 0.02f), dark[c] + 0.02f);
+    out.light_ = blurred(out.light_, 1.0);
+    if (out.strongest() < 0.01f) return std::nullopt;
+    return out;
+}
+
+float GlareMap::at(Vec2 scan) const {
+    if (light_.empty() || scan.x < box_.x0 || scan.x > box_.x1 || scan.y < box_.y0 || scan.y > box_.y1 ||
+        !contains(picture_, scan))
+        return 0;
+    const Vec2 g = toGrid_.apply(scan);
+    const double x = std::clamp(g.x - 0.5, 0.0, kGrid - 1.0), y = std::clamp(g.y - 0.5, 0.0, kGrid - 1.0);
+    const int x0 = std::min(static_cast<int>(x), kGrid - 2), y0 = std::min(static_cast<int>(y), kGrid - 2);
+    const auto fx = static_cast<float>(x - x0), fy = static_cast<float>(y - y0);
+    const float a = light_[cell(x0, y0)] * (1 - fx) + light_[cell(x0 + 1, y0)] * fx,
+                b = light_[cell(x0, y0 + 1)] * (1 - fx) + light_[cell(x0 + 1, y0 + 1)] * fx;
+    return a * (1 - fy) + b * fy;
+}
+
+float GlareMap::strongest() const {
+    return light_.empty() ? 0 : *std::max_element(light_.begin(), light_.end());
+}
+
+double glareGamma(const ImageInfo& info) {
+    return detail::linearEncoded(info) ? 1.0 : 2.2;
+}
+
+void reduceGlare(const GlareMap& map, double gamma, const Mat3& toScan, int64_t y, uint8_t* row, int64_t n,
+                 int channels, int bits) {
+    const int colours = channels <= 2 ? 1 : 3;
+    const size_t bytes = static_cast<size_t>(bits / 8);
+    const auto power = static_cast<float>(gamma), root = static_cast<float>(1 / gamma);
+    for (int64_t x = 0; x < n; ++x) {
+        const float light =
+            map.at(toScan.apply({static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5}));
+        if (light <= 0) continue;
+        uint8_t* p = row + static_cast<size_t>(x) * static_cast<size_t>(channels) * bytes;
+        for (int c = 0; c < colours; ++c) {
+            const float v = std::pow(detail::sampleAt(p, 0, channels, bits, 0, 0, c), power) - light;
+            detail::storeSample(p + static_cast<size_t>(c) * bytes, bits, v <= 0 ? 0 : std::pow(v, root));
+        }
+    }
+}
+
+Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& picture,
+                                              const CancelToken& cancel) {
+    const std::vector<Vec2> at = GlareMap::samplePoints(picture);
+    if (at.empty()) return std::optional<GlareMap>{};
+    const ImageInfo& in = src.info();
+    if (in.width <= 0 || in.height <= 0) return makeError(Errc::invalid_argument, "Empty image");
+    const double gamma = glareGamma(in);
+    // the samples in the order of the file's rows
+    const auto column = [&](size_t i) {
+        return std::clamp<int64_t>(static_cast<int64_t>(std::floor(at[i].x)), 0, in.width - 1);
+    };
+    const auto row = [&](size_t i) {
+        return std::clamp<int64_t>(static_cast<int64_t>(std::floor(at[i].y)), 0, in.height - 1);
+    };
+    std::vector<size_t> order(at.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::sort(order.begin(), order.end(),
+              [&](size_t a, size_t b) { return row(a) != row(b) ? row(a) < row(b) : a < b; });
+    int64_t x0 = in.width, x1 = 0;
+    for (size_t i = 0; i < at.size(); ++i) {
+        x0 = std::min(x0, column(i));
+        x1 = std::max(x1, column(i) + 1);
+    }
+    const size_t px = in.bytesPerPixel(), rowBytes = px * static_cast<size_t>(x1 - x0);
+    auto line = AccountedBuffer::allocate(MemCategory::band, rowBytes);
+    if (!line) return line.error();
+    const int colours = in.channels <= 2 ? 1 : 3;
+    std::vector<float> darkest(at.size());
+    int64_t loaded = -1;
+    for (const size_t i : order) {
+        if (row(i) != loaded) {
+            if (cancel.cancelled()) return cancelledError();
+            loaded = row(i);
+            FK_TRY(src.readRows(loaded, 1, x0, x1 - x0, line->data(), rowBytes));
+        }
+        const uint8_t* p = line->data() + static_cast<size_t>(column(i) - x0) * px;
+        float least = 1;
+        for (int c = 0; c < colours; ++c)
+            least = std::min(least, detail::sampleAt(p, 0, colours, in.bitsPerSample, 0, 0, c));
+        darkest[i] = static_cast<float>(std::pow(least, gamma));
+    }
+    return GlareMap::fromSamples(picture, darkest);
+}
+
+} // namespace fk

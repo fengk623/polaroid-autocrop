@@ -438,6 +438,15 @@ QString verifyGraded(const fk::EditVersion& ev, const fk::Sidecar& rec, const fk
 
 // ---- construction / settings ---------------------------------------------------------------------------
 
+namespace {
+constexpr double kDisplayGamma = 2.2; ///< near enough for every display profile (RFC-0019)
+
+/// The switch counts only for photographs of prints.
+bool reducesGlare(const fk::ScanRecord& s) {
+    return s.reduceGlare && (s.captureSource == "copy" || s.captureSource == "phone");
+}
+} // namespace
+
 AppController::AppController(QObject* parent)
     : QObject(parent), jobs_(new JobRunner(this)), scans_(new ScanListModel(this)),
       items_(new ItemListModel(this)) {
@@ -450,6 +459,9 @@ AppController::AppController(QObject* parent)
                             QStringLiteral("FrameKeeper"), this);
     loadSettings();
     connect(jobs_, &JobRunner::busyChanged, this, &AppController::busyChanged);
+    connect(this, &AppController::scanImageChanged, this,
+            [this](const QString& id) { refreshGlare(toStd(id)); });
+    connect(this, &AppController::currentChanged, this, [this] { refreshGlare(curScan_); });
     // FK-005: one byte budget for the caches, sized by the device's RAM (diagnostic overrides:
     // FK_CACHE_BUDGET_MB, 0 = unlimited; FK_ASSUME_RAM_GB); jobs reserve their working memory before they
     // start; memory pressure drops what can be rebuilt
@@ -772,7 +784,7 @@ void AppController::applyDisplayProfile(const DisplayProfileInfo& p) {
             // from the scan below (exact)
             convertDisplayImage(r.display, before.profile, p.profile);
         } else if (!r.display.isNull()) {
-            r.display = QImage();
+            r.display = r.withoutGlare = QImage();
             cache_.erase("display:" + id);
         }
         convertDisplayImage(r.thumb, before.profile, p.profile);
@@ -2048,14 +2060,9 @@ bool AppController::libraryApply(const QVariantMap& values) {
     return libraryApplyKey(values, QStringLiteral("selection"), false) > 0;
 }
 
-int AppController::libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance) {
-    if (readOnly_) return 0;
-    const bool edit = scope == QLatin1String("edit");
-    const bool scans = !edit && libraryView().value("show").toString() == QLatin1String("scans");
+QStringList AppController::libraryActsOn(const QString& scope) const {
     QStringList ids;
-    if (scans) {
-        if (!curScan_.empty()) ids << toQ(curScan_);
-    } else if (scope == QLatin1String("selection")) {
+    if (scope == QLatin1String("selection")) {
         ids = selectedItemIds();
         if (ids.isEmpty() && !curItem_.empty()) ids << toQ(curItem_);
         // ST-U049-2: only the selected prints the grid shows — a print the filter (or the scope) hides is
@@ -2066,6 +2073,19 @@ int AppController::libraryApplyKey(const QVariantMap& values, const QString& sco
         }
     } else if (!curItem_.empty()) {
         ids << toQ(curItem_);
+    }
+    return ids;
+}
+
+int AppController::libraryApplyKey(const QVariantMap& values, const QString& scope, bool advance) {
+    if (readOnly_) return 0;
+    const bool edit = scope == QLatin1String("edit");
+    const bool scans = !edit && libraryView().value("show").toString() == QLatin1String("scans");
+    QStringList ids;
+    if (scans) {
+        if (!curScan_.empty()) ids << toQ(curScan_);
+    } else {
+        ids = libraryActsOn(scope);
     }
     if (ids.isEmpty()) return 0;
     // the next entry, taken before the change: a filter may hide the changed one
@@ -2521,6 +2541,9 @@ QVariantMap AppController::libraryInfo(const QString& id) {
             {"prints", static_cast<int>(s->items.size())},
             {"filmType", it ? toQ(it->filmType) : QString()},
             {"missing", s->missing},
+            {"captureSource", toQ(s->captureSource)}, // RFC-0019
+            {"correctPerspective", s->correctPerspective},
+            {"reduceGlare", s->reduceGlare},
             {"added", toQ(m.addedAt.empty() ? s->library.addedAt : m.addedAt)},
             {"edits", m.editCount},
             // W-12c (#70): a print's workflow and review state ("Exported · Accepted automatically")
@@ -2849,7 +2872,9 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     const fk::Fingerprint known = s->fingerprint;
     const int expected = s->autoCount ? 0 : s->expectedCount; // 0: no count warning (UX-01)
     const double safety = settings_.value("safetyMargin").toDouble();
-    const bool anyAngle = perspective || settings_.value("autoPerspective").toBool();
+    // RFC-0019: a file said to be a scan or a copy shot is never read at any angle by the setting
+    const bool anyAngle = perspective || s->captureSource == "phone" ||
+                          (s->captureSource.empty() && settings_.value("autoPerspective").toBool());
     auto res = std::make_shared<DetectResult>();
     res->perspective = perspective;
     const JobSnapshot snap = snapshotFor(scanId, {});
@@ -3113,6 +3138,12 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
                       static_cast<int>(m.removedIds.size()))
                        .arg(name));
     }
+    if (s->captureSource == "phone" ? !s->correctPerspective : !s->captureSource.empty() && !res.perspective)
+        for (auto& it : s->items)
+            if (it.perspective) {
+                it.perspective = false;
+                invalidateItem(it.itemId);
+            }
     if (res.perspective) {
         // prints whose boundaries were set by hand keep them: those at an angle are corrected as well
         int corrected = 0;
@@ -3381,7 +3412,9 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
 }
 
 void AppController::correctPerspective(const QString& scanId) {
-    if (!canEdit() || !findScan(toStd(scanId))) return;
+    fk::ScanRecord* s = findScan(toStd(scanId));
+    if (!canEdit() || !s) return;
+    s->correctPerspective = true;
     startDetect(toStd(scanId), nullptr, false, true);
 }
 
@@ -4051,6 +4084,77 @@ void AppController::setPerspective(const QString& itemId, bool corrected) {
     touch(false);
 }
 
+void AppController::setCaptureSource(const QStringList& scanIds, const QString& source) {
+    if (!canEdit()) return;
+    static const QStringList known = {QString(), QStringLiteral("scan"), QStringLiteral("copy"),
+                                      QStringLiteral("phone")};
+    if (!known.contains(source)) return;
+    std::vector<std::string> detect;
+    bool changed = false;
+    for (const QString& id : scanIds) {
+        fk::ScanRecord* s = findScan(toStd(id));
+        if (!s || toQ(s->captureSource) == source) continue;
+        const bool phone = source == QLatin1String("phone");
+        if ((phone || s->captureSource == "phone") && !s->missing && !s->changed) detect.push_back(s->scanId);
+        s->captureSource = toStd(source);
+        if (phone) s->correctPerspective = true;
+        changed = true;
+    }
+    if (!changed) return;
+    touch(false);
+    for (const QString& id : scanIds)
+        refreshGlare(toStd(id));
+    for (const auto& id : detect)
+        startDetect(id, nullptr, false, source == QLatin1String("phone"));
+}
+
+void AppController::setPhonePerspective(const QStringList& scanIds, bool corrected) {
+    if (!canEdit()) return;
+    bool changed = false;
+    const OneUndoStep step(*this);
+    for (const QString& id : scanIds) {
+        fk::ScanRecord* s = findScan(toStd(id));
+        if (!s || s->captureSource != "phone") continue;
+        changed = changed || s->correctPerspective != corrected;
+        s->correctPerspective = corrected;
+        for (auto& it : s->items) {
+            const bool want = corrected && fk::perspectiveAngle(it.outer.quad) >= fk::kTiltedPrintAngle;
+            if (it.perspective == want) continue;
+            pushUndo(it);
+            it.perspective = want;
+            invalidateItem(it.itemId);
+            changed = true;
+        }
+    }
+    if (changed) touch(false);
+}
+
+void AppController::setReduceGlare(const QStringList& scanIds, bool on) {
+    if (!canEdit()) return;
+    bool changed = false;
+    for (const QString& id : scanIds) {
+        fk::ScanRecord* s = findScan(toStd(id));
+        if (!s || s->reduceGlare == on || (s->captureSource != "copy" && s->captureSource != "phone"))
+            continue;
+        s->reduceGlare = on;
+        changed = true;
+    }
+    if (!changed) return;
+    touch(false);
+    for (const QString& id : scanIds)
+        refreshGlare(toStd(id));
+}
+
+QStringList AppController::libraryScanIds(const QString& scope) const {
+    if (libraryView().value("show").toString() == QLatin1String("scans"))
+        return curScan_.empty() ? QStringList() : QStringList{toQ(curScan_)};
+    QStringList out;
+    for (const QString& id : libraryActsOn(scope))
+        if (const fk::ScanRecord* s = scanOf(toStd(id)); s && !out.contains(toQ(s->scanId)))
+            out << toQ(s->scanId);
+    return out;
+}
+
 void AppController::setExcluded(const QString& itemId, bool excluded) {
     if (!canEdit()) return;
     fk::ItemRecord* it = findItemMut(toStd(itemId));
@@ -4215,7 +4319,7 @@ QImage AppController::thumbnail(const QString& id) const {
         auto f = rt_.find(key);
         const fk::ScanRecord* s = findScan(key);
         if (f == rt_.end() || !s) return {};
-        const QImage& img = f->second.display.isNull() ? f->second.thumb : f->second.display;
+        const QImage& img = f->second.display.isNull() ? f->second.thumb : f->second.picture();
         if (s->rotation == 0 || img.isNull()) return img;
         return img.transformed(QTransform().rotate(90.0 * s->rotation));
     }
@@ -4242,7 +4346,7 @@ QImage AppController::thumbnail(const QString& id) const {
                       std::max(1, static_cast<int>(b.w * k)), std::max(1, static_cast<int>(b.h * k)))
                     .intersected(f->second.display.rect());
             if (!rect.isEmpty()) {
-                QImage crop = f->second.display.copy(rect);
+                QImage crop = f->second.picture().copy(rect);
                 if (it->upright) crop = crop.transformed(QTransform().rotate(90.0 * it->upright));
                 return crop;
             }
@@ -4288,6 +4392,9 @@ QVariantMap AppController::currentScan() const {
     m["untagged"] = scanUntagged(*s) && !(s->info.channels > 0 && s->info.channels < 3);
     if (m["untagged"].toBool() && !standardSpaceName(readAsIdOf(*s, settings_)).isEmpty())
         m["icc"] = tr("Read as %1 (assumed)").arg(standardSpaceName(readAsIdOf(*s, settings_)));
+    m["captureSource"] = toQ(s->captureSource); // RFC-0019
+    m["correctPerspective"] = s->correctPerspective;
+    m["reduceGlare"] = s->reduceGlare;
     m["colorReadAs"] = toQ(s->colorReadAs);
     m["colorReadAsUsed"] = readAsIdOf(*s, settings_);
     m["dpi"] = s->info.dpiX;
@@ -4411,7 +4518,7 @@ AppController::CanvasScan AppController::canvasScan() const {
     const fk::ScanRecord* s = findScan(curScan_);
     if (!s) return c;
     if (auto f = rt_.find(curScan_); f != rt_.end()) {
-        c.display = f->second.display;
+        c.display = f->second.picture();
         c.proxyScale = f->second.proxyScale;
         c.state = f->second.state;
         c.error = f->second.error;
@@ -4424,6 +4531,96 @@ AppController::CanvasScan AppController::canvasScan() const {
     for (const auto& it : s->items)
         c.items.push_back(&it);
     return c;
+}
+
+namespace {
+/// Rows of a display picture whose pixel (0, 0) starts at `origin` of the scan, `scale` scan pixels each.
+void takeLightOut(QImage& img, const std::vector<fk::GlareMap>& light, fk::Vec2 origin, double scale) {
+    if (light.empty()) return;
+    const fk::Mat3 toScan = fk::Mat3::translate(origin.x, origin.y) * fk::Mat3::scale(scale, scale);
+    for (int y = 0; y < img.height(); ++y)
+        for (const auto& map : light)
+            fk::reduceGlare(map, kDisplayGamma, toScan, y, img.scanLine(y), img.width(), 4, 8);
+}
+
+std::optional<fk::GlareMap> glareIn(const QImage& img, const fk::Shape& area, double scale) {
+    const std::vector<fk::Vec2> at = fk::GlareMap::samplePoints(area);
+    std::vector<float> darkest;
+    darkest.reserve(at.size());
+    for (const fk::Vec2 p : at) {
+        const int x = std::clamp(static_cast<int>(std::floor(p.x / scale)), 0, img.width() - 1),
+                  y = std::clamp(static_cast<int>(std::floor(p.y / scale)), 0, img.height() - 1);
+        const QRgb c = reinterpret_cast<const QRgb*>(img.constScanLine(y))[x];
+        darkest.push_back(
+            static_cast<float>(std::pow(std::min({qRed(c), qGreen(c), qBlue(c)}) / 255.0, kDisplayGamma)));
+    }
+    return fk::GlareMap::fromSamples(area, darkest);
+}
+} // namespace
+
+void AppController::refreshGlare(const std::string& scanId) {
+    auto f = rt_.find(scanId);
+    const fk::ScanRecord* s = findScan(scanId);
+    if (f == rt_.end() || !s) return;
+    ScanRuntime& r = f->second;
+    if (!reducesGlare(*s)) {
+        if (!r.glare) return;
+        r.glare = nullptr;
+        r.glareAreas.clear();
+        r.withoutGlare = QImage();
+        showGlareChange(scanId);
+        return;
+    }
+    if (r.display.isNull() || r.glareJob) return; // looked at again when it has been read, or the job ends
+    std::vector<fk::Shape> areas;
+    for (const auto& it : s->items)
+        if (fk::isValid(it.inner)) areas.push_back(it.inner);
+    const qint64 of = r.display.cacheKey();
+    if (r.glare && r.withoutGlareOf == of && r.glareAreas == areas) return;
+    struct Made {
+        QImage picture;
+        std::vector<fk::GlareMap> light;
+    };
+    auto made = std::make_shared<Made>();
+    const double scale = std::max(1, r.proxyScale);
+    const JobSnapshot snap = snapshotFor(scanId, {});
+    r.glareJob = jobs_->start(
+        Lane::io, QString(),
+        [made, from = r.display, areas, scale](JobContext& ctx) {
+            for (const auto& area : areas) {
+                if (ctx.cancel.cancelled()) return;
+                if (auto light = glareIn(from, area, scale)) made->light.push_back(std::move(*light));
+            }
+            made->picture = from.copy();
+            takeLightOut(made->picture, made->light, {0, 0}, scale);
+        },
+        [this, made, scanId, snap, of, areas](const JobOutcome& o) -> JobDone {
+            auto at = rt_.find(scanId);
+            if (at == rt_.end() || !sameProject(snap)) return JobApply::outdated;
+            ScanRuntime& now = at->second;
+            now.glareJob = 0;
+            if (o.cancelled || made->picture.isNull()) return JobApply::outdated;
+            const fk::ScanRecord* sc = findScan(scanId);
+            if (!sc || !reducesGlare(*sc) || now.display.cacheKey() != of) {
+                refreshGlare(scanId);
+                return JobApply::outdated;
+            }
+            now.withoutGlare = std::move(made->picture);
+            now.withoutGlareOf = of;
+            now.glareAreas = areas;
+            now.glare = std::make_shared<const std::vector<fk::GlareMap>>(std::move(made->light));
+            showGlareChange(scanId);
+            return JobApply::applied;
+        },
+        imageBytes(r.display) * 2, scanId == curScan_ ? 1 : 0);
+}
+
+void AppController::showGlareChange(const std::string& scanId) {
+    rt_[scanId].rev = nextThumbRev();
+    noteScanImages(scanId);
+    rebuildModels();
+    Q_EMIT glareChanged(toQ(scanId));
+    Q_EMIT scanImageChanged(toQ(scanId));
 }
 
 void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done,
@@ -4439,6 +4636,7 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
     auto profileUsed = std::make_shared<QString>();
     const std::string scanId = curScan_;
     const std::vector<uint8_t> assumed = standardIcc(readAsIdOf(*s, settings_)); // F12 (U066)
+    const auto glare = reducesGlare(*s) ? rt.glare : nullptr;
     // FK-005: one scan's decoded strips take at most a quarter of the cache budget
     const uint64_t decodeBudget = std::min<uint64_t>(96 * kMB, cache_.budget() / 4);
     // audit-perf #3: the view moved on — the request it replaces stops (queued: at once; running: at its next
@@ -4500,6 +4698,7 @@ void AppController::requestDetail(QRectF r, int outW, int outH, quint64 generati
                     dst[ox] = 0xFF000000u | ((acc[ox * 3] / n) << 16) | ((acc[ox * 3 + 1] / n) << 8) |
                               (acc[ox * 3 + 2] / n);
             }
+            if (glare) takeLightOut(img, *glare, {static_cast<double>(x0), static_cast<double>(y0)}, k);
             *result = std::move(img);
             *cached = src.cachedBytes();
         },
@@ -4818,7 +5017,7 @@ void AppController::noteScanImages(const std::string& scanId) {
     if (r.display.isNull())
         cache_.erase("display:" + scanId);
     else
-        cache_.put("display:" + scanId, imageBytes(r.display));
+        cache_.put("display:" + scanId, imageBytes(r.display) + imageBytes(r.withoutGlare));
     enforceCache();
 }
 
@@ -4847,7 +5046,7 @@ void AppController::dropCacheEntry(const std::string& key) {
     const std::string kind = key.substr(0, colon), id = key.substr(colon + 1);
     if (kind == "display") {
         // selecting the scan again reads its proxy again (loadPreview)
-        if (auto f = rt_.find(id); f != rt_.end()) f->second.display = QImage();
+        if (auto f = rt_.find(id); f != rt_.end()) f->second.display = f->second.withoutGlare = QImage();
     } else if (kind == "source") {
         // a running view job keeps its own reference until it ends
         if (auto f = rt_.find(id); f != rt_.end()) f->second.source.reset();
@@ -4983,6 +5182,7 @@ namespace {
 QString reasonText(const std::string& r) {
     if (r == "resampled: straightened") return AppController::tr("straightened: rotated and resampled");
     if (r == "resampled: scaled to standard size") return AppController::tr("scaled to the standard size");
+    if (r == "reflected light reduced") return AppController::tr("glare reduced");
     if (r == "bit depth reduced to 8-bit") return AppController::tr("16-bit data reduced to 8 bits");
     if (r == "colour converted to another profile")
         return AppController::tr("colors converted to another profile");
@@ -5061,6 +5261,7 @@ fk::ExportRequest AppController::baseExportRequest(const fk::ItemRecord& it, boo
     r.mode = r.perspectiveAspect || settings_.value("geometryMode").toString() == QLatin1String("straighten")
                  ? fk::GeometryMode::straightened
                  : fk::GeometryMode::pixel_crop;
+    if (sc && reducesGlare(*sc) && fk::isValid(it.inner)) r.reduceGlareIn = it.inner;
     // UX-04: the print's own upright, or (uprights off) as the canvas shows the scan — never both
     r.upright = sc ? fk::exportTurns(*sc, it, settings_.value("applyUpright").toBool())
                    : (settings_.value("applyUpright").toBool() ? it.upright : 0);

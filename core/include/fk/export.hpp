@@ -40,6 +40,9 @@ struct ExportRequest {
     /// Width : height of the frame seen straight on (perspectiveFrameAspect), for a print photographed at an
     /// angle: with GeometryMode::straightened the output has the print's own proportions.
     std::optional<double> perspectiveAspect;
+    /// The picture area to take reflected light out of (GlareMap, RFC-0019), scan coordinates; the frame
+    /// around it keeps its pixels. nullopt: every pixel as scanned.
+    std::optional<Shape> reduceGlareIn;
     WriteOptions write; ///< format, bits, compression…; icc/dpi/xmp/meta are filled by the pipeline
     ColorPolicy color;
     PrivacyPreset privacy = PrivacyPreset::keep_all_safe;

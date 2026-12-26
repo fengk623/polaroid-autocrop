@@ -230,6 +230,91 @@ void SelfTest::runPerspective() {
     app_->waitIdle(300000);
 }
 
+// RFC-0019: where a file comes from; what that changes, and that a scan stays as it was
+void SelfTest::runCaptureSource() {
+    app_->newProject();
+    app_->importScans({QUrl::fromLocalFile(scan_)});
+    app_->waitIdle(300000);
+    if (app_->project().scans.empty() || app_->project().scans.front().items.empty()) {
+        check(QStringLiteral("SOURCE the fixture scan has prints"), false);
+        return;
+    }
+    const auto scan = [&]() -> const fk::ScanRecord& { return app_->project().scans.front(); };
+    const QStringList ids{toQ(scan().scanId)};
+    const auto settle = [&] {
+        app_->waitIdle(300000);
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 250)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        app_->waitIdle(300000);
+    };
+    const auto boundaries = [&] {
+        std::vector<fk::Shape> out;
+        for (const auto& it : scan().items) {
+            out.push_back(it.outer);
+            out.push_back(it.inner);
+        }
+        return out;
+    };
+    const auto shown = [&](const char* name) {
+        QQuickItem* panel = findItem(QStringLiteral("editSource")); // the library has the same controls
+        const auto* i = panel ? panel->findChild<QQuickItem*>(QString::fromLatin1(name)) : nullptr;
+        return i && i->isVisible();
+    };
+    const auto reasons = [&] {
+        return app_->currentItem().value(QStringLiteral("notExactReason")).toString();
+    };
+    const QString glare = QStringLiteral("glare reduced");
+    app_->selectItem(toQ(scan().items.front().itemId));
+    settle();
+    const auto before = boundaries();
+    check(QStringLiteral("SOURCE a new file has none set and offers no switches"),
+          scan().captureSource.empty() && !shown("phonePerspective") && !shown("reduceGlare"));
+
+    app_->setCaptureSource(ids, QStringLiteral("scan"));
+    settle();
+    check(QStringLiteral("SOURCE a scan keeps its boundaries and has no switches"),
+          scan().captureSource == "scan" && boundaries() == before && !shown("reduceGlare"));
+
+    app_->setCaptureSource(ids, QStringLiteral("copy"));
+    app_->setReduceGlare(ids, true);
+    settle();
+    const bool copyShows = shown("reduceGlare") && !shown("phonePerspective");
+    check(QStringLiteral("SOURCE a copy shot keeps its boundaries; Reduce glare changes the export"),
+          copyShows && boundaries() == before && reasons().contains(glare), reasons());
+
+    app_->setCaptureSource(ids, QStringLiteral("scan"));
+    settle();
+    check(QStringLiteral("SOURCE back to a scan: the export takes the file's pixels again"),
+          !reasons().contains(glare), reasons());
+
+    app_->setCaptureSource(ids, QStringLiteral("phone"));
+    settle();
+    snapshot(QStringLiteral("SOURCE-phone"));
+    const bool phoneShows = shown("reduceGlare") && shown("phonePerspective");
+    check(QStringLiteral("SOURCE a phone photo is detected at any angle and has both switches"),
+          phoneShows && scan().items.size() * 2 == before.size() && reasons().contains(glare),
+          QStringLiteral("%1 prints; %2").arg(scan().items.size()).arg(reasons()));
+
+    // one print seen at an angle: the photo's switch turns its correction off and on, one undo step each
+    const QString id = toQ(scan().items.front().itemId);
+    const fk::Quad q = scan().items.front().outer.quad;
+    const double in = 0.06 * fk::norm(q.p[1] - q.p[0]);
+    app_->setOuterNumeric(id, 0, q.p[0].x + in, q.p[0].y);
+    app_->setOuterNumeric(id, 1, q.p[1].x - in, q.p[1].y);
+    app_->setPhonePerspective(ids, false);
+    const bool off = !scan().items.front().perspective;
+    app_->setPhonePerspective(ids, true);
+    const bool on = scan().items.front().perspective;
+    app_->undo();
+    check(
+        QStringLiteral("SOURCE the perspective switch of a phone photo acts on its prints and can be undone"),
+        off && on && !scan().items.front().perspective);
+    app_->newProject();
+    app_->waitIdle(300000);
+}
+
 // Windows test finding (2026-12-18): with FK_SETTINGS_DIR set, Qt's caches stay out of the user's folders
 void SelfTest::runCacheFolders() {
     const QByteArray settingsDir = qgetenv("FK_SETTINGS_DIR");

@@ -95,6 +95,39 @@ TEST(Project, ColorReadAsRoundTripsAndIsAbsentByDefault) {
                 q->scans[0].unknownJson.find("colorReadAs") == std::string::npos);
 }
 
+// RFC-0019: where a file comes from is kept; absent when not chosen; a later version's value survives
+TEST(Project, CaptureSourceRoundTripsAndIsAbsentByDefault) {
+    TempDir dir;
+    Project p = sampleProject(dir / "scan.tif");
+    const auto textOf = [](const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto plain = dir / "plain.fkproj";
+    ASSERT_TRUE(saveProject(p, plain).ok());
+    EXPECT_EQ(textOf(plain).find("captureSource"), std::string::npos);
+    EXPECT_EQ(textOf(plain).find("reduceGlare"), std::string::npos);
+
+    p.scans[0].captureSource = "phone";
+    p.scans[0].reduceGlare = true;
+    p.scans[0].correctPerspective = false;
+    const auto file = dir / "phone.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    EXPECT_EQ(q->scans[0].captureSource, "phone");
+    EXPECT_TRUE(q->scans[0].reduceGlare);
+    EXPECT_FALSE(q->scans[0].correctPerspective);
+
+    p.scans[0].captureSource = "drone";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    q = loadProject(file);
+    ASSERT_TRUE(q.ok()) << q.error().message;
+    EXPECT_EQ(q->scans[0].captureSource, "");
+    ASSERT_TRUE(saveProject(*q, file).ok());
+    EXPECT_NE(textOf(file).find("drone"), std::string::npos);
+}
+
 // U040 ST-U040-1: the detected boundaries are kept with the project (Reset to Detected after reopening)
 TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
     TempDir dir;

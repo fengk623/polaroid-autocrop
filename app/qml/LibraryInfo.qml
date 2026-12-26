@@ -203,6 +203,26 @@ Rectangle {
                     }
                 }
                 Section {
+                    objectName: "infoSourceSection"
+                    title: qsTr("Photo source")
+                    sectionKey: "libraryInfo.source"
+                    SourceControls {
+                        id: sourceControls
+                        objectName: "infoSource"
+                        info: rail.info
+                        // every selected print's file, like the stars above
+                        scanIds: (rail.info, App.selectedItemIds, App.libraryScanIds(rail.scope))
+                    }
+                    Text {
+                        visible: sourceControls.scanIds.length > 1
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Applies to %n selected photos.", "", sourceControls.scanIds.length)
+                        font.pixelSize: Theme.fontCaption
+                        color: Theme.textTertiary
+                    }
+                }
+                Section {
                     objectName: "infoInformationSection"
                     title: qsTr("Information")
                     sectionKey: "libraryInfo.information"

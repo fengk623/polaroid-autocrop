@@ -187,6 +187,15 @@ struct ScanRecord {
     /// "adobe_rgb", "prophoto", "none" (no profile); "" = the app's default ("untaggedAs" setting). Ignored
     /// for a scan with its own profile. Written as "colorReadAs" only when set.
     std::string colorReadAs;
+    /// Where the file comes from, chosen by the user: "scan", "copy" (a print photographed square on, on a
+    /// stand), "phone" (hand-held), "" = not chosen. Written as "captureSource" only when set.
+    std::string captureSource;
+    /// Take reflected light out of the pictures in previews and exports (GlareMap); only for "copy" and
+    /// "phone". Written as "reduceGlare" only when true.
+    bool reduceGlare = false;
+    /// A "phone" file's prints are corrected for perspective. Written as "correctPerspective" only when the
+    /// user turned it off.
+    bool correctPerspective = true;
     double dpiUsed = 0;
     int proxyScale = 1;
     std::vector<std::string> warnings;

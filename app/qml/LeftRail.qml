@@ -215,6 +215,14 @@ Rectangle {
                           : (App.currentScan.dpi > 0 && Math.abs(App.currentScan.dpiUsed - App.currentScan.dpi) > 0.02 * App.currentScan.dpi)
                             ? qsTr("≈ %1 dpi (from the print size)").arg(Math.round(App.currentScan.dpiUsed))
                             : qsTr("%1 dpi").arg(Math.round(App.currentScan.dpiUsed))
+                    // RFC-0019: where this file comes from, and its switches
+                    SourceControls {
+                        objectName: "editSource"
+                        labelled: true
+                        visible: App.currentScanId.length > 0
+                        info: App.currentScan
+                        scanIds: App.currentScanId.length > 0 ? [App.currentScanId] : []
+                    }
                     // UX-01: the current scan's count (or, without a scan, the default for new scans).
                     // Automatic: the number is greyed out and shows the prints found; the manual value is kept.
                     FkCheck {
@@ -285,6 +293,7 @@ Rectangle {
                         }
                         FkButton {
                             objectName: "correctPerspectiveButton"
+                            visible: App.currentScan.captureSource !== "phone" // there it is a switch, above
                             text: qsTr("Correct perspective")
                             enabled: App.currentScanId.length > 0 && App.currentScan.state !== "detecting"
                             onClicked: cmd.correctPerspective(App.currentScanId)

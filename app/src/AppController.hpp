@@ -9,6 +9,7 @@
 
 #include "fk/cache.hpp"
 #include "fk/composite.hpp"
+#include "fk/glare.hpp"
 #include "fk/library.hpp"
 #include "fk/project.hpp"
 #include "fk/redetect.hpp"
@@ -304,6 +305,15 @@ class AppController : public QObject {
     /// of those photographed at one, whatever the "autoPerspective" setting.
     Q_INVOKABLE void correctPerspective(const QString& scanId);
     Q_INVOKABLE void setPerspective(const QString& itemId, bool corrected);
+    /// RFC-0019: where the files come from ("" not set, "scan", "copy", "phone"). To or from "phone" detects
+    /// them again.
+    Q_INVOKABLE void setCaptureSource(const QStringList& scanIds, const QString& source);
+    /// Phone photos: the correction of all their prints, on or off (one undo step per file).
+    Q_INVOKABLE void setPhonePerspective(const QStringList& scanIds, bool corrected);
+    /// Copy shots and phone photos: reflected light taken out of previews and exports.
+    Q_INVOKABLE void setReduceGlare(const QStringList& scanIds, bool on);
+    /// The files behind the entries that the library's keys act on (`scope` as in libraryApplyKey).
+    Q_INVOKABLE QStringList libraryScanIds(const QString& scope) const;
     Q_INVOKABLE void setExcluded(const QString& itemId, bool excluded);
     Q_INVOKABLE void reviewAndNext();
     /// Scott 2026-12-18: marks (or unmarks) the print, or every selected print when it is one of them, in one
@@ -450,6 +460,8 @@ class AppController : public QObject {
     void settingsChanged();
     void templatesChanged();
     void scanImageChanged(const QString& scanId);
+    /// The picture's reflected light was taken out, or put back: full-resolution patches are read again.
+    void glareChanged(const QString& scanId);
     void geometryChanged(const QString& itemId);
     void compositePreviewReady(const QString& itemId);
     void notification(const QString& text, const QString& kind);
@@ -482,6 +494,16 @@ class AppController : public QObject {
   private:
     struct ScanRuntime {
         QImage display;
+        // RFC-0019: `display` without reflected light, made in the background for these areas of it
+        QImage withoutGlare;
+        qint64 withoutGlareOf = 0; ///< cacheKey of the display it was made from
+        std::vector<fk::Shape> glareAreas;
+        std::shared_ptr<const std::vector<fk::GlareMap>> glare;
+        int glareJob = 0;
+        /// What is shown: `withoutGlare` when it belongs to the display, else the display.
+        const QImage& picture() const {
+            return !withoutGlare.isNull() && withoutGlareOf == display.cacheKey() ? withoutGlare : display;
+        }
         int proxyScale = 1;
         QImage thumb;
         std::map<std::string, QImage> itemThumbs;
@@ -581,6 +603,10 @@ class AppController : public QObject {
     /// Opens a scan for display (proxy, thumbnails) on the detect lane. `priority`: the scan on screen 1,
     /// thumbnails only −1 (audit-perf #3); `forDisplay`: only the canvas wants it, so leaving the scan
     /// cancels it (thumbnails wanted too: kept, at low priority).
+    /// Brings the shown picture up to date with the scan's glare switch and its image areas.
+    void refreshGlare(const std::string& scanId);
+    void showGlareChange(const std::string& scanId);
+    QStringList libraryActsOn(const QString& scope) const;
     void loadPreview(const std::string& scanId, int priority = 0, bool forDisplay = true);
     struct OpenJob {
         int id = 0;

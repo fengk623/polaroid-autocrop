@@ -34,6 +34,7 @@ int usage() {
         << "  fkcli export <scan.tif> --out-dir DIR [--what image|print] [--mode crop|straighten]\n"
         << "               [--format tif|png|jpg|dng] [--bits 8|16] [--upright] [--expected N]\n"
         << "               [--perspective]   (prints photographed at an angle, corrected)\n"
+           "               [--reduce-glare]  (reflected light taken out of the picture areas)\n"
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
            "memory)\n"
@@ -159,6 +160,7 @@ fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const s
     r.write.bits = static_cast<int>(a.num("bits", 0));
     r.write.compression = fk::Compression::lzw;
     r.allowDepthReduction = a.has("allow-8bit");
+    if (a.has("reduce-glare") && fk::isValid(it.inner)) r.reduceGlareIn = it.inner;
     r.output = out;
     return r;
 }

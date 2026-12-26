@@ -103,6 +103,11 @@ setting, default sRGB). Earlier versions keep it as an unknown key. `settings.co
 (follow the working color space, the new default), "keep_scan", "convert_srgb", "convert_p3", "convert_adobe",
 "convert_prophoto" or "untagged"; "keep" of earlier projects is read as "working" (the same result while the working
 space is Follow the scan). Earlier versions read the new values as "keep".
+`captureSource`, `reduceGlare` and `correctPerspective` on a scan (since U067, RFC-0019): where the file comes from, as chosen by the user —
+"scan", "copy" (photographed square on) or "phone" (hand-held); absent = not chosen, handled as a scan. A value this
+version does not know is kept. `reduceGlare` is `true` when reflected light is taken out of the pictures in previews
+and exports, absent otherwise; the file itself is never changed. `correctPerspective` is `false` when the user turned the
+correction off for a phone photo, absent otherwise. Earlier versions keep the three as unknown keys.
 `view.rotation` (since 0.7.0-alpha.4, UX-04, RFC-0011 §Whole-scan rotation): the whole-scan view, quarter turns
 clockwise 0–3 (other integers are taken modulo 4, anything else = 0). Display only: every boundary stays in the scan
 file's coordinates and the scan file is never rewritten; exports use it only when uprights are off
