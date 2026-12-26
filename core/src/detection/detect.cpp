@@ -2405,8 +2405,14 @@ Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Pr
 /// Whether the print `t`, found at an angle, is a better reading than `it`, which the search for rectangles
 /// found in the same place: the surer one, or as sure with the same outline and its picture area found. The
 /// picture of a flat print can look like a tilted card: a part of a surer print is not one.
-bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it) {
+bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it, bool tagged) {
     if (t.confidence > it.confidence) return true;
+    // Without a resolution the search for rectangles tells card sizes of nearly the same shape apart by the
+    // outline alone; the straightened card also shows where the picture sits (#145).
+    if (!tagged && t.confidence >= 0.8 && t.filmTypeId != it.filmTypeId && t.reasons.empty()) {
+        const double same = area(t.outer) / area(it.outer);
+        if (same > 0.93 && same < 1.07) return true;
+    }
     if (t.confidence < it.confidence ||
         std::find(t.reasons.begin(), t.reasons.end(), "perspective") == t.reasons.end())
         return false;
@@ -2417,8 +2423,76 @@ bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it) {
     return pictureFound && ratio > 0.93 && ratio < 1.07;
 }
 
+bool gives(const DetectedItem& it, const char* reason) {
+    return std::find(it.reasons.begin(), it.reasons.end(), reason) != it.reasons.end();
+}
+/// #141: what was found at an angle and cannot be a print beside what the search for rectangles found: an
+/// outline around several prints, the picture of a flat print, and, where the file's resolution is right for
+/// a sure print, a card of another size than its film type has.
+bool contradicted(const DetectedItem& t, const DetectionResult& r, bool scaleKnown) {
+    if (detail::holdsSeveralPrints(t, r.items, 0.1)) return true;
+    for (const DetectedItem& it : r.items) {
+        if (it.filmTypeId.empty() || it.confidence < 0.2 || it.inner.kind != ShapeKind::quad) continue;
+        const double ratio = area(t.outer) / area(it.inner);
+        if (ratio > 0.85 && ratio < 1.15 && area(t.outer) < 0.85 * area(it.outer) &&
+            norm(centroid(t.outer) - centroid(it.inner)) < 0.05 * std::sqrt(area(it.inner)))
+            return true;
+    }
+    const FilmType* type = findFilmType(t.filmTypeId);
+    if (!scaleKnown || !type || gives(t, "frame_cut_off")) return false;
+    const double mm2 = area(t.outer) * 25.4 * 25.4 / (r.dpiUsed * r.dpiUsed);
+    return std::abs(std::sqrt(mm2 / (type->widthMm * type->heightMm)) - 1.0) > 0.1;
+}
+/// Pixels per mm of a print, from its area and its film type's; 0 without a film type.
+double printScale(const DetectedItem& it) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    return t ? std::sqrt(area(it.outer) / (t->widthMm * t->heightMm)) : 0.0;
+}
+/// #143: prints on one table are at about the same distance from the camera. What would be a print more than
+/// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth).
+void dropFarTooSmall(std::vector<DetectedItem>& items) {
+    std::vector<double> sure;
+    for (const auto& it : items)
+        if (it.confidence >= 0.6 && printScale(it) > 0) sure.push_back(printScale(it));
+    if (sure.size() < 3) return;
+    std::sort(sure.begin(), sure.end());
+    const double usual = sure[sure.size() / 2];
+    std::erase_if(items, [&](const DetectedItem& it) {
+        const double s = printScale(it);
+        return s > 0 && s * 2.5 < usual;
+    });
+}
+/// #144: only prints whose picture is complete in the photo are returned, whichever search found them. A
+/// card that runs out of the photo with its picture complete is marked, for only the picture's box to be
+/// shown.
+void onlyCompletePictures(std::vector<DetectedItem>& items, const ImageInfo& info) {
+    const double w = static_cast<double>(info.width), h = static_cast<double>(info.height);
+    const auto borderAt = [&](const Shape& s, double margin) {
+        const auto& p = s.quad.p;
+        return s.kind == ShapeKind::quad && std::any_of(p.begin(), p.end(), [&](Vec2 v) {
+                   return v.x < margin || v.y < margin || v.x > w - margin || v.y > h - margin;
+               });
+    };
+    std::erase_if(items, [&](DetectedItem& it) {
+        if (gives(it, "print_fills_scan") || gives(it, "frame_cut_off") || it.outer.kind != ShapeKind::quad)
+            return false;
+        const double side = std::sqrt(area(it.outer));
+        const FilmType* t = findFilmType(it.filmTypeId);
+        const bool placed = !t || gives(it, "inner_prior_fallback") || gives(it, "inner_circle_prior");
+        // (what the search at an angle takes for the end of the card can be a line across the picture)
+        const bool part = gives(it, "perspective") && gives(it, "inner_prior_fallback");
+        const double near = !placed ? 0.006 : part ? 0.3 : 0.02;
+        if (!borderAt(it.outer, near * side)) return false;
+        if (placed) return true; // a part of a card, read as a smaller one
+        if (borderAt(it.inner, 0.01 * side)) return true;
+        it.reasons.emplace_back("frame_cut_off");
+        return false;
+    });
+}
+
 /// The prints found at an angle take the place of whatever the search for rectangles made of them.
-void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params) {
+void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
+                     const ImageInfo& info) {
     const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {
         return contains(a.outer, centroid(b.outer)) || contains(b.outer, centroid(a.outer));
     };
@@ -2434,15 +2508,25 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
                     return overlap(t, it) && t.confidence >= 0.8 && area(t.outer) < 0.7 * area(it.outer);
                 }))
                 it.confidence = std::min(it.confidence, 0.75);
+    const bool scaleKnown =
+        std::none_of(r.warnings.begin(), r.warnings.end(),
+                     [](const std::string& x) { return x.rfind("dpi_", 0) == 0; }) &&
+        std::any_of(r.items.begin(), r.items.end(), [](const DetectedItem& it) {
+            return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
+        });
+    std::erase_if(tilted, [&](const DetectedItem& t) { return contradicted(t, r, scaleKnown); });
     for (auto& t : tilted) {
-        if (std::any_of(r.items.begin(), r.items.end(),
-                        [&](const DetectedItem& it) { return overlap(t, it) && !tiltedIsBetter(t, it); }))
+        if (std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
+                return overlap(t, it) && !tiltedIsBetter(t, it, dpiTagTrusted(info));
+            }))
             continue;
         r.items.erase(std::remove_if(r.items.begin(), r.items.end(),
                                      [&](const DetectedItem& it) { return overlap(t, it); }),
                       r.items.end());
         r.items.push_back(std::move(t));
     }
+    dropFarTooSmall(r.items);
+    onlyCompletePictures(r.items, info);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
     if (params.maxCount > 0 && r.items.size() > most) {
@@ -2485,7 +2569,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
         auto tilted = detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, proxy.scale, params, cancel);
         if (!tilted) return tilted.error();
-        if (!tilted->empty()) replaceByTilted(*r, std::move(*tilted), params);
+        replaceByTilted(*r, std::move(*tilted), params, src.info());
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).

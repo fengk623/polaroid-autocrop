@@ -29,11 +29,16 @@
 # (public with Scott's consent, 2026-12-25; branch testdata/phone-2026-12), detected with --perspective ("persp").
 # In wood-3p-b two of the cards run out of the photo. bed: white paper on white bedding with a hard shadow, one
 # corner outside the photo ("cutoff").
+# photo-3-polaroid-600-1600: scans of Scott's Polaroid 600 prints on a made-up table, seen straight down, no DPI
+# tag: not Instax Square (#145). synthetic-touching-*: fixture prints, two of them touching, true tag: not one
+# card around the pair (#141). Both with --perspective ("anyangle").
 set(cases
   "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
   "phone-wood-3p-b-2k.jpg|3|polaroid_600|persp"
   "phone-glass-1p-2k.jpg|1|-|persp"
   "phone-bed-1p-2k.jpg|1|polaroid_600|cutoff"
+  "photo-3-polaroid-600-1600.jpg|3|polaroid_600|anyangle"
+  "synthetic-touching-instax-square-1500.jpg|3|instax_square|anyangle"
   "polaroid_21.jpg|1"
   "polaroid_13-2k.jpg|1"
   "polaroid_22.jpg|1|polaroid_600"
@@ -64,7 +69,7 @@ foreach(c IN LISTS cases)
   list(GET parts 0 file)
   list(GET parts 1 want)
   set(flags "")
-  if(c MATCHES "(persp|cutoff)$")
+  if(c MATCHES "(persp|cutoff|anyangle)$")
     set(flags "--perspective")
   endif()
   execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 ${flags} OUTPUT_VARIABLE out RESULT_VARIABLE rc)

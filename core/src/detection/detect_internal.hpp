@@ -142,6 +142,9 @@ CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp);
 std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, double thr,
                                const cv::Mask& foreground, std::vector<Quad>& pictures);
 
+/// Whether the outline of `it` lies around two or more of the prints `others` that are at least `sure`.
+bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>& others, double sure);
+
 /// Prints in a photo (DetectParams::perspective): each outline is refined at full resolution, its perspective
 /// removed, and film type and picture area are read in the straightened card. Prints whose opposite sides
 /// differ by 1° or more get the reason "perspective". A print whose picture is complete but whose card is not

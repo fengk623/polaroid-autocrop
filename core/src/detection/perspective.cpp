@@ -299,6 +299,7 @@ struct PlacedCard {
     int turns = 0; ///< CW quarter turns from upright to how the card lies
     bool cutOff = false;
     int sidesSeen = 0;
+    double support = 0; ///< how much of its sides shows an edge
 };
 
 /// White paper on a white table: only the picture stands out. An outline that has the proportions of a film
@@ -332,7 +333,7 @@ std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vect
                 const EdgeFit fit = fitToEdges(lab, around->quad);
                 if (fit.support > best && plainMargins(lab, picture, fit.outline)) {
                     best = fit.support;
-                    card = {picture, fit.outline, &t, turns, fit.cutOff, fit.judged};
+                    card = {picture, fit.outline, &t, turns, fit.cutOff, fit.judged, fit.support};
                 }
             }
         }
@@ -365,6 +366,20 @@ LabImage straightened(const LabImage& lab, const Mat3& rectToPhoto, int64_t w, i
         }
     return out;
 }
+
+/// How far the margins `seen` around a picture (left, top, right, bottom as the card lies, as shares of the
+/// card's side) are from those of a film type turned `turns` quarter turns clockwise, on average.
+double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4>& seen) {
+    const std::array<double, 4> m{t.imageLeftMm / t.widthMm, t.imageTopMm / t.heightMm,
+                                  (t.widthMm - t.imageLeftMm - t.imageWidthMm) / t.widthMm,
+                                  (t.heightMm - t.imageTopMm - t.imageHeightMm) / t.heightMm};
+    double sum = 0;
+    for (int k = 0; k < 4; ++k)
+        sum += std::abs(seen[static_cast<size_t>(k)] - m[static_cast<size_t>((k + 4 - turns) % 4)]);
+    return sum / 4;
+}
+/// What that weighs against the score of the reading (mm).
+constexpr double kMisplaced = 400;
 
 /// Film type, orientation and picture area of a print whose outline in the photo is known.
 /// `known`: read it as this type only.
@@ -402,17 +417,48 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
             r.c = {static_cast<double>(border) + r.w / 2, static_cast<double>(border) + r.h / 2};
             const CardReading c = readCard(flat, r, 1.0 / pxPerMm);
             const FilmType* found = findFilmType(c.filmTypeId);
+            int quarterTurns = c.quarterTurns;
             // a neighbouring card size is read with its own proportions in its own turn
             if (!found || found->widthMm != t.widthMm || found->heightMm != t.heightMm) continue;
-            const double score = c.typeScore + 10.0 * off;
+            const bool placed = std::any_of(c.reasons.begin(), c.reasons.end(), [](const std::string& x) {
+                return x == "inner_prior_fallback" || x == "inner_circle_prior";
+            });
+            double score = c.typeScore + 10.0 * off + kMisplaced * 0.02; // the picture not found, only placed
+            if (!placed && c.inner.kind == ShapeKind::quad) {
+                // Where the picture sits in the card tells card sizes of nearly the same shape apart (Instax
+                // Square and Polaroid 600), and unlike the shape it does not depend on the focal length. A
+                // picture found while reading the card as one size may fit the other better.
+                const double b0 = static_cast<double>(border);
+                const Quad& i = c.inner.quad;
+                const std::array<double, 4> seen{(0.5 * (i.p[0].x + i.p[3].x) - b0) / r.w,
+                                                 (0.5 * (i.p[0].y + i.p[1].y) - b0) / r.h,
+                                                 1 - (0.5 * (i.p[1].x + i.p[2].x) - b0) / r.w,
+                                                 1 - (0.5 * (i.p[2].y + i.p[3].y) - b0) / r.h};
+                score = std::numeric_limits<double>::max();
+                for (const FilmType& u : builtinFilmTypes()) {
+                    if ((known && &u != known) || u.innerShape != ShapeKind::quad) continue;
+                    for (int turns = turned ? 1 : 0; turns < 4; turns += 2) {
+                        const double shape = turned ? u.heightMm / u.widthMm : u.widthMm / u.heightMm;
+                        const double away = std::abs(std::log(*shown / shape));
+                        if (away > std::log(1.2)) continue;
+                        const double fits =
+                            c.typeScore + 10.0 * away + kMisplaced * misplacedPicture(u, turns, seen);
+                        if (fits < score) {
+                            score = fits;
+                            found = &u;
+                            quarterTurns = turns;
+                        }
+                    }
+                }
+            }
             if (score >= best) continue;
             const double b = static_cast<double>(border), s = static_cast<double>(proxyScale);
             const auto inner =
                 projectShape(c.inner, Mat3::scale(s, s) * cardToPhoto * Mat3::translate(-b, -b));
             if (!inner) continue;
             best = score;
-            it.filmTypeId = c.filmTypeId;
-            it.upright = (4 - c.quarterTurns) % 4;
+            it.filmTypeId = found->id;
+            it.upright = (4 - quarterTurns) % 4;
             it.inner = *inner;
             it.innerConfidence = c.innerConfidence;
             it.cornerRadiusPx = found->cornerRadiusMm * pxPerMm * s;
@@ -555,6 +601,25 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
     return out;
 }
 
+bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>& others, double sure) {
+    const double whole = area(it.outer);
+    std::vector<const DetectedItem*> in;
+    double sum = 0;
+    for (const DetectedItem& o : others) {
+        const double a = area(o.outer);
+        if (&o == &it || o.filmTypeId.empty() || o.confidence < sure || a > 0.55 * whole ||
+            a < 0.03 * whole || !contains(it.outer, centroid(o.outer)))
+            continue;
+        if (std::any_of(in.begin(), in.end(), [&](const DetectedItem* k) {
+                return contains(k->outer, centroid(o.outer)) || contains(o.outer, centroid(k->outer));
+            }))
+            continue; // another reading of the same print
+        in.push_back(&o);
+        sum += a;
+    }
+    return in.size() >= 2 && sum > 0.3 * whole;
+}
+
 Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage& lab, const cv::ImageF& dist,
                                                double thr, const cv::Mask& foreground, int proxyScale,
                                                const DetectParams& params, const CancelToken& cancel) {
@@ -615,6 +680,7 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         if (card && card->cutOff) {
             // the picture is complete, the card is not: its outline is where the film type puts it
             it.reasons.push_back("frame_cut_off");
+            if (card->support < 0.95) c = 0.6; // #149: a side may follow a fold of the cloth
             if (card->sidesSeen < 4) c = 0.55; // then the film type is a guess as well
         } else if (faint) {
             c = 0.6;
@@ -630,6 +696,14 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
                 it.reasons.push_back("low_contrast");
             }
         }
+        // An outline that ends at the photo's border may be a part of a card: a card placed around its
+        // picture goes first.
+        const double close = 0.006 * std::sqrt(area(it.outer));
+        if (!card && std::any_of(it.outer.quad.p.begin(), it.outer.quad.p.end(), [&](Vec2 v) {
+                return v.x < close || v.y < close || v.x > static_cast<double>(info.width) - close ||
+                       v.y > static_cast<double>(info.height) - close;
+            }))
+            c = std::min(c, 0.5);
         // neither the edge nor the picture is clear: something else in the photo
         const auto has = [&](const char* x) {
             return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
@@ -658,6 +732,20 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
     }
     for (auto& it : out)
         it.confidence = std::min(it.outerConfidence, it.innerConfidence);
+    // #143: the paper around a picture is plain. A patterned ring is a tablecloth around something else, or a
+    // printed frame: not sure either way.
+    for (size_t i = 0; i < out.size(); ++i) {
+        DetectedItem& it = out[i];
+        if (fromPicture[i] || it.inner.kind != ShapeKind::quad) continue;
+        const Mat3 back = Mat3::scale(1.0 / proxyScale, 1.0 / proxyScale);
+        if (plainMargins(lab, transformShape(it.inner, back).quad, transformShape(it.outer, back).quad))
+            continue;
+        it.confidence = it.confidence < 0.3 ? 0.0 : std::min(it.confidence, 0.45);
+    }
+    // #143: one outline around several prints (stripes of the table join them) is not a print
+    std::vector<bool> aroundPrints(out.size(), false);
+    for (size_t i = 0; i < out.size(); ++i)
+        aroundPrints[i] = holdsSeveralPrints(out[i], out, 0.6);
     // Several outlines of one print: the surer one, then the one whose film type fits the picture found
     // first, then the larger.
     std::vector<size_t> order(out.size());
@@ -670,7 +758,8 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
     });
     std::vector<DetectedItem> kept;
     for (const size_t i : order)
-        if (std::none_of(kept.begin(), kept.end(), [&](const DetectedItem& k) {
+        if (!aroundPrints[i] && out[i].confidence > 0 &&
+            std::none_of(kept.begin(), kept.end(), [&](const DetectedItem& k) {
                 return contains(k.outer, centroid(out[i].outer)) || contains(out[i].outer, centroid(k.outer));
             }))
             kept.push_back(std::move(out[i]));

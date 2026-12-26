@@ -122,14 +122,22 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
 3. **Reading.** Sides are refined at full resolution (stage B), outlines of similar size together and at most
    3 mm to each side, so that small prints are not refined on their neighbours. The card is straightened with its homography and
    film type, turn and picture area are read there as on a scan (`detectInner`); quads and circles are mapped back
-   exactly (a circle becomes the ellipse of its projected conic).
+   exactly (a circle becomes the ellipse of its projected conic). The film type is the one whose margins are
+   nearest to those around the picture found: the card's proportions alone (Polaroid 600 0.822, Instax Square
+   0.837) depend on the focal length (#145).
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
    the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
-   only from averages 0.6 (`low_frame_contrast`).
+   only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
+5. **What is not a print** (#141, #143). Dropped: an outline around two or more prints; the picture area of a
+   print found straight on; with a trusted resolution that fits a sure print, a card more than 10 % off its film
+   type's size; a card more than 2.5 times smaller than the prints beside it. A ring that is not plain paper
+   gives 0.45 at most. Without a trusted tag, a reading of 0.8 with nothing in doubt also replaces a surer one
+   of another film type with the same outline.
 
 A print is returned only when its picture is complete in the photo (Scott, 2026-12-25). When the card is not, it
 gets `frame_cut_off`: the outline is where the film type puts it (0.55 when a whole side is outside) and the app
-draws only the picture's box.
+draws only the picture's box. This holds for the prints of the passes above too: one whose outline and picture
+reach the photo's border, or whose picture was only placed, not found, is left out (#144).
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6
