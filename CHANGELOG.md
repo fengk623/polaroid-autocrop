@@ -197,6 +197,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   takes away about twice to six times as much as when it looks for them itself; `fkcli export --glare-at`.
 - With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer
   marked as having an uncertain film type (#158).
+- A photo of a card with a grey or dark margin around it gives the card, not the whole file (#131).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
 - A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).

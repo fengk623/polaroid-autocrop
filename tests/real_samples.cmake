@@ -52,7 +52,10 @@
 # found, and no part of it is taken for a print at an angle (#142).
 # patterned-491-1400: the pattern's edge beside the card's is no bent side (#155; "straight" = with --perspective,
 # not at an angle).
+# raf-7435-margin-grey-1000: such a re-photograph cut to the card and set into a grey margin: the card, not the file
+# (#131; branch testdata/issue-131).
 set(cases
+  "raf-7435-margin-grey-1000.jpg|1|instax_square|nofill"
   "synthetic-instax-wide-black-dark-u.jpg|1|instax_wide|nofill"
   "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
   "synthetic-polaroid-round-black-dark-e5.jpg|1|polaroid_round"

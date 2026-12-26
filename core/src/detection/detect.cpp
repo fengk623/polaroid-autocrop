@@ -2254,10 +2254,11 @@ bool hasTypedPrint(const DetectionResult& r) {
 
 /// #97: when nothing of a film type was found, look for one sharp print on a blurred background.
 /// `sa` is stage A of this proxy; it receives the found print's mask, so it is of no use to other passes
-/// after.
+/// after. `type`: the film type that another reading gave, which wins between two that fit as well.
 std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const Proxy& proxy,
                                                          const DetectParams& params,
-                                                         const CancelToken& cancel, StageA& sa) {
+                                                         const CancelToken& cancel, StageA& sa,
+                                                         const std::string& type = {}) {
     if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
     auto card = findSharpCard(sa.lab, proxy.scale);
     if (!card) card = findBrightCard(sa.lab, proxy.scale); // #115: a re-photographed print
@@ -2276,13 +2277,14 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
         if (!r || !hasTypedPrint(*r)) continue;
         // #115: two film types of one card shape (Instax Square and Polaroid 600 are both 1 : 1.2) differ in
         // where the picture sits: the guess whose picture area was found, not placed by the prior, wins a tie
-        auto cardScore = [](const DetectionResult& d) {
+        auto cardScore = [&](const DetectionResult& d) {
             const bool placed = std::any_of(d.items.begin(), d.items.end(), [](const DetectedItem& it) {
                 return std::any_of(it.reasons.begin(), it.reasons.end(), [](const std::string& x) {
                     return x == "inner_prior_fallback" || x == "inner_circle_prior" || x == "refine_residual";
                 });
             });
-            return probeScore(d) - (placed ? 0.05 : 0.0);
+            const bool agrees = !type.empty() && d.items.size() == 1 && d.items[0].filmTypeId == type;
+            return probeScore(d) - (placed ? 0.05 : 0.0) + (agrees ? 0.02 : 0.0);
         };
         if (!best || cardScore(*r) > cardScore(**best)) best = std::move(r);
     }
@@ -2300,6 +2302,20 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
 } // namespace
 
 namespace {
+/// One sure print of a film type, its picture area found where the type has it, away from the file's border.
+bool cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
+    if (d.items.size() != 1) return false;
+    const DetectedItem& it = d.items[0];
+    if (it.filmTypeId.empty() || it.confidence < 0.5) return false;
+    for (const char* unsure :
+         {"inner_prior_fallback", "inner_circle_prior", "refine_residual", "print_fills_scan"})
+        if (std::find(it.reasons.begin(), it.reasons.end(), unsure) != it.reasons.end()) return false;
+    const RectD b = boundsOf(it.outer);
+    const double away = 0.01 * static_cast<double>(std::min(info.width, info.height));
+    return b.x0 > away && b.y0 > away && b.x1 < static_cast<double>(info.width) - away &&
+           b.y1 < static_cast<double>(info.height) - away;
+}
+
 Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                         const CancelToken& cancel, const ProgressFn& progress) {
     const ImageInfo& info = src.info();
@@ -2418,6 +2434,12 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
         if (auto s = sharpCardFallback(src, proxy, params, cancel, pre);
             s && (!*s || probeScore(**s) > probeScore(*r)))
             return std::move(*s);
+    // #131: a card on a background of its own (a photo of a card, set into a margin) is not the whole file
+    if (r->items.size() == 1 && says(r->items[0], "print_fills_scan"))
+        if (auto s = sharpCardFallback(src, proxy, params, cancel, pre, r->items[0].filmTypeId)) {
+            if (!*s && s->error().code == Errc::cancelled) return std::move(*s);
+            if (*s && cardInsideTheFile(**s, info)) return std::move(*s);
+        }
     return r;
 }
 /// #137: a first box a few % too large (a colour frame on a dark margin) settled the resolution and the type
