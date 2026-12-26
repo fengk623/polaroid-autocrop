@@ -46,6 +46,8 @@
 # photo-cut-picture-2304x2523: nine of them on black (the picture with a person pixelated), the last three cut by the
 # lower border: the end of what looks like an Instax Wide is a line across a picture, and the paper goes on to the
 # border on both sides of it: left out (#144).
+# photo-two-cut-1200: four of them on grey (a person pixelated), two cut by the lower border: the upper half of one,
+# the size of an Instax Mini, is left out as well (#144).
 # photo-small-cards-1800: prints of 285 px on wood (a person pixelated): one outline comes out 7 % too large, and is
 # no surer of its film type than the others ("allunsure" = with --perspective, every print below 0.6; #142).
 # synthetic-six-black-mini-200dpi: fixture scan (seed 29, no. 24), six black Instax Mini on black: the sixth is not
@@ -59,6 +61,7 @@ set(cases
   "synthetic-instax-wide-black-dark-u.jpg|1|instax_wide|nofill"
   "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
   "synthetic-polaroid-round-black-dark-e5.jpg|1|polaroid_round"
+  "photo-two-cut-1200.jpg|2|polaroid_600|persp"
   "photo-cut-picture-2304x2523.jpg|6|polaroid_600|anyangle"
   "photo-small-cards-1800.jpg|14|-|allunsure"
   "synthetic-six-black-mini-200dpi.jpg|4|-|anyangle"

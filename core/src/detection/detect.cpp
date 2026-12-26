@@ -2754,6 +2754,75 @@ void doubtPartsAtTheBorder(std::vector<DetectedItem>& items, const ImageInfo& in
     }
 }
 
+/// #144: half of a Polaroid 600 has the size of an Instax Mini. An unsure print whose picture was only placed
+/// is a part of a card that runs out of the photo when a card of a sure print's type, with one side in common
+/// with it, would leave the photo there (a card further away looks smaller, by up to a fifth). So is one half
+/// of a cut cluster whose other half is gone: that one was left out at the border.
+void dropPartsOfCutCards(std::vector<DetectedItem>& items, const ImageInfo& info) {
+    const double w = static_cast<double>(info.width), h = static_cast<double>(info.height);
+    const auto placed = [](const DetectedItem& it) {
+        return it.confidence < 0.6 && it.outer.kind == ShapeKind::quad && gives(it, "inner_prior_fallback");
+    };
+    // the smallest distance between a corner of one outline and a side of the other
+    const auto gap = [](const DetectedItem& m, const DetectedItem& n) {
+        double least = std::numeric_limits<double>::max();
+        const auto cornersToSides = [&](const Quad& u, const Quad& v) {
+            for (const Vec2 c : u.p)
+                for (size_t i = 0; i < 4; ++i) {
+                    const Vec2 from = v.p[i], along = v.p[(i + 1) % 4] - from;
+                    const double t =
+                        std::clamp(dot(c - from, along) / std::max(1e-9, dot(along, along)), 0.0, 1.0);
+                    least = std::min(least, norm(c - (from + along * t)));
+                }
+        };
+        cornersToSides(m.outer.quad, n.outer.quad);
+        cornersToSides(n.outer.quad, m.outer.quad);
+        return least;
+    };
+    std::vector<bool> lone(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+        const DetectedItem& it = items[i];
+        lone[i] = placed(it) && gives(it, "touching_split") &&
+                  std::none_of(items.begin(), items.end(), [&](const DetectedItem& o) {
+                      return &o != &it && (o.outer.kind != ShapeKind::quad ||
+                                           gap(o, it) < 0.06 * std::sqrt(area(it.outer)));
+                  });
+    }
+    size_t at = 0;
+    std::erase_if(items, [&](const DetectedItem&) { return lone[at++]; });
+    std::vector<double> scales; // px per mm of the sure prints
+    std::vector<const FilmType*> types;
+    for (const DetectedItem& it : items) {
+        if (it.confidence < 0.6 || printScale(it) <= 0 || gives(it, "inner_prior_fallback") ||
+            gives(it, "inner_circle_prior") || gives(it, "frame_cut_off"))
+            continue;
+        scales.push_back(printScale(it));
+        types.push_back(findFilmType(it.filmTypeId));
+    }
+    if (scales.empty()) return;
+    const double scale = cv::median(scales);
+    const auto isPart = [&](const DetectedItem& it) {
+        if (!placed(it) || gives(it, "touching_split")) return false; // (its other half is there)
+        const auto& p = it.outer.quad.p;
+        for (size_t side = 0; side < 4; ++side) { // the card goes on beyond this side
+            const Vec2 a = p[side], b = p[(side + 1) % 4], c = p[(side + 2) % 4], d = p[(side + 3) % 4];
+            const double along = 0.5 * (norm(b - a) + norm(c - d)), deep = 0.5 * (norm(a - d) + norm(b - c));
+            if (along < 1 || deep < 1) continue;
+            for (const FilmType* t : types)
+                for (const auto& [cardAlong, cardDeep] :
+                     {std::pair{t->widthMm, t->heightMm}, std::pair{t->heightMm, t->widthMm}}) {
+                    const double smaller = along / (cardAlong * scale);
+                    if (smaller < 0.8 || smaller > 1.12 || deep > 0.9 * cardDeep * scale * smaller) continue;
+                    const double k = cardDeep * scale * smaller / deep;
+                    for (const Vec2 v : {d + (a - d) * k, c + (b - c) * k})
+                        if (v.x < 0 || v.y < 0 || v.x > w || v.y > h) return true;
+                }
+        }
+        return false;
+    };
+    std::erase_if(items, isPart);
+}
+
 /// The prints found at an angle take the place of whatever the search for rectangles made of them.
 void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
                      const ImageInfo& info) {
@@ -2800,6 +2869,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
             detail::typeByLayout(it, {info.width, info.height});
     dropFarTooSmall(r.items);
     dropUnsureParts(r.items);
+    if (!scaleKnown) dropPartsOfCutCards(r.items, info);
     doubtPartsAtTheBorder(r.items, info);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));

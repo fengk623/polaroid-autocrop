@@ -156,7 +156,10 @@ draws only the picture's box, and "full print" exports only the picture (`outlin
 edited). This holds for the prints of the passes above too: one whose outline and picture
 reach the photo's border, or whose picture was only placed, not found, is left out (#144). So is a part of a card
 that ends short of the border: beyond both corners of one end the margin goes on as the same paper (ΔE < 8, with
-something else beside it, ΔE > 12) all the way to the border, so that end is a line across the picture. A print at an angle right
+something else beside it, ΔE > 12) all the way to the border, so that end is a line across the picture. Half of a
+Polaroid 600 has the size of an Instax Mini: in a photo without a known resolution, an unsure print (< 0.6) whose picture
+was only placed is left out when a card of a sure print's type with a side in common would leave the photo there, and
+when it is one half of a cut cluster and nothing touches it (the other half was left out). A print at an angle right
 at the border that alone has another film type than two or more sure ones, all of one type, gives 0.45: it may be the
 visible part of a card. A print not at an angle gives the same if all the sure ones are, and so does a cut-off card
 whose picture's margins do not fit its film type (`inner_asymmetric`).

@@ -207,6 +207,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Several Polaroid 600 prints in a file without a usable resolution are no longer called Instax Square: where the pictures
   sit decides, for all prints of the file together (#145). A print on a pale ground is no longer cut into two Instax Mini
   because the resolution was guessed a few percent too high.
+- With perspective correction on, the half of a print that runs out of the photo is no longer boxed as an unsure Instax
+  Mini (#144).
 - Small files with grain or sensor noise: when a print is unsure or none is found, the search runs again on smoothed
   pixels. Clearly visible prints were missed or boxed wrongly.
 - The arrow keys move a focused slider instead of stepping to the next print.
