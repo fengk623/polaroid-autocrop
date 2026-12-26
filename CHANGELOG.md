@@ -209,6 +209,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   because the resolution was guessed a few percent too high.
 - With perspective correction on, the half of a print that runs out of the photo is no longer boxed as an unsure Instax
   Mini (#144).
+- With perspective correction on, a sheet of paper with text is no longer a sure print (#166).
 - Small files with grain or sensor noise: when a print is unsure or none is found, the search runs again on smoothed
   pixels. Clearly visible prints were missed or boxed wrongly.
 - The arrow keys move a focused slider instead of stepping to the next print.

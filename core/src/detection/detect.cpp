@@ -2754,6 +2754,23 @@ void doubtPartsAtTheBorder(std::vector<DetectedItem>& items, const ImageInfo& in
     }
 }
 
+/// #166: a card seen straight on has the proportions of its film type. A sheet of paper with text does not
+/// (1 : 1.41, an Instax Square is 1 : 1.19), whatever sits where the picture would be.
+void doubtWrongShapes(std::vector<DetectedItem>& items) {
+    for (DetectedItem& it : items) {
+        const FilmType* t = findFilmType(it.filmTypeId);
+        if (!t || it.confidence <= 0.45 || it.outer.kind != ShapeKind::quad || gives(it, "perspective") ||
+            gives(it, "frame_cut_off") || gives(it, "print_fills_scan"))
+            continue;
+        const auto& q = it.outer.quad.p;
+        const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                     b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+        const double type = std::max(t->widthMm, t->heightMm) / std::min(t->widthMm, t->heightMm);
+        if (std::abs(std::max(a, b) / std::max(1.0, std::min(a, b)) / type - 1.0) <= 0.1) continue;
+        it.confidence = 0.45;
+        if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+    }
+}
 /// #144: half of a Polaroid 600 has the size of an Instax Mini. An unsure print whose picture was only placed
 /// is a part of a card that runs out of the photo when a card of a sure print's type, with one side in common
 /// with it, would leave the photo there (a card further away looks smaller, by up to a fifth). So is one half
@@ -2871,6 +2888,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     dropUnsureParts(r.items);
     if (!scaleKnown) dropPartsOfCutCards(r.items, info);
     doubtPartsAtTheBorder(r.items, info);
+    doubtWrongShapes(r.items);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
     if (params.maxCount > 0 && r.items.size() > most) {
@@ -3073,30 +3091,39 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
                                      const CancelToken& cancel, const ProgressFn& progress) {
     const auto t0 = std::chrono::steady_clock::now();
     auto r = detectUpright(src, proxy, params, cancel, progress);
-    // Grain speckles the masks: cards that stand out clearly grow together with it or are missed. When a
-    // grainy file leaves a print unsure or gives none, a smoothed proxy is tried; it must show clearly more.
-    const bool allSure =
-        r && !r->items.empty() && std::all_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
-            return !it.filmTypeId.empty() && it.confidence >= 0.8;
+    if (r && !params.tmpl) {
+        std::vector<DetectedItem> tilted;
+        if (params.perspective && proxy.width >= 16 && proxy.height >= 16) {
+            const StageA sa = stageA(proxy);
+            const int unit = static_cast<int>(std::max<int64_t>(1, std::min(sa.lab.w, sa.lab.h) / 400));
+            const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
+            auto found = detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, proxy.scale, params, cancel);
+            if (!found) return found.error();
+            tilted = std::move(*found);
+        }
+        // Grain speckles the masks: cards that stand out clearly grow together with it or are missed. When a
+        // grainy file leaves a print unsure or gives none, a smoothed proxy is tried; it must show clearly
+        // more. (Not for a photo taken at an angle: what the search for rectangles finds there is replaced.)
+        const bool allSure =
+            !r->items.empty() && std::all_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+                return !it.filmTypeId.empty() && it.confidence >= 0.8;
+            });
+        const bool atAnAngle = std::any_of(tilted.begin(), tilted.end(), [](const DetectedItem& t) {
+            return t.confidence >= 0.5 && gives(t, "perspective");
         });
-    if (r && !allSure && !params.tmpl && grainy(proxy)) {
-        const Proxy soft = smoothed(proxy);
-        auto calm = detectUpright(src, soft, params, cancel, {});
-        if (!calm && calm.error().code == Errc::cancelled) return calm;
-        if (calm && probeScore(*calm) >= probeScore(*r) + 0.5)
-            r = checked(src, soft, params, cancel, std::move(*calm));
-        else
-            r = checked(src, proxy, params, cancel, std::move(*r));
-    } else if (r) {
-        r = checked(src, proxy, params, cancel, std::move(*r));
-    }
-    if (r && params.perspective && !params.tmpl && proxy.width >= 16 && proxy.height >= 16) {
-        const StageA sa = stageA(proxy);
-        const int unit = static_cast<int>(std::max<int64_t>(1, std::min(sa.lab.w, sa.lab.h) / 400));
-        const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
-        auto tilted = detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, proxy.scale, params, cancel);
-        if (!tilted) return tilted.error();
-        replaceByTilted(*r, std::move(*tilted), params, src.info());
+        std::optional<Proxy> soft;
+        if (!allSure && !atAnAngle && grainy(proxy)) {
+            soft = smoothed(proxy);
+            auto calm = detectUpright(src, *soft, params, cancel, {});
+            if (!calm && calm.error().code == Errc::cancelled) return calm;
+            if (calm && probeScore(*calm) >= probeScore(*r) + 0.5)
+                r = std::move(calm);
+            else
+                soft.reset();
+        }
+        r = checked(src, soft ? *soft : proxy, params, cancel, std::move(*r));
+        if (!r) return r;
+        if (params.perspective) replaceByTilted(*r, std::move(tilted), params, src.info());
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).

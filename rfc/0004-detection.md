@@ -162,7 +162,8 @@ was only placed is left out when a card of a sure print's type with a side in co
 when it is one half of a cut cluster and nothing touches it (the other half was left out). A print at an angle right
 at the border that alone has another film type than two or more sure ones, all of one type, gives 0.45: it may be the
 visible part of a card. A print not at an angle gives the same if all the sure ones are, and so does a cut-off card
-whose picture's margins do not fit its film type (`inner_asymmetric`).
+whose picture's margins do not fit its film type (`inner_asymmetric`). A print seen straight on whose sides are more than
+10 % off its film type's proportions gives 0.45 with `film_type_uncertain`: a sheet of paper with text (#166).
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6
@@ -207,8 +208,8 @@ merged; it only decides the `count_mismatch` warning.
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
   implies. A reading is kept when all its prints are of that type and more pictures are found, or as many and surer.
 - **Grain**: when a print is unsure (below 0.8) or none is found, and half of the neighbouring proxy pixels differ by more
-  than 1 of 255, the search runs again on a proxy averaged twice over 3 × 3 pixels. Its result is taken when the summed
-  confidence is at least 0.5 higher; the scale check above follows on the chosen proxy. Large files are averaged by the
+  than 1 of 255, the search runs again on a proxy averaged twice over 3 × 3 pixels (not when the search at an angle found
+  a print of 0.5 or more: its result is taken anyway). It counts when the summed confidence is at least 0.5 higher; the scale check above follows on the chosen proxy. Large files are averaged by the
   proxy itself. Measured on 48 made-up files (1100 to 2100 px, noise of 3 levels, 120 prints): 95 right and sure, 25
   without it; 702 other files: one changed, for the better.
 - **A single print inside a margin** that was read as the whole file is looked for once more: the sharp card, then the
