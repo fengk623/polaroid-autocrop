@@ -205,7 +205,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   when it is slightly tilted, nor (then unsure) with a black frame around a dark picture; without a usable resolution a
   Polaroid 600 is told from an Instax Square by where its picture sits (#131).
 - Several Polaroid 600 prints in a file without a usable resolution are no longer called Instax Square: where the pictures
-  sit decides, for all prints of the file together (#145).
+  sit decides, for all prints of the file together (#145). A print on a pale ground is no longer cut into two Instax Mini
+  because the resolution was guessed a few percent too high.
 - Small files with grain or sensor noise: when a print is unsure or none is found, the search runs again on smoothed
   pixels. Clearly visible prints were missed or boxed wrongly.
 - The arrow keys move a focused slider instead of stepping to the next print.

@@ -2879,75 +2879,122 @@ Proxy smoothed(const Proxy& proxy) {
     return out;
 }
 
-/// Without a known resolution, prints of one film type whose pictures were mostly not found, only placed
-/// where that type has them: another type of nearly the same shape (Instax Square for Polaroid 600) at the
-/// resolution it implies. It is taken when most pictures are found there and no print is lost.
-Result<std::optional<DetectionResult>> siblingWithPictures(ImageSource& src, const Proxy& proxy,
-                                                           const DetectParams& params,
-                                                           const CancelToken& cancel,
-                                                           const DetectionResult& r) {
+/// Without a known resolution, cards of nearly the same shape (Polaroid 600, Instax Square, Instax Wide) can
+/// be taken for one another, and a scale a few % off cuts a card in two. When a print's picture was not
+/// found, only placed or off its place, or the prints are of several types, each type of the sure outlines'
+/// shape is tried at the resolution those outlines then give. The reading is taken when all its prints are of
+/// that type and more pictures are found, or the same number and surer.
+Result<std::optional<DetectionResult>> atTheOutlinesScale(ImageSource& src, const Proxy& proxy,
+                                                          const DetectParams& params,
+                                                          const CancelToken& cancel,
+                                                          const DetectionResult& r) {
     using Nothing = std::optional<DetectionResult>;
     const auto measured = std::find_if(r.warnings.begin(), r.warnings.end(), [](const std::string& w) {
         return w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
     });
     if (measured == r.warnings.end() || r.items.empty()) return Nothing{};
-    const auto found = [](const DetectionResult& d) {
-        return std::count_if(d.items.begin(), d.items.end(), [](const DetectedItem& it) {
-            return !it.filmTypeId.empty() && it.confidence >= 0.5 &&
-                   std::none_of(it.reasons.begin(), it.reasons.end(), [](const std::string& x) {
-                       return x == "inner_prior_fallback" || x == "inner_circle_prior" ||
-                              x == "print_fills_scan" || x == "refine_residual";
-                   });
-        });
+    const auto says = [](const DetectedItem& it, const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
     };
-    const auto all = static_cast<std::ptrdiff_t>(r.items.size());
-    const FilmType* type = findFilmType(r.items[0].filmTypeId);
-    if (!type || type->innerShape != ShapeKind::quad || 2 * found(r) > all ||
-        std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
-            return it.filmTypeId != type->id ||
-                   std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") != it.reasons.end();
-        }))
-        return Nothing{};
-    const auto aspectOf = [](const FilmType& t) {
-        return std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
+    const auto pictureFound = [&](const DetectedItem& it) {
+        return !it.filmTypeId.empty() && it.confidence >= 0.5 && !says(it, "inner_prior_fallback") &&
+               !says(it, "inner_circle_prior") && !says(it, "refine_residual");
     };
-    for (const FilmType& t : builtinFilmTypes()) {
-        if (t.innerShape != ShapeKind::quad || std::abs(t.widthMm / type->widthMm - 1.0) < 0.02 ||
-            std::abs(aspectOf(t) / aspectOf(*type) - 1.0) > 0.03)
+    const auto found = [&](const DetectionResult& d) {
+        return std::count_if(d.items.begin(), d.items.end(), pictureFound);
+    };
+    std::vector<double> longs, shorts;
+    bool clean = true;
+    for (const DetectedItem& it : r.items) {
+        if (says(it, "print_fills_scan")) return Nothing{};
+        clean = clean && pictureFound(it) && !says(it, "inner_asymmetric") &&
+                it.filmTypeId == r.items[0].filmTypeId;
+        if (it.filmTypeId.empty() || it.confidence < 0.5 || it.outer.kind != ShapeKind::quad ||
+            says(it, "touching_split"))
             continue;
-        DetectParams p = params;
-        p.dpiOverride = r.dpiUsed * std::max(type->widthMm, type->heightMm) / std::max(t.widthMm, t.heightMm);
-        auto other = detectWithDpi(src, proxy, p, cancel, {});
-        if (!other && other.error().code == Errc::cancelled) return other.error();
-        if (!other || static_cast<std::ptrdiff_t>(other->items.size()) != all || 2 * found(*other) <= all ||
-            probeScore(*other) < probeScore(r))
-            continue;
-        std::erase_if(other->warnings, [](const std::string& w) { return w.rfind("dpi_", 0) == 0; });
-        char buf[96];
-        if (measured->rfind("dpi_untrusted", 0) == 0)
-            std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", src.info().dpiX,
-                          other->dpiUsed);
-        else
-            std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", other->dpiUsed);
-        other->warnings.emplace_back(buf);
-        return Nothing{std::move(*other)};
+        const auto& q = it.outer.quad.p;
+        const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                     b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+        longs.push_back(std::max(a, b));
+        shorts.push_back(std::min(a, b));
     }
-    return Nothing{};
+    if (clean || longs.empty()) return Nothing{};
+    const std::ptrdiff_t foundNow = found(r);
+    std::vector<double> dpis;
+    const auto addGuess = [&](double dpi) {
+        if (std::none_of(dpis.begin(), dpis.end(), [&](double d) { return std::abs(d / dpi - 1.0) < 0.003; }))
+            dpis.push_back(dpi);
+    };
+    const double longPx = cv::median(longs), shortPx = cv::median(shorts);
+    for (size_t i = 0; i < longs.size(); ++i) // cards of several sizes
+        if (std::abs(longs[i] / longPx - 1.0) > 0.04 || std::abs(shorts[i] / shortPx - 1.0) > 0.04)
+            return Nothing{};
+    const auto longOf = [](const FilmType& t) { return std::max(t.widthMm, t.heightMm); };
+    const auto shortOf = [](const FilmType& t) { return std::min(t.widthMm, t.heightMm); };
+    for (const FilmType& t : builtinFilmTypes()) {
+        const double alongLong = longPx / longOf(t), alongShort = shortPx / shortOf(t);
+        if (t.innerShape == ShapeKind::quad && std::abs(alongLong / alongShort - 1.0) <= 0.03)
+            addGuess(0.5 * (alongLong + alongShort) * 25.4);
+    }
+    // Outlines can be off themselves (a pale frame on a pale ground). When most pictures of prints of one
+    // type are only placed, the types of its shape are tried at the resolution found so far, too.
+    const FilmType* type = findFilmType(r.items[0].filmTypeId);
+    if (type && 2 * foundNow <= static_cast<std::ptrdiff_t>(r.items.size()) &&
+        std::all_of(r.items.begin(), r.items.end(),
+                    [&](const DetectedItem& it) { return it.filmTypeId == type->id; }))
+        for (const FilmType& t : builtinFilmTypes())
+            if (t.innerShape == ShapeKind::quad && std::abs(t.widthMm / type->widthMm - 1.0) >= 0.02 &&
+                std::abs(longOf(t) / shortOf(t) * shortOf(*type) / longOf(*type) - 1.0) <= 0.03)
+                addGuess(r.dpiUsed * longOf(*type) / longOf(t));
+    Nothing best;
+    for (const double dpi : dpis) {
+        DetectParams p = params;
+        p.dpiOverride = dpi;
+        auto other = detectWithDpi(src, proxy, p, cancel, {}, nullptr, false, true);
+        if (!other && other.error().code == Errc::cancelled) return other.error();
+        if (!other || other->items.empty()) continue;
+        const std::ptrdiff_t n = found(*other);
+        const double gain = probeScore(*other) - probeScore(r);
+        if (2 * n <= static_cast<std::ptrdiff_t>(other->items.size()) ||
+            n < static_cast<std::ptrdiff_t>(longs.size()) || n < foundNow ||
+            gain < (n > foundNow ? 0.0 : 0.05) ||
+            std::any_of(other->items.begin(), other->items.end(),
+                        [&](const DetectedItem& it) {
+                            return it.filmTypeId != other->items[0].filmTypeId || it.filmTypeId.empty();
+                        }) ||
+            (best && probeScore(*other) <= probeScore(*best)))
+            continue;
+        best = std::move(*other);
+    }
+    if (!best) return Nothing{};
+    std::erase_if(best->warnings, [](const std::string& w) { return w.rfind("dpi_", 0) == 0; });
+    char buf[96];
+    if (measured->rfind("dpi_untrusted", 0) == 0)
+        std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", src.info().dpiX,
+                      best->dpiUsed);
+    else
+        std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", best->dpiUsed);
+    best->warnings.emplace_back(buf);
+    return best;
 }
 
-/// The search for upright rectangles with the checks of its result.
+/// The checks of what the search for upright rectangles found in `proxy`.
+Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+                                const CancelToken& cancel, DetectionResult r) {
+    if (params.dpiOverride > 0 || params.tmpl) return r;
+    auto other = atTheOutlinesScale(src, proxy, params, cancel, r);
+    if (!other) return other.error();
+    if (*other) r = std::move(**other);
+    auto c = recheckOneCard(src, proxy, params, cancel, r);
+    if (!c) return c.error();
+    if (*c) r = std::move(**c);
+    return r;
+}
+/// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).
 Result<DetectionResult> detectUpright(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress) {
     auto r = detectEveryPass(src, proxy, params, cancel, progress);
-    if (r && params.dpiOverride <= 0 && !params.tmpl) {
-        typeAllByLayout(*r, src.info());
-        auto sibling = siblingWithPictures(src, proxy, params, cancel, *r);
-        if (!sibling) return sibling.error();
-        if (*sibling) r = std::move(**sibling);
-        auto c = recheckOneCard(src, proxy, params, cancel, *r);
-        if (!c) return c.error();
-        if (*c) r = std::move(**c);
-    }
+    if (r && params.dpiOverride <= 0 && !params.tmpl) typeAllByLayout(*r, src.info());
     return r;
 }
 } // namespace
@@ -2963,9 +3010,15 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             return !it.filmTypeId.empty() && it.confidence >= 0.8;
         });
     if (r && !allSure && !params.tmpl && grainy(proxy)) {
-        auto calm = detectUpright(src, smoothed(proxy), params, cancel, {});
+        const Proxy soft = smoothed(proxy);
+        auto calm = detectUpright(src, soft, params, cancel, {});
         if (!calm && calm.error().code == Errc::cancelled) return calm;
-        if (calm && probeScore(*calm) >= probeScore(*r) + 0.5) r = std::move(calm);
+        if (calm && probeScore(*calm) >= probeScore(*r) + 0.5)
+            r = checked(src, soft, params, cancel, std::move(*calm));
+        else
+            r = checked(src, proxy, params, cancel, std::move(*r));
+    } else if (r) {
+        r = checked(src, proxy, params, cancel, std::move(*r));
     }
     if (r && params.perspective && !params.tmpl && proxy.width >= 16 && proxy.height >= 16) {
         const StageA sa = stageA(proxy);

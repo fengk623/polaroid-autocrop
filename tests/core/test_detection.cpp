@@ -1248,6 +1248,36 @@ TEST(Detection, SeveralUntaggedPrintsGetTheirTypeAndResolution) {
         }
 }
 
+// Pale frames on a pale ground in a grainy file: the outlines first found lie inside the frames and have
+// another card's shape. The types of that shape are tried at the resolutions they imply (RFC-0004).
+TEST(Detection, PalePrintsOnAPaleGroundAreNotTakenForSmallerCards) {
+    TempDir dir;
+    Scene s;
+    s.dpi = 162;
+    s.wMm = 240;
+    s.hMm = 265;
+    s.bg = 0.86;
+    s.grain = 0.05;
+    for (int k = 0; k < 2; ++k) {
+        Card a;
+        a.w = 88;
+        a.h = 107;
+        a.ix = 4.5;
+        a.iy = 6;
+        a.iw = a.ih = 79;
+        a.frame = {0.92, 0.92, 0.92};
+        a.angleDeg = k ? -2 : 1.5;
+        a.cx = (62 + 115 * k) * pxPerMm(s);
+        a.cy = 68 * pxPerMm(s);
+        s.cards.push_back(a);
+    }
+    const auto d = detect(writeScene(dir, s, "pale.tif", 72), 0);
+    ASSERT_EQ(d.res.items.size(), 2u);
+    EXPECT_NEAR(d.res.dpiUsed, s.dpi, 0.03 * s.dpi);
+    for (const DetectedItem& it : d.res.items)
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+}
+
 // #132: a black-frame print with a dark picture in a light margin, tagged with its true resolution. The pass
 // at the tag finds the card (its picture area only placed, below 0.5); "the whole file is one print" at a
 // measured scale must not replace it.
