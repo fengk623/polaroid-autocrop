@@ -59,6 +59,7 @@ struct Scene {
     /// A shade beyond the card's right side only (lit from one side): from this level at the paper edge back
     /// to the background over `rightShadeMm` (0 = none).
     double rightShadeMm = 0, rightShadeLevel = 0;
+    double grain = 0.006; ///< noise of every pixel and channel, from lowest to highest
 };
 
 double pxPerMm(const Scene& s) {
@@ -145,8 +146,8 @@ ImageBuffer render(const Scene& s) {
                 }
             uint8_t* o = img.row(y) + x * 3;
             for (int i = 0; i < 3; ++i)
-                o[i] =
-                    static_cast<uint8_t>(std::clamp(std::lround((acc[i] + 0.006 * noise()) * 255), 0L, 255L));
+                o[i] = static_cast<uint8_t>(
+                    std::clamp(std::lround((acc[i] + s.grain * noise()) * 255), 0L, 255L));
         }
     return img;
 }
@@ -1204,6 +1205,47 @@ TEST(Detection, ACardOnADarkStripIsFoundInAWhiteMargin) {
             EXPECT_NEAR(y, c.h / 2 * pxPerMm(s), 5.0) << which;
         }
     }
+}
+
+// Several prints of one film type in a file without a resolution. #145: three Polaroid 600 were called Instax
+// Square, which has nearly their shape, at 1.00; where the pictures sit decides for all prints together, and
+// the resolution follows. Grainy pixels in a small file: the cards grew together with the speckled background
+// or were missed, though they stand out clearly.
+TEST(Detection, SeveralUntaggedPrintsGetTheirTypeAndResolution) {
+    for (const bool polaroid : {true, false})
+        for (const double grain : {0.006, 0.05}) {
+            const std::string which =
+                std::string(polaroid ? "polaroid_600" : "instax_square") + " grain " + std::to_string(grain);
+            TempDir dir;
+            Scene s;
+            s.dpi = 162;
+            s.wMm = 240;
+            s.hMm = 265;
+            s.bg = 0.07;
+            s.grain = grain;
+            const double angles[4] = {2, -1.5, 0, 2.5};
+            for (int k = 0; k < 4; ++k) {
+                Card a;
+                a.w = polaroid ? 88 : 72;
+                a.h = polaroid ? 107 : 86;
+                a.ix = polaroid ? 4.5 : 5;
+                a.iy = polaroid ? 6 : 7;
+                a.iw = a.ih = polaroid ? 79 : 62;
+                a.angleDeg = angles[k];
+                a.cx = (62 + 115 * (k % 2)) * pxPerMm(s);
+                a.cy = (68 + 128 * (k / 2)) * pxPerMm(s);
+                s.cards.push_back(a);
+            }
+            const auto d = detect(writeScene(dir, s, "four.tif", 72), 0);
+            ASSERT_EQ(d.res.items.size(), 4u) << which;
+            EXPECT_NEAR(d.res.dpiUsed, s.dpi, 0.03 * s.dpi) << which;
+            for (const Card& c : s.cards) {
+                const DetectedItem* it = nearest(d.res, c);
+                EXPECT_EQ(it->filmTypeId, polaroid ? "polaroid_600" : "instax_square") << which;
+                EXPECT_GE(it->confidence, 0.8) << which;
+                EXPECT_NEAR(std::sqrt(area(it->outer)), std::sqrt(c.w * c.h) * pxPerMm(s), 4.0) << which;
+            }
+        }
 }
 
 // #132: a black-frame print with a dark picture in a light margin, tagged with its true resolution. The pass

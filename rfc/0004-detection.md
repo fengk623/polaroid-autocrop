@@ -194,6 +194,19 @@ merged; it only decides the `count_mismatch` warning.
   scans (1200 dpi single prints, an 800 dpi scan of four) have no `possible_missed`. `eval --enforce` requires
   both (`missed_scans_flagged_automatic == missed_scans`, `false_possible_missed == 0`).
 
+## Without a usable resolution, and with grainy pixels
+
+- **Types of nearly the same shape** (Instax Square, Polaroid 600): all prints of a file share one resolution. When all
+  were taken for one type and more than half show another type's layout, with an outline of its shape (within 3 %), all
+  get that type, and the resolution is the one their outlines then give (#131, #145). When most pictures were not found,
+  only placed, the other type is tried at the resolution it implies and kept when most pictures are found there.
+- **Grain**: when a print is unsure (below 0.8) or none is found, and half of the neighbouring proxy pixels differ by more
+  than 1 of 255, the search runs again on a proxy averaged twice over 3 × 3 pixels. Its result is taken when the summed
+  confidence is at least 0.5 higher. Large files are averaged by the proxy itself. Measured on 48 made-up files (1100 to
+  2100 px, noise of 3 levels, 120 prints): 95 right and sure, 25 without it; 702 other files: one changed, for the better.
+- **A single print inside a margin** that was read as the whole file is looked for once more: the sharp card, then the
+  bright card on a strip of dark ground, whose edge is the step up to it, not the steeper one from the margin (#131).
+
 ## Known limits (measured, TEST-PLAN §4)
 On a backing lighter than the paper, a paper edge that is itself darker than the paper by more than 0.3 of the
 backing–paper luminance difference (a dirty or darkened edge) ends the paper early: that edge would be cut.

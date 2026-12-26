@@ -2,7 +2,8 @@
 # 1701 x 2339 px at 200 dpi) took 37 s in stage A: the split search (splitByHull) sorted and hulled every point
 # of the blob again for each candidate cut. Expected: stage A within MAX_SECONDS (about 3 s on a 4-vCPU machine
 # after the fix; the budget leaves room for slow runners).
-# The split finds 3 of the 4 prints. Windows found 5 until the order of equal-score cuts was fixed (#105).
+# The split finds 3 of the 4 prints (Windows found 5 until the order of equal-score cuts was fixed, #105). The
+# pixels are grainy, so the search runs again on smoothed ones, where the prints do not merge: all 4 are found.
 set(scan "${WORK}/split-blob.tif")
 execute_process(COMMAND "${FKFIXTURE}" --out "${scan}" --seed 1763135225 --dpi 200 --bits 8 --channels 3
                         --compression lzw --predictor 0 --layout single-strip --icc none --count 4
@@ -19,8 +20,8 @@ if(NOT rc EQUAL 0)
 endif()
 string(JSON n LENGTH "${out}" items)
 string(JSON seconds GET "${out}" secondsDetect)
-if(NOT n EQUAL 3)
-  message(FATAL_ERROR "${n} prints (expected 3 on every platform, #105; the scan has 4)")
+if(NOT n EQUAL 4)
+  message(FATAL_ERROR "${n} prints (expected 4 on every platform, #105)")
 endif()
 if(seconds GREATER MAX_SECONDS)
   message(FATAL_ERROR "stage A took ${seconds} s (budget ${MAX_SECONDS} s)")
