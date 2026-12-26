@@ -200,6 +200,9 @@ class ScanCanvas : public QQuickPaintedItem {
     void requestDetail();
     void updateBadge();
     std::optional<Handle> hitHandle(QPointF pos) const;
+    /// #147: the outline of the current print is an estimate that is only shown with the Outer tool: with the
+    /// Select tool it has no handles either.
+    bool outerHidden() const;
     void applyDrag(QPointF pos);
     void setHandle(std::optional<Handle> h);
     void cancelDrag(); ///< an interrupted drag changes nothing

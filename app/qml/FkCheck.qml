@@ -6,6 +6,10 @@ CheckBox {
     id: c
     // L5: a wrapped two-line label gets its height
     implicitHeight: Math.max(Theme.hit, implicitContentHeight + topPadding + bottomPadding)
+    // #146: assistive technology presses or toggles the box through these. Without them Qt only sets `checked`,
+    // so the tick changed and nothing else did.
+    function accessibleToggleAction() { toggle(); toggled() }
+    function accessiblePressAction() { toggle(); toggled() }
     focusPolicy: Qt.TabFocus // M2: Space after a click must not toggle the box again
     font.pixelSize: Theme.fontBody
     spacing: 8

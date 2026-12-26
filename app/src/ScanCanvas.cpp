@@ -269,6 +269,12 @@ const fk::Shape* ScanCanvas::currentShape(bool outer) const {
     return outer ? &it->outer : &it->inner;
 }
 
+bool ScanCanvas::outerHidden() const {
+    if (!app_ || tool_ != QLatin1String("select")) return false;
+    const fk::ItemRecord* it = app_->item(app_->currentItemId().toStdString());
+    return it && fk::outlineEstimated(*it);
+}
+
 void ScanCanvas::updateDisplayMapping() {
     disp_ = fk::quarterTurnMatrix(rotation_, static_cast<double>(scanW_), static_cast<double>(scanH_));
     dispInv_ = fk::quarterTurnMatrix(4 - rotation_, dispW(), dispH());
@@ -863,9 +869,7 @@ void ScanCanvas::drawOverlays(QPainter* p, OverlaySet which) {
         if (dragging_ && it->itemId == dragItem_) (dragOuter_ ? outer : inner) = dragShape_;
         // A print whose card runs out of the photo has an estimated outline: only its picture is boxed (Scott
         // 2026-12-25), unless the outline is being edited.
-        const bool frameCutOff =
-            it->outerSource == fk::BoundarySource::automatic &&
-            std::find(it->reasons.begin(), it->reasons.end(), "frame_cut_off") != it->reasons.end();
+        const bool frameCutOff = fk::outlineEstimated(*it);
         const bool showOuter = !frameCutOff || (isCur && tool_ == QLatin1String("outer"));
         // outer
         QPen po(low                                             ? kLow
@@ -943,7 +947,7 @@ std::vector<ScanCanvas::HandleBox> ScanCanvas::handleBoxes(const fk::Shape& oute
     std::vector<HandleBox> out;
     const bool outerTool = tool_ == QLatin1String("select") || tool_ == QLatin1String("outer");
     const bool innerTool = tool_ == QLatin1String("inner");
-    if (!outerTool && !innerTool) return out;
+    if ((!outerTool && !innerTool) || outerHidden()) return out;
     auto add = [&](QPointF c, double s, fk::EditHandle k, int idx, bool o) {
         const bool sel = handle_ && handle_->kind == k && handle_->index == idx && handle_->outer == o;
         out.push_back({QRectF(c.x() - s / 2, c.y() - s / 2, s, s), sel});
@@ -1025,7 +1029,7 @@ QImage ScanCanvas::grabUncached() {
 std::optional<ScanCanvas::Handle> ScanCanvas::hitHandle(QPointF pos) const {
     const bool outerTool = tool_ == QLatin1String("select") || tool_ == QLatin1String("outer");
     const bool innerTool = tool_ == QLatin1String("inner");
-    if (!outerTool && !innerTool) return std::nullopt;
+    if ((!outerTool && !innerTool) || outerHidden()) return std::nullopt;
     const fk::Shape* s = currentShape(outerTool);
     if (!s) return std::nullopt;
     auto near = [&](fk::Vec2 v) {

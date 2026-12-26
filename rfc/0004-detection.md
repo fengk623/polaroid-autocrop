@@ -136,7 +136,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
 
 A print is returned only when its picture is complete in the photo (Scott, 2026-12-25). When the card is not, it
 gets `frame_cut_off`: the outline is where the film type puts it (0.55 when a whole side is outside) and the app
-draws only the picture's box. This holds for the prints of the passes above too: one whose outline and picture
+draws only the picture's box, and "full print" exports only the picture (`outlineEstimated`, until the outline is
+edited). This holds for the prints of the passes above too: one whose outline and picture
 reach the photo's border, or whose picture was only placed, not found, is left out (#144).
 
 ## Confidence

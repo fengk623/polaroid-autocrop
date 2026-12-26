@@ -260,6 +260,11 @@ constexpr double kAspectTolerance =
     0.005; // the same tolerance as for scaling any graded file (composite.cpp)
 } // namespace
 
+bool outlineEstimated(const ItemRecord& it) {
+    return it.outerSource == BoundarySource::automatic &&
+           std::find(it.reasons.begin(), it.reasons.end(), "frame_cut_off") != it.reasons.end();
+}
+
 std::optional<double> itemPerspectiveAspect(const ScanRecord& s, const ItemRecord& it) {
     if (!it.perspective) return std::nullopt;
     const FilmType* t = findFilmType(it.filmType);

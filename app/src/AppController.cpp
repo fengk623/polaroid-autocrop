@@ -3047,6 +3047,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         relinkChecks_.erase(id);
     }
     const std::set<std::string> changed(m.changedIds.begin(), m.changedIds.end());
+    const OneUndoStep step(*this);
     for (const auto& pair : m.plan.matched) {
         const fk::ItemRecord& was = before[pair.oldIndex];
         const fk::DetectedItem& d = res.det.items[pair.foundIndex];
@@ -3054,7 +3055,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         if (!changed.count(was.itemId)) continue;
         auto& u = undo_[was.itemId];
         u.undo.push_back(snap(was));
-        u.undo.back().seq = ++undoSeq_;
+        u.undo.back().seq = undoGroup_;
         if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
         u.redo.clear();
         invalidateItem(was.itemId);
@@ -3126,6 +3127,9 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         }
         if (corrected > 0)
             notify(tr("%1: perspective corrected for %n print(s).", nullptr, corrected).arg(name));
+        else if (!changed.empty() || !added.empty() || !m.removedIds.empty()) // #152
+            notify(
+                tr("%1: the boundaries were updated. No print needed its perspective corrected.").arg(name));
         else if (!s->items.empty())
             notify(tr("%1: no print here was photographed at an angle.").arg(name));
     }
@@ -3549,9 +3553,35 @@ void AppController::pushUndo(fk::ItemRecord& it) {
     }
     auto& u = undo_[it.itemId];
     u.undo.push_back(snap(it));
-    u.undo.back().seq = ++undoSeq_;
+    u.undo.back().seq = undoGroup_ ? undoGroup_ : ++undoSeq_;
     if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
     u.redo.clear();
+}
+
+void AppController::stepItems(quint64 seq, bool forward) {
+    std::set<std::string> scans;
+    std::vector<std::string> ids;
+    for (auto& s : project_.scans)
+        for (auto& it : s.items) {
+            const auto f = undo_.find(it.itemId);
+            if (f == undo_.end()) continue;
+            auto& from = forward ? f->second.redo : f->second.undo;
+            auto& to = forward ? f->second.undo : f->second.redo;
+            if (from.empty() || from.back().seq != seq) continue; // edited since: that step comes first
+            Snapshot now = snap(it);
+            now.seq = seq;
+            to.push_back(now);
+            restore(it, from.back());
+            from.pop_back();
+            invalidateItem(it.itemId);
+            scans.insert(s.scanId);
+            ids.push_back(it.itemId);
+        }
+    for (const auto& id : scans)
+        refreshItemThumbs(id);
+    touch(false);
+    for (const auto& id : ids)
+        Q_EMIT geometryChanged(toQ(id));
 }
 
 bool AppController::canUndo() const {
@@ -3632,16 +3662,7 @@ void AppController::undo() {
         return;
     }
     if (si == 0) return;
-    auto& u = ui->second;
-    Snapshot now = snap(*it);
-    now.seq = si;
-    u.redo.push_back(now);
-    restore(*it, u.undo.back());
-    u.undo.pop_back();
-    invalidateItem(curItem_);
-    refreshItemThumbs(curScan_);
-    touch(false);
-    Q_EMIT geometryChanged(toQ(curItem_));
+    stepItems(si, false);
 }
 
 void AppController::redo() {
@@ -3671,16 +3692,7 @@ void AppController::redo() {
         return;
     }
     if (si == none) return;
-    auto& u = ui->second;
-    Snapshot now = snap(*it);
-    now.seq = si;
-    u.undo.push_back(now);
-    restore(*it, u.redo.back());
-    u.redo.pop_back();
-    invalidateItem(curItem_);
-    refreshItemThumbs(curScan_);
-    touch(false);
-    Q_EMIT geometryChanged(toQ(curItem_));
+    stepItems(si, true);
 }
 
 void AppController::rotateScan(const QString& scanId, int delta) {
@@ -3853,6 +3865,12 @@ void AppController::snapOuter(const QString& itemId) {
     const fk::ItemRecord* it = item(toStd(itemId));
     const fk::ScanRecord* s = scanOf(toStd(itemId));
     if (!it || !s) return;
+    if (fk::outlineEstimated(*it)) { // #147: nothing to snap to, and the outline is not shown
+        notify(tr("The card of %1 runs out of the photo, so its outline cannot follow the edges.")
+                   .arg(toQ(it->label)),
+               QStringLiteral("warning"));
+        return;
+    }
     fk::DetectedItem seed;
     seed.outer = it->outer;
     seed.inner = it->inner;
@@ -4013,6 +4031,7 @@ void AppController::setReviewedWithSelection(const QString& itemId, bool reviewe
     std::vector<std::string> ids{id};
     if (std::find(selection_.begin(), selection_.end(), id) != selection_.end()) ids = selection_;
     bool changed = false;
+    const OneUndoStep step(*this);
     for (const auto& i : ids)
         if (fk::ItemRecord* it = findItemMut(i); it && it->reviewed != reviewed) {
             pushUndo(*it);
@@ -4043,6 +4062,7 @@ void AppController::setExcluded(const QString& itemId, bool excluded) {
 
 void AppController::toggleExcludedSelection() {
     if (!canEdit()) return;
+    const OneUndoStep step(*this);
     for (const auto& id : selection_)
         if (fk::ItemRecord* it = findItemMut(id)) {
             pushUndo(*it);
@@ -4344,6 +4364,7 @@ QVariantMap AppController::currentItem() const {
     m["outerWidthMm"] = dpi > 0 ? wpx / dpi * 25.4 : 0.0;
     m["outerHeightMm"] = dpi > 0 ? hpx / dpi * 25.4 : 0.0;
     m["perspective"] = it->perspective;
+    m["outlineEstimated"] = fk::outlineEstimated(*it);
     m["perspectiveDeg"] = fk::perspectiveAngle(q) * 180.0 / 3.14159265358979323846;
     m["angleDeg"] = fk::frameAngle(q) * 180.0 / 3.14159265358979323846;
     // W-11 remark (#69): the inner size is the size the image area will be exported at (the core's plan:
@@ -5005,6 +5026,8 @@ QVariantMap AppController::outputPlan(const fk::ItemRecord& it, bool fullPrint) 
         if (target == QLatin1String("prophoto") && p->outBits == 8)
             notes << tr("8-bit ProPhoto RGB can show banding in smooth gradients. Use 16 bits if you can.");
     }
+    if (fullPrint && fk::outlineEstimated(it))
+        notes << tr("The card runs out of the photo: only its image area is exported.");
     const bool straight = p->geometry.mode != fk::GeometryMode::pixel_crop;
     return {{"width", static_cast<qlonglong>(p->geometry.outSize.w)},
             {"height", static_cast<qlonglong>(p->geometry.outSize.h)},
@@ -5029,6 +5052,7 @@ QVariantMap AppController::outputPlan(const fk::ItemRecord& it, bool fullPrint) 
 fk::ExportRequest AppController::baseExportRequest(const fk::ItemRecord& it, bool fullPrint,
                                                    bool allowDepthReduction) const {
     fk::ExportRequest r;
+    if (fk::outlineEstimated(it)) fullPrint = false; // the card is not all in the photo: only its picture
     r.target = fullPrint ? fk::ExportTarget::full_print : fk::ExportTarget::image_area;
     r.region = fullPrint ? it.outer : it.inner;
     r.frame = it.outer.quad;
@@ -5051,7 +5075,7 @@ fk::ExportRequest AppController::baseExportRequest(const fk::ItemRecord& it, boo
     return r;
 }
 
-QVariantMap AppController::prepareExport(const QStringList& itemIds) {
+QVariantMap AppController::prepareExport(const QStringList& itemIds, bool fullPrint) {
     const auto ids = resolveItems(itemIds);
     QVariantList unreviewed;
     for (const auto& id : ids) {
@@ -5070,7 +5094,7 @@ QVariantMap AppController::prepareExport(const QStringList& itemIds) {
     QVariantMap first;
     for (const auto& id : ids)
         if (const fk::ItemRecord* it = item(id)) {
-            const QVariantMap p = outputPlan(*it, false);
+            const QVariantMap p = outputPlan(*it, fullPrint);
             if (first.isEmpty()) first = p;
             reduces = reduces || p.value("reducesDepth").toBool();
         }
@@ -5312,9 +5336,11 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                 keptPath = w.scan.path;
                 fk::ExportRequest req = w.req;
                 int version = 1;
-                req.output = fk::nextFreeVersionPath(fk::pathFromUtf8(dir),
-                                                     stemOf(w.scan.path) + "_" + w.item.label + "_FULL",
-                                                     fk::fileExtension(req.write.format), &version);
+                req.output = fk::nextFreeVersionPath(
+                    fk::pathFromUtf8(dir),
+                    stemOf(w.scan.path) + "_" + w.item.label +
+                        (req.target == fk::ExportTarget::full_print ? "_FULL" : "_EDIT"),
+                    fk::fileExtension(req.write.format), &version);
                 req.ids = fk::XmpIds{projectId,     w.scan.scanId, w.item.itemId, "",
                                      fk::newUuid(), version,       w.item.label,  "real_scan"};
                 auto rep = fk::exportRegion(*s, req, ctx.cancel, [&](double f, std::string_view) {

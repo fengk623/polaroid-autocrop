@@ -140,9 +140,15 @@ int cmdDetect(const Args& a) {
     return 0;
 }
 
+/// A card that runs out of the photo is exported as its picture (as in the app).
+bool wantsPrint(const fk::DetectedItem& it, const Args& a) {
+    return a.get("what", "image") == "print" &&
+           std::find(it.reasons.begin(), it.reasons.end(), "frame_cut_off") == it.reasons.end();
+}
+
 fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const std::filesystem::path& out) {
     fk::ExportRequest r;
-    const bool print = a.get("what", "image") == "print";
+    const bool print = wantsPrint(it, a);
     r.target = print ? fk::ExportTarget::full_print : fk::ExportTarget::image_area;
     r.region = print ? it.outer : it.inner;
     r.frame = it.outer.quad;
@@ -167,7 +173,7 @@ int cmdExport(const Args& a) {
     json reps = json::array();
     int idx = 1;
     for (const auto& it : d->det.items) {
-        const std::string kind = a.get("what", "image") == "print" ? "_FULL" : "_EDIT";
+        const std::string kind = wantsPrint(it, a) ? "_FULL" : "_EDIT";
         const auto fmt = formatFrom(a.get("format", "tif"));
         const auto out =
             fk::nextFreeVersionPath(dir, stem + "_" + fk::itemLabel(idx++) + kind, fk::fileExtension(fmt));

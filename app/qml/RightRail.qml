@@ -244,7 +244,7 @@ Rectangle {
                         }
                         RowLayout {
                             spacing: 6
-                            FkButton { text: qsTr("Snap to edges"); iconName: "snap"; onClicked: App.snapOuter(rail.it.id) }
+                            FkButton { text: qsTr("Snap to edges"); enabled: rail.it.outlineEstimated !== true; iconName: "snap"; onClicked: App.snapOuter(rail.it.id) }
                             FkButton { text: qsTr("Edit"); iconName: "outer"; onClicked: canvas.tool = "outer" }
                         }
                     }

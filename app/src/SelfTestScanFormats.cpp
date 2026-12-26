@@ -182,6 +182,28 @@ void SelfTest::runPerspective() {
           items().size() == count && corrected() == 0,
           QStringLiteral("%1 -> %2 prints, %3 corrected").arg(count).arg(items().size()).arg(corrected()));
 
+    // #148: an action on several prints is one undo step
+    const auto excluded = [&] {
+        return std::count_if(items().begin(), items().end(),
+                             [](const fk::ItemRecord& it) { return it.excluded; });
+    };
+    app_->selectAllItems();
+    const auto selected = static_cast<std::ptrdiff_t>(app_->selectedItemIds().size());
+    app_->toggleExcludedSelection();
+    const auto all = excluded();
+    app_->undo();
+    const auto undone = excluded();
+    app_->redo();
+    const auto redone = excluded();
+    app_->undo();
+    check(QStringLiteral("#148 Exclude on all selected prints is one step for Undo and Redo"),
+          selected > 1 && all == selected && undone == 0 && redone == selected && excluded() == 0,
+          QStringLiteral("%1 selected, %2 excluded, %3 after Undo, %4 after Redo")
+              .arg(selected)
+              .arg(all)
+              .arg(undone)
+              .arg(redone));
+
     const QString id = toQ(items().front().itemId);
     app_->selectItem(id);
     const fk::Quad q = items().front().outer.quad;

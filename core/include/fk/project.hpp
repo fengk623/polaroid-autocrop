@@ -429,6 +429,9 @@ RelinkInput describeGradedFile(const std::filesystem::path& file, const ImageBuf
 /// the print's current image area, when given).
 RelinkAssessment assessRelink(const RelinkInput& in, const Project& p, const std::string& targetItemId = {},
                               const Signature* targetSignature = nullptr);
+/// Whether the card of this print runs out of the photo and its outline is only an estimate ("frame_cut_off",
+/// not edited since): then only the picture is boxed and exported, never the full print (Scott 2026-12-25).
+bool outlineEstimated(const ItemRecord& it);
 /// Geometry of a new alignment for a graded image of size `graded`: the print's current Inner, straightened
 /// or as a pixel crop — whichever aspect ratio is closer to the graded image's (either orientation) — upright
 /// applied. An unresized export (same size) decides first.

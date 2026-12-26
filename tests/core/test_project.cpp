@@ -118,6 +118,18 @@ TEST(Project, DetectedBoundariesSurviveSaveAndReopen) {
 
 // Scott 2026-12-25: the perspective correction of a print is kept with the project, written only when it is
 // on
+// A card that runs out of the photo has an estimated outline until someone edits it
+TEST(Project, OutlineIsEstimatedForACutOffCard) {
+    ItemRecord it;
+    it.outerSource = BoundarySource::automatic;
+    it.reasons = {"perspective"};
+    EXPECT_FALSE(outlineEstimated(it));
+    it.reasons.push_back("frame_cut_off");
+    EXPECT_TRUE(outlineEstimated(it));
+    it.outerSource = BoundarySource::manual;
+    EXPECT_FALSE(outlineEstimated(it));
+}
+
 TEST(Project, PerspectiveRoundTripsAndIsOffInOlderFiles) {
     TempDir dir;
     Project p = sampleProject(dir / "scan.tif");

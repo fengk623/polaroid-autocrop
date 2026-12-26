@@ -125,7 +125,8 @@ int main(int argc, char* argv[]) {
         QStringLiteral("scenario"),
         QStringLiteral(
             "With --self-test: reproduce a reported flow (relink, count, upright, miniswhite), run "
-            "one section (text, freeze, library, lifecycle) or measure memory over a batch (memory; "
+            "one section (text, freeze, library, lifecycle, perspective) or measure memory over a batch "
+            "(memory; "
             "--scan <directory>)."),
         QStringLiteral("name"));
     parser.addOption(scenarioOpt);

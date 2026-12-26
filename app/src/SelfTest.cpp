@@ -7345,6 +7345,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("loupe")) { // U034: the library bar, empty states and single view alone
         runLibraryLoupe();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("perspective")) { // prints photographed at an angle, on their own
+        runPerspective();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("failprobe")) { // W-1 (#72): a scenario whose own result says 0 but a
         // check failed — CI runs it to prove that the exit code and the last line follow every check
         check(QStringLiteral("W-1 failprobe: this check fails on purpose"), false,

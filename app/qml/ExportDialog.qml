@@ -15,7 +15,7 @@ FkDialog {
     function openFor(list, full) {
         ids = list
         fullPrint = full
-        plan = App.prepareExport(list)
+        plan = App.prepareExport(list, full)
         depthBox.checked = false
         open()
     }
@@ -23,7 +23,7 @@ FkDialog {
     Connections {
         target: App
         enabled: d.visible
-        function onSettingsChanged() { d.plan = App.prepareExport(d.ids) }
+        function onSettingsChanged() { d.plan = App.prepareExport(d.ids, d.fullPrint) }
     }
     contentItem: ColumnLayout {
         spacing: 10

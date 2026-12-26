@@ -327,7 +327,8 @@ class AppController : public QObject {
 
     // ---- export / relink / final ----
     /// Items an export would include, with the unreviewed low-confidence ones listed for confirmation.
-    Q_INVOKABLE QVariantMap prepareExport(const QStringList& itemIds);
+    /// `fullPrint`: the plan of the print with its frame, not of its image area (#151).
+    Q_INVOKABLE QVariantMap prepareExport(const QStringList& itemIds, bool fullPrint = false);
     /// `allowDepthReduction`: the user's explicit consent to write 8 bits from a 16-bit scan (FK-010).
     Q_INVOKABLE void exportImageAreas(const QStringList& itemIds, bool allowDepthReduction = false);
     Q_INVOKABLE void exportFullPrints(const QStringList& itemIds, bool allowDepthReduction = false);
@@ -523,6 +524,23 @@ class AppController : public QObject {
     fk::ItemRecord* findItemMut(const std::string& id, fk::ScanRecord** scan = nullptr);
     void touch(bool structural);
     void pushUndo(fk::ItemRecord& it);
+    /// While one of these exists, the undo steps of all prints are one step: Undo takes them back together,
+    /// and Redo brings them back together (#148).
+    class OneUndoStep {
+      public:
+        explicit OneUndoStep(AppController& app) : app_(app), outer_(app.undoGroup_) {
+            if (!outer_) app_.undoGroup_ = ++app_.undoSeq_;
+        }
+        ~OneUndoStep() { app_.undoGroup_ = outer_; }
+        OneUndoStep(const OneUndoStep&) = delete;
+        OneUndoStep& operator=(const OneUndoStep&) = delete;
+
+      private:
+        AppController& app_;
+        quint64 outer_;
+    };
+    /// Undo or redo of the item steps numbered `seq`: every print whose latest step has that number.
+    void stepItems(quint64 seq, bool forward);
     Snapshot snap(const fk::ItemRecord& it) const;
     void restore(fk::ItemRecord& it, const Snapshot& s);
     void rebuildModels();
@@ -612,6 +630,7 @@ class AppController : public QObject {
     void setMask(const std::string& itemId, const fk::MaskChoice& m, bool undoStep = true);
     std::map<std::string, std::pair<fk::MaskChoice, bool>> maskEditStart_; ///< UX-09: mask before a drag
     quint64 undoSeq_ = 0;
+    quint64 undoGroup_ = 0; ///< the number shared by the steps of an action on several prints (OneUndoStep)
     // ---- ST-U049-3: undo of library data (rating, pick, colour label, text labels) ----
     struct LibraryMetaChange {
         std::string id; ///< a print or a scan
