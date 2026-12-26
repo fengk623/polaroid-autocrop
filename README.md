@@ -22,6 +22,7 @@ Made-up photos and scans that show the findings of the retest of `fkcli detect -
 | cut-picture-sure-0.80-b.jpg | ef89e1d retest: the photo of cut-picture-sure-0.80.jpg cropped 52 px lower, so that only 3 % of the right picture of the lowest row is cut | ef89e1d: that picture is still `instax_wide` 0.80 with `perspective` only (the crop of cut-picture-sure-0.80.jpg gives 0.45 with `film_type_uncertain` now) |
 | cut-picture-sure-0.80-c.jpg | ef89e1d retest: a Polaroid 600 on wood, tilted camera, the upper border cuts 9 % off its picture | `instax_wide` 0.80 with `perspective` only; the same since 46c67c7 |
 | patterned-491-1400.jpg | ba776c1 retest (#150): `tests/data/real/patterned-491-2k.jpg` at 1288 x 1400, tagged 72 dpi; a straight scan of a patterned border, run with `--perspective` | ef89e1d: outer box 163,108 to 1132,1281, no reason. ba776c1 and 51ed3eb: `perspective`, lower left corner at 199,1275, 36 px inside the card (the last part of the left side follows the pattern) |
+| small-cards-50.jpg (+ .json) | f0b2958 retest (#142): 50 Polaroid 600 cards of 0.5 % of the photo each, camera straight above | f0b2958: 47 items; the card at 344,347 (285 px long) is returned as `instax_square` 0.80 with `perspective` only: its outline is 314 px long, so the rule for prints under 290 px does not apply |
 
 The `.json` next to a photo has the true card corners in photo px (TL TR BR BL of the upright card).
 
