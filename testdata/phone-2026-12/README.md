@@ -24,6 +24,8 @@ Type polaroid_600 for all. After perspective correction each card should come ou
 bottom; in phone-bed-2p-close both prints lie turned, thick margin on the left). They come from straight
 lines fitted to the edges (residual under 1.5 px on most edges) and were checked by eye. Corners marked
 "estimated" or "less sure" lie outside the photo, under a finger, or on a weak white-on-white edge.
+On phone-hand-1p and phone-stone-1p the paper is curled, so its real corners can lie up to about 55 px
+inside these straight-line values (reported by the development side); judge those two by eye.
 
 **Files.** Camera JPEGs with metadata removed without re-encoding: Exif, the multi-picture (MPF) second
 image, vendor APP4/APP6 blocks and comments are gone, and the device-maker field of the ICC header is
