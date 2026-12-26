@@ -658,8 +658,7 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                 quad = &tc;
             }
         }
-        if (quad && quadBy > 0.05 && quadBy > 1.15 * roundBy)
-            return *quad;
+        if (quad && quadBy > 0.05 && quadBy > 1.15 * roundBy) return *quad;
     }
     best.pictureLikeFrame = false;
     return best;
