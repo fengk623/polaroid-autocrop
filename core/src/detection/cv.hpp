@@ -66,6 +66,30 @@ std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& 
 /// label image.
 void keepComponentsWith(Mask& m, const Mask& seed);
 
+/// U091: a mask as bits, 64 pixels to a word: pixel (x, y) is bit x % 64 of word x / 64 of row y, `words`
+/// words a row, and the bits from w on in a row's last word are clear. The two masks of stage A stay in this
+/// form through every step of a pass (each opening and closing packed its mask into bits and unpacked it
+/// again before, a byte a pixel in between).
+struct BitMask {
+    int64_t w = 0, h = 0, words = 0;
+    std::vector<uint64_t> v;
+    uint64_t* row(int64_t y) { return v.data() + y * words; }
+    const uint64_t* row(int64_t y) const { return v.data() + y * words; }
+    /// the bits of a row's last word that are pixels
+    uint64_t lastWordMask() const { return (w & 63) ? (uint64_t{1} << (w & 63)) - 1 : ~uint64_t{0}; }
+    bool at(int64_t x, int64_t y) const { return ((row(y)[x >> 6] >> (x & 63)) & 1) != 0; }
+};
+/// The set pixels of `m` (any value but 0) as bits.
+BitMask toBits(const Mask& m);
+/// 1 where the bit is set, 0 where not.
+Mask toMask(const BitMask& b);
+/// The operations of the same names on a Mask, on bits: toMask(op(toBits(m))) is op(m) for every mask
+/// (CvMasks.MasksAsBitsGiveTheMasksOfTheByteOperations).
+void closeMask(BitMask& m, int r);
+void openMask(BitMask& m, int r);
+void fillHoles(BitMask& m);
+void keepComponentsWith(BitMask& m, const BitMask& seed);
+
 std::vector<Vec2> convexHull(std::vector<Vec2> pts);
 /// The same hull for points already sorted with hullOrderLess (no sort; #104: the split search sorts once).
 std::vector<Vec2> convexHullSorted(std::vector<Vec2> pts);

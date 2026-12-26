@@ -1336,5 +1336,79 @@ Not changed, and not measured on Windows or macOS: the rest of that peak is the 
 option (TIFF chunk cache 149 MB, proxy 85 MB, its Lab copy 85 MB, the distance image 28 MB, masks about
 30 MB; the Lab copy, the distance image and the masks are not accounted, as before).
 
+### 3.26 The masks of a pass as bits; the lines along a print's side with one term a run (U091), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-26. Before = 36f713a, after = this unit on it (the
+commit is on e7f5982, which differs from 36f713a in detection only by when a file is searched a second
+time; 1838 files were compared again there, see below).
+
+Since 26d2f60 a grainy file whose prints are not all sure is searched a second time on smoothed pixels
+(0.42 → 0.90 s for one such scan), so what a search costs counts twice there. Profile of such a scan
+(`corp11/scan_0010.tif`, 1701 × 2339 at 200 dpi; nothing sure is found at its tag, so each search makes 17
+passes at other resolutions too; one thread, callgrind): 14.77 G instructions, of which
+
+- 4.06 G in the masks of the passes (`detail::foregroundOfPass`, 34 calls): every opening and closing
+  packed its mask into bits and unpacked it again, a byte a pixel in between (`pack` 0.92 G, `unpack`
+  0.82 G), the holes were filled and the weak components filtered on bytes (`fillHoles` 0.80 G,
+  `keepComponentsWith` 0.15 G), and the dilations themselves took 1.19 G;
+- 4.58 G in the lines read inward from the four sides of a candidate (`detail::edgeLines`, 24 calls with
+  26 M samples of the proxy's Lab numbers): `sampleLab` 3.18 G as a call from another function, 1.40 G
+  around it.
+
+Now stage A hands its two masks to the passes as bits (`cv::BitMask`), and a pass keeps them as bits
+through every step: opening, closing, the filter of the weak components and the filling of holes work on
+64 pixels a word (`cv::openMask`, `cv::closeMask`, `cv::keepComponentsWith`, `cv::fillHoles` for bits; the
+runs and their joins are the ones of the byte versions), and the foreground is unpacked once at the end.
+A pass that takes the mask found by sharpness no longer makes its own first. `sampleLab` is in the header
+and always in line, and `edgeLines` takes the term of a sample's position that does not change along a run
+once for the run (the sums are the ones of `RectToProxy::at`, in its order).
+
+| `corp11/scan_0010.tif`, one thread, instructions | Before | After |
+| --- | --- | --- |
+| whole run | 14.77 G | 11.77 G |
+| masks of the passes (`detail::foregroundOfPass`) | 4.06 G | 1.85 G |
+| lines along the sides (with the band samples of `innerByFrame`) | 4.70 G | 3.89 G |
+
+`phone-wood-3p-a.jpg` with `--perspective`, one thread: 24.01 → 21.89 G.
+
+| whole run (detection time), best of 7, in turns in one run | Before | After |
+| --- | --- | --- |
+| `corp11/scan_0010.tif` (17 passes a search, searched twice) | 1.28 s (1.24 s) | 1.07 s (1.02 s) |
+| `touch/t28.tif` (the same kind, two prints) | 1.37 s (1.28 s) | 1.24 s (1.15 s) |
+| `phone-wood-3p-a.jpg`, `phone-hand-1p.jpg`, without the option | 1.75 s, 2.48 s | 1.57 s, 2.38 s |
+| `polaroid_23.jpg` (72-dpi JPEG of one print), a film scan without prints | 0.62 s, 0.65 s | 0.58 s, 0.59 s |
+| `corp11/scan_0003.tif`, `corp11/scan_0005.tif` (found at the tagged resolution: one pass a search) | 0.92 s, 0.65 s | 0.91 s, 0.64 s |
+| the 9692 × 11680 flatbed scan of §3.25 | 1.42 s (0.43 s) | 1.31 s (0.38 s) |
+| with `--perspective`: `phone-wood-3p-a.jpg`, `phone-bed-2p-close.jpg`, `phone-hand-1p.jpg` | 1.66 s, 2.30 s, 2.11 s | 1.55 s, 2.15 s, 2.13 s |
+| with `--perspective`: 50 small prints, 12 prints, the flatbed scan | 3.06 s, 2.25 s, 4.92 s | 2.97 s, 2.15 s, 4.46 s |
+| with `--perspective`: `corp11/scan_0010.tif` | 1.64 s | 1.49 s |
+| one thread (best of 5): `corp11/scan_0010.tif`, `touch/t28.tif`, `corp11/scan_0003.tif` | 1.77 s, 1.63 s, 1.19 s | 1.50 s, 1.39 s, 1.20 s |
+| one thread: `phone-wood-3p-a.jpg` without and with `--perspective`, 50 prints with it | 2.33 s, 2.50 s, 4.79 s | 2.00 s, 2.36 s, 4.29 s |
+
+A file whose prints are found at its tagged resolution makes one mask a search and gains nothing
+measurable; a file that is tried at many resolutions gains 10 to 16 %, on one thread 15 %. Wall times of single runs on this machine
+scatter by 5 to 8 %, which is why the binaries ran in turns.
+
+Peak RSS (largest of the runs) is the same or lower: 263 → 259 MB and 264 → 262 MB for the two scans tried
+at many resolutions, 220 → 212 MB for `corp11/scan_0003.tif`, 244 → 231 MB for `phone-wood-3p-a.jpg`,
+373 → 361 MB for the flatbed scan (453 → 437 MB with `--perspective`), 94 → 91 MB for the JPEG. A pass held
+two byte masks and a packed copy before and holds bits and one byte mask now, and stage A no longer keeps
+its two byte masks (2 bytes a proxy pixel) for the length of the search. `fkcli` is 6 468 176 → 6 496 960
+bytes (+29 KB: the sample in line at 13 places, and the bit versions beside the byte versions, which the
+other callers keep).
+
+Detection JSON identical to 36f713a (apart from times and memory) for 5581 files, each also on one thread:
+without the option 395 single files, 273 corpus scans, 105 real files, 1440 tagged crops, 1800 margin crops
+(tag of 72 dpi, true tag, none, 300, half size), 228 grainy and print-less files and 7 photos; with it 168
+photos, 204 border crops, 395 + 273 + 105 and 188 grainy and print-less files. The scan-with-wrong-tag
+sweep (10 scans × 11 tags) gives the same counts. On e7f5982, again against its own base and also on one
+thread: 395 + 273 + 105 + 228 and 360 margin crops without the option, 168 photos, 204 border crops and the
+105 real files with it, identical.
+
+What is left in that profile (11.77 G): the samples of the lines along the sides 3.9 G (about 100
+instructions a sample in line, the arithmetic of one bilinear sample of three numbers; fewer only by taking
+fewer samples, which is not this unit), the dilations 1.19 G, the second search's smoothing and grain
+measure 0.97 G (and three tenths of the run's first-level cache misses), stage A twice (Lab numbers, blur,
+distances) about 2.3 G.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -72,15 +72,8 @@ namespace {
 // byte a pixel). A pixel outside the image counts as set for the erosion and as clear for the dilation. The
 // result is the same bit for bit: test_cv_masks compares with the code before U072.
 
-/// A mask as bits: bit x of row y, `words` words a row; the bits from w on in a row's last word are clear.
-struct BitRows {
-    int64_t w = 0, h = 0, words = 0;
-    std::vector<uint64_t> v;
-    uint64_t* row(int64_t y) { return v.data() + y * words; }
-    const uint64_t* row(int64_t y) const { return v.data() + y * words; }
-    /// the bits of a row's last word that are pixels
-    uint64_t lastWordMask() const { return (w & 63) ? (uint64_t{1} << (w & 63)) - 1 : ~uint64_t{0}; }
-};
+/// A mask as bits (cv.hpp); the name of U079 stays for the code below.
+using BitRows = BitMask;
 
 /// bit i of the result = byte i of `bytes` (in memory order) is not 0
 inline uint64_t bitsOfBytes(const uint8_t* bytes) {
@@ -408,6 +401,198 @@ void keepComponentsWith(Mask& m, const Mask& seed) {
             const uint8_t keep = seeded[static_cast<size_t>(findRoot(parent, r.label))] ? 1 : 0;
             std::fill(m.v.begin() + (y * w + r.x0), m.v.begin() + (y * w + r.x1), keep);
         }
+}
+
+// ---- U091: the same operations on bits ---------------------------------------------------------------
+
+BitMask toBits(const Mask& m) {
+    return pack(m, false);
+}
+
+Mask toMask(const BitMask& b) {
+    Mask m;
+    m.w = b.w;
+    m.h = b.h;
+    m.v.resize(static_cast<size_t>(b.w * b.h));
+    unpack(b, false, m);
+    return m;
+}
+
+namespace {
+bool nothingToDo(const BitMask& b, int r) {
+    return r <= 0 || b.w <= 0 || b.h <= 0;
+}
+
+/// the erosion is the dilation of the clear pixels, inverted
+void erodeBits(BitMask& b, int r) {
+    invert(b);
+    dilateBits(b, r);
+    invert(b);
+}
+
+/// The next run of set bits of row[0, w) at or after x: [a, b), with x left at b; false when there is none.
+/// With `flip` all ones: the next run of clear bits (the bits from w on in the last word are no pixels).
+inline bool nextRunOfBits(const uint64_t* row, uint64_t flip, int64_t w, int64_t& x, int64_t& a, int64_t& b) {
+    if (x >= w) return false;
+    const int64_t words = (w + 63) >> 6;
+    int64_t j = x >> 6;
+    uint64_t v = (row[j] ^ flip) & (~uint64_t{0} << (x & 63));
+    while (v == 0) {
+        if (++j >= words) return false;
+        v = row[j] ^ flip;
+    }
+    a = (j << 6) + std::countr_zero(v);
+    if (a >= w) return false;
+    uint64_t u = ~v & (~uint64_t{0} << (a & 63)); // the bits from a on that end the run
+    while (u == 0) {
+        if (++j >= words) {
+            b = x = w;
+            return true;
+        }
+        u = ~(row[j] ^ flip);
+    }
+    b = x = std::min<int64_t>(w, (j << 6) + std::countr_zero(u));
+    return true;
+}
+
+/// the word with the bits [a, b) of it set, 0 <= a < b <= 64
+inline uint64_t bitsFromTo(int64_t a, int64_t b) {
+    return (~uint64_t{0} << a) & (~uint64_t{0} >> (64 - b));
+}
+
+/// sets the bits [a, b) of a row, a < b
+inline void setBits(uint64_t* row, int64_t a, int64_t b) {
+    const int64_t ja = a >> 6, jb = (b - 1) >> 6;
+    if (ja == jb) {
+        row[ja] |= bitsFromTo(a & 63, ((b - 1) & 63) + 1);
+        return;
+    }
+    row[ja] |= bitsFromTo(a & 63, 64);
+    for (int64_t j = ja + 1; j < jb; ++j)
+        row[j] = ~uint64_t{0};
+    row[jb] |= bitsFromTo(0, ((b - 1) & 63) + 1);
+}
+
+/// true when one of the bits [a, b) of a row is set, a < b
+inline bool anyBit(const uint64_t* row, int64_t a, int64_t b) {
+    const int64_t ja = a >> 6, jb = (b - 1) >> 6;
+    if (ja == jb) return (row[ja] & bitsFromTo(a & 63, ((b - 1) & 63) + 1)) != 0;
+    if (row[ja] & bitsFromTo(a & 63, 64)) return true;
+    for (int64_t j = ja + 1; j < jb; ++j)
+        if (row[j]) return true;
+    return (row[jb] & bitsFromTo(0, ((b - 1) & 63) + 1)) != 0;
+}
+} // namespace
+
+// erosion, then dilation
+void openMask(BitMask& b, int r) {
+    if (nothingToDo(b, r)) return;
+    erodeBits(b, r);
+    dilateBits(b, r);
+}
+
+// dilation, then erosion
+void closeMask(BitMask& b, int r) {
+    if (nothingToDo(b, r)) return;
+    dilateBits(b, r);
+    erodeBits(b, r);
+}
+
+// The runs of clear pixels and their joins are the ones of fillHoles(Mask&), found a word at a time.
+void fillHoles(BitMask& m) {
+    struct Run {
+        int32_t x0, x1; ///< [x0, x1)
+        int32_t id;
+    };
+    const int64_t w = m.w, h = m.h;
+    if (w <= 0 || h <= 0) return;
+    std::vector<Run> runs;
+    std::vector<size_t> rowStart(static_cast<size_t>(h) + 1, 0);
+    std::vector<int32_t> parent;
+    std::vector<uint8_t> open; // per root: the border reaches it
+    for (int64_t y = 0; y < h; ++y) {
+        rowStart[static_cast<size_t>(y)] = runs.size();
+        const uint64_t* row = m.row(y);
+        size_t above = y > 0 ? rowStart[static_cast<size_t>(y - 1)] : 0;
+        const size_t aboveEnd = y > 0 ? rowStart[static_cast<size_t>(y)] : 0;
+        int64_t a = 0, b = 0;
+        for (int64_t x = 0; nextRunOfBits(row, ~uint64_t{0}, w, x, a, b);) {
+            const int32_t id = static_cast<int32_t>(parent.size());
+            parent.push_back(id);
+            open.push_back(y == 0 || y == h - 1 || a == 0 || b == w ? 1 : 0);
+            while (above < aboveEnd && runs[above].x1 <= a)
+                ++above;
+            for (size_t k = above; k < aboveEnd && runs[k].x0 < b; ++k) {
+                const int32_t r0 = findRoot(parent, runs[k].id), r1 = findRoot(parent, id);
+                if (r0 == r1) continue;
+                parent[static_cast<size_t>(r0)] = r1;
+                open[static_cast<size_t>(r1)] = open[static_cast<size_t>(r1)] | open[static_cast<size_t>(r0)];
+            }
+            runs.push_back({static_cast<int32_t>(a), static_cast<int32_t>(b), id});
+        }
+    }
+    rowStart[static_cast<size_t>(h)] = runs.size();
+    for (int64_t y = 0; y < h; ++y)
+        for (size_t k = rowStart[static_cast<size_t>(y)]; k < rowStart[static_cast<size_t>(y) + 1]; ++k)
+            if (!open[static_cast<size_t>(findRoot(parent, runs[k].id))])
+                setBits(m.row(y), runs[k].x0, runs[k].x1);
+}
+
+// The runs of set pixels and their joins are the ones of keepComponentsWith(Mask&, const Mask&).
+void keepComponentsWith(BitMask& m, const BitMask& seed) {
+    if (seed.w != m.w || seed.h != m.h) { // a seed of another size holds nothing
+        std::fill(m.v.begin(), m.v.end(), uint64_t{0});
+        return;
+    }
+    struct Run {
+        int32_t x0, x1; ///< [x0, x1)
+        int32_t label;  ///< provisional
+    };
+    const int64_t w = m.w, h = m.h;
+    std::vector<Run> runs;
+    std::vector<size_t> rowStart(static_cast<size_t>(h) + 1, 0);
+    std::vector<int32_t> parent{0};
+    std::vector<uint8_t> seeded{0}; ///< per root: a run of its component holds a set pixel of `seed`
+    for (int64_t y = 0; y < h; ++y) {
+        rowStart[static_cast<size_t>(y)] = runs.size();
+        const uint64_t* row = m.row(y);
+        const uint64_t* seedRow = seed.row(y);
+        size_t above = y > 0 ? rowStart[static_cast<size_t>(y - 1)] : 0;
+        const size_t aboveEnd = y > 0 ? rowStart[static_cast<size_t>(y)] : 0;
+        int64_t a = 0, b = 0;
+        for (int64_t x = 0; nextRunOfBits(row, 0, w, x, a, b);) {
+            while (above < aboveEnd && runs[above].x1 < a)
+                ++above;
+            int32_t best = 0;
+            for (size_t k = above; k < aboveEnd && runs[k].x0 <= b; ++k) {
+                const int32_t l = findRoot(parent, runs[k].label);
+                if (!best)
+                    best = l;
+                else if (l != best) {
+                    const int32_t lo = std::min(best, l), hi = std::max(best, l);
+                    parent[static_cast<size_t>(hi)] = lo;
+                    if (seeded[static_cast<size_t>(hi)]) seeded[static_cast<size_t>(lo)] = 1;
+                    best = lo;
+                }
+            }
+            if (!best) {
+                best = static_cast<int32_t>(parent.size());
+                parent.push_back(best);
+                seeded.push_back(0);
+            }
+            if (!seeded[static_cast<size_t>(best)] && anyBit(seedRow, a, b))
+                seeded[static_cast<size_t>(best)] = 1;
+            runs.push_back({static_cast<int32_t>(a), static_cast<int32_t>(b), best});
+        }
+    }
+    rowStart[static_cast<size_t>(h)] = runs.size();
+    for (int64_t y = 0; y < h; ++y) {
+        uint64_t* row = m.row(y);
+        std::fill(row, row + m.words, uint64_t{0});
+        for (size_t k = rowStart[static_cast<size_t>(y)]; k < rowStart[static_cast<size_t>(y) + 1]; ++k)
+            if (seeded[static_cast<size_t>(findRoot(parent, runs[k].label))])
+                setBits(row, runs[k].x0, runs[k].x1);
+    }
 }
 
 std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels, bool withBoundary) {

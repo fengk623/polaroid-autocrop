@@ -29,8 +29,28 @@ inline float encodeSrgb(float v) {
     v = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
     return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
 }
-/// Bilinear sample with edge clamping.
-void sampleLab(const LabImage& lab, Vec2 p, float out[3]);
+/// U091: for the few small functions that run tens of millions of times a file from loops in other functions.
+/// The compilers leave such a function a call when it has several callers, whatever `inline` says.
+#if defined(_MSC_VER)
+#define FK_ALWAYS_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define FK_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define FK_ALWAYS_INLINE inline
+#endif
+
+/// Bilinear sample with edge clamping. U091: in the header and always in line: the loops over the lines of a
+/// print's side take tens of millions of samples a file.
+FK_ALWAYS_INLINE void sampleLab(const LabImage& lab, Vec2 p, float out[3]) {
+    const double x = std::clamp(p.x - 0.5, 0.0, static_cast<double>(lab.w - 1));
+    const double y = std::clamp(p.y - 0.5, 0.0, static_cast<double>(lab.h - 1));
+    const int64_t x0 = static_cast<int64_t>(x), y0 = static_cast<int64_t>(y);
+    const int64_t x1 = std::min(x0 + 1, lab.w - 1), y1 = std::min(y0 + 1, lab.h - 1);
+    const float fx = static_cast<float>(x - x0), fy = static_cast<float>(y - y0);
+    const float *a = lab.at(x0, y0), *b = lab.at(x1, y0), *c = lab.at(x0, y1), *d = lab.at(x1, y1);
+    for (int k = 0; k < 3; ++k)
+        out[k] = (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy;
+}
 inline float deltaE(const float* a, const float* b) {
     const float d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
     return std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
@@ -57,8 +77,10 @@ void thresholdMasks(const cv::ImageF& dist, double thr, double thrWeak, cv::Mask
 /// weak ones closed by `rClose` and opened by `rWide`, of which the components holding a strong pixel stay;
 /// closed by `rClose` again, holes filled. Pixel for pixel the mask of the earlier steps, which thresholded
 /// the distances in every pass and numbered every weak component
-/// (Detection.ForegroundOfAPassIsTheOneOfTheEarlierSteps).
-cv::Mask foregroundOfPass(const cv::Mask& strong, const cv::Mask& weak, int rOpen, int rClose, int rWide);
+/// (Detection.ForegroundOfAPassIsTheOneOfTheEarlierSteps). U091: the two masks come as bits and stay bits
+/// until the result.
+cv::Mask foregroundOfPass(const cv::BitMask& strong, const cv::BitMask& weak, int rOpen, int rClose,
+                          int rWide);
 
 /// U081: what the search for the picture's edges reads along one side of a print's rectangle `r` on the
 /// proxy (`sideProfiles` in detect.cpp). Side 0 is the top of the rectangle, 1 its right, 2 its bottom, 3 its

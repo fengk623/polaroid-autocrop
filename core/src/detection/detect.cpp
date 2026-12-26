@@ -97,9 +97,9 @@ void thresholdMasks(const cv::ImageF& dist, double thr, double thrWeak, cv::Mask
     }
 }
 
-cv::Mask foregroundOfPass(const cv::Mask& strongOfStageA, const cv::Mask& weakOfStageA, int rOpen, int rClose,
-                          int rWide) {
-    cv::Mask strong = strongOfStageA, mask = weakOfStageA;
+cv::Mask foregroundOfPass(const cv::BitMask& strongOfStageA, const cv::BitMask& weakOfStageA, int rOpen,
+                          int rClose, int rWide) {
+    cv::BitMask strong = strongOfStageA, mask = weakOfStageA;
     cv::openMask(strong, rOpen);
     // weak pixels: close first (a faint frame is speckled with noise holes), then a wide opening (frames
     // are ≥ 4 mm wide; dust and scratches are thin)
@@ -108,7 +108,7 @@ cv::Mask foregroundOfPass(const cv::Mask& strongOfStageA, const cv::Mask& weakOf
     cv::keepComponentsWith(mask, strong); // weak components that hold a strong pixel
     cv::closeMask(mask, rClose);
     cv::fillHoles(mask);
-    return mask;
+    return cv::toMask(mask);
 }
 
 bool linearEncoded(const ImageInfo& info) {
@@ -123,17 +123,6 @@ bool linearEncoded(const ImageInfo& info) {
     float out[3] = {0, 0, 0};
     t->apply(in, out, 1);
     return (out[0] + out[1] + out[2]) / 3.f > 0.65f;
-}
-
-void sampleLab(const LabImage& lab, Vec2 p, float out[3]) {
-    const double x = std::clamp(p.x - 0.5, 0.0, static_cast<double>(lab.w - 1));
-    const double y = std::clamp(p.y - 0.5, 0.0, static_cast<double>(lab.h - 1));
-    const int64_t x0 = static_cast<int64_t>(x), y0 = static_cast<int64_t>(y);
-    const int64_t x1 = std::min(x0 + 1, lab.w - 1), y1 = std::min(y0 + 1, lab.h - 1);
-    const float fx = static_cast<float>(x - x0), fy = static_cast<float>(y - y0);
-    const float *a = lab.at(x0, y0), *b = lab.at(x1, y0), *c = lab.at(x0, y1), *d = lab.at(x1, y1);
-    for (int k = 0; k < 3; ++k)
-        out[k] = (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy;
 }
 
 } // namespace detail
@@ -1366,7 +1355,26 @@ void setDetectThreads(int n) {
 EdgeLines edgeLines(const LabImage& lab, const cv::RotRect& r, int side, double a0, int nAlong, double band0,
                     int nDepth, const float F[3], float t) {
     const RectToProxy toProxy(r);
-    const auto pointAt = [&](double along, double depth) { return toProxy.inFrom(side, along, depth); };
+    // U091: a sample `along` the side at `depth` lies at toProxy.inFrom(side, along, depth) = at(s, t), where
+    // one of s and t is `along` and the other comes from the depth. Along a line and across the lines one of
+    // the two stays, and with it one term of at(s, t) = c + u (s - halfW) + v (t - halfH): that term is taken
+    // once for the run instead of once a sample. The sums are the ones of at(), in its order.
+    const bool sIsAlong = side == 0 || side == 2;
+    const bool depthFromFar = side == 1 || side == 2;
+    const double farEdge = side == 1 ? toProxy.w : toProxy.h;
+    const auto ofDepth = [&](double depth) { return depthFromFar ? farEdge - depth : depth; };
+    // n samples to `to`: s runs and t is `fixed`, or the other way round; `running(i)` is the i-th value
+    const auto sampleRun = [&](int n, bool sRuns, double fixed, const auto& running, float* to) {
+        if (sRuns) {
+            const Vec2 vt = toProxy.v * (fixed - toProxy.halfH);
+            for (int i = 0; i < n; ++i)
+                sampleLab(lab, toProxy.c + toProxy.u * (running(i) - toProxy.halfW) + vt, to + i * 3);
+        } else {
+            const Vec2 cu = toProxy.c + toProxy.u * (fixed - toProxy.halfW);
+            for (int i = 0; i < n; ++i)
+                sampleLab(lab, cu + toProxy.v * (running(i) - toProxy.halfH), to + i * 3);
+        }
+    };
     std::vector<int> notFrame(static_cast<size_t>(nDepth), 0);
     std::vector<double> step(static_cast<size_t>(nDepth), 0.0);
     const Vec2 alongDir = side == 0 || side == 2 ? toProxy.u : toProxy.v;
@@ -1375,8 +1383,7 @@ EdgeLines edgeLines(const LabImage& lab, const cv::RotRect& r, int side, double 
         std::vector<float> rows(3 * line);
         float *before = rows.data(), *here = before + line, *after = here + line;
         const auto sampleLine = [&](int di, float* to) {
-            for (int ai = 0; ai < nAlong; ++ai)
-                sampleLab(lab, pointAt(a0 + ai, band0 + di), to + ai * 3);
+            sampleRun(nAlong, sIsAlong, ofDepth(band0 + di), [&](int ai) { return a0 + ai; }, to);
         };
         sampleLine(-1, before);
         sampleLine(0, here);
@@ -1398,8 +1405,9 @@ EdgeLines edgeLines(const LabImage& lab, const cv::RotRect& r, int side, double 
     } else {
         std::vector<float> across(static_cast<size_t>(nDepth + 2) * 3);
         for (int ai = 0; ai < nAlong; ++ai) {
-            for (int di = -1; di <= nDepth; ++di)
-                sampleLab(lab, pointAt(a0 + ai, band0 + di), &across[static_cast<size_t>(di + 1) * 3]);
+            sampleRun(
+                nDepth + 2, !sIsAlong, a0 + ai, [&](int i) { return ofDepth(band0 + (i - 1)); },
+                across.data());
             for (int di = 0; di < nDepth; ++di) {
                 const float* const here = &across[static_cast<size_t>(di + 1) * 3];
                 if (deltaE(here, F) > t) ++notFrame[static_cast<size_t>(di)];
@@ -1901,8 +1909,8 @@ struct StageA {
     Background bg;
     cv::ImageF dist{0, 0};
     double thr = 0, thrWeak = 0;
-    /// U083: dist > thr and dist > thrWeak per pixel (1 or 0), the masks every pass starts from
-    cv::Mask strong{0, 0}, weak{0, 0};
+    /// U083: dist > thr and dist > thrWeak per pixel, the masks every pass starts from (U091: as bits)
+    cv::BitMask strong, weak;
     /// #97: foreground found by sharpness instead of by difference from the background (composed shots)
     std::optional<cv::Mask> sharpMask;
 };
@@ -3396,7 +3404,10 @@ StageA stageA(const Proxy& proxy) {
     // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
     // when their cleaned component touches a strong component.
     a.thrWeak = std::min(a.thr, std::max(3.5 * a.bg.noise + 1.5, 2.5));
-    detail::thresholdMasks(a.dist, a.thr, a.thrWeak, a.strong, a.weak);
+    cv::Mask strong{0, 0}, weak{0, 0};
+    detail::thresholdMasks(a.dist, a.thr, a.thrWeak, strong, weak);
+    a.strong = cv::toBits(strong);
+    a.weak = cv::toBits(weak);
     return a;
 }
 
@@ -3445,9 +3456,10 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         const int rOpen = std::max(1, static_cast<int>(std::lround(0.3 / mmpp)));
         const int rClose = std::max(1, static_cast<int>(std::lround(0.6 / mmpp)));
         // U083: the two thresholded masks are the same for every resolution; stage A made them once
-        cv::Mask mask = detail::foregroundOfPass(sa.strong, sa.weak, rOpen, rClose,
-                                                 std::max(rOpen, static_cast<int>(std::lround(1.0 / mmpp))));
-        if (sa.sharpMask) mask = *sa.sharpMask;
+        // U091: a mask found by sharpness replaces the pass's own, which is then not made
+        const int rWide = std::max(rOpen, static_cast<int>(std::lround(1.0 / mmpp)));
+        cv::Mask mask =
+            sa.sharpMask ? *sa.sharpMask : detail::foregroundOfPass(sa.strong, sa.weak, rOpen, rClose, rWide);
         finalMask = mask;
         std::vector<int32_t> labels;
         auto comps = cv::connectedComponents(mask, labels);
