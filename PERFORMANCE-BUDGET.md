@@ -1150,6 +1150,8 @@ showed five places that did more work than their result needs:
   rows are now counted, each entry is put into its row's range in place, and only the entries of one row are
   sorted by column (`detail::sortByRowAndColumn`, 0.2 G). Which of two entries of one pixel comes first is
   not the same as before and cannot matter: both get that pixel.
+  (U090, §3.25, reads the profiles without that list: `detail::sortByRowAndColumn` and its test are gone
+  again.)
 
 | `fkcli detect --perspective`, whole run (detection time) | Before | After |
 | --- | --- | --- |
@@ -1209,10 +1211,9 @@ Tests, each against the code before this unit, which the test holds word for wor
 - `Detection.TheLineOfASideIsTheOneTheFullCountsGave`: `detail::lineThroughMost` for 300 outlines of 0 to
   900 points along one to three lines a few pixels and degrees apart, with strays: the same line, bit for
   bit, as the search with full counts.
-- `Detection.PixelNeedsAreOrderedByRowAndColumn`: `detail::sortByRowAndColumn` against `std::sort` by row
-  and column for none, one, three entries of one pixel, 2 to 50 000 entries over 1 to 3000 rows and 1 to
-  4000 columns, and profiles across a side in both directions: rows and columns in the same order, every
-  entry there once, entries of one pixel still of that pixel.
+- A fifth test held the order of the refinement's pixels against `std::sort` by row and column (none, one,
+  three entries of one pixel, 2 to 50 000 entries over 1 to 3000 rows and 1 to 4000 columns, profiles across
+  a side in both directions). It went with that list in U090 (§3.25).
 Deliberate errors, 22 in all, each built and run against these tests (the two at call sites against the
 whole suite): `fitLineRobust` leaving a candidate one distance too early, with exactly half of the distances
 not below the best, or with half counted one too low, and keeping the first round's distances for the scale
@@ -1230,6 +1231,110 @@ Core tests 414/414 in Release with `-DFK_WERROR=ON`.
 Not measured: Windows and macOS. What is left in that profile (23.7 G): `cbrtf` in the conversion to Lab
 2.4 G, which no exact change makes cheaper; `sampleLab` 4.5 G; the copies of `cv::median` for the side
 profiles of the ordinary passes 0.3 G; the search for a round picture area (§3.23).
+
+### 3.25 Refinement: the pixels of the profile lines without a list of them, six bytes a position (U090), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-26. Before = d2c1fa2, after = this unit on it (the
+commit is on 18c97c4, which differs from d2c1fa2 in no detection source).
+
+Asked by the Develop thread: with perspective correction on, a 9692 × 11680 flatbed scan of four Polaroids at
+1200 dpi (`testdata/real-scans-0001/img20260702_0001-mosaic.tif`, 8-bit RGB, 56 MB deflate) peaked at 539 MB
+against 392 MB without, with the same 226 MB accounted both times.
+
+What held it (massif, one thread, heap at the peak 517 MB with the option, 397 MB without): `refineItems`.
+With the option on every outline that may be a card is refined before it is read, here 25 at once instead
+of the four prints, and at 1200 dpi each has 129 000 positions on its profile lines (3 215 175 in all,
+518 460 for the four prints). For every position the pass kept an entry in a list sorted by row and column
+(24 bytes) and a converted value (20 bytes): 141 MB, against 23 MB for the ordinary pass. Nothing else
+differed.
+
+Now `detail::readSpans` reads the profiles band by band: the rows that are needed are counted, the bands are
+the ones of the earlier pass (64 rows from each first row needed), each band knows the lines that cross it,
+and a line's positions are computed again where they are read instead of being looked up in a sorted list.
+The store keeps the source's own numbers, 6 bytes a position; `detail::samplesOfSpan` converts them when a
+line is analysed, with the expressions of the earlier pass. The store counts in the memory budget
+(`MemCategory::other`), and so does each straightened card of `readTilted` while it is read.
+
+| `fkcli detect`, peak RSS (accounted peak), largest of 5 runs | Before | After |
+| --- | --- | --- |
+| the flatbed scan, with `--perspective` | 539 MB (226 MB) | 451 MB (251 to 270 MB) |
+| the same on one thread | 539 MB | 436 MB |
+| the same without the option | 391 MB (226 MB) | 373 MB (229 MB) |
+| 6144 × 8192 16-bit LZW TIFF photo of 12 prints, with `--perspective` | 540 MB | 424 MB |
+| the same size, three prints on wood, with `--perspective` | 442 MB | 408 MB |
+| made-up 12 MP photo of 50 small prints, of 12 prints, with `--perspective` | 296 MB, 286 MB | 228 MB, 223 MB |
+| `phone-wood-3p-a.jpg`, `phone-bed-2p-close.jpg`, with `--perspective` | 236 MB, 223 MB | 223 MB, 209 MB |
+| `phone-glass-1p.jpg`, `phone-hand-1p.jpg`, with `--perspective` | 225 MB, 226 MB | 222 MB, 226 MB |
+| `corp29/scan_0027.tif` (903 MB tiled LZW TIFF, four prints), without the option | 467 MB | 447 MB |
+| `corp11/scan_0005.tif` (47 MB, three prints), `phone-wood-3p-a.jpg`, without the option | 321 MB, 199 MB | 321 MB, 199 MB |
+
+Heap at the peak of the scan with the option on, one thread: 517 → 397 MB; the refinement's own part of it
+141 → 19 MB (the ordinary pass: 23 → 3 MB).
+
+What is left of the difference to the run without the option (451 against 373 MB) are the straightened
+cards: detection uses at most three threads (§3.11), each reads one card at a time, and a card of this scan
+is 11 to 32 MB in the proxy's Lab numbers. They are in the accounted peak now. Forced to more threads than
+the product uses, the peak follows the threads and not the refinement: `--detect-threads 8` 657 → 663 MB,
+`--detect-threads 12` 757 → 745 MB (accounted 226 → 386 MB).
+
+| whole run (detection time), best of 5, in turns in one run | Before | After |
+| --- | --- | --- |
+| the flatbed scan, with `--perspective` | 5.71 s (4.64 s) | 4.89 s (3.94 s) |
+| the 16-bit TIFF photo of 12 prints, with `--perspective` | 6.06 s (5.20 s) | 5.28 s (4.29 s) |
+| the 16-bit TIFF photo of three prints, with `--perspective` | 4.96 s (3.65 s) | 4.79 s (3.68 s) |
+| 50 small prints, 12 prints, with `--perspective` | 3.47 s, 2.84 s | 3.30 s, 2.34 s |
+| `phone-wood-3p-a.jpg`, `phone-bed-2p-close.jpg`, with `--perspective` | 1.92 s, 1.30 s | 1.85 s, 1.31 s |
+| `phone-glass-1p.jpg`, `phone-hand-1p.jpg`, with `--perspective` | 1.31 s, 1.79 s | 1.27 s, 1.78 s |
+| one thread, with `--perspective`: the flatbed scan, `phone-wood-3p-a.jpg`, 50 prints (best of 3 or 4) | 8.39 s, 2.92 s, 5.24 s | 7.91 s, 2.91 s, 5.11 s |
+| the flatbed scan, `corp11/scan_0005.tif`, without the option | 1.52 s, 0.68 s | 1.52 s, 0.65 s |
+| `phone-wood-3p-a.jpg`, the 16-bit TIFF photo of three prints, without the option (best of 9) | 0.74 s, 2.17 s | 0.74 s, 2.14 s |
+
+The 903 MB TIFF without the option took 4.1 to 4.5 s with either build, the one that ran first in a pair
+being 0.2 s faster both times; reading the file is most of that.
+
+Where many outlines are refined the pass is also faster: no list of all positions is filled and sorted, and
+141 MB less are written.
+
+Same results: the detection JSON without timings is identical to d2c1fa2 for 4085 files, each also with
+`--detect-threads 1`. With `--perspective`: 168
+photos of prints at an angle (the 167 of §3.24 and the flatbed scan of this section), 204 crops whose
+border cuts cards, 395 single files, 273 corpus scans and the 105 real files. Without it: that flatbed
+scan and the 6 public phone photos, the 395 single files, the 273 corpus scans, the 105 real files, 1440
+tagged copies of single-print crops and 720 single prints in a margin; and the 110 runs of the sweep with
+wrong resolution tags give the same types, confidences and resolutions.
+
+Tests:
+- `Detection.TheSamplesOfALineAreTheOnesTheEarlierPassStored`: `readSpans` and `samplesOfSpan` against the
+  lines of the earlier pass, held in the test word for word, with every pixel read by itself: 410 spans
+  across a 523 × 391 scan (seven bands, the last one short), out of it on every side, wholly outside, in one
+  row, in one column, across the border of two bands, of one position and of none, one of them twice; for
+  8-bit and 16-bit RGB and grey scans and for 8-bit and 16-bit scans with a linear tone curve. Values, the
+  position along the line and the outside mark of every sample equal bit for bit; the progress ends at 1.
+- `Detection.SpansReadByOneReaderOrSeveralAreTheSame`: 6000 spans over a 43 MB scan read by several readers
+  and, from a source that holds the picture, by one: the same numbers.
+- `Detection.RefinementOfALinearScanFindsTheEdgesOfTheEncodedOne`: a dim print on a dark table, stored with
+  a linear tone curve (16 bits) and sRGB-encoded (8 bits): the refinement measures the same sides, with the
+  same contrast within 5 % and corners within 0.5 px. In linear numbers the contrast is a sixth and no side
+  is measured (#112). No test of the suite held this for the refinement before.
+Deliberate errors, 29 in all, each built and run against the first two tests (the five at the call sites
+against the whole suite): the pixel of a position (column rounded up, one step further, last column left
+out, outside judged by the column alone); the pass (a band's last row not counted, a span only in the band
+of its first row, not in the band of its last row, starting with the band after its first row, a band's
+first or last row not taken, the pixel of the row above, a 16-bit number read as its first byte, the second
+channel twice, numbers written one position on, progress that ends at a half, a span's rows from one
+position only); the conversion (an 8-bit number divided by 65535, the grey value not repeated, a linear
+source not encoded, every source encoded, the position instead of the pixel centre, the pixel corner, the
+pixel centre for a position outside the scan); the call sites (a line starts one position late, lines read
+without the part further inside, the samples of another line, a sample taken one position late: 2 to 32
+tests red; the linear source not told: green until the third test was added, red with it). All 29 are red.
+Core tests 419/419 in Release with `-DFK_WERROR=ON`.
+
+A first version asked `linearEncoded` for every line, which opens the scan's colour profile each time: a
+phone photo with a profile took 30 s instead of 3 s with the option on. The scan of this section has no
+profile and did not show it; the timing of the phone photos did. It is asked once per pass now, as before.
+
+Not changed, and not measured on Windows or macOS: the rest of that peak is the same with and without the
+option (TIFF chunk cache 149 MB, proxy 85 MB, its Lab copy 85 MB, the distance image 28 MB, masks about
+30 MB; the Lab copy, the distance image and the masks are not accounted, as before).
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

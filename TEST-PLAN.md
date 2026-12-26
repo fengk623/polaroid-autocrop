@@ -96,9 +96,15 @@ are not built — the contract test runs under `core`, the app is tested by its 
   40 times, a staircase and a corner), `CvLines.MedianInPlaceIsTheMedian`, `CvLines.CountNearALineEndsOnlyWhenItCannotBeTheMost`
   (`cv::countNearLine` gives the full count whenever that is more than the number to beat, and a point at
   the distance itself does not count), `Detection.TheLineOfASideIsTheOneTheFullCountsGave`
-  (`detail::lineThroughMost` for outlines along up to three nearly equal lines) and
-  `Detection.PixelNeedsAreOrderedByRowAndColumn` (`detail::sortByRowAndColumn` gives the order of the
-  comparison sort, every entry once).
+  (`detail::lineThroughMost` for outlines along up to three nearly equal lines). The fifth, of the order of
+  the refinement's pixels, went with that list in U090.
+- The pixels of the refinement's profile lines (U090): `Detection.TheSamplesOfALineAreTheOnesTheEarlierPassStored`
+  (`detail::readSpans` and `detail::samplesOfSpan` against the earlier pass, kept in the test word for word
+  with every pixel read by itself: 410 spans inside, across the border of and outside 8-bit and 16-bit RGB
+  and grey scans and scans with a linear tone curve, every sample equal bit for bit),
+  `Detection.SpansReadByOneReaderOrSeveralAreTheSame` and
+  `Detection.RefinementOfALinearScanFindsTheEdgesOfTheEncodedOne` (a dim print stored with a linear tone
+  curve is refined as the same picture stored sRGB-encoded, #112).
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

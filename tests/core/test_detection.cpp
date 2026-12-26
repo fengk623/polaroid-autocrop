@@ -2148,60 +2148,233 @@ TEST(Detection, RoundSearchOnlyWhereNeededGivesTheSame) {
     EXPECT_EQ(tiltedRound, 3u);
 }
 
-// U089: the pixels that the refinement reads are put in the order of the file by counting their rows. The
-// order must be the one the comparison sort gave (row, then column), with every need still there.
-TEST(Detection, PixelNeedsAreOrderedByRowAndColumn) {
-    std::mt19937 rng(89);
-    const auto check = [](std::vector<detail::PixelNeed> needs, const std::string& what) {
-        std::vector<detail::PixelNeed> sorted = needs;
-        std::sort(sorted.begin(), sorted.end(), [](const detail::PixelNeed& a, const detail::PixelNeed& b) {
-            return a.y < b.y || (a.y == b.y && a.x < b.x);
-        });
-        detail::sortByRowAndColumn(needs);
-        ASSERT_EQ(needs.size(), sorted.size()) << what;
-        std::vector<uint32_t> samples, samplesBefore;
-        for (size_t i = 0; i < needs.size(); ++i) {
-            EXPECT_EQ(needs[i].y, sorted[i].y) << what << ", " << i;
-            EXPECT_EQ(needs[i].x, sorted[i].x) << what << ", " << i;
-            samples.push_back(needs[i].sample);
-            samplesBefore.push_back(sorted[i].sample);
-        }
-        // each need once: sample numbers are unique in what the refinement makes
-        std::sort(samples.begin(), samples.end());
-        std::sort(samplesBefore.begin(), samplesBefore.end());
-        EXPECT_EQ(samples, samplesBefore) << what;
-        // needs of one pixel keep that pixel, whichever comes first
-        std::sort(needs.begin(), needs.end(),
-                  [](const detail::PixelNeed& a, const detail::PixelNeed& b) { return a.sample < b.sample; });
-        std::sort(sorted.begin(), sorted.end(),
-                  [](const detail::PixelNeed& a, const detail::PixelNeed& b) { return a.sample < b.sample; });
-        for (size_t i = 0; i < needs.size(); ++i) {
-            EXPECT_EQ(needs[i].y, sorted[i].y) << what;
-            EXPECT_EQ(needs[i].x, sorted[i].x) << what;
-        }
+// U090: the refinement keeps the source's own numbers of the pixels it needs (six bytes a position) and reads
+// them span by span in each band of rows, without the sorted list of all pixels. What an edge's analysis
+// then gets must be what the earlier pass put into its store, for every kind of source: the earlier lines
+// are the reference here, word for word, with every pixel read by itself.
+TEST(Detection, TheSamplesOfALineAreTheOnesTheEarlierPassStored) {
+    TempDir dir;
+    std::mt19937 rng(90);
+    struct Kind {
+        const char* name;
+        int channels, bits;
+        bool linear;
     };
-    check({}, "none");
-    check({{7, 3, 0}}, "one");
-    check({{5, 1, 0}, {5, 1, 1}, {5, 0, 2}, {5, 1, 3}}, "one row, one pixel three times");
-    for (const int rows : {1, 2, 64, 3000})
-        for (const int columns : {1, 5, 4000})
-            for (const size_t n : {2u, 17u, 1000u, 50000u}) {
-                std::vector<detail::PixelNeed> needs;
-                // rows far from zero, as in the lower part of a scan
-                for (size_t i = 0; i < n; ++i)
-                    needs.push_back({90000 + static_cast<int64_t>(rng() % static_cast<uint32_t>(rows)),
-                                     static_cast<int64_t>(rng() % static_cast<uint32_t>(columns)),
-                                     static_cast<uint32_t>(i)});
-                check(needs, std::to_string(rows) + " rows, " + std::to_string(columns) + " columns, " +
-                                 std::to_string(n) + " needs");
+    for (const Kind kind :
+         {Kind{"rgb8", 3, 8, false}, Kind{"rgb16", 3, 16, false}, Kind{"grey8", 1, 8, false},
+          Kind{"grey16", 1, 16, false}, Kind{"rgb16 linear", 3, 16, true}, Kind{"rgb8 linear", 3, 8, true}}) {
+        const int64_t w = 523, h = 391; // seven bands of 64 rows, the last one short
+        fk::test::TestTiffOptions opt;
+        opt.compression = COMPRESSION_LZW;
+        opt.rowsPerStrip = 16;
+        if (kind.linear) {
+            auto lin = Profile::linearized(Profile::sRGB());
+            ASSERT_TRUE(lin.ok());
+            opt.icc = lin->icc();
+        }
+        const auto p = dir / (std::string(kind.name) + ".tif");
+        const ImageBuffer img = fk::test::makePatternImage(w, h, kind.channels, kind.bits, 7);
+        fk::test::writeTestTiff(p, img, opt);
+        auto src = openTiff(p);
+        ASSERT_TRUE(src.ok());
+        const ImageInfo& info = (*src)->info();
+        ASSERT_EQ(detail::linearEncoded(info), kind.linear) << kind.name;
+
+        // spans as the refinement makes them, across the scan, out of it on every side, wholly outside, in
+        // one row, in one column, of one position and of none; some twice
+        std::vector<detail::ProfileSpan> spans;
+        std::uniform_real_distribution<double> ux(-40.0, static_cast<double>(w) + 40.0),
+            uy(-40.0, static_cast<double>(h) + 40.0), ua(0.0, 2 * std::numbers::pi);
+        for (int i = 0; i < 400; ++i) {
+            const double a = ua(rng);
+            const int half = 3 + static_cast<int>(rng() % 60);
+            spans.push_back({Vec2{ux(rng), uy(rng)}, Vec2{std::cos(a), std::sin(a)}, -half,
+                             2 * half + 1 + static_cast<int>(rng() % 50)});
+        }
+        spans.push_back({Vec2{100.5, 200.5}, Vec2{1, 0}, -30, 61});
+        spans.push_back({Vec2{100.5, 200.5}, Vec2{0, 1}, -30, 61});
+        spans.push_back({Vec2{100.5, 200.5}, Vec2{0, -1}, -300, 601});
+        spans.push_back({Vec2{-500, -500}, Vec2{0.6, 0.8}, -5, 11});
+        spans.push_back({Vec2{0, 0}, Vec2{-1, 0}, 0, 1});
+        spans.push_back({Vec2{static_cast<double>(w), static_cast<double>(h)}, Vec2{1, 0}, 0, 1});
+        spans.push_back({Vec2{10, 10}, Vec2{1, 0}, 0, 0});
+        spans.push_back(spans[3]);
+        spans.push_back(
+            {Vec2{261.2, 63.9}, Vec2{0, 1}, -1, 3}); // the last row of one band, the first of the next
+        spans.push_back({Vec2{50, static_cast<double>(h) - 1}, Vec2{0.8, 0.6}, -70, 141});
+
+        CancelToken cancel;
+        std::vector<uint16_t> values;
+        std::vector<double> reported;
+        ASSERT_TRUE(detail::readSpans(**src, spans, values, cancel, [&](double f, std::string_view) {
+                        reported.push_back(f);
+                    }).ok());
+        size_t total = 0;
+        for (const detail::ProfileSpan& sp : spans)
+            total += static_cast<size_t>(sp.count);
+        ASSERT_EQ(values.size(), 3 * total);
+        ASSERT_FALSE(reported.empty());
+        EXPECT_EQ(*std::max_element(reported.begin(), reported.end()), 1.0) << kind.name;
+
+        // --- the earlier pass, one pixel at a time ---
+        const int ch = info.channels;
+        const bool gray = ch <= 2;
+        const int bps = info.bytesPerSample();
+        const double normv = info.bitsPerSample == 16 ? 65535.0 : 255.0;
+        const bool linear = detail::linearEncoded(info);
+        std::vector<uint8_t> row(static_cast<size_t>(info.rowBytes()));
+        std::vector<detail::ProfileSample> got;
+        size_t at = 0, differ = 0;
+        for (const detail::ProfileSpan& sp : spans) {
+            detail::samplesOfSpan(sp, values.data() + 3 * at, info, linear, got);
+            ASSERT_EQ(got.size(), static_cast<size_t>(sp.count));
+            for (int k = 0; k < sp.count; ++k) {
+                const int t = sp.first + k;
+                const Vec2 pt = sp.base + sp.n * static_cast<double>(t);
+                const int64_t uxi = static_cast<int64_t>(std::floor(pt.x)),
+                              uyi = static_cast<int64_t>(std::floor(pt.y));
+                const int64_t x = std::clamp<int64_t>(uxi, 0, info.width - 1);
+                const int64_t y = std::clamp<int64_t>(uyi, 0, info.height - 1);
+                const bool outside = uxi != x || uyi != y;
+                const float tau =
+                    static_cast<float>(outside ? t : dot(Vec2{x + 0.5, y + 0.5} - sp.base, sp.n));
+                ASSERT_TRUE((*src)->readRows(y, 1, 0, info.width, row.data(), row.size()).ok());
+                const uint8_t* px = row.data() + static_cast<size_t>(x) * ch * bps;
+                float v[3];
+                for (int c = 0; c < (gray ? 1 : 3); ++c) {
+                    if (bps == 1)
+                        v[c] = static_cast<float>(px[c] / normv);
+                    else {
+                        uint16_t u;
+                        std::memcpy(&u, px + c * 2, 2);
+                        v[c] = static_cast<float>(u / normv);
+                    }
+                }
+                if (gray) v[1] = v[2] = v[0];
+                if (linear)
+                    for (float& f : v)
+                        f = detail::encodeSrgb(f);
+                const detail::ProfileSample& g = got[static_cast<size_t>(k)];
+                if (std::memcmp(g.v, v, sizeof(v)) != 0 || std::memcmp(&g.tau, &tau, sizeof(tau)) != 0 ||
+                    g.outside != outside)
+                    ++differ;
             }
-    // the lines across a side: runs of neighbouring pixels, already in order or in reverse
-    std::vector<detail::PixelNeed> runs;
-    for (int line = 0; line < 200; ++line)
-        for (int t = 0; t < 41; ++t)
-            runs.push_back(
-                {line % 2 == 0 ? 100 + t : 140 - t, 50 + 3 * line, static_cast<uint32_t>(runs.size())});
-    check(runs, "lines across a side");
+            at += static_cast<size_t>(sp.count);
+        }
+        EXPECT_EQ(differ, 0u) << kind.name << ": samples that are not the earlier ones, of " << total;
+    }
+}
+
+// U090, #112: a scan with a linear tone curve is refined on its sRGB-encoded values, and the refinement is
+// told so once for all its lines. A dim print on a dark table has a sixth of the contrast in linear numbers,
+// too little for an edge: the refinement of the linear scan must find the edges it finds in the same picture
+// stored sRGB-encoded.
+TEST(Detection, RefinementOfALinearScanFindsTheEdgesOfTheEncodedOne) {
+    TempDir dir;
+    Scene s;
+    s.wMm = 90;
+    s.hMm = 120;
+    s.bg = 0.05;
+    Card c;
+    c.cx = 45 * pxPerMm(s);
+    c.cy = 60 * pxPerMm(s);
+    c.angleDeg = 3;
+    c.frame = {0.16, 0.16, 0.16};
+    c.darkImage = true;
+    s.cards.push_back(c);
+    const ImageBuffer encoded = render(s);
+    ImageBuffer linear = std::move(ImageBuffer::create(encoded.width(), encoded.height(), 3, 16).value());
+    for (int64_t y = 0; y < encoded.height(); ++y)
+        for (int64_t i = 0; i < encoded.width() * 3; ++i) {
+            const double v = encoded.row(y)[i] / 255.0;
+            const double lin = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            const auto u = static_cast<uint16_t>(std::lround(lin * 65535.0));
+            std::memcpy(linear.row(y) + i * 2, &u, 2);
+        }
+    fk::test::TestTiffOptions o;
+    o.dpi = s.dpi;
+    o.compression = COMPRESSION_LZW;
+    fk::test::writeTestTiff(dir / "encoded.tif", encoded, o);
+    auto lin = Profile::linearized(Profile::sRGB());
+    ASSERT_TRUE(lin.ok());
+    o.icc = lin->icc();
+    fk::test::writeTestTiff(dir / "linear.tif", linear, o);
+
+    const auto quad = [&](double x, double y, double w, double h, double grow, Vec2 shift) {
+        std::array<Vec2, 4> q{toScan(s, c, x, y), toScan(s, c, x + w, y), toScan(s, c, x + w, y + h),
+                              toScan(s, c, x, y + h)};
+        const Vec2 mid = (q[0] + q[2]) * 0.5;
+        for (Vec2& v : q)
+            v = mid + (v - mid) * grow + shift;
+        return Shape::fromQuad(normalizeQuad(q));
+    };
+    DetectedItem start;
+    start.outer = quad(0, 0, c.w, c.h, 1.012, {1.5, -1.0});
+    start.inner = quad(c.ix, c.iy, c.iw, c.ih, 0.99, {-1.0, 1.5});
+    start.innerConfidence = 0.7;
+    start.cornerRadiusPx = 1.5 * s.dpi / 25.4;
+    CancelToken cancel;
+    const auto refined = [&](const char* name, bool isLinear, detail::RefineStats& st) {
+        auto src = openTiff(dir / name);
+        EXPECT_TRUE(src.ok());
+        EXPECT_EQ(detail::linearEncoded((*src)->info()), isLinear) << name;
+        std::vector<DetectedItem> items{start};
+        std::vector<detail::RefineStats> stats;
+        EXPECT_TRUE(detail::refineItems(**src, items, s.dpi, 4, 1.0, stats, cancel, {}).ok());
+        st = stats[0];
+        return items[0];
+    };
+    detail::RefineStats se, sl;
+    const DetectedItem e = refined("encoded.tif", false, se), l = refined("linear.tif", true, sl);
+    ASSERT_TRUE(se.measured);
+    EXPECT_GT(se.validFraction, 0.9);
+    EXPECT_TRUE(sl.measured) << "the linear scan was read in linear numbers";
+    EXPECT_NEAR(sl.validFraction, se.validFraction, 0.02);
+    EXPECT_NEAR(sl.contrast, se.contrast, 0.05 * se.contrast);
+    for (size_t k = 0; k < 4; ++k)
+        EXPECT_LT(norm(l.outer.quad.p[k] - e.outer.quad.p[k]), 0.5) << "corner " << k;
+}
+
+// U090: the bands of the pass are read several at a time on a large source. Every position lies in exactly
+// one band, so the numbers must be those of one reader that takes the bands in turn.
+TEST(Detection, SpansReadByOneReaderOrSeveralAreTheSame) {
+    TempDir dir;
+    fk::test::TestTiffOptions strips;
+    strips.compression = COMPRESSION_LZW;
+    strips.rowsPerStrip = 16;
+    const auto p = dir / "large.tif";
+    fk::test::writeTestTiff(p, fk::test::makePatternImage(3000, 2400, 3, 16, 5), strips); // 43 MB decoded
+    std::mt19937 rng(91);
+    std::vector<detail::ProfileSpan> spans;
+    std::uniform_real_distribution<double> ux(-20.0, 3020.0), uy(-20.0, 2420.0),
+        ua(0.0, 2 * std::numbers::pi);
+    for (int i = 0; i < 6000; ++i) {
+        const double a = ua(rng);
+        spans.push_back({Vec2{ux(rng), uy(rng)}, Vec2{std::cos(a), std::sin(a)}, -32, 159});
+    }
+    CancelToken cancel;
+    auto src = openTiff(p);
+    ASSERT_TRUE(src.ok());
+    const uint64_t before = detail::siblingReadersOpened();
+    std::vector<uint16_t> several;
+    ASSERT_TRUE(detail::readSpans(**src, spans, several, cancel, {}).ok());
+    if (detail::decodeThreadsFor(1ull << 30) > 1) { // not on a machine with two threads
+        EXPECT_GT(detail::siblingReadersOpened(), before)
+            << "the pass was not large enough for several readers";
+    }
+    // one reader: a source that holds the whole picture is read by the caller alone (U086)
+    auto heldSrc = openTiff(p);
+    ASSERT_TRUE(heldSrc.ok());
+    const size_t rowBytes = static_cast<size_t>((*heldSrc)->info().rowBytes());
+    std::vector<uint8_t> rows(rowBytes * 64);
+    for (int64_t y = 0; y < 2400; y += 64)
+        ASSERT_TRUE(
+            (*heldSrc)->readRows(y, std::min<int64_t>(64, 2400 - y), 0, 3000, rows.data(), rowBytes).ok());
+    const uint64_t between = detail::siblingReadersOpened();
+    std::vector<uint16_t> one;
+    ASSERT_TRUE(detail::readSpans(**heldSrc, spans, one, cancel, {}).ok());
+    EXPECT_EQ(detail::siblingReadersOpened(), between);
+    EXPECT_TRUE(several == one);
 }
 
 // U089: the line of a card's side in a photo is the one with the most outline points near it. The count of a

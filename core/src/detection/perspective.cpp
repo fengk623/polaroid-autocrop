@@ -575,8 +575,14 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
         }
         return x.inner;
     };
+    // A straightened card is as large as the card in the photo, and every thread that reads cards has one:
+    // it counts in the memory budget while it is there (U090).
+    const auto held = [](const LabImage& flat) {
+        return accountBytes(MemCategory::other, flat.v.size() * sizeof(float));
+    };
     const auto complete = [&](Reading& x) {
         const LabImage flat = flatOf(x);
+        const auto counted = held(flat);
         readCardRound(flat, x.r, 1.0 / x.pxPerMm, roundCellOf(x), x.c);
     };
 
@@ -610,6 +616,7 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
             x.r.c = {static_cast<double>(x.border) + x.r.w / 2, static_cast<double>(x.border) + x.r.h / 2};
             {
                 const LabImage flat = flatOf(x);
+                const auto counted = held(flat);
                 // the reading as it was before U088, search and all, stays as the reference of the tests
                 x.c = roundSearchWhenNeeded()
                           ? readCardStart(flat, x.r, 1.0 / x.pxPerMm)

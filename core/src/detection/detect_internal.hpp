@@ -177,15 +177,37 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
 /// first (#145). Where two fit almost equally well, the print says so and is less sure.
 void typeByLayout(DetectedItem& it, SizeI photo);
 
-/// A pixel of the file that the refinement reads, and the sample it is for.
-struct PixelNeed {
-    int64_t y, x;
-    uint32_t sample; ///< global sample index
+/// A row of pixels across an edge that the refinement reads: `count` positions, the k-th at
+/// `base + n * (first + k)`.
+struct ProfileSpan {
+    Vec2 base{}, n{};
+    int first = 0, count = 0;
 };
-/// Orders the needs by row and, within a row, by column, as the pass through the file takes them. Which of
-/// two needs of one pixel comes first is not fixed (both get that pixel). Rows are counted instead of
-/// compared (U089): sorting all needs by comparison took 7 % of the detection of a phone photo.
-void sortByRowAndColumn(std::vector<PixelNeed>& needs);
+/// The pixel of the scan for a position, and whether the position itself lies outside the scan (it then
+/// stands for the nearest pixel of the scan).
+struct SpanPixel {
+    int64_t x = 0, y = 0;
+    bool outside = false;
+};
+SpanPixel pixelOf(const ProfileSpan& span, int k, const ImageInfo& info);
+/// The source's own numbers at every position of the spans, three for each (of a grey source the first one
+/// only, the other two stay 0; an 8-bit number as it is), the spans one after the other. One pass through
+/// the rows of the source, in bands of 64 rows from each first row that is needed, several bands at a time
+/// where the source allows. U090: the pass kept a sorted list of all pixels and a converted value for each,
+/// 44 bytes a position (141 MB for the 20 outlines of a 1200 dpi flatbed scan with the perspective option
+/// on); the six bytes here are converted when a line is analysed, and nothing is sorted.
+Status readSpans(ImageSource& src, const std::vector<ProfileSpan>& spans, std::vector<uint16_t>& values,
+                 const CancelToken& cancel, const ProgressFn& progress);
+/// A position of a span as the analysis of an edge reads it.
+struct ProfileSample {
+    float v[3];           ///< sRGB-encoded, 0..1 (a grey source: three times its value)
+    float tau;            ///< projection of the pixel centre on the span's `n`, relative to `base`
+    bool outside = false; ///< the position lies outside the scan (the value repeats the border pixel)
+};
+/// The samples of a span from the numbers that readSpans gave for it (three a position). `linear`: what
+/// linearEncoded says of the source (it opens the profile, so it is asked once for all spans).
+void samplesOfSpan(const ProfileSpan& span, const uint16_t* numbers, const ImageInfo& info, bool linear,
+                   std::vector<ProfileSample>& out);
 
 /// The line through two of up to 40 of the points `near` (every k-th of them, at least 0.3 `len` apart and
 /// within 26° of `side`) that has the most points within 1.5 px; of lines with as many, the first; `side`

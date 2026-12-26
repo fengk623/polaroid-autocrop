@@ -225,6 +225,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - With perspective correction on, prints are found faster again (three prints in a 12 MP photo: 1.9 s →
   1.7 s; 42 small prints: 3.5 s → 2.6 s): the straight lines of each outline are found with less work, and
   the pixels read for the exact edges are put in order by counting. The results are the same.
+- With perspective correction on, a large flatbed scan needs less memory (four prints at 1200 dpi: 539 MB → 451 MB
+  at the peak, and 5.7 s → 4.9 s): the last step kept 44 bytes for every pixel it reads along the edges of every outline it tries,
+  and keeps 6 now. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

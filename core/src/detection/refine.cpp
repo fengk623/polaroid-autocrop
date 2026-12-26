@@ -15,34 +15,127 @@
 
 namespace fk::detail {
 
-void sortByRowAndColumn(std::vector<PixelNeed>& needs) {
-    if (needs.empty()) return;
-    int64_t lo = needs[0].y, hi = lo;
-    for (const PixelNeed& n : needs) {
-        lo = std::min(lo, n.y);
-        hi = std::max(hi, n.y);
-    }
-    // where each row's needs begin, by counting them
-    std::vector<size_t> begin(static_cast<size_t>(hi - lo) + 2, 0);
-    for (const PixelNeed& n : needs)
-        ++begin[static_cast<size_t>(n.y - lo) + 1];
-    for (size_t r = 1; r < begin.size(); ++r)
-        begin[r] += begin[r - 1];
-    // each need is swapped into the next free place of its row, without a second copy of them
-    std::vector<size_t> next(begin.begin(), begin.end() - 1);
-    for (size_t r = 0; r + 1 < begin.size(); ++r)
-        while (next[r] < begin[r + 1]) {
-            PixelNeed& n = needs[next[r]];
-            const size_t row = static_cast<size_t>(n.y - lo);
-            if (row == r)
-                ++next[r];
-            else
-                std::swap(n, needs[next[row]++]);
+SpanPixel pixelOf(const ProfileSpan& span, int k, const ImageInfo& info) {
+    const Vec2 p = span.base + span.n * static_cast<double>(span.first + k);
+    const int64_t ux = static_cast<int64_t>(std::floor(p.x)), uy = static_cast<int64_t>(std::floor(p.y));
+    SpanPixel at;
+    at.x = std::clamp<int64_t>(ux, 0, info.width - 1);
+    at.y = std::clamp<int64_t>(uy, 0, info.height - 1);
+    at.outside = ux != at.x || uy != at.y;
+    return at;
+}
+
+Status readSpans(ImageSource& src, const std::vector<ProfileSpan>& spans, std::vector<uint16_t>& values,
+                 const CancelToken& cancel, const ProgressFn& progress) {
+    const ImageInfo& info = src.info();
+    constexpr int64_t kBand = 64;
+    // where each span's numbers begin, the rows it lies in, and how many positions each row of the scan has
+    std::vector<size_t> offset(spans.size());
+    std::vector<int64_t> top(spans.size()), bottom(spans.size());
+    std::vector<uint32_t> inRow(static_cast<size_t>(info.height), 0);
+    size_t total = 0;
+    for (size_t i = 0; i < spans.size(); ++i) {
+        offset[i] = total;
+        total += static_cast<size_t>(spans[i].count);
+        for (int k = 0; k < spans[i].count; ++k) {
+            const int64_t y = pixelOf(spans[i], k, info).y;
+            ++inRow[static_cast<size_t>(y)];
+            top[i] = k == 0 ? y : std::min(top[i], y);
+            bottom[i] = k == 0 ? y : std::max(bottom[i], y);
         }
-    for (size_t r = 0; r + 1 < begin.size(); ++r)
-        std::sort(needs.begin() + static_cast<std::ptrdiff_t>(begin[r]),
-                  needs.begin() + static_cast<std::ptrdiff_t>(begin[r + 1]),
-                  [](const PixelNeed& a, const PixelNeed& b) { return a.x < b.x; });
+    }
+    values.assign(3 * total, 0);
+    // bands: each starts at the first row that is needed and not yet read
+    struct Band {
+        int64_t y0 = 0, rows = 0;
+        size_t positions = 0;
+        std::vector<uint32_t> spans; ///< those with a position in it
+    };
+    std::vector<Band> bands;
+    for (int64_t y = 0; y < info.height;) {
+        if (inRow[static_cast<size_t>(y)] == 0) {
+            ++y;
+            continue;
+        }
+        Band b;
+        b.y0 = y;
+        b.rows = std::min<int64_t>(kBand, info.height - y);
+        for (; y < b.y0 + b.rows; ++y)
+            b.positions += inRow[static_cast<size_t>(y)];
+        bands.push_back(std::move(b));
+    }
+    for (size_t i = 0; i < spans.size(); ++i) {
+        if (spans[i].count <= 0) continue;
+        // the band of the span's first row, then every band down to its last row
+        auto b = std::upper_bound(bands.begin(), bands.end(), top[i],
+                                  [](int64_t y, const Band& band) { return y < band.y0; });
+        for (--b; b != bands.end() && b->y0 <= bottom[i]; ++b)
+            b->spans.push_back(static_cast<uint32_t>(i));
+    }
+
+    const int ch = info.channels;
+    const bool gray = ch <= 2;
+    const int bps = info.bytesPerSample();
+    // Contiguous groups of bands are read in parallel with one reader each (perf audit #4); every position
+    // lies in exactly one band, so the numbers are those of a serial pass.
+    const uint64_t decodeBytes = static_cast<uint64_t>(bands.size()) * kBand * info.rowBytes();
+    const int wanted = detail::decodeThreadsFor(decodeBytes, src);
+    std::mutex progressMutex;
+    size_t done = 0;
+    return detail::runPartsInParallel(
+        src, wanted,
+        [&](ImageSource& reader, int part, int parts, const std::function<bool()>& stopped) -> Status {
+            const auto groups = detail::splitRange(static_cast<int64_t>(bands.size()), parts, 1);
+            auto rowsOfBand = AccountedBuffer::allocate(MemCategory::band, info.rowBytes() * kBand);
+            if (!rowsOfBand) return rowsOfBand.error();
+            for (int64_t b = groups[part]; b < groups[part + 1]; ++b) {
+                if (cancel.cancelled()) return cancelledError();
+                if (stopped()) return {};
+                const Band& band = bands[static_cast<size_t>(b)];
+                FK_TRY(
+                    reader.readRows(band.y0, band.rows, 0, info.width, rowsOfBand->data(), info.rowBytes()));
+                for (const uint32_t i : band.spans) {
+                    uint16_t* out = values.data() + 3 * offset[i];
+                    for (int k = 0; k < spans[i].count; ++k, out += 3) {
+                        const SpanPixel at = pixelOf(spans[i], k, info);
+                        if (at.y < band.y0 || at.y >= band.y0 + band.rows) continue;
+                        const uint8_t* px = rowsOfBand->data() +
+                                            static_cast<size_t>(at.y - band.y0) * info.rowBytes() +
+                                            static_cast<size_t>(at.x) * ch * bps;
+                        for (int c = 0; c < (gray ? 1 : 3); ++c) {
+                            if (bps == 1)
+                                out[c] = px[c];
+                            else
+                                std::memcpy(&out[c], px + c * 2, 2);
+                        }
+                    }
+                }
+                std::lock_guard<std::mutex> lk(progressMutex);
+                done += band.positions;
+                report(progress, static_cast<double>(done) / static_cast<double>(total), "refine");
+            }
+            return {};
+        });
+}
+
+void samplesOfSpan(const ProfileSpan& span, const uint16_t* numbers, const ImageInfo& info, bool linear,
+                   std::vector<ProfileSample>& out) {
+    const bool gray = info.channels <= 2;
+    const double normv = info.bitsPerSample == 16 ? 65535.0 : 255.0;
+    out.resize(static_cast<size_t>(span.count));
+    for (int k = 0; k < span.count; ++k, numbers += 3) {
+        ProfileSample& s = out[static_cast<size_t>(k)];
+        const SpanPixel at = pixelOf(span, k, info);
+        s.outside = at.outside;
+        s.tau = static_cast<float>(s.outside ? span.first + k
+                                             : dot(Vec2{at.x + 0.5, at.y + 0.5} - span.base, span.n));
+        for (int c = 0; c < (gray ? 1 : 3); ++c)
+            s.v[c] = static_cast<float>(numbers[c] / normv);
+        if (gray) s.v[1] = s.v[2] = s.v[0];
+        if (linear)
+            for (float& x : s.v)
+                x = encodeSrgb(x);
+    }
 }
 
 namespace {
@@ -67,13 +160,7 @@ struct ProfileLine {
     size_t offset = 0; ///< index of the first sample in the value store
 };
 
-using Need = PixelNeed;
-
-struct Sample {
-    float v[3];
-    float tau;            ///< projection of the pixel centre on the line normal, relative to base
-    bool outside = false; ///< the position lies outside the scan (the value repeats the border pixel)
-};
+using Sample = ProfileSample;
 
 double medianOf(std::vector<double> v) {
     return cv::median(std::move(v));
@@ -431,95 +518,27 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
         }
     }
 
-    // ---- 2. pixel needs, sorted by row ----
-    std::vector<Need> needs;
+    // ---- 2. the pixels of the lines, read in one increasing-row pass ----
+    std::vector<ProfileSpan> spans;
+    spans.reserve(lines.size());
     size_t total = 0;
     for (auto& l : lines) {
         l.offset = total;
         total += static_cast<size_t>(2 * l.half + 1 + l.extraIn);
+        spans.push_back({l.base, l.n, -l.half, 2 * l.half + 1 + l.extraIn});
     }
-    std::vector<Sample> samples(total);
-    needs.reserve(total);
-    for (const auto& l : lines) {
-        for (int t = -l.half; t <= l.half + l.extraIn; ++t) {
-            const Vec2 p = l.base + l.n * static_cast<double>(t);
-            const int64_t ux = static_cast<int64_t>(std::floor(p.x)),
-                          uy = static_cast<int64_t>(std::floor(p.y));
-            const int64_t x = std::clamp<int64_t>(ux, 0, info.width - 1);
-            const int64_t y = std::clamp<int64_t>(uy, 0, info.height - 1);
-            const size_t idx = l.offset + static_cast<size_t>(t + l.half);
-            samples[idx].outside = ux != x || uy != y;
-            samples[idx].tau =
-                static_cast<float>(samples[idx].outside ? t : dot(Vec2{x + 0.5, y + 0.5} - l.base, l.n));
-            needs.push_back({y, x, static_cast<uint32_t>(idx)});
-        }
-    }
-    sortByRowAndColumn(needs);
+    const auto held = accountBytes(MemCategory::other, 3 * total * sizeof(uint16_t));
+    std::vector<uint16_t> values;
+    FK_TRY(detail::readSpans(src, spans, values, cancel, progress));
 
-    // ---- 3. one increasing-row pass ----
-    const int ch = info.channels;
-    const bool gray = ch <= 2;
-    const int bps = info.bytesPerSample();
-    const double normv = info.bitsPerSample == 16 ? 65535.0 : 255.0;
-    constexpr int64_t kBand = 64;
-    // bands of the serial pass: [first need, end need) starting at the first needed row
-    std::vector<std::pair<size_t, size_t>> bands;
-    for (size_t ni = 0; ni < needs.size();) {
-        const int64_t y0 = needs[ni].y;
-        const int64_t rows = std::min<int64_t>(kBand, info.height - y0);
-        size_t e = ni;
-        while (e < needs.size() && needs[e].y < y0 + rows)
-            ++e;
-        bands.emplace_back(ni, e);
-        ni = e;
-    }
-    // Same bands, split into contiguous groups read in parallel with one reader each (perf audit #4); every
-    // sample is written by exactly one band, so the samples are identical to the serial pass.
-    const uint64_t decodeBytes = static_cast<uint64_t>(bands.size()) * kBand * info.rowBytes();
-    const int wanted = detail::decodeThreadsFor(decodeBytes, src);
-    std::mutex progressMutex;
-    size_t needsDone = 0;
+    // ---- 3. a line's samples as the analysis reads them ----
     const bool linear = detail::linearEncoded(info); // #112
-    auto passSt = detail::runPartsInParallel(
-        src, wanted,
-        [&](ImageSource& reader, int part, int parts, const std::function<bool()>& stopped) -> Status {
-            const auto groups = detail::splitRange(static_cast<int64_t>(bands.size()), parts, 1);
-            auto band = AccountedBuffer::allocate(MemCategory::band, info.rowBytes() * kBand);
-            if (!band) return band.error();
-            for (int64_t b = groups[part]; b < groups[part + 1]; ++b) {
-                if (cancel.cancelled()) return cancelledError();
-                if (stopped()) return {};
-                const auto [first, last] = bands[static_cast<size_t>(b)];
-                const int64_t y0 = needs[first].y;
-                const int64_t rows = std::min<int64_t>(kBand, info.height - y0);
-                FK_TRY(reader.readRows(y0, rows, 0, info.width, band->data(), info.rowBytes()));
-                for (size_t ni = first; ni < last; ++ni) {
-                    const Need& nd = needs[ni];
-                    const uint8_t* px = band->data() + static_cast<size_t>(nd.y - y0) * info.rowBytes() +
-                                        static_cast<size_t>(nd.x) * ch * bps;
-                    float v[3];
-                    for (int c = 0; c < (gray ? 1 : 3); ++c) {
-                        if (bps == 1)
-                            v[c] = static_cast<float>(px[c] / normv);
-                        else {
-                            uint16_t t;
-                            std::memcpy(&t, px + c * 2, 2);
-                            v[c] = static_cast<float>(t / normv);
-                        }
-                    }
-                    if (gray) v[1] = v[2] = v[0];
-                    if (linear)
-                        for (float& x : v)
-                            x = detail::encodeSrgb(x);
-                    std::memcpy(samples[nd.sample].v, v, sizeof(v));
-                }
-                std::lock_guard<std::mutex> lk(progressMutex);
-                needsDone += last - first;
-                report(progress, static_cast<double>(needsDone) / needs.size(), "refine");
-            }
-            return {};
-        });
-    if (!passSt) return passSt.error();
+    std::vector<Sample> profile;
+    const auto samplesOf = [&](const ProfileLine& l) -> const Sample* {
+        samplesOfSpan({l.base, l.n, -l.half, 2 * l.half + 1 + l.extraIn}, values.data() + 3 * l.offset, info,
+                      linear, profile);
+        return profile.data();
+    };
 
     // ---- 4. analysis per item ----
     for (size_t i = 0; i < items.size(); ++i) {
@@ -544,8 +563,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 double C = 0, noise = 1;
                 bool atBorder = false, truncated = false;
                 std::array<double, 3> paper{};
-                analyseOuter(&samples[l.offset], 2 * l.half + 1 + l.extraIn, 0, C, noise, 3, rampMin,
-                             atBorder, truncated, paper);
+                analyseOuter(samplesOf(l), 2 * l.half + 1 + l.extraIn, 0, C, noise, 3, rampMin, atBorder,
+                             truncated, paper);
                 if (!truncated && !std::isnan(C)) cs.push_back(C);
             }
             if (!cs.empty()) itemC = cv::median(cs);
@@ -579,7 +598,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 if (l.item != i || l.kind != Kind::outer || l.side != s) continue;
                 ++linesTotal;
                 OuterHit h{&l, 0, 0, 1, false, false, {}};
-                h.tau = analyseOuter(&samples[l.offset], 2 * l.half + 1 + l.extraIn, itemC, h.C, h.noise, 3,
+                h.tau = analyseOuter(samplesOf(l), 2 * l.half + 1 + l.extraIn, itemC, h.C, h.noise, 3,
                                      rampMin, h.atBorder, h.truncated, h.paper);
                 if (h.noise > 0 && !std::isnan(h.C)) contrasts.push_back(h.C / h.noise);
                 hits.push_back(h);
@@ -735,7 +754,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                     ++innerTotal;
                     double C = 0, noise = 1;
                     // orientation: inner normal points into the image; frame is at τ < 0
-                    const double tau = analyse(&samples[l.offset], 2 * l.half + 1, C, noise, 2);
+                    const double tau = analyse(samplesOf(l), 2 * l.half + 1, C, noise, 2);
                     if (std::isnan(tau)) continue;
                     ++innerValid;
                     pts.push_back(l.base + l.n * tau);
@@ -777,7 +796,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 if (l.item != i || l.kind != Kind::innerCircle) continue;
                 ++innerTotal;
                 double C = 0, noise = 1;
-                const double tau = analyse(&samples[l.offset], 2 * l.half + 1, C, noise, 2);
+                const double tau = analyse(samplesOf(l), 2 * l.half + 1, C, noise, 2);
                 if (std::isnan(tau)) continue;
                 ++innerValid;
                 pts.push_back(l.base + l.n * tau);
