@@ -50,6 +50,8 @@
 # the size of an Instax Mini, is left out as well (#144).
 # mosaic-0003-500-tag800: a 500 px copy with its scanner's 800 dpi tag, at which the whole file is 16 mm long: the tag is
 # not believed (#167).
+# mosaic-0001-1800-q80: pale frames on white in a JPEG whose coarse colours make the ground noisy (#138; people
+# pixelated).
 # synthetic-page-of-text-1400: a sheet with lines of text on a dark ground is no sure print (#166).
 # photo-small-cards-1800: prints of 285 px on wood (a person pixelated): one outline comes out 7 % too large, and is
 # no surer of its film type than the others ("allunsure" = with --perspective, every print below 0.6; #142).
@@ -64,6 +66,7 @@ set(cases
   "synthetic-instax-wide-black-dark-u.jpg|1|instax_wide|nofill"
   "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
   "synthetic-polaroid-round-black-dark-e5.jpg|1|polaroid_round"
+  "mosaic-0001-1800-q80.jpg|4|polaroid_600"
   "mosaic-0003-500-tag800.jpg|4|polaroid_600"
   "synthetic-page-of-text-1400.jpg|1|-|allunsure"
   "photo-two-cut-1200.jpg|2|polaroid_600|persp"

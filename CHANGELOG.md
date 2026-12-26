@@ -213,8 +213,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Small copies of a scan that kept the scanner's resolution tag show their prints again, and fewer prints are missed in
   files of up to 1000 px (#167).
 - Small files with grain or sensor noise: when a print is unsure or none is found, the search runs again on smoothed
-  pixels. Clearly visible prints were missed or boxed wrongly.
-- The arrow keys move a focused slider instead of stepping to the next print.
+  pixels. Clearly visible prints were missed or boxed wrongly. The same for larger files with a noisy ground: prints
+  with a pale frame on white were lost in some JPEG copies of a scan (#138).
+- The arrow keys move a focused slider instead of stepping to the next print; Home and End go to its ends.
 - Library: several files can be selected in the scans view (Ctrl/⌘ or Shift + click, Select All), so the photo source
   of many files is set at once (#161). The Edit panel's source controls act on the files of all selected prints (#162),
   and files that differ say so instead of showing one file's values (#163).

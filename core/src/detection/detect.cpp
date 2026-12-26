@@ -2344,8 +2344,10 @@ InsideCard cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
                : InsideCard::no;
 }
 
+/// `noise`: the ground's noise, from stage A.
 Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                        const CancelToken& cancel, const ProgressFn& progress) {
+                                        const CancelToken& cancel, const ProgressFn& progress,
+                                        double& noise) {
     const ImageInfo& info = src.info();
     if (params.dpiOverride > 0 || params.tmpl) return detectWithDpi(src, proxy, params, cancel, progress);
     // too small for any pass: the one pass says so
@@ -2353,6 +2355,7 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     // U072: stage A does not depend on the resolution; it is computed once for the pass at the tag, the
     // measured search, the shrunk-scan check and the sharp-print fallback (it was computed for each of them)
     StageA pre = stageA(proxy);
+    noise = pre.bg.noise;
     if (cancel.cancelled()) return cancelledError();
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
@@ -2920,6 +2923,11 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
 } // namespace
 
 namespace {
+/// Above this noise the background model may have taken pale frames on a white ground for ground: a JPEG's
+/// coarse colours do that (1.6 to 1.9 in copies of img20260702_0001 whose prints were lost; at most 1.4 in
+/// the scans that are read well).
+constexpr double kNoisyGround = 1.2;
+
 /// Whether the pixels of the proxy differ from their neighbours nearly everywhere: grain or sensor noise that
 /// no reduction has averaged out (a small file). Half of the neighbours differ by 1 of 255 or more then.
 bool grainy(const Proxy& proxy) {
@@ -3082,8 +3090,8 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).
 Result<DetectionResult> detectUpright(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                      const CancelToken& cancel, const ProgressFn& progress) {
-    auto r = detectEveryPass(src, proxy, params, cancel, progress);
+                                      const CancelToken& cancel, const ProgressFn& progress, double& noise) {
+    auto r = detectEveryPass(src, proxy, params, cancel, progress, noise);
     if (r && params.dpiOverride <= 0 && !params.tmpl) typeAllByLayout(*r, src.info());
     return r;
 }
@@ -3092,7 +3100,8 @@ Result<DetectionResult> detectUpright(ImageSource& src, const Proxy& proxy, cons
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                      const CancelToken& cancel, const ProgressFn& progress) {
     const auto t0 = std::chrono::steady_clock::now();
-    auto r = detectUpright(src, proxy, params, cancel, progress);
+    double noise = 0;
+    auto r = detectUpright(src, proxy, params, cancel, progress, noise);
     if (r && !params.tmpl) {
         std::vector<DetectedItem> tilted;
         if (params.perspective && proxy.width >= 16 && proxy.height >= 16) {
@@ -3104,8 +3113,9 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             tilted = std::move(*found);
         }
         // Grain speckles the masks: cards that stand out clearly grow together with it or are missed. When a
-        // grainy file leaves a print unsure or gives none, a smoothed proxy is tried; it must show clearly
-        // more. (Not for a photo taken at an angle: what the search for rectangles finds there is replaced.)
+        // grainy file leaves a print unsure or gives none, or the ground is noisy, a smoothed proxy
+        // is tried; it must show clearly more. (Not for a photo taken at an angle: what the search for
+        // rectangles finds there is replaced.)
         const bool allSure =
             !r->items.empty() && std::all_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
                 return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
@@ -3115,9 +3125,9 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             return t.confidence >= 0.5 && gives(t, "perspective");
         });
         std::optional<Proxy> soft;
-        if (!allSure && !atAnAngle && (small || grainy(proxy))) {
+        if (!allSure && !atAnAngle && (small || noise > kNoisyGround || grainy(proxy))) {
             soft = smoothed(proxy);
-            auto calm = detectUpright(src, *soft, params, cancel, {});
+            auto calm = detectUpright(src, *soft, params, cancel, {}, noise);
             if (!calm && calm.error().code == Errc::cancelled) return calm;
             // (one print that is the whole file gives way to several prints only)
             const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");

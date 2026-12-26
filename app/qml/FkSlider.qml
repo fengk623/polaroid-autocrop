@@ -9,7 +9,16 @@ Slider {
     // the arrow keys move a focused slider; elsewhere they step through the prints (Main.qml's shortcuts)
     Keys.onShortcutOverride: (e) => {
         if (e.modifiers === Qt.NoModifier || e.modifiers === Qt.KeypadModifier)
-            e.accepted = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(e.key)
+            e.accepted = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].includes(e.key)
+    }
+    // Qt's slider knows the arrow keys only
+    Keys.onPressed: (e) => {
+        if (e.key !== Qt.Key_Home && e.key !== Qt.Key_End) return
+        e.accepted = true
+        const to = e.key === Qt.Key_Home ? from : s.to
+        if (value === to) return
+        value = to
+        moved()
     }
     onMoved: if (!pressed) settled(value)
     onPressedChanged: if (!pressed) settled(value)
