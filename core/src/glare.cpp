@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <numeric>
 
 namespace fk {
@@ -75,6 +76,108 @@ Grid blurred(const Grid& g, double sigma) {
     };
     return pass(pass(g, true), false);
 }
+
+/// How dark the darkest things around each place are, and how much that says. Reflected light lifts the dark
+/// ones; an even part of the picture (a sky) has none, and says nothing about it.
+struct Detail {
+    Grid dark, weight;
+};
+constexpr size_t kPerCell = static_cast<size_t>(kSub) * kSub;
+
+Detail detailOf(const Shape& picture, const std::vector<float>& darkest, int around) {
+    Grid dark(static_cast<size_t>(kGrid) * kGrid), bright(dark.size());
+    std::vector<float> v;
+    for (size_t c = 0; c < dark.size(); ++c) {
+        const auto from = darkest.begin() + static_cast<std::ptrdiff_t>(c * kPerCell);
+        v.assign(from, from + static_cast<std::ptrdiff_t>(kPerCell));
+        dark[c] = static_cast<float>(quantile(v, 0.08));
+        bright[c] = static_cast<float>(quantile(v, 0.92));
+    }
+    dark = quantileAround(dark, around, 0.06);
+    bright = quantileAround(bright, around, 0.90);
+    Grid weight(dark.size());
+    for (size_t c = 0; c < dark.size(); ++c) {
+        const double t = std::clamp((bright[c] - dark[c] - 0.12) / 0.23, 0.0, 1.0);
+        weight[c] = static_cast<float>(t * t + 1e-4);
+        if (picture.kind == ShapeKind::ellipse) {
+            const double x = (static_cast<double>(c % kGrid) + 0.5) / kGrid - 0.5,
+                         y = (static_cast<double>(c / kGrid) + 0.5) / kGrid - 0.5;
+            if (std::hypot(x, y) > 0.46) weight[c] = 0; // the frame in the corners of the box
+        }
+    }
+    return {std::move(dark), std::move(weight)};
+}
+
+/// The darkness that `share` of the weight of `cells` does not exceed.
+double darkLevel(const Detail& d, std::vector<size_t> cells, double share) {
+    std::sort(cells.begin(), cells.end(), [&](size_t a, size_t b) { return d.dark[a] < d.dark[b]; });
+    double all = 0, seen = 0, level = 0;
+    for (const size_t c : cells)
+        all += d.weight[c];
+    for (const size_t c : cells) {
+        level = d.dark[c];
+        seen += d.weight[c];
+        if (seen >= share * all) break;
+    }
+    return level;
+}
+
+/// Reflected light looked for in the whole picture.
+Grid lightFound(const Detail& d) {
+    std::vector<size_t> all(d.dark.size());
+    std::iota(all.begin(), all.end(), size_t{0});
+    const double own = darkLevel(d, std::move(all), kOwnShare); // what the picture's own dark parts have
+    Grid lifted(d.dark.size());
+    for (size_t c = 0; c < lifted.size(); ++c)
+        lifted[c] = d.weight[c] * static_cast<float>(std::max(0.0, d.dark[c] - own));
+    const Grid sum = blurred(lifted, 0.07 * kGrid), known = blurred(d.weight, 0.07 * kGrid);
+    Grid light(d.dark.size());
+    for (size_t c = 0; c < light.size(); ++c)
+        light[c] = 0.95f * std::min(sum[c] / (known[c] + 0.02f), d.dark[c] + 0.02f);
+    return blurred(light, 1.0);
+}
+
+/// Reflected light in the places the user marked: what lies above the dark parts right around the mark,
+/// fading out towards its edge. Nothing outside a mark changes; marks that overlap do not add up.
+Grid lightMarked(const Detail& d, const Mat3& toScan, const std::vector<Ellipse>& marks) {
+    constexpr double kRing = 1.7;       // the surroundings, in radii of the mark
+    constexpr double kRingShare = 0.25; // the part of them taken for the picture's own dark
+    Grid light(d.dark.size());
+    std::vector<double> away(d.dark.size()); // from the mark's centre, 1 = its edge
+    for (const Ellipse& mark : marks) {
+        if (!isValid(Shape::fromEllipse(mark))) continue;
+        const double co = std::cos(mark.angleRad), si = std::sin(mark.angleRad);
+        std::vector<size_t> ring;
+        size_t inside = 0;
+        for (int y = 0; y < kGrid; ++y)
+            for (int x = 0; x < kGrid; ++x) {
+                const size_t c = cell(x, y);
+                const Vec2 v = toScan.apply({(x + 0.5) / kGrid, (y + 0.5) / kGrid}) - mark.c;
+                away[c] = std::hypot((co * v.x + si * v.y) / mark.rx, (co * v.y - si * v.x) / mark.ry);
+                if (away[c] < 1)
+                    ++inside;
+                else if (away[c] < kRing && d.weight[c] > 0)
+                    ring.push_back(c);
+            }
+        if (inside == 0 || ring.empty()) continue; // on another print, or all over this one
+        const double own = darkLevel(d, std::move(ring), kRingShare);
+        Grid lifted(d.dark.size()), weight(d.dark.size());
+        for (size_t c = 0; c < lifted.size(); ++c)
+            if (away[c] < 1) {
+                weight[c] = d.weight[c];
+                lifted[c] = weight[c] * static_cast<float>(std::max(0.0, d.dark[c] - own));
+            }
+        const double sigma = std::max(1.0, 0.4 * std::sqrt(static_cast<double>(inside) / std::numbers::pi));
+        const Grid sum = blurred(lifted, sigma), known = blurred(weight, sigma);
+        for (size_t c = 0; c < light.size(); ++c) {
+            if (away[c] >= 1) continue;
+            const auto fade = static_cast<float>(std::min(1.0, 1.15 * (1 - away[c] * away[c])));
+            light[c] =
+                std::max(light[c], 0.95f * std::min(fade * sum[c] / (known[c] + 0.002f), d.dark[c] + 0.02f));
+        }
+    }
+    return light;
+}
 } // namespace
 
 std::vector<Vec2> GlareMap::samplePoints(const Shape& picture) {
@@ -92,58 +195,19 @@ std::vector<Vec2> GlareMap::samplePoints(const Shape& picture) {
     return out;
 }
 
-std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::vector<float>& darkest) {
-    constexpr size_t kPerCell = static_cast<size_t>(kSub) * kSub;
+std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::vector<float>& darkest,
+                                              const std::vector<Ellipse>& marks) {
     const auto q = quadAround(picture);
     const auto m = q ? squareToQuad(*q) : std::nullopt;
     const auto back = m ? m->inverse() : std::nullopt;
     if (!back || darkest.size() != kPerCell * kGrid * kGrid) return std::nullopt;
 
-    // How dark the darkest and how bright the brightest things around each place are. Reflected light lifts
-    // the dark ones; an even part of the picture (a sky) has none, and says nothing about it.
-    Grid dark(static_cast<size_t>(kGrid) * kGrid), bright(dark.size());
-    std::vector<float> v;
-    for (size_t c = 0; c < dark.size(); ++c) {
-        const auto from = darkest.begin() + static_cast<std::ptrdiff_t>(c * kPerCell);
-        v.assign(from, from + static_cast<std::ptrdiff_t>(kPerCell));
-        dark[c] = static_cast<float>(quantile(v, 0.08));
-        bright[c] = static_cast<float>(quantile(v, 0.92));
-    }
-    dark = quantileAround(dark, 3, 0.06);
-    bright = quantileAround(bright, 3, 0.90);
-    Grid weight(dark.size());
-    for (size_t c = 0; c < dark.size(); ++c) {
-        const double t = std::clamp((bright[c] - dark[c] - 0.12) / 0.23, 0.0, 1.0);
-        weight[c] = static_cast<float>(t * t + 1e-4);
-        if (picture.kind == ShapeKind::ellipse) {
-            const double x = (static_cast<double>(c % kGrid) + 0.5) / kGrid - 0.5,
-                         y = (static_cast<double>(c / kGrid) + 0.5) / kGrid - 0.5;
-            if (std::hypot(x, y) > 0.46) weight[c] = 0; // the frame in the corners of the box
-        }
-    }
-    // the level that the picture's own dark parts have
-    std::vector<size_t> order(dark.size());
-    std::iota(order.begin(), order.end(), size_t{0});
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return dark[a] < dark[b]; });
-    const double all = std::accumulate(weight.begin(), weight.end(), 0.0);
-    double seen = 0, own = 0;
-    for (const size_t c : order) {
-        own = dark[c];
-        seen += weight[c];
-        if (seen >= kOwnShare * all) break;
-    }
-    Grid lifted(dark.size());
-    for (size_t c = 0; c < dark.size(); ++c)
-        lifted[c] = weight[c] * static_cast<float>(std::max(0.0, dark[c] - own));
-    const Grid sum = blurred(lifted, 0.07 * kGrid), known = blurred(weight, 0.07 * kGrid);
     GlareMap out;
     out.picture_ = picture;
     out.box_ = boundsOf(picture);
     out.toGrid_ = Mat3::scale(kGrid, kGrid) * *back;
-    out.light_.resize(dark.size());
-    for (size_t c = 0; c < dark.size(); ++c)
-        out.light_[c] = 0.95f * std::min(sum[c] / (known[c] + 0.02f), dark[c] + 0.02f);
-    out.light_ = blurred(out.light_, 1.0);
+    out.light_ = marks.empty() ? lightFound(detailOf(picture, darkest, 3))
+                               : lightMarked(detailOf(picture, darkest, 2), *m, marks);
     if (out.strongest() < 0.01f) return std::nullopt;
     return out;
 }
@@ -187,7 +251,7 @@ void reduceGlare(const GlareMap& map, double gamma, const Mat3& toScan, int64_t 
 }
 
 Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& picture,
-                                              const CancelToken& cancel) {
+                                              const std::vector<Ellipse>& marks, const CancelToken& cancel) {
     const std::vector<Vec2> at = GlareMap::samplePoints(picture);
     if (at.empty()) return std::optional<GlareMap>{};
     const ImageInfo& in = src.info();
@@ -227,7 +291,7 @@ Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& pic
             least = std::min(least, detail::sampleAt(p, 0, colours, in.bitsPerSample, 0, 0, c));
         darkest[i] = static_cast<float>(std::pow(least, gamma));
     }
-    return GlareMap::fromSamples(picture, darkest);
+    return GlareMap::fromSamples(picture, darkest, marks);
 }
 
 } // namespace fk

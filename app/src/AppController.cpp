@@ -3691,10 +3691,10 @@ void AppController::undo() {
     }
     if (ss > si) {
         auto& u = us->second;
-        u.redo.push_back({sc->rotation, ss});
-        sc->rotation = u.undo.back().rotation;
+        u.redo.push_back({sc->rotation, sc->glareMarks, ss});
+        const ScanStep step = std::move(u.undo.back());
         u.undo.pop_back();
-        afterScanRotation(curScan_);
+        restoreScan(*sc, step);
         return;
     }
     if (si == 0) return;
@@ -3721,14 +3721,28 @@ void AppController::redo() {
     }
     if (ss < si) {
         auto& u = us->second;
-        u.undo.push_back({sc->rotation, ss});
-        sc->rotation = u.redo.back().rotation;
+        u.undo.push_back({sc->rotation, sc->glareMarks, ss});
+        const ScanStep step = std::move(u.redo.back());
         u.redo.pop_back();
-        afterScanRotation(curScan_);
+        restoreScan(*sc, step);
         return;
     }
     if (si == none) return;
     stepItems(si, true);
+}
+
+void AppController::pushScanUndo(const fk::ScanRecord& scan) {
+    auto& u = scanUndo_[scan.scanId];
+    u.undo.push_back({scan.rotation, scan.glareMarks, ++undoSeq_});
+    if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
+    u.redo.clear();
+}
+
+void AppController::restoreScan(fk::ScanRecord& scan, const ScanStep& step) {
+    if (scan.glareMarks != step.glareMarks) setGlareMarks(scan, step.glareMarks);
+    if (scan.rotation == step.rotation) return;
+    scan.rotation = step.rotation;
+    afterScanRotation(scan.scanId);
 }
 
 void AppController::rotateScan(const QString& scanId, int delta) {
@@ -3736,10 +3750,7 @@ void AppController::rotateScan(const QString& scanId, int delta) {
     const std::string id = toStd(scanId);
     fk::ScanRecord* s = findScan(id);
     if (!s || ((delta % 4) + 4) % 4 == 0) return;
-    auto& u = scanUndo_[id];
-    u.undo.push_back({s->rotation, ++undoSeq_});
-    if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
-    u.redo.clear();
+    pushScanUndo(*s);
     fk::rotateScanView(*s, delta);
     afterScanRotation(id);
 }
@@ -4148,6 +4159,38 @@ void AppController::setReduceGlare(const QStringList& scanIds, bool on) {
         refreshGlare(toStd(id));
 }
 
+void AppController::setGlareMarks(fk::ScanRecord& scan, std::vector<fk::Ellipse> marks) {
+    scan.glareMarks = std::move(marks);
+    const std::string id = scan.scanId;
+    touch(false);
+    refreshGlare(id);
+}
+
+void AppController::addGlareMark(const std::string& scanId, const fk::Ellipse& mark) {
+    fk::ScanRecord* s = findScan(scanId);
+    if (!canEdit() || !s || !fk::isValid(fk::Shape::fromEllipse(mark))) return;
+    pushScanUndo(*s);
+    auto marks = s->glareMarks;
+    marks.push_back(mark);
+    setGlareMarks(*s, std::move(marks));
+}
+
+void AppController::removeGlareMark(const std::string& scanId, size_t index) {
+    fk::ScanRecord* s = findScan(scanId);
+    if (!canEdit() || !s || index >= s->glareMarks.size()) return;
+    pushScanUndo(*s);
+    auto marks = s->glareMarks;
+    marks.erase(marks.begin() + static_cast<std::ptrdiff_t>(index));
+    setGlareMarks(*s, std::move(marks));
+}
+
+void AppController::clearGlareMarks(const QString& scanId) {
+    fk::ScanRecord* s = findScan(toStd(scanId));
+    if (!canEdit() || !s || s->glareMarks.empty()) return;
+    pushScanUndo(*s);
+    setGlareMarks(*s, {});
+}
+
 QStringList AppController::libraryScanIds(const QString& scope) const {
     if (libraryView().value("show").toString() == QLatin1String("scans"))
         return curScan_.empty() ? QStringList() : QStringList{toQ(curScan_)};
@@ -4435,6 +4478,7 @@ QVariantMap AppController::currentScan() const {
     m["captureSource"] = toQ(s->captureSource); // RFC-0019
     m["correctPerspective"] = s->correctPerspective;
     m["reduceGlare"] = s->reduceGlare;
+    m["glareMarks"] = static_cast<int>(s->glareMarks.size());
     m["colorReadAs"] = toQ(s->colorReadAs);
     m["colorReadAsUsed"] = readAsIdOf(*s, settings_);
     m["dpi"] = s->info.dpiX;
@@ -4578,6 +4622,7 @@ AppController::CanvasScan AppController::canvasScan() const {
     c.width = s->info.width;
     c.height = s->info.height;
     c.rotation = s->rotation;
+    c.glareMarks = s->glareMarks;
     c.ready = !c.display.isNull() && c.width > 0;
     for (const auto& it : s->items)
         c.items.push_back(&it);
@@ -4594,7 +4639,8 @@ void takeLightOut(QImage& img, const std::vector<fk::GlareMap>& light, fk::Vec2 
             fk::reduceGlare(map, kDisplayGamma, toScan, y, img.scanLine(y), img.width(), 4, 8);
 }
 
-std::optional<fk::GlareMap> glareIn(const QImage& img, const fk::Shape& area, double scale) {
+std::optional<fk::GlareMap> glareIn(const QImage& img, const fk::Shape& area,
+                                    const std::vector<fk::Ellipse>& marks, double scale) {
     const std::vector<fk::Vec2> at = fk::GlareMap::samplePoints(area);
     std::vector<float> darkest;
     darkest.reserve(at.size());
@@ -4605,7 +4651,7 @@ std::optional<fk::GlareMap> glareIn(const QImage& img, const fk::Shape& area, do
         darkest.push_back(
             static_cast<float>(std::pow(std::min({qRed(c), qGreen(c), qBlue(c)}) / 255.0, kDisplayGamma)));
     }
-    return fk::GlareMap::fromSamples(area, darkest);
+    return fk::GlareMap::fromSamples(area, darkest, marks);
 }
 } // namespace
 
@@ -4618,6 +4664,7 @@ void AppController::refreshGlare(const std::string& scanId) {
         if (!r.glare) return;
         r.glare = nullptr;
         r.glareAreas.clear();
+        r.glareMarks.clear();
         r.withoutGlare = QImage();
         showGlareChange(scanId);
         return;
@@ -4627,7 +4674,8 @@ void AppController::refreshGlare(const std::string& scanId) {
     for (const auto& it : s->items)
         if (fk::isValid(it.inner)) areas.push_back(it.inner);
     const qint64 of = r.display.cacheKey();
-    if (r.glare && r.withoutGlareOf == of && r.glareAreas == areas) return;
+    const std::vector<fk::Ellipse> marks = s->glareMarks;
+    if (r.glare && r.withoutGlareOf == of && r.glareAreas == areas && r.glareMarks == marks) return;
     struct Made {
         QImage picture;
         std::vector<fk::GlareMap> light;
@@ -4637,28 +4685,29 @@ void AppController::refreshGlare(const std::string& scanId) {
     const JobSnapshot snap = snapshotFor(scanId, {});
     r.glareJob = jobs_->start(
         Lane::io, QString(),
-        [made, from = r.display, areas, scale](JobContext& ctx) {
+        [made, from = r.display, areas, marks, scale](JobContext& ctx) {
             for (const auto& area : areas) {
                 if (ctx.cancel.cancelled()) return;
-                if (auto light = glareIn(from, area, scale)) made->light.push_back(std::move(*light));
+                if (auto light = glareIn(from, area, marks, scale)) made->light.push_back(std::move(*light));
             }
             made->picture = from.copy();
             takeLightOut(made->picture, made->light, {0, 0}, scale);
         },
-        [this, made, scanId, snap, of, areas](const JobOutcome& o) -> JobDone {
+        [this, made, scanId, snap, of, areas, marks](const JobOutcome& o) -> JobDone {
             auto at = rt_.find(scanId);
             if (at == rt_.end() || !sameProject(snap)) return JobApply::outdated;
             ScanRuntime& now = at->second;
             now.glareJob = 0;
             if (o.cancelled || made->picture.isNull()) return JobApply::outdated;
             const fk::ScanRecord* sc = findScan(scanId);
-            if (!sc || !reducesGlare(*sc) || now.display.cacheKey() != of) {
+            if (!sc || !reducesGlare(*sc) || now.display.cacheKey() != of || sc->glareMarks != marks) {
                 refreshGlare(scanId);
                 return JobApply::outdated;
             }
             now.withoutGlare = std::move(made->picture);
             now.withoutGlareOf = of;
             now.glareAreas = areas;
+            now.glareMarks = marks;
             now.glare = std::make_shared<const std::vector<fk::GlareMap>>(std::move(made->light));
             showGlareChange(scanId);
             return JobApply::applied;
@@ -5313,6 +5362,7 @@ fk::ExportRequest AppController::baseExportRequest(const fk::ItemRecord& it, boo
                  ? fk::GeometryMode::straightened
                  : fk::GeometryMode::pixel_crop;
     if (sc && reducesGlare(*sc) && fk::isValid(it.inner)) r.reduceGlareIn = it.inner;
+    if (r.reduceGlareIn) r.glareMarks = sc->glareMarks;
     // UX-04: the print's own upright, or (uprights off) as the canvas shows the scan — never both
     r.upright = sc ? fk::exportTurns(*sc, it, settings_.value("applyUpright").toBool())
                    : (settings_.value("applyUpright").toBool() ? it.upright : 0);

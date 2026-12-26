@@ -10,6 +10,7 @@ ColumnLayout {
     id: controls
     property var scanIds: []    // the files a change applies to
     property var info: ({})     // the shown file's captureSource, correctPerspective, reduceGlare
+    property var canvas: null   // where reflections can be marked (Edit panel); null: no marking here
     property bool labelled: false // the name before the list, where no section title says it
     readonly property string source: info.captureSource || ""
     Layout.fillWidth: true
@@ -61,5 +62,30 @@ ColumnLayout {
         onToggled: App.setReduceGlare(controls.scanIds, checked)
         ToolTip.visible: hovered; ToolTip.delay: 600
         ToolTip.text: qsTr("Weakens reflections on the picture in the preview and in exports. Spots that are pure white cannot be recovered. The photo itself is not changed.")
+    }
+    // one picture cannot tell a light sky from a reflection: the user can show where it is
+    Flow { // wraps on a narrow rail and with long labels
+        id: marks
+        objectName: "glareMarks"
+        readonly property bool marking: controls.canvas !== null && controls.canvas.tool === "glare"
+        readonly property bool wanted: controls.canvas !== null && controls.info.reduceGlare === true
+                                       && (controls.source === "copy" || controls.source === "phone")
+        onWantedChanged: if (!wanted && marking) controls.canvas.tool = "select" // the switch or the source went off
+        visible: wanted
+        Layout.fillWidth: true
+        spacing: 8
+        FkButton {
+            objectName: "markGlareButton"
+            text: marks.marking ? qsTr("Done marking") : qsTr("Mark reflections")
+            onClicked: controls.canvas.tool = marks.marking ? "select" : "glare"
+            ToolTip.visible: hovered; ToolTip.delay: 600
+            ToolTip.text: qsTr("Show where the reflections are: glare is then reduced only there, and more strongly. Without marks FrameKeeper looks for them itself.")
+        }
+        FkButton {
+            objectName: "clearGlareMarksButton"
+            visible: controls.info.glareMarks > 0
+            text: qsTr("Remove marks")
+            onClicked: App.clearGlareMarks(App.currentScanId)
+        }
     }
 }

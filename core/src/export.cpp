@@ -185,7 +185,7 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
 
     std::optional<GlareMap> glare;
     if (req.reduceGlareIn) {
-        auto found = estimateGlare(src, *req.reduceGlareIn, cancel);
+        auto found = estimateGlare(src, *req.reduceGlareIn, req.glareMarks, cancel);
         if (!found) return found.error();
         glare = std::move(*found);
         if (!glare) {

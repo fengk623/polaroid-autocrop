@@ -25,7 +25,8 @@ class ScanCanvas : public QQuickPaintedItem {
     QML_ELEMENT
     Q_PROPERTY(QObject* app READ app WRITE setApp NOTIFY appChanged)
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY modeChanged) // scan, print, image, composite
-    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // select, hand, outer, inner
+    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY
+                   toolChanged) // select, hand, outer, inner, glare (marks reflections, RFC-0019)
     /// The boundary whose handles the tool edits: "outer", "inner" or "" (hand) — shown on the canvas
     /// (UX-03).
     Q_PROPERTY(QString editTarget READ editTarget NOTIFY toolChanged)
@@ -232,6 +233,9 @@ class ScanCanvas : public QQuickPaintedItem {
     void paintScanLayer(QPainter* p); ///< the scan image and what dims or replaces it, in item coordinates
     void paintLayer(QPainter* p);     ///< what the layer caches: the scan layer, divider, the still overlays
     void drawCompareDivider(QPainter* p);
+    void drawGlareMarks(QPainter* p); ///< with the glare tool: the marked reflections and the one being drawn
+    fk::Ellipse draggedMark() const;
+    void finishMark(); ///< a drag adds a mark, a click removes the one under it
     void paintContent(QPainter* p);
     /// screen rectangle that the overlays of one print can cover (outline, halo, ticks, label, marks)
     QRectF overlayBounds(const fk::Shape& outer, const fk::Shape& inner) const;
@@ -278,7 +282,7 @@ class ScanCanvas : public QQuickPaintedItem {
 
     // interaction
     std::optional<Handle> handle_;
-    bool dragging_ = false, panning_ = false, compareDrag_ = false;
+    bool dragging_ = false, panning_ = false, compareDrag_ = false, marking_ = false;
     QPointF pressPos_, lastPos_;
     fk::Shape dragShape_{}, dragStart_{};
     std::string dragItem_;

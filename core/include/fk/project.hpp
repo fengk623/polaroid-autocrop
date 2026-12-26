@@ -193,6 +193,9 @@ struct ScanRecord {
     /// Take reflected light out of the pictures in previews and exports (GlareMap); only for "copy" and
     /// "phone". Written as "reduceGlare" only when true.
     bool reduceGlare = false;
+    /// The places the user marked as reflections (scan coordinates): Reduce glare works only there; empty =
+    /// it looks for them. Written as "glareMarks" only when there are any.
+    std::vector<Ellipse> glareMarks;
     /// A "phone" file's prints are corrected for perspective. Written as "correctPerspective" only when the
     /// user turned it off.
     bool correctPerspective = true;

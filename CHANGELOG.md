@@ -193,6 +193,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   "Incorrect data in iCCP" (#156). A damaged profile is left out, and the report says so (#160).
 - Reduce glare changes a picture without a reflection about half as much as before (#157). It cannot tell a light sky
   from a weak reflection: compare before exporting.
+- Reflections can be marked in the Edit panel (Mark reflections, RFC-0019): Reduce glare then works only there and
+  takes away about twice to six times as much as when it looks for them itself; `fkcli export --glare-at`.
 - With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer
   marked as having an uncertain film type (#158).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,

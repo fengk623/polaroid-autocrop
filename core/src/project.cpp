@@ -574,6 +574,8 @@ json scanJson(const ScanRecord& s) {
     if (!s.colorReadAs.empty()) out["colorReadAs"] = s.colorReadAs; // F12, U066
     if (!s.captureSource.empty()) out["captureSource"] = s.captureSource;
     if (s.reduceGlare) out["reduceGlare"] = true;
+    for (const Ellipse& e : s.glareMarks)
+        out["glareMarks"].push_back(shapeJson(Shape::fromEllipse(e)));
     if (!s.correctPerspective) out["correctPerspective"] = false;
     mergeUnknown(out, s.unknownJson);
     return out;
@@ -619,6 +621,10 @@ ScanRecord scanFrom(const json& j) {
             from == "scan" || from == "copy" || from == "phone")
             s.captureSource = from; // a later version's value stays an unknown key
     s.reduceGlare = j.contains("reduceGlare") && j["reduceGlare"] == true;
+    if (j.contains("glareMarks") && j["glareMarks"].is_array())
+        for (const json& m : j["glareMarks"])
+            if (m.is_object() && m.value("kind", "") == "ellipse")
+                if (const Shape e = shapeFrom(m); isValid(e)) s.glareMarks.push_back(e.ellipse);
     s.correctPerspective = !(j.contains("correctPerspective") && j["correctPerspective"] == false);
     s.unknownJson = unknownOf(j, scanJson(s));
     return s;

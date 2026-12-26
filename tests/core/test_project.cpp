@@ -107,9 +107,11 @@ TEST(Project, CaptureSourceRoundTripsAndIsAbsentByDefault) {
     ASSERT_TRUE(saveProject(p, plain).ok());
     EXPECT_EQ(textOf(plain).find("captureSource"), std::string::npos);
     EXPECT_EQ(textOf(plain).find("reduceGlare"), std::string::npos);
+    EXPECT_EQ(textOf(plain).find("glareMarks"), std::string::npos);
 
     p.scans[0].captureSource = "phone";
     p.scans[0].reduceGlare = true;
+    p.scans[0].glareMarks = {{{120, 80}, 30, 20, 0}, {{40, 50}, 10, 10, 0.25}};
     p.scans[0].correctPerspective = false;
     const auto file = dir / "phone.fkproj";
     ASSERT_TRUE(saveProject(p, file).ok());
@@ -117,6 +119,9 @@ TEST(Project, CaptureSourceRoundTripsAndIsAbsentByDefault) {
     ASSERT_TRUE(q.ok()) << q.error().message;
     EXPECT_EQ(q->scans[0].captureSource, "phone");
     EXPECT_TRUE(q->scans[0].reduceGlare);
+    ASSERT_EQ(q->scans[0].glareMarks.size(), 2u);
+    EXPECT_EQ(q->scans[0].glareMarks[0].c, (Vec2{120, 80}));
+    EXPECT_EQ(q->scans[0].glareMarks[1].angleRad, 0.25);
     EXPECT_FALSE(q->scans[0].correctPerspective);
 
     p.scans[0].captureSource = "drone";

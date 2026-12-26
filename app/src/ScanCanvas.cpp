@@ -22,7 +22,8 @@ namespace {
 const QColor kOuter(0x3D, 0x8B, 0xFF), kInner(0xF2, 0xC7, 0x44), kManual(0xFF, 0x8A, 0x3D),
     kLow(0xFF, 0x4D, 0x4D), kRelinked(0x38, 0xC1, 0x72);
 constexpr double kZoomSteps[] = {2, 3, 5, 8, 12.5, 16.7, 25, 33.3, 50, 66.7, 100, 150, 200, 300, 400, 800};
-constexpr double kHandleHit = 14.0; // half of the 28 px target
+constexpr double kHandleHit = 14.0;   // half of the 28 px target
+constexpr double kSmallestMark = 6.0; // screen px each way; a shorter drag is a click
 constexpr double kOverscroll = 48.0;
 constexpr double kFitPadding = 16.0;
 
@@ -137,8 +138,8 @@ void ScanCanvas::setHandle(std::optional<Handle> h) {
 }
 
 void ScanCanvas::cancelDrag() {
-    if (!dragging_) return;
-    dragging_ = false;
+    if (!dragging_ && !marking_) return;
+    dragging_ = marking_ = false;
     update();
 }
 
@@ -679,6 +680,7 @@ void ScanCanvas::paintContent(QPainter* p) {
     p->restore();
     // a drag frame: only the dragged print's overlays are drawn (the others are in the layer)
     if (overlays_ && dragging_) drawOverlays(p, OverlaySet::dragged);
+    drawGlareMarks(p);
 }
 
 void ScanCanvas::paintLayer(QPainter* p) {
@@ -787,6 +789,37 @@ void ScanCanvas::drawCompareDivider(QPainter* p) {
     p->drawLine(c + QPointF(3, -5), c + QPointF(7, 0));
     p->drawLine(c + QPointF(7, 0), c + QPointF(3, 5));
     p->restore();
+}
+
+fk::Ellipse ScanCanvas::draggedMark() const {
+    const fk::Vec2 a = toScan(pressPos_), b = toScan(lastPos_);
+    return {(a + b) * 0.5, std::abs(a.x - b.x) / 2, std::abs(a.y - b.y) / 2, 0};
+}
+
+void ScanCanvas::drawGlareMarks(QPainter* p) {
+    if (tool_ != QLatin1String("glare") || !app_ || pyramid_.empty()) return;
+    p->setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(accentColor_, 2);
+    for (const fk::Ellipse& e : app_->canvasScan().glareMarks)
+        drawShape(p, fk::Shape::fromEllipse(e), pen, false);
+    pen.setDashPattern({4, 3});
+    if (marking_) drawShape(p, fk::Shape::fromEllipse(draggedMark()), pen, false);
+}
+
+void ScanCanvas::finishMark() {
+    const std::string scan = scanId_.toStdString();
+    const QPointF by = lastPos_ - pressPos_;
+    if (std::abs(by.x()) >= kSmallestMark && std::abs(by.y()) >= kSmallestMark) {
+        app_->addGlareMark(scan, draggedMark());
+        return;
+    }
+    if (std::hypot(by.x(), by.y()) >= kSmallestMark) return; // neither a click nor an area
+    const auto marks = app_->canvasScan().glareMarks;
+    for (size_t i = marks.size(); i-- > 0;)
+        if (fk::contains(fk::Shape::fromEllipse(marks[i]), toScan(pressPos_))) {
+            app_->removeGlareMark(scan, i);
+            return;
+        }
 }
 
 QRectF ScanCanvas::overlayBounds(const fk::Shape& outer, const fk::Shape& inner) const {
@@ -1028,6 +1061,7 @@ QImage ScanCanvas::grabUncached() {
     paintScanLayer(&p);
     drawCompareDivider(&p);
     if (overlays_) drawOverlays(&p, OverlaySet::all);
+    drawGlareMarks(&p);
     return img;
 }
 
@@ -1104,6 +1138,10 @@ void ScanCanvas::mousePressEvent(QMouseEvent* e) {
         return;
     }
     if (e->button() != Qt::LeftButton || !app_) return;
+    if (tool_ == QLatin1String("glare")) {
+        marking_ = hasImage();
+        return;
+    }
     if (compare_ && mode_ == QLatin1String("composite")) {
         if (const fk::Shape* o = currentShape(true)) {
             const fk::RectI b = fk::boundingRect(*o);
@@ -1147,7 +1185,9 @@ void ScanCanvas::mousePressEvent(QMouseEvent* e) {
 
 void ScanCanvas::mouseMoveEvent(QMouseEvent* e) {
     const QPointF pos = e->position();
-    if (dragging_) {
+    if (marking_) {
+        update();
+    } else if (dragging_) {
         constrain_ = e->modifiers() & Qt::ShiftModifier;
         applyDrag(pos);
     } else if (panning_) {
@@ -1168,7 +1208,7 @@ void ScanCanvas::mouseReleaseEvent(QMouseEvent* e) {
         // F17 A19: the canvas context menu (QML) — the surround choice when no print is under the pointer.
         // On release, so the release cannot pick the menu item that opened under the pointer; a right
         // click during a left drag or pan ends nothing.
-        if (dragging_ || panning_ || compareDrag_) return;
+        if (dragging_ || panning_ || compareDrag_ || marking_) return;
         bool overPrint = false;
         if (app_ && hasImage()) {
             const fk::Vec2 q = toScan(e->position());
@@ -1178,7 +1218,11 @@ void ScanCanvas::mouseReleaseEvent(QMouseEvent* e) {
         Q_EMIT contextMenuRequested(e->position(), overPrint);
         return;
     }
-    if (dragging_ && app_) {
+    if (marking_ && app_) {
+        marking_ = false;
+        lastPos_ = e->position();
+        finishMark();
+    } else if (dragging_ && app_) {
         constrain_ = e->modifiers() & Qt::ShiftModifier;
         applyDrag(e->position());
         dragging_ = false;
@@ -1210,7 +1254,7 @@ void ScanCanvas::keyPressEvent(QKeyEvent* e) {
         e->accept();
         return;
     }
-    if (dragging_ && e->key() == Qt::Key_Escape) {
+    if ((dragging_ || marking_) && e->key() == Qt::Key_Escape) {
         cancelDrag();
         e->accept();
         return;
@@ -1229,7 +1273,7 @@ void ScanCanvas::keyReleaseEvent(QKeyEvent* e) {
 }
 
 void ScanCanvas::mouseDoubleClickEvent(QMouseEvent* e) {
-    if (hitHandle(e->position())) return;
+    if (tool_ == QLatin1String("glare") || hitHandle(e->position())) return;
     if (atFit_)
         zoomAround(1.0 / dpr(), e->position());
     else
@@ -1259,6 +1303,10 @@ void ScanCanvas::wheelEvent(QWheelEvent* e) {
 void ScanCanvas::hoverMoveEvent(QHoverEvent* e) {
     if (tool_ == QLatin1String("hand") || space_) {
         setCursor(Qt::OpenHandCursor);
+        return;
+    }
+    if (tool_ == QLatin1String("glare")) {
+        setCursor(Qt::CrossCursor);
         return;
     }
     if (auto h = hitHandle(e->position())) {
@@ -1308,7 +1356,7 @@ void ScanCanvas::hoverMoveEvent(QHoverEvent* e) {
 bool ScanCanvas::event(QEvent* e) {
     // M3: Esc mid-drag cancels the drag; the window's Escape shortcut (Select tool) is tried before key
     // delivery and must not take it
-    if (e->type() == QEvent::ShortcutOverride && dragging_ &&
+    if (e->type() == QEvent::ShortcutOverride && (dragging_ || marking_) &&
         static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
         e->accept();
         return true;

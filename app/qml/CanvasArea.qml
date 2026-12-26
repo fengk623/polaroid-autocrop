@@ -109,6 +109,15 @@ Item {
             }
         }
     }
+    // RFC-0019: how reflections are marked, while they are
+    Badge {
+        objectName: "glareHintBadge"
+        visible: scanCanvas.tool === "glare" && App.currentScanId.length > 0 && scanCanvas.status.length === 0
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 10
+        text: qsTr("Drag over a reflection. Click a mark to remove it.")
+    }
     // chips: ICC · depth · DPI
     Row {
         visible: App.currentScanId.length > 0

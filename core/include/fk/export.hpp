@@ -43,6 +43,7 @@ struct ExportRequest {
     /// The picture area to take reflected light out of (GlareMap, RFC-0019), scan coordinates; the frame
     /// around it keeps its pixels. nullopt: every pixel as scanned.
     std::optional<Shape> reduceGlareIn;
+    std::vector<Ellipse> glareMarks; ///< only at these places (ScanRecord::glareMarks); empty: look for them
     WriteOptions write; ///< format, bits, compression…; icc/dpi/xmp/meta are filled by the pipeline
     ColorPolicy color;
     PrivacyPreset privacy = PrivacyPreset::keep_all_safe;

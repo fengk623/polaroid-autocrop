@@ -107,7 +107,9 @@ space is Follow the scan). Earlier versions read the new values as "keep".
 "scan", "copy" (photographed square on) or "phone" (hand-held); absent = not chosen, handled as a scan. A value this
 version does not know is kept. `reduceGlare` is `true` when reflected light is taken out of the pictures in previews
 and exports, absent otherwise; the file itself is never changed. `correctPerspective` is `false` when the user turned the
-correction off for a phone photo, absent otherwise. Earlier versions keep the three as unknown keys.
+correction off for a phone photo, absent otherwise. `glareMarks` (absent when empty) lists the places the user marked
+as reflections, each an ellipse as in `outer`/`inner` (`kind`, `center`, `rx`, `ry`, `angle`; scan coordinates): then
+reflected light is taken out only there. Earlier versions keep the four as unknown keys.
 `view.rotation` (since 0.7.0-alpha.4, UX-04, RFC-0011 §Whole-scan rotation): the whole-scan view, quarter turns
 clockwise 0–3 (other integers are taken modulo 4, anything else = 0). Display only: every boundary stays in the scan
 file's coordinates and the scan file is never rewritten; exports use it only when uprights are off

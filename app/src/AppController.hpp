@@ -312,6 +312,11 @@ class AppController : public QObject {
     Q_INVOKABLE void setPhonePerspective(const QStringList& scanIds, bool corrected);
     /// Copy shots and phone photos: reflected light taken out of previews and exports.
     Q_INVOKABLE void setReduceGlare(const QStringList& scanIds, bool on);
+    /// Where the user marked reflections in a file (scan coordinates): Reduce glare then works only there.
+    /// One undo step each.
+    void addGlareMark(const std::string& scanId, const fk::Ellipse& mark);
+    void removeGlareMark(const std::string& scanId, size_t index);
+    Q_INVOKABLE void clearGlareMarks(const QString& scanId);
     /// The files behind the entries that the library's keys act on (`scope` as in libraryApplyKey).
     Q_INVOKABLE QStringList libraryScanIds(const QString& scope) const;
     Q_INVOKABLE void setExcluded(const QString& itemId, bool excluded);
@@ -395,6 +400,7 @@ class AppController : public QObject {
         bool ready = false;
         QString state, error;
         std::vector<const fk::ItemRecord*> items;
+        std::vector<fk::Ellipse> glareMarks; ///< the places marked as reflections
     };
     CanvasScan canvasScan() const;
     /// UX-08 (self-test): {preview, final} masks last used for the print (mode -1 = not made yet).
@@ -498,6 +504,7 @@ class AppController : public QObject {
         QImage withoutGlare;
         qint64 withoutGlareOf = 0; ///< cacheKey of the display it was made from
         std::vector<fk::Shape> glareAreas;
+        std::vector<fk::Ellipse> glareMarks; ///< the user's marks it was made with
         std::shared_ptr<const std::vector<fk::GlareMap>> glare;
         int glareJob = 0;
         /// What is shown: `withoutGlare` when it belongs to the display, else the display.
@@ -532,9 +539,11 @@ class AppController : public QObject {
     struct UndoState {
         std::vector<Snapshot> undo, redo;
     };
-    /// UX-04: whole-scan steps (the view rotation), ordered with the prints' steps by `seq`.
+    /// Whole-scan steps (UX-04 the view rotation, the marked reflections), ordered with the prints' steps by
+    /// `seq`.
     struct ScanStep {
         int rotation = 0;
+        std::vector<fk::Ellipse> glareMarks;
         quint64 seq = 0;
     };
     struct ScanUndo {
@@ -680,6 +689,9 @@ class AppController : public QObject {
     /// (manual order, edit time and count) is left as it is now.
     void applyLibraryStep(const LibraryStep& step, bool forward);
     void afterScanRotation(const std::string& scanId);
+    void pushScanUndo(const fk::ScanRecord& scan);
+    void restoreScan(fk::ScanRecord& scan, const ScanStep& step);
+    void setGlareMarks(fk::ScanRecord& scan, std::vector<fk::Ellipse> marks);
     void refreshScanColors(const std::string& onlyScan); ///< F12: untagged scans read again ("" = all)
     std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected_; ///< itemId → detected outer/inner
     std::map<std::string, QImage> compositePreviews_;

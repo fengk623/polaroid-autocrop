@@ -284,8 +284,54 @@ void SelfTest::runCaptureSource() {
     check(QStringLiteral("SOURCE a copy shot keeps its boundaries; Reduce glare changes the export"),
           copyShows && boundaries() == before && reasons().contains(glare), reasons());
 
+    // reflections marked by hand: a drag adds one, a click on it removes it, both can be undone
+    QQuickItem* canvas = findItem(QStringLiteral("scanCanvas"));
+    const auto press = [&](QPointF from, QPointF to) {
+        mouse(canvas, from, QEvent::MouseButtonPress);
+        mouse(canvas, (from + to) / 2, QEvent::MouseMove);
+        mouse(canvas, to, QEvent::MouseMove);
+        mouse(canvas, to, QEvent::MouseButtonRelease);
+        settle();
+    };
+    const auto middleOf = [&] {
+        const fk::RectD b = fk::boundsOf(scan().items.front().inner);
+        QPointF at;
+        QMetaObject::invokeMethod(canvas, "mapFromScan", Q_RETURN_ARG(QPointF, at),
+                                  Q_ARG(double, (b.x0 + b.x1) / 2), Q_ARG(double, (b.y0 + b.y1) / 2));
+        return at;
+    };
+    const bool offered = shown("markGlareButton") && !shown("clearGlareMarksButton");
+    canvas->setProperty("tool", QStringLiteral("glare"));
+    settle();
+    const QPointF mid = middleOf();
+    press(mid - QPointF(30, 20), mid + QPointF(30, 20));
+    const auto marks = [&] { return scan().glareMarks.size(); };
+    const bool drawn =
+        marks() == 1 && std::abs(scan().glareMarks[0].rx / scan().glareMarks[0].ry - 1.5) < 0.1;
+    snapshot(QStringLiteral("SOURCE-marks"));
+    const bool clearable = shown("clearGlareMarksButton");
+    press(mid, mid);
+    const bool removed = marks() == 0;
+    app_->undo();
+    const bool back = marks() == 1;
+    app_->undo();
+    const bool none = marks() == 0;
+    app_->redo();
+    app_->clearGlareMarks(ids.front());
+    check(QStringLiteral("SOURCE reflections can be marked by dragging, removed by a click, and undone"),
+          offered && drawn && clearable && removed && back && none && marks() == 0 && boundaries() == before,
+          QStringLiteral("%1%2%3%4%5%6")
+              .arg(offered)
+              .arg(drawn)
+              .arg(clearable)
+              .arg(removed)
+              .arg(back)
+              .arg(none));
+
     app_->setCaptureSource(ids, QStringLiteral("scan"));
     settle();
+    check(QStringLiteral("SOURCE marking ends when the file has no Reduce glare any more"),
+          canvas->property("tool").toString() == QLatin1String("select"));
     check(QStringLiteral("SOURCE back to a scan: the export takes the file's pixels again"),
           !reasons().contains(glare), reasons());
 

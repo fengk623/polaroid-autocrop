@@ -35,6 +35,22 @@ that it changes slowly from place to place and is neutral in colour.
 4. `picture = seen − light` in linear light, for every colour channel, inside the picture area only. The print's frame
    keeps its pixels, and so does the alpha channel.
 
+### Marked by the user
+A light sky, a white wall and a weak reflection leave the same traces in one picture, so step 3 has to be careful and
+weakens real reflections little. In the Edit panel the user can mark where they are (Mark reflections: a drag adds an
+ellipse, a click removes the one under it; `ScanRecord::glareMarks`, one undo step each). With any mark on the file only
+the marked places change, in every print:
+
+1. The picture's own black level is that of the darker 25 % of the weighted places right around the mark (up to 1.7 of
+   its radii). What lies above it inside the mark is reflected light.
+2. It is smoothed over 0.4 of the mark's mean radius, inside the mark only, and fades out towards the edge as
+   `min(1, 1.15 (1 − r²))`. Marks that overlap do not add up.
+3. A mark on another print, or one that covers the whole picture (nothing around it to compare with), changes nothing.
+
+Measured with reflections of four sizes and strengths added to 31 real pictures: marks of 1.4 times the reflection's
+size take away 35–46 % of the difference (looking for it: 0–22 %) and 97–100 % of the pictures get closer to the clean
+one. A mark where there is no reflection darkens the picture by 1.3 levels of 255 on average (looking for it: 3.6).
+
 The scan file is never written. `ExportRequest::reduceGlareIn` switches it on for one export; the plan then says
 "reflected light reduced", and the export counts as not bit-exact. When no reflected light is found (< 1 % of white) the
 pixels are copied unchanged and the report says "no reflected light found".
@@ -42,5 +58,5 @@ pixels are copied unchanged and the report says "no reflected light found".
 Limits: what is burnt out in the photo stays white; a picture that really is hazier in one part looks the same as one
 with a weak reflection, so the switch is off by default and per file.
 
-Tests: `Export.ReducesReflectedLightInsideThePictureOnly`, `Project.CaptureSourceRoundTripsAndIsAbsentByDefault`,
+Tests: `Export.ReducesReflectedLightInsideThePictureOnly` (found and marked), `Project.CaptureSourceRoundTripsAndIsAbsentByDefault`,
 self-test "source".

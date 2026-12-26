@@ -108,6 +108,7 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
             }
         }
     const Shape picture = Shape::fromQuad(rectQuad(70, 70, 570, 570));
+    std::vector<Ellipse> marks;
     const auto exported = [&](const ImageBuffer& im, const char* name) {
         const auto scan = dir / (std::string(name) + ".tif");
         fk::test::writeTestTiff(scan, im, {});
@@ -115,6 +116,7 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
         EXPECT_TRUE(src.ok());
         ExportRequest r = cropRequest(dir / (std::string(name) + "-out.tif"), 0, 0, 640, 640);
         r.reduceGlareIn = picture;
+        r.glareMarks = marks;
         auto rep = exportRegion(**src, r, {}, {});
         EXPECT_TRUE(rep.ok());
         return std::make_pair(*rep, std::move(*readImageFile(r.output)));
@@ -133,6 +135,27 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
                 after += std::abs(value(better, x, y, c) - value(clean, x, y, c));
             }
     EXPECT_LT(after, 0.75 * before);
+
+    // marked by the user: more of it goes, and only the marked place changes
+    marks = {{{400, 250}, 190, 190, 0}};
+    const auto [marked, best] = exported(lit, "marked");
+    EXPECT_FALSE(marked.frameBitExact);
+    double left = 0;
+    for (int64_t y = 0; y < 640; ++y)
+        for (int64_t x = 0; x < 640; ++x)
+            for (int c = 0; c < 3; ++c) {
+                if (std::hypot(x + 0.5 - 400, y + 0.5 - 250) > 200) { // one cell (8 px) of the light's grid
+                    ASSERT_EQ(value(best, x, y, c), value(lit, x, y, c)) << x << "," << y;
+                }
+                if (inside(x, y)) left += std::abs(value(best, x, y, c) - value(clean, x, y, c));
+            }
+    EXPECT_LT(left, 0.65 * before);
+    // a mark on another print, or over all of this one, changes nothing
+    for (const Ellipse& e : {Ellipse{{2000, 2000}, 50, 50, 0}, Ellipse{{320, 320}, 900, 900, 0}}) {
+        marks = {e};
+        EXPECT_TRUE(exported(lit, e.rx < 100 ? "elsewhere" : "allover").first.frameBitExact);
+    }
+    marks.clear();
 
     // without reflected light the picture stays exactly as scanned, and the report says so
     const auto [same, untouched] = exported(clean, "clean");

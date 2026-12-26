@@ -10,6 +10,7 @@ import FrameKeeper.Core
 Rectangle {
     id: rail
     required property var cmd
+    property var canvas: null
     color: Theme.surfacePanel
 
     ColumnLayout {
@@ -219,6 +220,7 @@ Rectangle {
                     SourceControls {
                         objectName: "editSource"
                         labelled: true
+                        canvas: rail.canvas
                         visible: App.currentScanId.length > 0
                         info: App.currentScan
                         scanIds: App.currentScanId.length > 0 ? [App.currentScanId] : []

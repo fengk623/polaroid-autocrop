@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <sstream>
 
 using namespace fkcli;
 
@@ -35,6 +36,7 @@ int usage() {
         << "               [--format tif|png|jpg|dng] [--bits 8|16] [--upright] [--expected N]\n"
         << "               [--perspective]   (prints photographed at an angle, corrected)\n"
            "               [--reduce-glare]  (reflected light taken out of the picture areas)\n"
+           "               [--glare-at x,y,rx,ry[;…]]  (only at these places of the scan)\n"
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
            "memory)\n"
@@ -161,6 +163,12 @@ fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const s
     r.write.compression = fk::Compression::lzw;
     r.allowDepthReduction = a.has("allow-8bit");
     if (a.has("reduce-glare") && fk::isValid(it.inner)) r.reduceGlareIn = it.inner;
+    std::istringstream places(a.get("glare-at", ""));
+    for (std::string place; std::getline(places, place, ';');) {
+        fk::Ellipse e;
+        if (std::sscanf(place.c_str(), "%lf,%lf,%lf,%lf", &e.c.x, &e.c.y, &e.rx, &e.ry) == 4)
+            r.glareMarks.push_back(e);
+    }
     r.output = out;
     return r;
 }

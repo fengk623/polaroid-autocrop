@@ -447,6 +447,7 @@ ApplicationWindow {
                 objectName: "leftRail"
                 visible: App.settings.showLeftRail
                 cmd: cmd
+                canvas: canvasArea.canvas
                 Layout.preferredWidth: win.railWidths[0]
                 // FK-009 (ja, Windows CI, dialogs open at 1100 px): the row must not squeeze the rail below the
                 // width its contents are laid out for (254 px rail, 256 px contents); the canvas column gives way
