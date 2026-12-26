@@ -65,6 +65,22 @@ uint64_t estimateOutputBytes(SizeI size, int channels, int bits, const WriteOpti
 
 // ================================ PNG ======================================================
 namespace detail {
+std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc) {
+    if (icc.size() < 132) return icc;
+    size_t size = 0;
+    for (size_t i = 0; i < 4; ++i)
+        size = size << 8 | icc[i];
+    if (size < 132 || size > icc.size()) return icc;
+    icc.resize(size);
+    if (icc[8] > 3 && size % 4 != 0) {
+        size = (size + 3) / 4 * 4;
+        icc.resize(size);
+        for (size_t i = 0; i < 4; ++i)
+            icc[i] = static_cast<uint8_t>(size >> (8 * (3 - i)));
+    }
+    return icc;
+}
+
 bool sixteenBitRowsHoldEightBitData(const uint8_t* rows, int64_t n, size_t stride, int64_t width,
                                     int channels) {
     std::vector<uint64_t> seen(65536 / 64);
@@ -153,9 +169,9 @@ class PngSink final : public detail::SinkBase {
                                        : PNG_COLOR_TYPE_RGB_ALPHA;
         png_set_IHDR(png_, info_, static_cast<png_uint_32>(size.w), static_cast<png_uint_32>(size.h), bits,
                      ct, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-        if (!opt_.icc.empty())
-            png_set_iCCP(png_, info_, "ICC Profile", 0, opt_.icc.data(),
-                         static_cast<png_uint_32>(opt_.icc.size()));
+        icc_ = detail::profileForPng(opt_.icc);
+        if (!icc_.empty())
+            png_set_iCCP(png_, info_, "ICC Profile", 0, icc_.data(), static_cast<png_uint_32>(icc_.size()));
         if (opt_.dpiX > 0 && opt_.dpiY > 0)
             png_set_pHYs(png_, info_, static_cast<png_uint_32>(opt_.dpiX / 0.0254 + 0.5),
                          static_cast<png_uint_32>(opt_.dpiY / 0.0254 + 0.5), PNG_RESOLUTION_METER);
@@ -233,6 +249,7 @@ class PngSink final : public detail::SinkBase {
     png_infop info_ = nullptr;
     PngErr err_;
     std::string sw_;
+    std::vector<uint8_t> icc_; ///< as libpng takes it (profileForPng)
 };
 
 // ================================ JPEG =====================================================

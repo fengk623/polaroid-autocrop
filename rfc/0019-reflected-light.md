@@ -29,7 +29,8 @@ that it changes slowly from place to place and is neutral in colour.
 2. Each cell has a dark (8 %) and a bright (92 %) value; around each cell the darkest and brightest places count. An
    even area (a sky) has no dark detail that could show a reflection, so its weight is near zero and it takes the light
    of its surroundings.
-3. The picture's own black level is the darker third of the weighted places. What lies above it is reflected light,
+3. The picture's own black level is that of the darker 70 % of the weighted places (a third at first; #157: skies and
+   white objects were darkened). What lies above it is reflected light,
    smoothed over 7 % of the picture and never more than the darkest detail there.
 4. `picture = seen − light` in linear light, for every colour channel, inside the picture area only. The print's frame
    keeps its pixels, and so does the alpha channel.

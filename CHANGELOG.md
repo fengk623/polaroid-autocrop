@@ -189,6 +189,12 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   uncertain film type, and so is a slightly longer one among them.
 - With perspective correction on, a part of a print that was not found is no longer returned as a small print of its
   own on a straight scan (#142).
+- PNG export works for photos with a few bytes behind their colour profile, as many phones write them; it stopped with
+  "Incorrect data in iCCP" (#156).
+- Reduce glare changes a picture without a reflection about half as much as before (#157). It cannot tell a light sky
+  from a weak reflection: compare before exporting.
+- With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer
+  marked as having an uncertain film type (#158).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
 - A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).

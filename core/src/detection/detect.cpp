@@ -2549,17 +2549,19 @@ double printScale(const DetectedItem& it) {
     return t ? std::sqrt(area(it.outer) / (t->widthMm * t->heightMm)) : 0.0;
 }
 /// #143: prints on one table are at about the same distance from the camera. What would be a print more than
-/// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth).
+/// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth), and so is an
+/// unsure one more than 4 times smaller than a single sure one (keys of a laptop beside it, #158).
 void dropFarTooSmall(std::vector<DetectedItem>& items) {
     std::vector<double> sure;
     for (const auto& it : items)
         if (it.confidence >= 0.6 && printScale(it) > 0) sure.push_back(printScale(it));
-    if (sure.size() < 3) return;
+    if (sure.empty()) return;
     std::sort(sure.begin(), sure.end());
     const double usual = sure[sure.size() / 2];
+    const bool several = sure.size() >= 3;
     std::erase_if(items, [&](const DetectedItem& it) {
         const double s = printScale(it);
-        return s > 0 && s * 2.5 < usual;
+        return s > 0 && ((several && s * 2.5 < usual) || (it.confidence < 0.5 && s * 4 < usual));
     });
 }
 /// #142: where three or more prints lie square to the camera, an unsure one at an angle that covers less than
@@ -2655,7 +2657,10 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
                 it.confidence = std::min(it.confidence, 0.75);
     const bool scaleKnown =
         std::none_of(r.warnings.begin(), r.warnings.end(),
-                     [](const std::string& x) { return x.rfind("dpi_", 0) == 0; }) &&
+                     [](const std::string& x) {
+                         // a tag up to 6 % off is measured, and right then (#158)
+                         return x.rfind("dpi_", 0) == 0 && x.rfind("dpi_rescaled", 0) != 0;
+                     }) &&
         std::any_of(r.items.begin(), r.items.end(), [](const DetectedItem& it) {
             return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
         });

@@ -12,6 +12,10 @@ namespace fk {
 namespace {
 constexpr int kGrid = 64; ///< cells along each side of the picture
 constexpr int kSub = 6;   ///< samples along each side of a cell
+/// #157: the share of what shows dark detail that is taken for the picture's own. A light sky or a white car
+/// has no darker parts than a reflection leaves, and nothing in one picture tells them apart: only what is
+/// lighter than most of the picture counts.
+constexpr double kOwnShare = 0.7;
 
 /// The picture area as a quad: itself, or the box around a round one.
 std::optional<Quad> quadAround(const Shape& s) {
@@ -117,7 +121,7 @@ std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::v
             if (std::hypot(x, y) > 0.46) weight[c] = 0; // the frame in the corners of the box
         }
     }
-    // the level that the picture's own dark parts have: the darker third of the places that show it
+    // the level that the picture's own dark parts have
     std::vector<size_t> order(dark.size());
     std::iota(order.begin(), order.end(), size_t{0});
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return dark[a] < dark[b]; });
@@ -126,7 +130,7 @@ std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::v
     for (const size_t c : order) {
         own = dark[c];
         seen += weight[c];
-        if (seen >= 0.3 * all) break;
+        if (seen >= kOwnShare * all) break;
     }
     Grid lifted(dark.size());
     for (size_t c = 0; c < dark.size(); ++c)

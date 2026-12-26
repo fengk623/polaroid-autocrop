@@ -7349,6 +7349,7 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("source")) { // where a file comes from, on its own
         runCaptureSource();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("perspective")) { // prints photographed at an angle, on their own
         runPerspective();
         rc = allOk_ ? 0 : 1;

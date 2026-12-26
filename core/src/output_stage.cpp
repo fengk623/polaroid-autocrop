@@ -1,6 +1,7 @@
 #include "output_stage.hpp"
 
 #include "fk/util.hpp"
+#include "sink_base.hpp"
 #include "tiff_util.hpp"
 
 #include <tiffio.h>
@@ -88,7 +89,8 @@ Status verifyOutput(const std::filesystem::path& p, const ExportReport& rep, con
                          img.error().message);
     if (ii.width != rep.size.w || ii.height != rep.size.h)
         return makeError(Errc::internal, "Verification failed: size differs");
-    if (ii.icc != w.icc) return makeError(Errc::internal, "Verification failed: ICC profile differs");
+    if (ii.icc != (w.format == FileFormat::png ? profileForPng(w.icc) : w.icc))
+        return makeError(Errc::internal, "Verification failed: ICC profile differs");
     if (w.format == FileFormat::png) {
         if (ii.bitsPerSample != rep.bits || ii.channels != rep.channels)
             return makeError(Errc::internal, "Verification failed: depth differs");

@@ -144,7 +144,7 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
 5. **What is not a print** (#141, #143). Dropped: an outline around two or more prints; the picture area of a
    print found straight on, or of a card placed around it; with a trusted resolution that fits a sure print, a card more than 10 % off its film
-   type's size; a card more than 2.5 times smaller than the prints beside it; where three or more
+   type's size; a card more than 2.5 times smaller than the prints beside it, or, when unsure, 4 times smaller than a single sure one (#158); where three or more
    prints lie square to the camera, one at an angle below 0.5 that covers less than 0.3 of what they do (a straight
    scan with a print that was not found, #142). A ring that is not plain paper
    gives 0.45 at most. Without a trusted tag, a reading of 0.8 with nothing in doubt also replaces a surer one
