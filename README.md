@@ -1,0 +1,26 @@
+# Test data: perspective correction at 52211fd (backend retest, 2026-12-26)
+
+Made-up photos and scans that show the findings of the retest of `fkcli detect --perspective`
+(unit/U067-formats at 52211fd). Run each with `fkcli detect FILE --expected 0` and again with `--perspective`.
+
+| file | what it is | 52211fd, perspective on |
+|---|---|---|
+| touching-instax-square-300dpi.jpg | flatbed scan, true 300 dpi tag, 3 Instax Square, two of them touching | the touching pair becomes one box `instax_mini` 0.80 (off: two right boxes at 0.24) |
+| instax_wide_black_q1_p5_1000.jpg | one black Instax Wide, straight | the picture area is returned as an `instax_mini` card 0.76 (off: `instax_wide` 0.72) |
+| instax_mini_colour_q1_m0_1800.jpg | one Instax Mini that fills the file | the picture area is returned as a `polaroid_round` card 0.45 (off: `instax_mini` 0.24) |
+| small-cards-16.jpg (+ .json) | 16 Polaroid 600 on wood, straight down, each card 1.07 % of the photo | 9 of 16 found (off: 0) |
+| striped-table-9.jpg (+ .json) | 9 Polaroid 600 on a striped cloth, tilted camera | one box around all nine, `instax_square` 0.80 |
+| untagged-3-polaroid-600.jpg (+ .json) | 3 Polaroid 600 on wood, straight down, no resolution tag | all three `instax_square` at 1.00 / 0.94 / 1.00, on and off, and in every build back to 026 |
+| cut-picture-8-percent.jpg | crop of a 4-card photo; the bottom border cuts 8 % of one picture | that card is returned as `instax_square` 0.80 `perspective` |
+| cut-picture-19-percent.jpg | crop of a 4-card photo; the left border cuts 19 % of one picture | that card is returned as `instax_mini` 0.60 `touches_scan_edge` |
+| slow-96x128.jpg | a 96 x 128 px photo | 0 items after 0.87 s (off: 0.01 s) |
+
+The `.json` next to a photo has the true card corners in photo px (TL TR BR BL of the upright card).
+
+The cards in the photos are Scott's Polaroid scans from `testdata/real-2026-12` (already public) and
+synthetic prints; the scan is a synthetic fixture.
+
+`tools/` holds the scripts that made and checked the photos (`make_photo.py`, `make_sets.sh`,
+`check_photos.py`, `cut_at_border.py`). They were run in the tester's container and name its folders:
+`CROPS` (single-print pictures where the print fills the file) and `/tmp/p1/cards` (the Polaroid scans resized
+to 1480 x 1800) have to point at your own copies.
