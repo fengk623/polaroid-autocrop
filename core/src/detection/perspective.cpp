@@ -165,50 +165,73 @@ void addOutlines(const cv::Mask& mask, double toProxy, double minShare, std::vec
 struct EdgeFit {
     double support = 0;
     Quad outline{};
-    bool cutOff = false; ///< part of it lies outside the photo
-    int judged = 0;      ///< sides that are mostly inside
+    bool cutOff = false;  ///< part of it lies outside the photo
+    int judged = 0;       ///< sides that are mostly inside
+    bool further = false; ///< a side was only found further away than the others are looked for
 };
 EdgeFit fitToEdges(const LabImage& lab, const Quad& q) {
-    constexpr int kPieces = 12, kReach = 10, kAlong = 24;
+    constexpr int kPieces = 12, kAlong = 24;
     const double step = std::max(0.5, 0.0015 * std::sqrt(area(Shape::fromQuad(q))));
     EdgeFit out{1.0, q, false, 0};
+    const bool runsOut = std::any_of(q.p.begin(), q.p.end(), [&](Vec2 v) {
+        return v.x < 0 || v.y < 0 || v.x > static_cast<double>(lab.w) || v.y > static_cast<double>(lab.h);
+    });
     std::array<Line, 4> lines;
     for (size_t s = 0; s < 4; ++s) {
         const Vec2 a = q.p[s], b = q.p[(s + 1) % 4];
         const Vec2 n = perp(normalized(b - a));
         std::vector<Vec2> steps;
         int inside = 0;
-        for (int k = 0; k < kPieces; ++k) {
-            const auto within = [&](double t) {
-                const Vec2 p = a + (b - a) * t;
-                const double m = (kReach + 1) * step;
-                return p.x > m && p.y > m && p.x < static_cast<double>(lab.w) - m &&
-                       p.y < static_cast<double>(lab.h) - m;
-            };
-            if (!within(0.05 + 0.9 * k / kPieces) || !within(0.05 + 0.9 * (k + 1.0) / kPieces)) continue;
-            ++inside;
-            std::array<std::array<double, 3>, 2 * kReach + 1> mean{};
-            for (int d = -kReach; d <= kReach; ++d)
-                for (int i = 0; i < kAlong; ++i) {
-                    const double t = 0.05 + 0.9 * (k + (i + 0.5) / kAlong) / kPieces;
-                    const Vec2 p = a + (b - a) * t + n * (d * step);
-                    float v[3];
-                    sampleLab(lab, p, v);
+        const auto search = [&](int reach) {
+            steps.clear();
+            inside = 0;
+            for (int k = 0; k < kPieces; ++k) {
+                const auto within = [&](double t) {
+                    const Vec2 p = a + (b - a) * t;
+                    const double m = (reach + 1) * step;
+                    return p.x > m && p.y > m && p.x < static_cast<double>(lab.w) - m &&
+                           p.y < static_cast<double>(lab.h) - m;
+                };
+                if (!within(0.05 + 0.9 * k / kPieces) || !within(0.05 + 0.9 * (k + 1.0) / kPieces)) continue;
+                ++inside;
+                std::vector<std::array<double, 3>> mean(static_cast<size_t>(2 * reach + 1));
+                for (int d = -reach; d <= reach; ++d)
+                    for (int i = 0; i < kAlong; ++i) {
+                        const double t = 0.05 + 0.9 * (k + (i + 0.5) / kAlong) / kPieces;
+                        const Vec2 p = a + (b - a) * t + n * (d * step);
+                        float v[3];
+                        sampleLab(lab, p, v);
+                        for (size_t c = 0; c < 3; ++c)
+                            mean[static_cast<size_t>(d + reach)][c] += v[c] / kAlong;
+                    }
+                double most = 0, where = 0;
+                for (size_t d = 0; d + 3 < mean.size(); ++d) {
+                    double e = 0;
                     for (size_t c = 0; c < 3; ++c)
-                        mean[static_cast<size_t>(d + kReach)][c] += v[c] / kAlong;
+                        e += (mean[d + 3][c] - mean[d][c]) * (mean[d + 3][c] - mean[d][c]);
+                    if (std::sqrt(e) > most) {
+                        most = std::sqrt(e);
+                        where = static_cast<double>(d) + 1.5 - reach;
+                    }
                 }
-            double most = 0, where = 0;
-            for (size_t d = 0; d + 3 < mean.size(); ++d) {
-                double e = 0;
-                for (size_t c = 0; c < 3; ++c)
-                    e += (mean[d + 3][c] - mean[d][c]) * (mean[d + 3][c] - mean[d][c]);
-                if (std::sqrt(e) > most) {
-                    most = std::sqrt(e);
-                    where = static_cast<double>(d) + 1.5 - kReach;
-                }
+                if (most >= 2.0)
+                    steps.push_back(a + (b - a) * (0.05 + 0.9 * (k + 0.5) / kPieces) + n * (where * step));
             }
-            if (most >= 2.0)
-                steps.push_back(a + (b - a) * (0.05 + 0.9 * (k + 0.5) / kPieces) + n * (where * step));
+        };
+        search(10);
+        // The margins of real cards differ, the wide one by up to 3 % of the print's size. A whole card is
+        // found by its own outline; one that runs out of the photo is only found here, so a side of it that
+        // shows too little where its film type puts it is looked for a little further away (#154).
+        if (runsOut && 2 * inside >= kPieces && 10 * steps.size() < 7 * static_cast<size_t>(inside)) {
+            const std::vector<Vec2> nearSteps = steps;
+            const int nearInside = inside;
+            search(24);
+            if (steps.size() <= nearSteps.size()) {
+                steps = nearSteps;
+                inside = nearInside;
+            } else {
+                out.further = true;
+            }
         }
         if (2 * inside >= kPieces) {
             ++out.judged;
@@ -314,7 +337,8 @@ struct PlacedCard {
     int turns = 0; ///< CW quarter turns from upright to how the card lies
     bool cutOff = false;
     int sidesSeen = 0;
-    double support = 0; ///< how much of its sides shows an edge
+    double support = 0;   ///< how much of its sides shows an edge
+    bool further = false; ///< EdgeFit::further
 };
 
 /// White paper on a white table: only the picture stands out. An outline that has the proportions of a film
@@ -346,9 +370,13 @@ std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vect
                     projectShape(Shape::fromQuad(mm), *unit * Mat3::scale(1.0 / iw, 1.0 / ih));
                 if (!placed || !looksLikeACard(placed->quad)) continue;
                 const EdgeFit fit = fitToEdges(lab, placed->quad);
-                if (fit.support > best && plainMargins(lab, picture, fit.outline)) {
+                // a layout whose sides are where it puts them goes before one that had to be moved
+                const bool better =
+                    !card.type || fit.further == card.further ? fit.support > best : card.further;
+                if (better && fit.support > 0.7 && plainMargins(lab, picture, fit.outline)) {
                     best = fit.support;
-                    card = {picture, fit.outline, &t, turns, fit.cutOff, fit.judged, fit.support};
+                    card = {picture,    fit.outline, &t,          turns,
+                            fit.cutOff, fit.judged,  fit.support, fit.further};
                 }
             }
         }
@@ -811,7 +839,8 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         if (card && card->cutOff) {
             // the picture is complete, the card is not: its outline is where the film type puts it
             it.reasons.push_back("frame_cut_off");
-            if (card->support < 0.95) c = 0.6; // #149: a side may follow a fold of the cloth
+            // #149: a side may follow a fold of the cloth; one found further away, another film type's edge
+            if (card->support < 0.95 || card->further) c = 0.6;
             if (card->sidesSeen < 4) c = 0.55; // then the film type is a guess as well
         } else if (faint) {
             c = 0.6;

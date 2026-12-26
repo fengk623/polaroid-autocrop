@@ -181,6 +181,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   card that runs out of the photo gets only its image area boxed.
 - With perspective correction on, the outline of a bent print (held in the hand, on an uneven surface) has its
   corners on the paper; they were up to 55 px beside it in a 12 MP photo (#150).
+- With perspective correction on, more prints whose paper runs out of the photo but whose picture is complete are
+  found (#154), and fewer cut-off pictures pass for a sure print of another film type (#144).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
 - A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).

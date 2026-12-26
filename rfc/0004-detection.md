@@ -118,7 +118,10 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    **picture area**, and so is what an even area of the photo runs around (white paper on a white table).
 2. **Cards around pictures.** For each film type and turn whose picture proportions fit within 15 %, the card is
    projected around the picture; it counts when ≥ 70 % of every side inside the photo shows an edge and the
-   margins are plain paper. This finds cards that touch, have a covered corner, or lie on a white table.
+   margins are plain paper. This finds cards that touch, have a covered corner, or lie on a white table. The edge is
+   looked for within 1.5 % of the print's size, within 3.6 % where the card runs out of the photo (#154): the
+   margins of real cards differ, and a cut-off card has no outline of its own that would be found instead. A layout
+   that fits without this goes first, and one found only this way gives 0.6 at most.
 3. **Reading.** Sides are refined at full resolution (stage B), outlines of similar size together and at most
    3 mm to each side, so that small prints are not refined on their neighbours. A side lies along its edge
    points, plus the safety margin, not outside all of them as on a scan: shadows and paper that does not lie flat
@@ -146,7 +149,8 @@ draws only the picture's box, and "full print" exports only the picture (`outlin
 edited). This holds for the prints of the passes above too: one whose outline and picture
 reach the photo's border, or whose picture was only placed, not found, is left out (#144). A print at an angle right
 at the border that alone has another film type than two or more sure ones, all of one type, gives 0.45: it may be the
-visible part of a card.
+visible part of a card. A print not at an angle gives the same if all the sure ones are, and so does a cut-off card
+whose picture's margins do not fit its film type (`inner_asymmetric`).
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6

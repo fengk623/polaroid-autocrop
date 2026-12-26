@@ -2493,6 +2493,8 @@ void onlyCompletePictures(std::vector<DetectedItem>& items, const ImageInfo& inf
         if (placed) return true; // a part of a card, read as a smaller one
         if (borderAt(it.inner, 0.01 * side)) return true;
         it.reasons.emplace_back("frame_cut_off");
+        // margins that differ from the film type's: the picture's end may be a line across the picture
+        if (gives(it, "inner_asymmetric")) it.confidence = std::min(it.confidence, 0.45);
         return false;
     });
 }
@@ -2508,18 +2510,20 @@ void doubtPartsAtTheBorder(std::vector<DetectedItem>& items, const ImageInfo& in
                static_cast<double>(info.height - b.bottom()) < near;
     };
     for (DetectedItem& it : items) {
-        if (it.confidence <= 0.45 || !gives(it, "perspective") || gives(it, "frame_cut_off") || !atBorder(it))
-            continue;
+        if (it.confidence <= 0.45 || gives(it, "frame_cut_off") || !atBorder(it)) continue;
         size_t others = 0;
         bool alike = true; // the others are all of one type, and not of this one's
+        bool atAnAngle = true;
         const std::string* type = nullptr;
         for (const DetectedItem& o : items) {
             if (&o == &it || o.confidence < 0.6) continue;
             ++others;
             alike = alike && o.filmTypeId != it.filmTypeId && (!type || *type == o.filmTypeId);
             type = &o.filmTypeId;
+            atAnAngle = atAnAngle && gives(o, "perspective");
         }
-        if (!alike || others < 2) continue;
+        // (a scan of mixed film types has no print at an angle)
+        if (!alike || others < 2 || (!atAnAngle && !gives(it, "perspective"))) continue;
         it.confidence = 0.45;
         if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
     }

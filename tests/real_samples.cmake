@@ -38,7 +38,9 @@
 # card, not the shadow, which made it an Instax Square (#145, #150).
 # photo-cut-picture-2304: the same prints on black, the last one's picture cut by the lower border: what is left of it
 # looks like an Instax Wide and is not sure (#144; "lastunsure" = with --perspective, the last one below 0.6).
+# photo-corner-cut-1045: one print on black, a corner of its paper outside the photo, its picture complete (#154).
 set(cases
+  "photo-corner-cut-1045.jpg|1|polaroid_600|cutoff"
   "photo-cut-picture-2304.jpg|6|polaroid_600|lastunsure"
   "photo-white-table-1.jpg|1|polaroid_600|persp"
   "photo-border-nine-1807.jpg|6|polaroid_600|anyangle"
