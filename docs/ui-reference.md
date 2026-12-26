@@ -521,7 +521,7 @@ Single-key shortcuts (marked †) are disabled while a text or number field has 
 | Close Project | ⌘W | Ctrl+W |
 | Quit | ⌘Q | Alt+F4 / Ctrl+Q |
 | Undo / Redo | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y |
-| Select All Prints | ⌘A | Ctrl+A |
+| Select All (prints; in the library's scans view the scans shown) | ⌘A | Ctrl+A |
 | Copy / Paste Item Settings | ⇧⌘C / ⇧⌘V | Ctrl+Shift+C / Ctrl+Shift+V |
 | Settings… | ⌘, | Ctrl+, |
 | Zoom In / Out | ⌘= / ⌘− | Ctrl+= (Ctrl++) / Ctrl+− |

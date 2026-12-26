@@ -9,7 +9,15 @@ import FrameKeeper.Core
 ColumnLayout {
     id: controls
     property var scanIds: []    // the files a change applies to
-    property var info: ({})     // the shown file's captureSource, correctPerspective, reduceGlare
+    property var info: ({})     // what these files have in common (App.sourceInfo)
+    function refresh() { info = App.sourceInfo(scanIds) }
+    onScanIdsChanged: refresh()
+    Component.onCompleted: refresh()
+    Connections {
+        target: App
+        function onProjectChanged() { controls.refresh() }
+        function onCurrentChanged() { controls.refresh() }
+    }
     property var canvas: null   // where reflections can be marked (Edit panel); null: no marking here
     property bool labelled: false // the name before the list, where no section title says it
     readonly property string source: info.captureSource || ""
@@ -37,6 +45,7 @@ ColumnLayout {
                     { text: qsTr("Copy shot"), value: "copy" },
                     { text: qsTr("Phone photo"), value: "phone" }]
             value: controls.source
+            mixedText: controls.info.mixedSource === true ? qsTr("Different sources") : ""
             onPicked: (v) => App.setCaptureSource(controls.scanIds, v)
             Accessible.name: qsTr("Photo source")
             ToolTip.visible: hovered && !popup.visible; ToolTip.delay: 600
@@ -46,9 +55,10 @@ ColumnLayout {
     FkCheck {
         objectName: "phonePerspective"
         Layout.fillWidth: true
-        visible: controls.source === "phone"
+        visible: controls.info.anyPhone === true
         text: qsTr("Correct perspective")
         checked: controls.info.correctPerspective === true
+        mixed: controls.info.mixedPerspective === true
         onToggled: App.setPhonePerspective(controls.scanIds, checked)
         ToolTip.visible: hovered; ToolTip.delay: 600
         ToolTip.text: qsTr("Straightens this photo's prints for export. The photo itself is not changed.")
@@ -56,9 +66,10 @@ ColumnLayout {
     FkCheck {
         objectName: "reduceGlare"
         Layout.fillWidth: true
-        visible: controls.source === "copy" || controls.source === "phone"
+        visible: controls.info.anyGlare === true
         text: qsTr("Reduce glare")
         checked: controls.info.reduceGlare === true
+        mixed: controls.info.mixedGlare === true
         onToggled: App.setReduceGlare(controls.scanIds, checked)
         ToolTip.visible: hovered; ToolTip.delay: 600
         ToolTip.text: qsTr("Weakens reflections on the picture in the preview and in exports. Spots that are pure white cannot be recovered. The photo itself is not changed.")
@@ -68,8 +79,8 @@ ColumnLayout {
         id: marks
         objectName: "glareMarks"
         readonly property bool marking: controls.canvas !== null && controls.canvas.tool === "glare"
-        readonly property bool wanted: controls.canvas !== null && controls.info.reduceGlare === true
-                                       && (controls.source === "copy" || controls.source === "phone")
+        readonly property bool wanted: controls.canvas !== null && App.currentScan.reduceGlare === true
+                                       && (App.currentScan.captureSource === "copy" || App.currentScan.captureSource === "phone")
         onWantedChanged: if (!wanted && marking) controls.canvas.tool = "select" // the switch or the source went off
         visible: wanted
         Layout.fillWidth: true
@@ -83,9 +94,18 @@ ColumnLayout {
         }
         FkButton {
             objectName: "clearGlareMarksButton"
-            visible: controls.info.glareMarks > 0
+            visible: App.currentScan.glareMarks > 0
             text: qsTr("Remove marks")
             onClicked: App.clearGlareMarks(App.currentScanId)
         }
+    }
+    Text {
+        objectName: "sourceAppliesTo"
+        visible: controls.scanIds.length > 1
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        text: qsTr("Applies to %n selected photos.", "", controls.scanIds.length)
+        font.pixelSize: Theme.fontCaption
+        color: Theme.textTertiary
     }
 }

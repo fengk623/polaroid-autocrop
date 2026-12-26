@@ -52,7 +52,7 @@ MenuBar {
         Item2 { action: Action { text: qsTr("Undo"); shortcut: StandardKey.Undo; enabled: App.canUndo; onTriggered: App.undo() } }
         Item2 { action: Action { text: qsTr("Redo"); shortcut: "Ctrl+Shift+Z"; enabled: App.canRedo; onTriggered: App.redo() } }
         MenuSeparator {}
-        Item2 { action: Action { text: qsTr("Select All Prints"); shortcut: StandardKey.SelectAll; onTriggered: App.selectAllItems() } }
+        Item2 { action: Action { text: qsTr("Select All"); shortcut: StandardKey.SelectAll; onTriggered: App.selectAllItems() } }
         MenuSeparator {}
         Item2 { action: Action { text: qsTr("Settings…"); shortcut: "Ctrl+,"; onTriggered: win.showSettings() } }
     }

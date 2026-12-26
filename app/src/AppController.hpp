@@ -319,6 +319,11 @@ class AppController : public QObject {
     Q_INVOKABLE void clearGlareMarks(const QString& scanId);
     /// The files behind the entries that the library's keys act on (`scope` as in libraryApplyKey).
     Q_INVOKABLE QStringList libraryScanIds(const QString& scope) const;
+    /// The files of the selected prints, or the current file (Edit panel, #162).
+    Q_INVOKABLE QStringList selectedScanIds() const;
+    /// What these files have in common: captureSource, correctPerspective, reduceGlare; where they differ
+    /// (#163), mixedSource, mixedPerspective, mixedGlare. anyPhone, anyGlare: some of them offer the switch.
+    Q_INVOKABLE QVariantMap sourceInfo(const QStringList& scanIds) const;
     Q_INVOKABLE void setExcluded(const QString& itemId, bool excluded);
     Q_INVOKABLE void reviewAndNext();
     /// Scott 2026-12-18: marks (or unmarks) the print, or every selected print when it is one of them, in one
@@ -618,6 +623,10 @@ class AppController : public QObject {
     void refreshGlare(const std::string& scanId);
     void showGlareChange(const std::string& scanId);
     QStringList libraryActsOn(const QString& scope) const;
+    bool libraryShowsScans() const;
+    QStringList scansOf(const QStringList& itemIds) const; ///< their files, in the project's order
+    void setScanSelection(std::vector<std::string> scans, const QString& current);
+    QStringList selectedScans() const; ///< scans view of the library: the selected ones the grid shows
     void loadPreview(const std::string& scanId, int priority = 0, bool forDisplay = true);
     struct OpenJob {
         int id = 0;
@@ -657,6 +666,8 @@ class AppController : public QObject {
     bool dirty_ = false, readOnly_ = false;
     std::string curScan_, curItem_;
     std::vector<std::string> selection_;
+    /// #161: several scans selected in the library's scans view; counts only while curScan_ is among them.
+    std::vector<std::string> scanSelection_;
     std::map<std::string, ScanRuntime> rt_;
     std::map<std::string, UndoState> undo_;
     std::map<std::string, ScanUndo> scanUndo_;

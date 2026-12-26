@@ -46,7 +46,7 @@ P.MenuBar {
         P.MenuItem { text: qsTr("Undo"); shortcut: StandardKey.Undo; enabled: bar.idle && (App.canUndo); onTriggered: App.undo() }
         P.MenuItem { text: qsTr("Redo"); shortcut: StandardKey.Redo; enabled: bar.idle && (App.canRedo); onTriggered: App.redo() }
         P.MenuSeparator {}
-        P.MenuItem { enabled: bar.idle; text: qsTr("Select All Prints"); shortcut: StandardKey.SelectAll; onTriggered: App.selectAllItems() }
+        P.MenuItem { enabled: bar.idle; text: qsTr("Select All"); shortcut: StandardKey.SelectAll; onTriggered: App.selectAllItems() }
     }
     P.Menu {
         title: qsTr("View")

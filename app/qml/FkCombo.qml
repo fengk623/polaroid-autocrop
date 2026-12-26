@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 ComboBox {
     id: c
     property var value
+    property string mixedText: "" // shown instead of the value where several files differ
     signal picked(var value)
     textRole: "text"
     valueRole: "value"
@@ -41,7 +42,7 @@ ComboBox {
     onModelChanged: resync.restart()
     contentItem: Text {
         leftPadding: 8
-        text: c.displayText
+        text: c.mixedText.length > 0 ? c.mixedText : c.displayText
         font: c.font
         color: Theme.textPrimary
         verticalAlignment: Text.AlignVCenter

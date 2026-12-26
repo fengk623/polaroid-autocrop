@@ -222,8 +222,8 @@ Rectangle {
                         labelled: true
                         canvas: rail.canvas
                         visible: App.currentScanId.length > 0
-                        info: App.currentScan
-                        scanIds: App.currentScanId.length > 0 ? [App.currentScanId] : []
+                        // the files of all selected prints, as in the library
+                        scanIds: (App.selectedItemIds, App.currentScanId, App.selectedScanIds())
                     }
                     // UX-01: the current scan's count (or, without a scan, the default for new scans).
                     // Automatic: the number is greyed out and shows the prints found; the manual value is kept.

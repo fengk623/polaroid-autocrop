@@ -380,6 +380,59 @@ void SelfTest::runLibraryFlows() {
                   .arg(rating(p.at(0)))
                   .arg(rating(p.at(1))));
 
+        // #161, #163: several files in the scans view; the information panel says what they have in common
+        app_->setLibraryView(QStringLiteral("show"), QStringLiteral("scans"));
+        settle();
+        const QStringList f = ids();
+        const auto sourceOf = [&](const QString& id) {
+            return app_->libraryInfo(id).value(QStringLiteral("captureSource")).toString();
+        };
+        const auto chosen = [&] { return app_->libraryScanIds(QStringLiteral("selection")); };
+        app_->librarySelect(f.at(0));
+        const bool one = chosen() == QStringList{f.at(0)};
+        app_->librarySelect(f.at(2), true, false);
+        const bool range = chosen() == f.mid(0, 3) && app_->currentScanId() == f.at(2);
+        app_->librarySelect(f.at(1), false, true);
+        const bool without = chosen() == QStringList({f.at(0), f.at(2)}) && app_->currentScanId() == f.at(2);
+        app_->setCaptureSource(chosen(), QStringLiteral("copy"));
+        settle();
+        const bool together = sourceOf(f.at(0)) == QLatin1String("copy") && sourceOf(f.at(1)).isEmpty() &&
+                              sourceOf(f.at(2)) == QLatin1String("copy");
+        app_->setReduceGlare({f.at(0)}, true);
+        app_->selectAllItems();
+        settle();
+        const QQuickItem* panel = findItem(QStringLiteral("infoSource"));
+        const QVariantMap info = panel ? panel->property("info").toMap() : QVariantMap();
+        const auto* combo = panel ? panel->findChild<QQuickItem*>(QStringLiteral("captureSource")) : nullptr;
+        const bool mixed = chosen().size() == f.size() && info.value("mixedSource").toBool() &&
+                           info.value("mixedGlare").toBool() && !info.value("reduceGlare").toBool() &&
+                           combo && !combo->property("mixedText").toString().isEmpty();
+        snapshot(QStringLiteral("LIBRARY-several-scans"));
+        app_->librarySelect(f.at(1));
+        const bool alone = chosen() == QStringList{f.at(1)};
+        check(QStringLiteral(
+                  "#161 several files can be selected in the scans view, and get their source together"),
+              one && range && without && together && alone,
+              QStringLiteral("one %1, range %2, without %3, set %4, alone %5")
+                  .arg(one)
+                  .arg(range)
+                  .arg(without)
+                  .arg(together)
+                  .arg(alone));
+        check(QStringLiteral("#163 files that differ are shown as such, not with the current file's values"),
+              mixed);
+        // #162: the Edit panel acts on the files of all selected prints
+        app_->selectAllItems();
+        app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+        app_->selectAllItems();
+        settle();
+        const QQuickItem* rail = findItem(QStringLiteral("editSource"));
+        check(QStringLiteral("#162 the Edit panel's source controls act on the files of all selected prints"),
+              rail && rail->property("scanIds").toStringList().size() == f.size());
+        app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
+        app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
+        settle();
+
         // ST-U049-4: Import Folder on a folder that is gone says so
         notes.clear();
         const QString gone = QDir(d).filePath(QStringLiteral("gone-roll"));

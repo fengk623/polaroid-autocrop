@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 
 CheckBox {
     id: c
+    property bool mixed: false // several files differ: a dash instead of the tick, a click switches all on
     // L5: a wrapped two-line label gets its height
     implicitHeight: Math.max(Theme.hit, implicitContentHeight + topPadding + bottomPadding)
     // #146: assistive technology presses or toggles the box through these. Without them Qt only sets `checked`,
@@ -21,6 +22,12 @@ CheckBox {
         color: c.checked ? Theme.accent : Theme.controlFill
         border.color: c.visualFocus ? Theme.accent : c.checked ? Theme.accent : Theme.checkStroke
         border.width: c.visualFocus ? 2 : 1
+        Rectangle {
+            anchors.centerIn: parent
+            visible: c.mixed && !c.checked
+            width: 8; height: 2
+            color: Theme.textPrimary
+        }
         Icon { anchors.centerIn: parent; visible: c.checked; name: "check"; size: 12; stroke: 2.2; color: Theme.textOnAccent }
     }
     contentItem: Text {

@@ -902,6 +902,7 @@ void AppController::resetProjectRuntime() {
     curScan_.clear();
     curItem_.clear();
     selection_.clear();
+    scanSelection_.clear();
     rt_.clear();
     undo_.clear();
     scanUndo_.clear(); // M7: a reopened project's Undo turned its scan back to a rotation of the old session
@@ -1982,6 +1983,8 @@ void AppController::rebuildLibraryGrid() {
             itemById.emplace(it.itemId, &it);
     }
     const std::unordered_set<std::string> selected(selection_.begin(), selection_.end());
+    const bool manyScans =
+        std::find(scanSelection_.begin(), scanSelection_.end(), curScan_) != scanSelection_.end();
     std::vector<LibraryRow> rows;
     rows.reserve(order.size());
     for (size_t i : order) {
@@ -2030,7 +2033,9 @@ void AppController::rebuildLibraryGrid() {
             row.subtitle = tr("%n print(s)", "", row.prints);
             row.thumb = QStringLiteral("image://fk/scan/%1?%2").arg(row.id).arg(r ? r->rev : 0);
             row.current = e.id == curScan_;
-            row.selected = row.current;
+            row.selected =
+                row.current || (manyScans && std::find(scanSelection_.begin(), scanSelection_.end(), e.id) !=
+                                                 scanSelection_.end());
         }
         row.missing = s && s->missing;
         row.rating = e.meta.rating;
@@ -2047,7 +2052,29 @@ void AppController::rebuildLibraryGrid() {
 void AppController::librarySelect(const QString& id, bool extend, bool toggle) {
     const std::string sid = toStd(id);
     if (findScan(sid)) {
-        selectScan(id);
+        std::vector<std::string> chosen;
+        QString current = id;
+        if (extend && !curScan_.empty() && libraryGrid_) {
+            const QStringList shown = libraryGrid_->ids();
+            const qsizetype a = shown.indexOf(toQ(curScan_)), b = shown.indexOf(id);
+            if (a >= 0 && b >= 0)
+                for (qsizetype i = std::min(a, b); i <= std::max(a, b); ++i)
+                    chosen.push_back(toStd(shown.at(i)));
+        } else if (toggle) {
+            for (const QString& s : selectedScans())
+                chosen.push_back(toStd(s));
+            const auto at = std::find(chosen.begin(), chosen.end(), sid);
+            if (at == chosen.end())
+                chosen.push_back(sid);
+            else if (chosen.size() > 1) {
+                chosen.erase(at);
+                if (sid == curScan_)
+                    current = toQ(chosen.back());
+                else
+                    current = toQ(curScan_);
+            }
+        }
+        setScanSelection(std::move(chosen), current);
         return;
     }
     if (!item(sid)) return;
@@ -2057,6 +2084,29 @@ void AppController::librarySelect(const QString& id, bool extend, bool toggle) {
         if (const fk::ScanRecord* s = scanOf(sid); s && s->scanId != curScan_) selectScan(toQ(s->scanId));
         selectItem(id);
     }
+}
+
+void AppController::setScanSelection(std::vector<std::string> scans, const QString& current) {
+    selectScan(current); // one alone
+    if (scans.size() < 2) return;
+    scanSelection_ = std::move(scans);
+    rebuildModels();
+    Q_EMIT selectionChanged();
+}
+
+bool AppController::libraryShowsScans() const {
+    return isLibrary() && libraryView().value("show").toString() == QLatin1String("scans");
+}
+
+QStringList AppController::selectedScans() const {
+    if (curScan_.empty()) return {};
+    QStringList out;
+    if (std::find(scanSelection_.begin(), scanSelection_.end(), curScan_) != scanSelection_.end()) {
+        const QStringList shown = libraryGrid_ ? libraryGrid_->ids() : QStringList();
+        for (const std::string& id : scanSelection_)
+            if (shown.contains(toQ(id))) out << toQ(id); // as for prints: nothing out of sight changes
+    }
+    return out.isEmpty() ? QStringList{toQ(curScan_)} : out;
 }
 
 bool AppController::libraryApply(const QVariantMap& values) {
@@ -2086,7 +2136,10 @@ int AppController::libraryApplyKey(const QVariantMap& values, const QString& sco
     const bool scans = !edit && libraryView().value("show").toString() == QLatin1String("scans");
     QStringList ids;
     if (scans) {
-        if (!curScan_.empty()) ids << toQ(curScan_);
+        if (scope == QLatin1String("selection"))
+            ids = selectedScans();
+        else if (!curScan_.empty())
+            ids << toQ(curScan_);
     } else {
         ids = libraryActsOn(scope);
     }
@@ -3451,6 +3504,7 @@ void AppController::selectScan(const QString& scanId) {
     if (!s) return;
     const std::string before = curScan_;
     curScan_ = id;
+    scanSelection_.clear();
     if (!item(curItem_) || scanOf(curItem_) != s)
         curItem_ = s->items.empty() ? std::string() : s->items.front().itemId;
     selection_.clear();
@@ -3511,6 +3565,7 @@ void AppController::selectItem(const QString& itemId, bool extend, bool toggle) 
     const std::string before = curScan_;
     curScan_ = s->scanId;
     curItem_ = id;
+    scanSelection_.clear();
     reprioritiseOnScreen(before);
     ScanRuntime& r = rt_[curScan_];
     // audit-perf #3: projects open their scans when shown, so a print of a scan not read yet opens it too
@@ -3524,6 +3579,16 @@ void AppController::selectItem(const QString& itemId, bool extend, bool toggle) 
 }
 
 void AppController::selectAllItems() {
+    if (libraryShowsScans() && libraryGrid_ &&
+        settings_.value("workspace").toString() == QLatin1String("library")) {
+        const QStringList shown = libraryGrid_->ids();
+        if (shown.isEmpty()) return;
+        std::vector<std::string> all;
+        for (const QString& id : shown)
+            all.push_back(toStd(id));
+        setScanSelection(std::move(all), shown.contains(toQ(curScan_)) ? toQ(curScan_) : shown.front());
+        return;
+    }
     selection_.clear();
     for (const auto& s : project_.scans)
         for (const auto& it : s.items)
@@ -4193,12 +4258,57 @@ void AppController::clearGlareMarks(const QString& scanId) {
 
 QStringList AppController::libraryScanIds(const QString& scope) const {
     if (libraryView().value("show").toString() == QLatin1String("scans"))
-        return curScan_.empty() ? QStringList() : QStringList{toQ(curScan_)};
-    QStringList out;
-    for (const QString& id : libraryActsOn(scope))
-        if (const fk::ScanRecord* s = scanOf(toStd(id)); s && !out.contains(toQ(s->scanId)))
-            out << toQ(s->scanId);
+        return scope == QLatin1String("selection") ? selectedScans()
+               : curScan_.empty()                  ? QStringList()
+                                                   : QStringList{toQ(curScan_)};
+    return scansOf(libraryActsOn(scope));
+}
+
+QStringList AppController::selectedScanIds() const {
+    QStringList out = scansOf(selectedItemIds());
+    if (!curScan_.empty() && !out.contains(toQ(curScan_))) out = QStringList{toQ(curScan_)};
     return out;
+}
+
+QStringList AppController::scansOf(const QStringList& itemIds) const {
+    std::unordered_set<std::string> wanted;
+    for (const QString& id : itemIds)
+        wanted.insert(toStd(id));
+    QStringList out;
+    for (const auto& s : project_.scans)
+        if (std::any_of(s.items.begin(), s.items.end(),
+                        [&](const fk::ItemRecord& it) { return wanted.count(it.itemId) > 0; }))
+            out << toQ(s.scanId);
+    return out;
+}
+
+QVariantMap AppController::sourceInfo(const QStringList& scanIds) const {
+    const fk::ScanRecord* first = nullptr;
+    // each switch is compared among the files that have it
+    const fk::ScanRecord *phone = nullptr, *photo = nullptr;
+    bool source = false, perspective = false, glare = false;
+    for (const QString& id : scanIds) {
+        const fk::ScanRecord* s = findScan(toStd(id));
+        if (!s) continue;
+        if (!first) first = s;
+        source = source || s->captureSource != first->captureSource;
+        if (s->captureSource == "phone") {
+            if (!phone) phone = s;
+            perspective = perspective || s->correctPerspective != phone->correctPerspective;
+        }
+        if (s->captureSource == "phone" || s->captureSource == "copy") {
+            if (!photo) photo = s;
+            glare = glare || s->reduceGlare != photo->reduceGlare;
+        }
+    }
+    return {{"captureSource", first && !source ? toQ(first->captureSource) : QString()},
+            {"correctPerspective", phone && !perspective && phone->correctPerspective},
+            {"reduceGlare", photo && !glare && photo->reduceGlare},
+            {"mixedSource", source},
+            {"mixedPerspective", perspective},
+            {"mixedGlare", glare},
+            {"anyPhone", phone != nullptr},
+            {"anyGlare", photo != nullptr}};
 }
 
 void AppController::setExcluded(const QString& itemId, bool excluded) {
