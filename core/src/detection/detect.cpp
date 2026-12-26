@@ -526,11 +526,43 @@ double imageInBorderMm(const SideProfile& sp, double mmpp, double innerMm) {
     return n * mmpp;
 }
 
+/// #136: how well a film type's picture area, lying as `tc` says, separates the colours of a print whose
+/// picture is almost as dark (or light) as its frame: the squared distance (ΔE²) between the mean colours
+/// inside and outside it, weighted with both areas. Each point says nothing by itself, thousands do.
+double separation(const LabImage& lab, const cv::RotRect& r, double mmpp, const TypeChoice& tc) {
+    const double wmm = r.w * mmpp, hmm = r.h * mmpp;
+    const double x0 = tc.border[3], y0 = tc.border[0], x1 = wmm - tc.border[1], y1 = hmm - tc.border[2];
+    const bool round = tc.type->innerShape == ShapeKind::ellipse;
+    const Vec2 mid{(x0 + x1) / 2, (y0 + y1) / 2};
+    const double radius = std::min(x1 - x0, y1 - y0) / 2;
+    const RectToProxy toProxy(r);
+    std::array<std::array<double, 3>, 2> sum{};
+    std::array<double, 2> n{};
+    for (double y = 2; y < hmm - 2; y += 0.5)
+        for (double x = 2; x < wmm - 2; x += 0.5) { // the outermost 2 mm: the card's edge and its shadow
+            const size_t in = round ? norm(Vec2{x, y} - mid) < radius : x > x0 && x < x1 && y > y0 && y < y1;
+            float c[3];
+            detail::sampleLab(lab, toProxy.at(x / mmpp, y / mmpp), c);
+            for (size_t k = 0; k < 3; ++k)
+                sum[in][k] += c[k];
+            ++n[in];
+        }
+    const double all = n[0] + n[1];
+    if (n[0] < 1 || n[1] < 1) return 0;
+    double apart = 0;
+    for (size_t k = 0; k < 3; ++k) {
+        const double d = sum[0][k] / n[0] - sum[1][k] / n[1];
+        apart += d * d;
+    }
+    return apart * n[0] * n[1] / (all * all);
+}
+
 TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                       const std::array<SideProfile, 4>& prof, const std::array<std::array<float, 3>, 4>& F,
                       const std::array<float, 4>& tau) {
     const double wmm = cand.rect.w * mmpp, hmm = cand.rect.h * mmpp;
     TypeChoice best, bestLikeFrameQuad;
+    std::vector<TypeChoice> likeFrames;
     std::array<float, 3> Fall{};
     for (int c = 0; c < 3; ++c)
         Fall[c] = (F[0][c] + F[1][c] + F[2][c] + F[3][c]) / 4;
@@ -602,12 +634,33 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
             tc.pictureLikeFrame = likeFrame;
             if (likeFrame && t.innerShape != ShapeKind::ellipse && score < bestLikeFrameQuad.score)
                 bestLikeFrameQuad = tc;
+            if (likeFrame) likeFrames.push_back(tc);
             if (score < best.score) best = tc;
         }
     }
     if (best.type && best.type->innerShape == ShapeKind::ellipse && best.pictureLikeFrame &&
         bestLikeFrameQuad.type && bestLikeFrameQuad.sizeErr < best.sizeErr - 0.5)
         return bestLikeFrameQuad;
+    if (best.type && best.type->innerShape == ShapeKind::ellipse && best.pictureLikeFrame) {
+        // cards of one size: the shape that separates picture and frame best, square or round (under 0.05 the
+        // print is of one colour, which is no evidence)
+        const TypeChoice* quad = nullptr;
+        double quadBy = 0, roundBy = 0;
+        for (const TypeChoice& tc : likeFrames) {
+            if (std::abs(tc.type->widthMm - best.type->widthMm) > 0.5 ||
+                std::abs(tc.type->heightMm - best.type->heightMm) > 0.5)
+                continue;
+            const double by = separation(lab, cand.rect, mmpp, tc);
+            if (tc.type->innerShape == ShapeKind::ellipse) {
+                roundBy = std::max(roundBy, by);
+            } else if (by > quadBy) {
+                quadBy = by;
+                quad = &tc;
+            }
+        }
+        if (quad && quadBy > 0.05 && quadBy > 1.15 * roundBy)
+            return *quad;
+    }
     best.pictureLikeFrame = false;
     return best;
 }

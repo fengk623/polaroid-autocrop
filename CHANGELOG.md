@@ -121,8 +121,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   without rescaling and kept when it finds that card with as much confidence.
 - Detection (#136): a black-frame Instax Wide whose picture is as dark as its frame is no longer typed Polaroid
   Round: frame-coloured picture corners count as a round picture area only when the picture's middle differs
-  from the frame, or no other card fits clearly better (all 24 black Instax Wide test crops typed right; a black
-  Polaroid 600 and Round, which have the same card, still cannot be told apart this way).
+  from the frame, or no other card fits clearly better (all 24 black Instax Wide test crops typed right).
+  A black Polaroid 600 and Polaroid Round, which have the same card, are told apart by the shape, square or round,
+  that separates the colours of picture and frame better (all 24 black Polaroid 600 test crops typed right, 5 before; no Round lost).
 - Detection (#132): a black-frame print on a dark margin at a true tag is again boxed by its card's outline
   (as before d3d34b2) and not taken as the whole file or as one print of another card at a measured scale:
   the outline at the tag goes first when it is at least as sure as the single measured print.

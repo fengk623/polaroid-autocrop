@@ -21,8 +21,10 @@
 # 72 dpi: no corner of the box lies outside the file (#135; "inside" = every outer corner within 2 px of it).
 # synthetic-*-black-dark-*: black-frame fixture prints on a dark margin, true tag: the card's outline at the tag,
 # not one print of another card at a measured scale or the whole file (#132; "nofill" = not "print fills the
-# scan"; type "-" = any film type: a black Polaroid 600 is found as a card of Polaroid Round size, 0.45).
+# scan"; type "-" = any film type).
 # synthetic-instax-wide-black-cream-e12: a dark picture in a black frame is no round picture area (#136).
+# synthetic-polaroid-*-black-dark-e5: a picture as dark as its black frame, square and round: cards of one size, told
+# apart by which shape separates the colours better (#136).
 # synthetic-polaroid-600-colour-dark-e18: a true tag rescaled by a first box 6 % too large (#137);
 # -72dpi: the same pixels tagged 72 dpi (the refined card's shape gives the resolution).
 # phone-*: Scott's phone photos of Polaroid 600 prints on wood and on glass, at an angle, scaled to 2k, no DPI tag
@@ -49,6 +51,8 @@
 # patterned-491-1400: the pattern's edge beside the card's is no bent side (#155; "straight" = with --perspective,
 # not at an angle).
 set(cases
+  "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
+  "synthetic-polaroid-round-black-dark-e5.jpg|1|polaroid_round"
   "photo-cut-picture-2304x2523.jpg|6|polaroid_600|anyangle"
   "photo-small-cards-1800.jpg|14|-|allunsure"
   "synthetic-six-black-mini-200dpi.jpg|4|-|anyangle"
@@ -84,7 +88,7 @@ set(cases
   "synthetic-instax-mini-tag115.jpg|1|instax_mini|inside"
   "polaroid_23-1k.jpg|1|polaroid_600|inside"
   "synthetic-instax-mini-black-dark-e18.jpg|1|instax_mini|nofill"
-  "synthetic-polaroid-600-black-dark-e12.jpg|1|-|nofill"
+  "synthetic-polaroid-600-black-dark-e12.jpg|1|polaroid_600|nofill"
   "synthetic-instax-wide-black-cream-e12.jpg|1|instax_wide"
   "synthetic-polaroid-600-colour-dark-e18.jpg|1|polaroid_600"
   "synthetic-polaroid-600-colour-dark-e18-72dpi.jpg|1|polaroid_600")
