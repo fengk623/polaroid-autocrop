@@ -249,6 +249,8 @@ Rectangle {
                                 readonly property var dpt: rail.hasItem && rail.it.detectedOuter && rail.it.detectedOuter.points
                                                            ? rail.it.detectedOuter.points[index] : null
                                 objectName: "cornerRow" + index
+                                // #147: the outline of a card that runs out of the photo is an estimate: with the Outer tool only
+                                visible: rail.it.outlineEstimated !== true || canvas.tool === "outer"
                                 resettable: dpt !== null
                                 modified: dpt !== null && (Math.abs(pt[0] - dpt[0]) > 1e-6 || Math.abs(pt[1] - dpt[1]) > 1e-6)
                                 onReset: App.resetOuterCorner(rail.it.id, index)

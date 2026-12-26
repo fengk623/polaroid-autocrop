@@ -321,6 +321,57 @@ void SelfTest::runCaptureSource() {
     check(
         QStringLiteral("SOURCE the perspective switch of a phone photo acts on its prints and can be undone"),
         off && on && !scan().items.front().perspective);
+
+    // #147: the same scan, cut off between the outline and the picture of its leftmost print: the outline
+    // the film type gives such a card can be edited with the Outer tool only
+    const auto leftOf = [](const fk::ItemRecord& it) { return fk::boundingRect(it.outer).x; };
+    const auto leftmost =
+        std::min_element(scan().items.begin(), scan().items.end(),
+                         [&](const auto& l, const auto& r) { return leftOf(l) < leftOf(r); });
+    const int64_t cut = (leftOf(*leftmost) + fk::boundingRect(leftmost->inner).x) / 2;
+    fk::ImageInfo info;
+    const auto whole = fk::readImageFile(toPath(scan_), &info);
+    const QString path = QDir(dir_).filePath(QStringLiteral("cut-off.png"));
+    bool written = false;
+    if (whole && cut > 0) {
+        auto part =
+            fk::ImageBuffer::create(whole->width() - cut, whole->height(), whole->channels(), whole->bits());
+        if (part) {
+            const size_t skip = whole->rowBytes() - part->rowBytes();
+            for (int64_t y = 0; y < part->height(); ++y)
+                std::copy_n(whole->row(y) + skip, part->rowBytes(), part->row(y));
+            written = writeAs(*part, info, path, fk::FileFormat::png);
+        }
+    }
+    app_->newProject();
+    app_->waitIdle(300000);
+    if (written) app_->importScans({QUrl::fromLocalFile(path)});
+    app_->waitIdle(300000);
+    if (!app_->project().scans.empty()) app_->setCaptureSource({toQ(scan().scanId)}, QStringLiteral("phone"));
+    settle();
+    QString cutOff;
+    if (!app_->project().scans.empty())
+        for (const auto& it : scan().items)
+            if (fk::outlineEstimated(it)) cutOff = toQ(it.itemId);
+    app_->selectItem(cutOff);
+    app_->setSetting(QStringLiteral("rightTab"), 0);
+    settle();
+    QQuickItem* corner = findItem(QStringLiteral("cornerRow0"));
+    const bool hidden = corner && !corner->isVisible();
+    if (auto* canvas = findItem(QStringLiteral("scanCanvas"))) {
+        canvas->setProperty("tool", QStringLiteral("outer"));
+        settle();
+        corner = findItem(QStringLiteral("cornerRow0"));
+        const bool editable = corner && corner->isVisible();
+        canvas->setProperty("tool", QStringLiteral("select"));
+        check(QStringLiteral("#147 the outer corners of a card that runs out of the photo are offered with "
+                             "the Outer tool only"),
+              !cutOff.isEmpty() && hidden && editable,
+              QStringLiteral("cut-off print '%1', hidden %2, with the tool %3")
+                  .arg(cutOff)
+                  .arg(hidden)
+                  .arg(editable));
+    }
     app_->newProject();
     app_->waitIdle(300000);
 }
