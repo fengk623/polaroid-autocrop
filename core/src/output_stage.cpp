@@ -198,6 +198,10 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
                 "round image area: the corners keep the scanned frame (Linear DNG has no transparency)");
         }
     }
+    if (p.write.format == FileFormat::png && !w_.icc.empty() && profileForPng(w_.icc).empty()) {
+        w_.icc.clear();
+        lay_.notes.push_back("damaged colour profile left out (PNG cannot carry it)");
+    }
     rep.output = p.output;
     rep.size = p.outSize;
     rep.bits = lay_.outBits;

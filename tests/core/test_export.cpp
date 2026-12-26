@@ -381,6 +381,33 @@ TEST(Export, PngTakesAProfileWithBytesBehindIt) {
     EXPECT_EQ(info.icc, icc);
 }
 
+// #160: a profile cut off in the middle, or no profile at all, does not stop the PNG export; the report says
+// that it was left out.
+TEST(Export, PngIsWrittenWithoutADamagedProfile) {
+    const std::vector<uint8_t> icc = Profile::adobeRGB1998().icc();
+    const std::vector<uint8_t> cut(icc.begin(), icc.begin() + 300), begun(icc.begin(), icc.begin() + 100);
+    std::vector<uint8_t> none(600, 7);
+    none[0] = none[1] = 0;            // "1799 bytes"
+    std::vector<uint8_t> early = icc; // the header gives 200 bytes: the tags lie behind the end
+    early[0] = early[1] = early[2] = 0;
+    early[3] = 200;
+    for (const auto& damaged : {cut, begun, none, early}) {
+        auto s = makeScan(3, 8, COMPRESSION_LZW, 800, damaged);
+        auto src = openTiff(s->path);
+        ASSERT_TRUE(src.ok());
+        auto req = cropRequest(s->dir / "damaged.png", 5, 5, 105, 55);
+        req.write.format = FileFormat::png;
+        auto rep = exportRegion(**src, req, {}, {});
+        ASSERT_TRUE(rep.ok()) << rep.error().message << " " << rep.error().detail;
+        EXPECT_TRUE(std::any_of(rep->notes.begin(), rep->notes.end(), [](const std::string& n) {
+            return n.find("damaged colour profile") != std::string::npos;
+        }));
+        ImageInfo info;
+        ASSERT_TRUE(readImageFile(s->dir / "damaged.png", &info).ok());
+        EXPECT_TRUE(info.icc.empty());
+    }
+}
+
 // U073: photographs filtered by PNG's row filters have no long repeats for Deflate to find; searching for
 // them cost 10 s per 60 MB print. The writer asks zlib for its run-length strategy (as fast as storing, and
 // the files of real prints came out 0-9 % smaller). zlib records the choice in the stream header: the level

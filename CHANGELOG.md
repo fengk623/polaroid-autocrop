@@ -190,7 +190,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - With perspective correction on, a part of a print that was not found is no longer returned as a small print of its
   own on a straight scan (#142).
 - PNG export works for photos with a few bytes behind their colour profile, as many phones write them; it stopped with
-  "Incorrect data in iCCP" (#156).
+  "Incorrect data in iCCP" (#156). A damaged profile is left out, and the report says so (#160).
 - Reduce glare changes a picture without a reflection about half as much as before (#157). It cannot tell a light sky
   from a weak reflection: compare before exporting.
 - With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer

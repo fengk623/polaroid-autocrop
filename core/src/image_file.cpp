@@ -66,11 +66,11 @@ uint64_t estimateOutputBytes(SizeI size, int channels, int bits, const WriteOpti
 // ================================ PNG ======================================================
 namespace detail {
 std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc) {
-    if (icc.size() < 132) return icc;
+    if (icc.size() < 132) return {};
     size_t size = 0;
     for (size_t i = 0; i < 4; ++i)
         size = size << 8 | icc[i];
-    if (size < 132 || size > icc.size()) return icc;
+    if (size < 132 || size > icc.size()) return {};
     icc.resize(size);
     if (icc[8] > 3 && size % 4 != 0) {
         size = (size + 3) / 4 * 4;
@@ -78,6 +78,7 @@ std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc) {
         for (size_t i = 0; i < 4; ++i)
             icc[i] = static_cast<uint8_t>(size >> (8 * (3 - i)));
     }
+    if (!Profile::fromIcc(icc)) return {};
     return icc;
 }
 
