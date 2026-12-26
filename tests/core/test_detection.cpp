@@ -20,6 +20,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 
 using namespace fk;
@@ -1764,6 +1765,32 @@ TEST(Detection, PrintsAtAnAngleOnSeveralThreadsGiveTheSameResult) {
 // U087: the outlines of a photo come from a dozen cuts of its brightness and its distance from the table,
 // made several at a time. An outline counts only where no earlier one is nearly the same, so the cuts are
 // taken in their order whichever finishes first: the lists are the ones of one thread, entry for entry.
+/// A distance from the table as stage A gives it, made here: how far a pixel is from the photo's median
+/// lightness and colour, and what is further from it than `thr`.
+struct FromTheTable {
+    cv::ImageF dist;
+    cv::Mask foreground;
+};
+FromTheTable fromTheTable(const detail::LabImage& lab, double thr) {
+    std::array<std::vector<float>, 3> channel;
+    for (int64_t i = 0; i < lab.w * lab.h; i += 7)
+        for (size_t c = 0; c < 3; ++c)
+            channel[c].push_back(lab.v[static_cast<size_t>(i) * 3 + c]);
+    std::array<float, 3> table{};
+    for (size_t c = 0; c < 3; ++c) {
+        std::nth_element(channel[c].begin(), channel[c].begin() + channel[c].size() / 2, channel[c].end());
+        table[c] = channel[c][channel[c].size() / 2];
+    }
+    FromTheTable t{cv::ImageF(lab.w, lab.h), cv::Mask(lab.w, lab.h)};
+    for (int64_t y = 0; y < lab.h; ++y)
+        for (int64_t x = 0; x < lab.w; ++x) {
+            const float* v = lab.at(x, y);
+            t.dist.at(x, y) = std::hypot(v[0] - table[0], std::hypot(v[1] - table[1], v[2] - table[2]));
+            t.foreground.at(x, y) = t.dist.at(x, y) > thr ? 1 : 0;
+        }
+    return t;
+}
+
 TEST(Detection, OutlinesOfAPhotoAreTheSameOnAnyNumberOfThreads) {
     CancelToken cancel;
     size_t outlinesInAll = 0, picturesInAll = 0;
@@ -1774,30 +1801,11 @@ TEST(Detection, OutlinesOfAPhotoAreTheSameOnAnyNumberOfThreads) {
         auto proxy = buildProxy(**src, 3000, cancel, {});
         ASSERT_TRUE(proxy.ok()) << name;
         const detail::LabImage lab = detail::toLab(*proxy);
-        // a distance from the table as stage A gives it, made here: how far a pixel is from the photo's
-        // median lightness and colour
-        std::array<std::vector<float>, 3> channel;
-        for (int64_t i = 0; i < lab.w * lab.h; i += 7)
-            for (size_t c = 0; c < 3; ++c)
-                channel[c].push_back(lab.v[static_cast<size_t>(i) * 3 + c]);
-        std::array<float, 3> table{};
-        for (size_t c = 0; c < 3; ++c) {
-            std::nth_element(channel[c].begin(), channel[c].begin() + channel[c].size() / 2,
-                             channel[c].end());
-            table[c] = channel[c][channel[c].size() / 2];
-        }
-        cv::ImageF dist(lab.w, lab.h);
-        cv::Mask foreground(lab.w, lab.h);
         const double thr = 12.0;
-        for (int64_t y = 0; y < lab.h; ++y)
-            for (int64_t x = 0; x < lab.w; ++x) {
-                const float* v = lab.at(x, y);
-                dist.at(x, y) = std::hypot(v[0] - table[0], std::hypot(v[1] - table[1], v[2] - table[2]));
-                foreground.at(x, y) = dist.at(x, y) > thr ? 1 : 0;
-            }
+        const FromTheTable table = fromTheTable(lab, thr);
         const auto run = [&](int threads, std::vector<Quad>& pictures) {
             fk::detail::setDetectThreads(threads);
-            return detail::cardOutlines(lab, dist, thr, foreground, pictures);
+            return detail::cardOutlines(lab, table.dist, thr, table.foreground, pictures);
         };
         std::vector<Quad> pictures1;
         const std::vector<Quad> outlines1 = run(1, pictures1);
@@ -1823,6 +1831,320 @@ TEST(Detection, OutlinesOfAPhotoAreTheSameOnAnyNumberOfThreads) {
     // the photos give something to order: several outlines and several picture areas
     EXPECT_GE(outlinesInAll, 6u);
     EXPECT_GE(picturesInAll, 6u);
+}
+
+// U088. The search for a round picture area in a patterned frame is the last step of reading a card and the
+// costly one. readCardStart leaves it out and says whether it is still to do, readCardRound does it: both
+// together must give what readCard gives, whether the search finds a round picture, finds none, or does not
+// apply; and the search must not change the score, which is what a print at an angle chooses its reading by.
+TEST(Detection, ACardReadInTwoStepsIsTheCardReadAtOnce) {
+    CancelToken cancel;
+    int searchedAndRound = 0, searchedAndNot = 0, notSearched = 0;
+    std::set<int> turnsOfRound;
+    for (const char* name :
+         {"patterned-491-2k.jpg", "patterned-494-2k.jpg", "patterned-496-2k.jpg", "polaroid_22.jpg",
+          "synthetic-polaroid-600-black-dark-e12.jpg", "synthetic-instax-wide-white-white-e8.jpg"}) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        ASSERT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        ASSERT_TRUE(proxy.ok()) << name;
+        const detail::LabImage lab = detail::toLab(*proxy);
+        // the card where detection finds the print, and a little larger and smaller than that
+        DetectParams params;
+        params.expectedCount = 0;
+        auto found = detectPrints(**src, *proxy, params, cancel, {});
+        ASSERT_TRUE(found.ok()) << name;
+        ASSERT_FALSE(found->items.empty()) << name;
+        ASSERT_EQ(found->items[0].outer.kind, ShapeKind::quad) << name;
+        const Quad& q = found->items[0].outer.quad;
+        const double scale = static_cast<double>(proxy->scale);
+        // as it lies and a little smaller, and seen from each of its four sides: the picture of a round frame
+        // is then at the top, at the right, at the bottom and at the left of the rectangle
+        for (const int view : {0, 1, 2, 3, 4}) {
+            const double margin = view == 4 ? 0.03 : 0.0;
+            const int turn = view % 4;
+            cv::RotRect card;
+            card.c = (q.p[0] + q.p[1] + q.p[2] + q.p[3]) / (4 * scale);
+            card.w = norm(q.p[1] - q.p[0]) / scale * (1 - 2 * margin);
+            card.h = norm(q.p[3] - q.p[0]) / scale * (1 - 2 * margin);
+            if (turn % 2 == 1) std::swap(card.w, card.h);
+            card.angle = std::atan2(q.p[1].y - q.p[0].y, q.p[1].x - q.p[0].x) + turn * kPi / 2;
+            const double mmpp = 25.4 / found->dpiUsed * scale;
+            for (const double cell : {0.5, 1.0}) {
+                const std::string at =
+                    std::string(name) + ", view " + std::to_string(view) + ", cell " + std::to_string(cell);
+                const uint64_t before = detail::roundSearches();
+                const detail::CardReading whole = detail::readCard(lab, card, mmpp, cell);
+                const uint64_t searched = detail::roundSearches() - before;
+                ASSERT_LE(searched, 1u) << at;
+                EXPECT_TRUE(whole.roundTypeId.empty()) << at;
+                detail::CardReading two = detail::readCardStart(lab, card, mmpp);
+                EXPECT_EQ(detail::roundSearches(), before + searched) << at; // the start does not search
+                EXPECT_EQ(!two.roundTypeId.empty(), searched == 1) << at;
+                const detail::CardReading start = two;
+                detail::readCardRound(lab, card, mmpp, cell, two);
+                EXPECT_EQ(detail::roundSearches(), before + 2 * searched) << at;
+                EXPECT_TRUE(two.roundTypeId.empty()) << at;
+                EXPECT_EQ(two.filmTypeId, whole.filmTypeId) << at;
+                EXPECT_EQ(two.quarterTurns, whole.quarterTurns) << at;
+                EXPECT_EQ(two.typeScore, whole.typeScore) << at;
+                EXPECT_EQ(two.innerConfidence, whole.innerConfidence) << at;
+                EXPECT_TRUE(two.inner == whole.inner) << at;
+                EXPECT_EQ(two.reasons, whole.reasons) << at;
+                EXPECT_EQ(start.typeScore, whole.typeScore) << at;
+                const bool round =
+                    searched == 1 && whole.inner.kind == ShapeKind::ellipse && whole.innerConfidence == 0.85;
+                if (round) {
+                    EXPECT_EQ(whole.filmTypeId, start.roundTypeId) << at;
+                    turnsOfRound.insert(whole.quarterTurns);
+                } else {
+                    // a search that finds nothing leaves the reading as it was
+                    EXPECT_EQ(whole.filmTypeId, start.filmTypeId) << at;
+                    EXPECT_EQ(whole.quarterTurns, start.quarterTurns) << at;
+                    EXPECT_EQ(whole.innerConfidence, start.innerConfidence) << at;
+                    EXPECT_TRUE(whole.inner == start.inner) << at;
+                    EXPECT_EQ(whole.reasons, start.reasons) << at;
+                }
+                // whichever side the reading before it took for the top: a round picture that is found
+                // says where the top is, and a search that finds none leaves that as well
+                detail::CardReading other = start;
+                other.quarterTurns = (start.quarterTurns + 2) % 4;
+                detail::readCardRound(lab, card, mmpp, cell, other);
+                EXPECT_EQ(other.quarterTurns, round ? whole.quarterTurns : (start.quarterTurns + 2) % 4)
+                    << at;
+                searchedAndRound += round;
+                searchedAndNot += searched == 1 && !round;
+                notSearched += searched == 0;
+            }
+        }
+    }
+    // the cards are the ones meant: round pictures in patterned frames, pictures not found without one, and
+    // pictures found by their frame
+    EXPECT_EQ(searchedAndRound, 20);
+    EXPECT_EQ(searchedAndNot, 12);
+    EXPECT_EQ(notSearched, 28);
+    // and the round picture is found at each side of the rectangle
+    EXPECT_EQ(turnsOfRound, (std::set<int>{0, 1, 2, 3}));
+}
+
+// U088. A print at an angle is read as each card size its outline can have, and the reading with the lowest
+// score is taken. The search for a round picture area does not change the score, so it runs only for the
+// readings that can be the one taken. The result must be the one with the search run for every reading:
+// on a photo, on scans of round pictures in patterned frames, and on a table of small prints, where most
+// searches belong to readings that are not taken.
+/// A photo of the print in a scan (`scan`: its proxy, `card`: the print's outline there), `zoom` times its
+/// size, turned by `angleDeg` on a grey table and seen a little from one side.
+std::filesystem::path writePhotoOfThePrint(const TempDir& dir, const Proxy& scan, const Quad& card,
+                                           double zoom, double angleDeg, const std::string& name) {
+    const Vec2 mid = (card.p[0] + card.p[1] + card.p[2] + card.p[3]) / 4.0;
+    double longest = 0;
+    for (size_t i = 0; i < 4; ++i)
+        longest = std::max(longest, norm(card.p[(i + 1) % 4] - card.p[i]));
+    const int64_t W = std::llround(1.7 * longest * zoom), H = W;
+    ImageBuffer img = std::move(ImageBuffer::create(W, H, 3, 8).value());
+    uint32_t rng = 4711;
+    const auto noise = [&]() {
+        rng = rng * 1664525u + 1013904223u;
+        return ((rng >> 8) & 0xffff) / 65535.0 - 0.5;
+    };
+    // inside the card, 3 scan px from its edge: nothing of the scanner's lid comes along
+    const auto onTheCard = [&](const Vec2& q) {
+        for (size_t i = 0; i < 4; ++i) {
+            const Vec2 a = card.p[i], d = card.p[(i + 1) % 4] - a;
+            if ((d.x * (q.y - a.y) - d.y * (q.x - a.x)) / norm(d) < 3.0) return false;
+        }
+        return true;
+    };
+    const double a = angleDeg * kPi / 180, lean = 0.16 / static_cast<double>(W);
+    for (int64_t y = 0; y < H; ++y)
+        for (int64_t x = 0; x < W; ++x) {
+            const double u = (x + 0.5 - W / 2.0) / zoom, v = (y + 0.5 - H / 2.0) / zoom;
+            const double w = 1 + lean * zoom * u; // further away at the right
+            const Vec2 q{mid.x + (std::cos(a) * u - std::sin(a) * v) / w,
+                         mid.y + (std::sin(a) * u + std::cos(a) * v) / w};
+            double col[3] = {0.42, 0.44, 0.47};
+            if (onTheCard(q)) {
+                const double fx = std::clamp(q.x - 0.5, 0.0, static_cast<double>(scan.width - 1)),
+                             fy = std::clamp(q.y - 0.5, 0.0, static_cast<double>(scan.height - 1));
+                const int64_t x0 = std::min(static_cast<int64_t>(fx), scan.width - 2),
+                              y0 = std::min(static_cast<int64_t>(fy), scan.height - 2);
+                const double tx = fx - static_cast<double>(x0), ty = fy - static_cast<double>(y0);
+                for (int i = 0; i < 3; ++i)
+                    col[i] = (1 - ty) * ((1 - tx) * scan.px(x0, y0)[i] + tx * scan.px(x0 + 1, y0)[i]) +
+                             ty * ((1 - tx) * scan.px(x0, y0 + 1)[i] + tx * scan.px(x0 + 1, y0 + 1)[i]);
+            }
+            uint8_t* o = img.row(y) + x * 3;
+            for (int i = 0; i < 3; ++i)
+                o[i] =
+                    static_cast<uint8_t>(std::clamp(std::lround((col[i] + 0.006 * noise()) * 255), 0L, 255L));
+        }
+    fk::test::TestTiffOptions o;
+    o.dpi = 300;
+    o.compression = COMPRESSION_LZW;
+    const auto p = dir / name;
+    fk::test::writeTestTiff(p, img, o);
+    return p;
+}
+
+TEST(Detection, RoundSearchOnlyWhereNeededGivesTheSame) {
+    CancelToken cancel;
+    TempDir dir;
+    const FilmType* type = findFilmType("polaroid_600");
+    ASSERT_NE(type, nullptr);
+    Scene table;
+    table.dpi = 45;
+    table.wMm = 1100;
+    table.hMm = 240;
+    for (int k = 0; k < 5; ++k) {
+        Card c;
+        c.w = type->widthMm;
+        c.h = type->heightMm;
+        c.ix = type->imageLeftMm;
+        c.iy = type->imageTopMm;
+        c.iw = type->imageWidthMm;
+        c.ih = type->imageHeightMm;
+        c.cx = (110 + 220 * (k % 5)) * pxPerMm(table);
+        c.cy = (120 + 238.0 * (k / 5)) * pxPerMm(table);
+        c.angleDeg = -12 + 5 * (k % 6);
+        table.cards.push_back(c);
+    }
+    std::vector<std::filesystem::path> files{writeScene(dir, table, "table.tif")};
+    for (const char* name : {"patterned-491-1400.jpg", "patterned-494-2k.jpg", "photo-white-table-1.jpg"})
+        files.push_back(std::filesystem::path(FK_REAL_DIR) / name);
+    uint64_t searchesForAll = 0, searchesNeeded = 0, searchesOnTheTable = 0;
+    size_t prints = 0, roundPrints = 0;
+    const auto same = [](const std::vector<DetectedItem>& a, const std::vector<DetectedItem>& b,
+                         const std::string& name) {
+        ASSERT_EQ(a.size(), b.size()) << name;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const DetectedItem &x = a[i], &y = b[i];
+            EXPECT_TRUE(x.outer == y.outer) << name;
+            EXPECT_TRUE(x.inner == y.inner) << name;
+            EXPECT_EQ(x.cornerRadiusPx, y.cornerRadiusPx) << name;
+            EXPECT_EQ(x.filmTypeId, y.filmTypeId) << name;
+            EXPECT_EQ(x.upright, y.upright) << name;
+            EXPECT_EQ(x.confidence, y.confidence) << name;
+            EXPECT_EQ(x.outerConfidence, y.outerConfidence) << name;
+            EXPECT_EQ(x.innerConfidence, y.innerConfidence) << name;
+            EXPECT_EQ(x.reasons, y.reasons) << name;
+            EXPECT_EQ(x.refineOffsetPx, y.refineOffsetPx) << name;
+            EXPECT_EQ(x.contrast, y.contrast) << name;
+        }
+    };
+    for (const std::filesystem::path& p : files) {
+        const std::string name = p.filename().string();
+        const auto run = [&](bool whenNeeded, uint64_t& searches) {
+            detail::setRoundSearchWhenNeeded(whenNeeded);
+            auto src = openScan(p);
+            EXPECT_TRUE(src.ok()) << name;
+            auto proxy = buildProxy(**src, 3000, cancel, {});
+            EXPECT_TRUE(proxy.ok()) << name;
+            DetectParams params;
+            params.expectedCount = 0;
+            params.perspective = true;
+            params.maxCount = 60;
+            const uint64_t before = detail::roundSearches();
+            auto r = detectPrints(**src, *proxy, params, cancel, {});
+            searches += detail::roundSearches() - before;
+            EXPECT_TRUE(r.ok()) << name;
+            return r.ok() ? std::move(*r) : DetectionResult{};
+        };
+        uint64_t forAll = 0, needed = 0;
+        const DetectionResult a = run(false, forAll);
+        const DetectionResult b = run(true, needed);
+        detail::setRoundSearchWhenNeeded(true);
+        EXPECT_LE(needed, forAll) << name;
+        searchesForAll += forAll;
+        searchesNeeded += needed;
+        if (name == "table.tif") {
+            searchesOnTheTable = needed;
+            EXPECT_EQ(a.items.size(), 5u);
+            EXPECT_LT(2 * needed, forAll); // not half of them are needed here
+        }
+        EXPECT_EQ(a.warnings, b.warnings) << name;
+        EXPECT_EQ(a.dpiUsed, b.dpiUsed) << name;
+        same(a.items, b.items, name);
+        prints += a.items.size();
+        for (const DetectedItem& x : a.items)
+            roundPrints += x.filmTypeId == "polaroid_round";
+    }
+    // the pictures are the ones meant: searches that are needed and searches that are not, and the two round
+    // pictures in patterned frames are still found
+    EXPECT_GT(searchesNeeded, 0u);
+    EXPECT_LT(searchesNeeded, searchesForAll);
+    EXPECT_GT(searchesOnTheTable, 0u);
+    EXPECT_LE(searchesOnTheTable, 5u); // one for each print
+    EXPECT_EQ(prints, 8u);
+    EXPECT_EQ(roundPrints, 2u);
+
+    // In a straight scan the ordinary passes read the print and their reading stays. So also photos of the
+    // prints with a round picture in a patterned frame, as the reading at an angle alone gives them
+    // (detectTilted): there the round picture is found by this search only.
+    std::vector<std::filesystem::path> photos;
+    for (const char* name : {"patterned-491-2k.jpg", "patterned-494-2k.jpg"}) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        ASSERT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        ASSERT_TRUE(proxy.ok()) << name;
+        DetectParams params;
+        params.expectedCount = 0;
+        auto found = detectPrints(**src, *proxy, params, cancel, {});
+        ASSERT_TRUE(found.ok()) << name;
+        ASSERT_FALSE(found->items.empty()) << name;
+        ASSERT_EQ(found->items[0].outer.kind, ShapeKind::quad) << name;
+        Quad card = found->items[0].outer.quad;
+        for (Vec2& q : card.p)
+            q = q / static_cast<double>(proxy->scale);
+        const std::string stem = std::filesystem::path(name).stem().string();
+        // large, turned a quarter and more, and so small that the search takes its coarser step
+        photos.push_back(writePhotoOfThePrint(dir, *proxy, card, 0.4, 118, stem + "-b.tif"));
+        if (stem != "patterned-491-2k") continue;
+        photos.push_back(writePhotoOfThePrint(dir, *proxy, card, 0.5, 17, stem + "-a.tif"));
+        photos.push_back(writePhotoOfThePrint(dir, *proxy, card, 0.12, -24, stem + "-c.tif"));
+    }
+    photos.push_back(std::filesystem::path(FK_REAL_DIR) / "photo-3-polaroid-600-1600.jpg");
+    uint64_t tiltedForAll = 0, tiltedNeeded = 0;
+    size_t tiltedPrints = 0, tiltedRound = 0;
+    for (const std::filesystem::path& p : photos) {
+        const std::string name = p.filename().string();
+        auto src = openScan(p);
+        ASSERT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        ASSERT_TRUE(proxy.ok()) << name;
+        const detail::LabImage lab = detail::toLab(*proxy);
+        const double thr = 12.0;
+        const FromTheTable away = fromTheTable(lab, thr);
+        const auto run = [&](bool whenNeeded, uint64_t& searches) {
+            detail::setRoundSearchWhenNeeded(whenNeeded);
+            DetectParams params;
+            params.expectedCount = 0;
+            params.perspective = true;
+            const uint64_t before = detail::roundSearches();
+            auto r = detail::detectTilted(**src, lab, away.dist, thr, away.foreground, proxy->scale, params,
+                                          cancel);
+            searches += detail::roundSearches() - before;
+            EXPECT_TRUE(r.ok()) << name;
+            return r.ok() ? std::move(*r) : std::vector<DetectedItem>{};
+        };
+        uint64_t forAll = 0, needed = 0;
+        const std::vector<DetectedItem> a = run(false, forAll);
+        const std::vector<DetectedItem> b = run(true, needed);
+        detail::setRoundSearchWhenNeeded(true);
+        EXPECT_LE(needed, forAll) << name;
+        tiltedForAll += forAll;
+        tiltedNeeded += needed;
+        same(a, b, name);
+        tiltedPrints += a.size();
+        for (const DetectedItem& x : a)
+            tiltedRound += x.filmTypeId == "polaroid_round" && x.inner.kind == ShapeKind::ellipse &&
+                           x.innerConfidence == 0.85;
+    }
+    // the three photos of the first print give its round picture, and half of the searches were not needed
+    EXPECT_GT(tiltedNeeded, 0u);
+    EXPECT_LE(2 * tiltedNeeded, tiltedForAll);
+    EXPECT_LE(tiltedNeeded, photos.size()); // one for each photo, also for the one of three prints
+    EXPECT_EQ(tiltedPrints, 7u);
+    EXPECT_EQ(tiltedRound, 3u);
 }
 
 TEST(Detection, TemplateReproducesItems) {

@@ -196,6 +196,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Perspective correction finds the prints of a phone photo about a third faster (three prints in a 12 MP
   photo: 2.5 s → 1.7 s; 50 prints: 2.8 s → 1.7 s): the search for outlines and the reading of each print use
   all processor cores. The results are the same.
+- With perspective correction on, a photo of many small prints is read faster (50 prints in a 12 MP photo:
+  5.4 s → 3.8 s): the search for a round picture area in a patterned frame runs only for the reading of a
+  print that is taken. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch
