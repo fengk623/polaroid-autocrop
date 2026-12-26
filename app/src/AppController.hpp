@@ -603,6 +603,8 @@ class AppController : public QObject {
     /// Opens a scan for display (proxy, thumbnails) on the detect lane. `priority`: the scan on screen 1,
     /// thumbnails only −1 (audit-perf #3); `forDisplay`: only the canvas wants it, so leaving the scan
     /// cancels it (thumbnails wanted too: kept, at low priority).
+    /// The print as its full-print export will show it, from the preview (#153).
+    QImage straightened(const fk::ScanRecord& s, const fk::ItemRecord& it, const ScanRuntime& r) const;
     /// Brings the shown picture up to date with the scan's glare switch and its image areas.
     void refreshGlare(const std::string& scanId);
     void showGlareChange(const std::string& scanId);

@@ -814,6 +814,7 @@
   "The library's settings file was damaged; its backup was used.": "图库的设置文件已损坏，已改用它的备份。",
   "The new library does not read back as the project": "新图库读回的内容与项目不一致",
   "The orientation of the graded file is uncertain. Relink it and choose the orientation.": "调色后文件的方向不确定。重新回传并选择方向。",
+  "The print after the correction": "校正后的相片",
   "The project file is damaged": "项目文件已损坏",
   "The project file is damaged; restore its backup before importing it": "项目文件已损坏；先恢复它的备份再导入",
   "The project was not imported (nothing was written): %1": "项目未导入（没有写入任何内容）：%1",

@@ -222,6 +222,21 @@ Rectangle {
                             ToolTip.visible: hovered; ToolTip.delay: 600
                             ToolTip.text: qsTr("Exports this print as if photographed from straight above. The photo itself is not changed.")
                         }
+                        // #153: what the correction makes of this print, before anything is exported
+                        Image {
+                            objectName: "straightenedPreview"
+                            visible: rail.it.perspective === true && status !== Image.Null
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(260, sourceSize.width > 0 ? width * sourceSize.height / sourceSize.width : 200)
+                            source: rail.it.straightened || ""
+                            fillMode: Image.PreserveAspectFit
+                            horizontalAlignment: Image.AlignLeft
+                            mipmap: true
+                            asynchronous: false
+                            retainWhileLoading: true
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: qsTr("The print after the correction")
+                        }
                         Repeater {
                             model: 4
                             FieldRow {

@@ -307,6 +307,16 @@ void SelfTest::runCaptureSource() {
     const bool off = !scan().items.front().perspective;
     app_->setPhonePerspective(ids, true);
     const bool on = scan().items.front().perspective;
+    app_->selectItem(id);
+    settle();
+    snapshot(QStringLiteral("SOURCE-straightened"));
+    const QImage straight = app_->thumbnail(QStringLiteral("straight/") + id);
+    const double sides = straight.isNull() ? 0 : static_cast<double>(straight.width()) / straight.height();
+    const double expected = fk::itemPerspectiveAspect(scan(), scan().items.front()).value_or(-1);
+    QQuickItem* preview = findItem(QStringLiteral("straightenedPreview"));
+    check(QStringLiteral("#153 a corrected print is shown straightened, at its export's proportions"),
+          std::abs(sides - expected) < 0.01 && preview && preview->isVisible(),
+          QStringLiteral("%1 x %2").arg(straight.width()).arg(straight.height()));
     app_->undo();
     check(
         QStringLiteral("SOURCE the perspective switch of a phone photo acts on its prints and can be undone"),

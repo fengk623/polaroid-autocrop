@@ -814,6 +814,7 @@
   "The library's settings file was damaged; its backup was used.": "ライブラリの設定ファイルが破損していたため、バックアップを使用しました。",
   "The new library does not read back as the project": "新しいライブラリを読み戻した内容がプロジェクトと一致しません",
   "The orientation of the graded file is uncertain. Relink it and choose the orientation.": "補正済みファイルの向きがはっきりしません。再リンクし直して、向きを選択してください。",
+  "The print after the correction": "補正後のプリント",
   "The project file is damaged": "プロジェクトファイルが破損しています",
   "The project file is damaged; restore its backup before importing it": "プロジェクトファイルが破損しています。読み込む前にバックアップを復元してください",
   "The project was not imported (nothing was written): %1": "プロジェクトを読み込んでいません（何も書き込んでいません）：%1",

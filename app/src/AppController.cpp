@@ -28,6 +28,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLocale>
+#include <QPainter>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -439,6 +440,7 @@ QString verifyGraded(const fk::EditVersion& ev, const fk::Sidecar& rec, const fk
 // ---- construction / settings ---------------------------------------------------------------------------
 
 namespace {
+constexpr double kStraightLong = 640; ///< longer side of the straightened print in the right rail (#153)
 constexpr double kDisplayGamma = 2.2; ///< near enough for every display profile (RFC-0019)
 
 /// The switch counts only for photographs of prints.
@@ -4309,6 +4311,39 @@ void AppController::followDiskItemThumbs(const fk::ScanRecord& s) {
     if (changed) rt_[s.scanId].rev = nextThumbRev(); // the cells ask for the picture again
 }
 
+QImage AppController::straightened(const fk::ScanRecord& s, const fk::ItemRecord& it,
+                                   const ScanRuntime& r) const {
+    const fk::ExportRequest req = baseExportRequest(it, true, true);
+    const fk::ExportGeometry g =
+        fk::computeExportGeometry(req.region, req.frame, req.mode, req.upright, req.standardSize,
+                                  {s.info.width, s.info.height}, req.perspectiveAspect);
+    if (g.outSize.w <= 0 || g.outSize.h <= 0 || g.sourceRect.empty()) return {};
+    const double longest = static_cast<double>(std::max(g.outSize.w, g.outSize.h));
+    const double k = std::max(1, r.proxyScale), out = std::min(1.0, kStraightLong / longest);
+    const fk::RectI& b = g.sourceRect;
+    const QRect from = QRect(static_cast<int>(b.x / k), static_cast<int>(b.y / k),
+                             static_cast<int>(b.w / k) + 1, static_cast<int>(b.h / k) + 1)
+                           .intersected(r.display.rect());
+    if (from.isEmpty()) return {};
+    // reduced first where the preview is much larger than what is shown: drawing samples only 2 × 2 pixels
+    const int less = std::max(1, static_cast<int>(1.0 / (out * k)));
+    const QImage part =
+        less > 1 ? boxDownscale(r.picture().copy(from), std::max(from.width(), from.height()) / less)
+                 : r.picture().copy(from);
+    const double sx = static_cast<double>(from.width()) / part.width(),
+                 sy = static_cast<double>(from.height()) / part.height();
+    const fk::Mat3 m = fk::Mat3::scale(out, out) * g.scanToOut * fk::Mat3::scale(k, k) *
+                       fk::Mat3::translate(from.x(), from.y()) * fk::Mat3::scale(sx, sy);
+    QImage img(std::max(1, static_cast<int>(std::lround(g.outSize.w * out))),
+               std::max(1, static_cast<int>(std::lround(g.outSize.h * out))), QImage::Format_RGB32);
+    img.fill(Qt::black);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.setTransform(QTransform(m.m[0], m.m[3], m.m[6], m.m[1], m.m[4], m.m[7], m.m[2], m.m[5], m.m[8]));
+    p.drawImage(0, 0, part);
+    return img;
+}
+
 QImage AppController::thumbnail(const QString& id) const {
     const QString kind = id.section(QLatin1Char('/'), 0, 0);
     const std::string key = toStd(id.section(QLatin1Char('/'), 1).section(QLatin1Char('?'), 0, 0));
@@ -4335,6 +4370,10 @@ QImage AppController::thumbnail(const QString& id) const {
     if (!s) return {};
     auto f = rt_.find(s->scanId);
     if (f == rt_.end()) return {};
+    if (kind == QLatin1String("straight")) { // #153: the print as its full-print export will show it
+        const fk::ItemRecord* it = item(key);
+        return it && !f->second.display.isNull() ? straightened(*s, *it, f->second) : QImage();
+    }
     if (kind == QLatin1String("print") && !f->second.display.isNull()) {
         // U020 single view: the print at the scan proxy's resolution, upright (the thumbnail until it is
         // read)
@@ -4471,6 +4510,17 @@ QVariantMap AppController::currentItem() const {
     m["outerWidthMm"] = dpi > 0 ? wpx / dpi * 25.4 : 0.0;
     m["outerHeightMm"] = dpi > 0 ? hpx / dpi * 25.4 : 0.0;
     m["perspective"] = it->perspective;
+    if (it->perspective) // #153: asked for again when the print, its boundaries or the picture change
+        if (const auto rt = rt_.find(s->scanId); rt != rt_.end() && !rt->second.display.isNull()) {
+            const fk::Quad& c = it->outer.quad;
+            double at = it->upright;
+            for (const fk::Vec2 v : c.p)
+                at = at * 31 + v.x + 7 * v.y;
+            m["straightened"] = QStringLiteral("image://fk/straight/%1?%2-%3")
+                                    .arg(toQ(it->itemId))
+                                    .arg(rt->second.rev)
+                                    .arg(at, 0, 'f', 1);
+        }
     m["outlineEstimated"] = fk::outlineEstimated(*it);
     m["perspectiveDeg"] = fk::perspectiveAngle(q) * 180.0 / 3.14159265358979323846;
     m["angleDeg"] = fk::frameAngle(q) * 180.0 / 3.14159265358979323846;

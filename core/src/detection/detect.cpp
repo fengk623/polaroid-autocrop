@@ -2430,7 +2430,14 @@ bool gives(const DetectedItem& it, const char* reason) {
 /// outline around several prints, the picture of a flat print, and, where the file's resolution is right for
 /// a sure print, a card of another size than its film type has.
 bool contradicted(const DetectedItem& t, const DetectionResult& r, bool scaleKnown) {
-    if (detail::holdsSeveralPrints(t, r.items, 0.1)) return true;
+    // halves of a cluster that was cut without finding a picture in them do not outweigh a print whose
+    // picture was found (#154)
+    std::vector<DetectedItem> parts = r.items;
+    if (!gives(t, "inner_prior_fallback"))
+        std::erase_if(parts, [](const DetectedItem& it) {
+            return gives(it, "touching_split") && gives(it, "inner_prior_fallback");
+        });
+    if (detail::holdsSeveralPrints(t, parts, 0.1)) return true;
     for (const DetectedItem& it : r.items) {
         if (it.filmTypeId.empty() || it.confidence < 0.2 || it.inner.kind != ShapeKind::quad) continue;
         const double ratio = area(t.outer) / area(it.inner);
@@ -2514,6 +2521,9 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
         std::any_of(r.items.begin(), r.items.end(), [](const DetectedItem& it) {
             return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
         });
+    // before they are compared: a part of a card must not keep out the reading of the whole one (#154)
+    onlyCompletePictures(r.items, info);
+    onlyCompletePictures(tilted, info);
     std::erase_if(tilted, [&](const DetectedItem& t) { return contradicted(t, r, scaleKnown); });
     for (auto& t : tilted) {
         if (std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
@@ -2526,7 +2536,6 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
         r.items.push_back(std::move(t));
     }
     dropFarTooSmall(r.items);
-    onlyCompletePictures(r.items, info);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
     if (params.maxCount > 0 && r.items.size() > most) {
@@ -2551,6 +2560,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     if (off)
         w.push_back("count_mismatch: found " + std::to_string(n) + ", expected " +
                     std::to_string(params.expectedCount));
+    if (n == 0) w.emplace_back("no_prints_found"); // #154
 }
 } // namespace
 

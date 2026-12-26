@@ -32,7 +32,10 @@
 # photo-3-polaroid-600-1600: scans of Scott's Polaroid 600 prints on a made-up table, seen straight down, no DPI
 # tag: not Instax Square (#145). synthetic-touching-*: fixture prints, two of them touching, true tag: not one
 # card around the pair (#141). Both with --perspective ("anyangle").
+# photo-border-nine-1807: the same prints on black, the lower border runs through the paper of the last three: the
+# six whole ones are Polaroid 600, not halves of a cluster read as Instax Mini (#154).
 set(cases
+  "photo-border-nine-1807.jpg|6|polaroid_600|anyangle"
   "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
   "phone-wood-3p-b-2k.jpg|3|polaroid_600|persp"
   "phone-glass-1p-2k.jpg|1|-|persp"
@@ -79,6 +82,16 @@ foreach(c IN LISTS cases)
   string(JSON n LENGTH "${out}" items)
   if(NOT n EQUAL want)
     message(FATAL_ERROR "${file}: ${n} prints (expected ${want})")
+  endif()
+  if(want EQUAL 0)
+    # #154: said with the option on as well
+    execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 --perspective OUTPUT_VARIABLE any)
+    foreach(result IN ITEMS out any)
+      string(JSON warnings GET "${${result}}" warnings)
+      if(NOT warnings MATCHES "no_prints_found")
+        message(FATAL_ERROR "${file}: no_prints_found is missing (${result})")
+      endif()
+    endforeach()
   endif()
   if(want GREATER 0)
     string(JSON type GET "${out}" items 0 filmType)

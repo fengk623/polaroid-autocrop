@@ -242,7 +242,8 @@ Rectangle {
                             id: countSpin
                             objectName: "countSpin"
                             enabled: !autoCountCheck.checked
-                            from: autoCountCheck.checked ? 0 : 1; to: 12
+                            from: autoCountCheck.checked ? 0 : 1
+                            to: autoCountCheck.checked ? 999 : 12 // a photo of a table can show more than a scanner holds
                             value: autoCountCheck.checked && autoCountCheck.hasScan ? (App.currentScan.itemCount || 0)
                                  : autoCountCheck.hasScan ? (App.currentScan.expectedCount || 1) : (App.settings.expectedCount || 1)
                             onValueModified: {
