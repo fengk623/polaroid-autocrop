@@ -113,11 +113,11 @@ ColumnLayout {
             objectName: "glareStrength"
             Layout.fillWidth: true
             from: 0; to: 100; stepSize: 5
-            value: Math.round((App.currentScan.glareStrength ?? 0.5) * 100)
+            value: Math.round((App.currentScan.glareStrength ?? 1) * 100)
             onSettled: (v) => App.setGlareStrength(App.currentScanId, v / 100)
             Accessible.name: qsTr("Glare reduction strength")
             ToolTip.visible: hovered && !pressed; ToolTip.delay: 600
-            ToolTip.text: qsTr("How much is taken away at the marked places. 50% takes what looks like a reflection, more also darkens places that do not.")
+            ToolTip.text: qsTr("How much of the haze found at the marked places is taken away. Bright spots stay.")
         }
         Text {
             Layout.preferredWidth: 36

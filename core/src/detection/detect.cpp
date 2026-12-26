@@ -1911,11 +1911,13 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                                       bool keepScale = false);
 
 /// #95 (Windows test, 2026-12-18): phones, WeChat and many exports tag 72 or 96 dpi (or nothing). Such a tag
-/// cannot be a scan's resolution when it is low or makes the scan larger than an A3 flatbed.
+/// cannot be a scan's resolution when it is low or makes the scan larger than an A3 flatbed. Neither can the
+/// scanner's tag on a small copy, when it makes the whole file smaller than the picture of the smallest card
+/// (46 x 62 mm, #167).
 bool dpiTagTrusted(const ImageInfo& info) {
     if (info.dpiX <= 0) return false;
     const double longMm = static_cast<double>(std::max(info.width, info.height)) * 25.4 / info.dpiX;
-    return info.dpiX >= 150 && longMm <= 450;
+    return info.dpiX >= 150 && longMm <= 450 && longMm >= 60;
 }
 
 /// A guess backed only by prints in which no picture area was found
@@ -3106,17 +3108,20 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         // more. (Not for a photo taken at an angle: what the search for rectangles finds there is replaced.)
         const bool allSure =
             !r->items.empty() && std::all_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
-                return !it.filmTypeId.empty() && it.confidence >= 0.8;
+                return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
             });
+        const bool small = proxy.scale == 1 && std::max(proxy.width, proxy.height) <= 1000;
         const bool atAnAngle = std::any_of(tilted.begin(), tilted.end(), [](const DetectedItem& t) {
             return t.confidence >= 0.5 && gives(t, "perspective");
         });
         std::optional<Proxy> soft;
-        if (!allSure && !atAnAngle && grainy(proxy)) {
+        if (!allSure && !atAnAngle && (small || grainy(proxy))) {
             soft = smoothed(proxy);
             auto calm = detectUpright(src, *soft, params, cancel, {});
             if (!calm && calm.error().code == Errc::cancelled) return calm;
-            if (calm && probeScore(*calm) >= probeScore(*r) + 0.5)
+            // (one print that is the whole file gives way to several prints only)
+            const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
+            if (calm && probeScore(*calm) >= probeScore(*r) + 0.5 && (!wholeFile || calm->items.size() > 1))
                 r = std::move(calm);
             else
                 soft.reset();

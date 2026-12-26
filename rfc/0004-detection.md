@@ -208,7 +208,7 @@ merged; it only decides the `count_mismatch` warning.
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
   implies. A reading is kept when all its prints are of that type and more pictures are found, or as many and surer.
 - **Grain**: when a print is unsure (below 0.8) or none is found, and half of the neighbouring proxy pixels differ by more
-  than 1 of 255, the search runs again on a proxy averaged twice over 3 × 3 pixels (not when the search at an angle found
+  than 1 of 255 or the file is at most 1000 px long (JPEG blocks do the same, #167), the search runs again on a proxy averaged twice over 3 × 3 pixels (not when the search at an angle found
   a print of 0.5 or more: its result is taken anyway). It counts when the summed confidence is at least 0.5 higher; the scale check above follows on the chosen proxy. Large files are averaged by the
   proxy itself. Measured on 48 made-up files (1100 to 2100 px, noise of 3 levels, 120 prints): 95 right and sure, 25
   without it; 702 other files: one changed, for the better.

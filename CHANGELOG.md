@@ -197,7 +197,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   takes away more than when it looks for them itself, also when the mark is larger than the reflection; a light subject
   under it keeps most of its own light. The export says when a marked place has no reflection (#157), and when a
   damaged color profile was left out of a PNG (#160). A strength slider
-  decides how much goes; above 50 % it also acts where nothing looks like a reflection. `fkcli export --glare-at` and
+  decides how much of the haze found there goes; bright streaks stay. `fkcli export --glare-at` and
   `--glare-strength`, and `notes` in its report.
 - With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer
   marked as having an uncertain film type (#158).
@@ -210,6 +210,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - With perspective correction on, the half of a print that runs out of the photo is no longer boxed as an unsure Instax
   Mini (#144).
 - With perspective correction on, a sheet of paper with text is no longer a sure print (#166).
+- Small copies of a scan that kept the scanner's resolution tag show their prints again, and fewer prints are missed in
+  files of up to 1000 px (#167).
 - Small files with grain or sensor noise: when a print is unsure or none is found, the search runs again on smoothed
   pixels. Clearly visible prints were missed or boxed wrongly.
 - The arrow keys move a focused slider instead of stepping to the next print.

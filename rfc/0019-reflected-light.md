@@ -51,14 +51,12 @@ the marked places change, in every print:
    of the weighted places may lie below it, and it gets 1.2 of that height. The dark parts a light subject has of its
    own keep the bump low, so a generous mark on a light subject takes little of the subject's light (#157).
 4. A mark on another print changes nothing.
-5. The strength (`GlareMarks::strength`, a slider from 0 to 100 % shown when there are marks, `fkcli --glare-strength`):
-   up to 50 %, the usual one, it is the share of this light that is taken away. Above, it grows to the whole bump that
-   fits under the marked place itself, with nothing taken for the picture's own dark and even parts counting as much as
-   others. That also reaches a haze larger than the mark and a streak on an even area, which look like the picture's own
-   light, and it darkens places without a reflection: the user decides by the preview. A mark over the whole picture has
-   nothing around it to compare with and acts only above 50 %.
+5. The strength (`GlareMarks::strength`, a slider from 0 to 100 % shown when there are marks, `fkcli --glare-strength`)
+   is the share of this light that is taken away, all of it by default. A mark over the whole picture has nothing around
+   it to compare with and does nothing. For one build the upper half of the slider also took away what does not look like
+   a reflection: on real photos bright streaks stayed, and marks on a sky or a wall became dark blots (#157).
 
-Measured at 50 % with reflections of four sizes and strengths added to 31 real pictures, the mark 15 % off centre: marks
+Measured with reflections of four sizes and strengths added to 31 real pictures, the mark 15 % off centre: marks
 of 1.5 times the reflection's size take away 31–38 % of the difference (looking for it: 0–22 %), and 97–100 % of the
 pictures get closer to the clean one; at 2 times 29–42 % (84–100 %), at 3 times 4–38 % (65–97 %). A mark of 0.15 or 0.3
 of the picture's sides where there is no reflection darkens the marked place by 1.2 or 1.5 levels of 255 (3.0 and 5.2
@@ -69,7 +67,8 @@ The scan file is never written. `ExportRequest::reduceGlareIn` switches it on fo
 pixels are copied unchanged and the report says "no reflected light found", or "no reflected light at the marked
 places"; the app tells the latter after the export.
 
-Limits: what is burnt out in the photo stays white; a picture that really is hazier in one part looks the same as one
+Limits: what is burnt out in the photo stays white, and a bright streak is at most dulled: removing it would mean making
+up the picture under it; a picture that really is hazier in one part looks the same as one
 with a weak reflection, so the switch is off by default and per file.
 
 Tests: `Export.ReducesReflectedLightInsideThePictureOnly` (found and marked),

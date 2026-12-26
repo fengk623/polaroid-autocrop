@@ -37,7 +37,7 @@ int usage() {
         << "               [--perspective]   (prints photographed at an angle, corrected)\n"
            "               [--reduce-glare]  (reflected light taken out of the picture areas)\n"
            "               [--glare-at x,y,rx,ry[;…]]  (only at these places, in scan pixels)\n"
-           "               [--glare-strength 0-100]  (at these places; 50 = what looks like a reflection)\n"
+           "               [--glare-strength 0-100]  (share of the light found there, default 100)\n"
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
            "memory)\n"

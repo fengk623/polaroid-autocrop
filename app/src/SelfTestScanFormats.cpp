@@ -324,20 +324,18 @@ void SelfTest::runCaptureSource() {
     if (QQuickItem* slider =
             findItem(QStringLiteral("editSource"))->findChild<QQuickItem*>("glareStrength")) {
         slider->forceActiveFocus();
-        key(Qt::Key_Right, Qt::NoModifier, true, QString());
-        key(Qt::Key_Right, Qt::NoModifier, false, QString());
+        key(Qt::Key_Left, Qt::NoModifier, true, QString());
+        key(Qt::Key_Left, Qt::NoModifier, false, QString());
     }
     settle();
-    const double stronger = strength();
+    const double weaker = strength();
     snapshot(QStringLiteral("SOURCE-strength"));
     app_->undo();
     settle();
-    check(QStringLiteral("SOURCE the strength at marked places is set with the slider and undone"),
-          sliderShown && std::abs(stronger - 0.55) < 1e-9 && strength() == 0.5 && marks() == 1,
-          QStringLiteral("shown %1, %2 after a step, %3 undone")
-              .arg(sliderShown)
-              .arg(stronger)
-              .arg(strength()));
+    check(
+        QStringLiteral("SOURCE the strength at marked places is set with the slider and undone"),
+        sliderShown && std::abs(weaker - 0.95) < 1e-9 && strength() == 1 && marks() == 1,
+        QStringLiteral("shown %1, %2 after a step, %3 undone").arg(sliderShown).arg(weaker).arg(strength()));
     app_->clearGlareMarks(ids.front());
     check(QStringLiteral("SOURCE reflections can be marked by dragging, removed by a click, and undone"),
           offered && drawn && clearable && removed && back && none && marks() == 0 && boundaries() == before,

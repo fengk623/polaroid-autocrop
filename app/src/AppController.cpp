@@ -5557,8 +5557,7 @@ struct ExportOutcome {
 void AppController::tellExportNotes(const std::vector<ExportOutcome>& outcomes) {
     // what only the export itself can tell; the rest is in the plan shown before it
     const std::pair<const char*, QString> told[] = {
-        {"no reflected light at the marked places",
-         tr("No reflection found at the marked places (a higher strength may help): %1")},
+        {"no reflected light at the marked places", tr("No reflection found at the marked places: %1")},
         {"damaged colour profile left out (PNG cannot carry it)",
          tr("The scan's color profile is damaged and was left out of the PNG file: %1")}};
     for (const auto& [note, text] : told) {

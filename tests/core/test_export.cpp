@@ -172,7 +172,7 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
 TEST(Export, AMarkOnALightSubjectKeepsItsOwnLight) {
     const Shape picture = Shape::fromQuad(rectQuad(0, 0, 640, 640));
     const Ellipse mark{{320, 320}, 200, 200, 0};
-    const auto strongest = [&](bool reflection, double strength = 0.5) {
+    const auto strongest = [&](bool reflection, double strength = 1) {
         std::vector<float> darkest;
         for (const Vec2& at : GlareMap::samplePoints(picture)) {
             const Vec2 v = at - mark.c;
@@ -187,10 +187,9 @@ TEST(Export, AMarkOnALightSubjectKeepsItsOwnLight) {
     };
     EXPECT_GT(strongest(true), 0.035F);
     EXPECT_LT(strongest(false), 0.01F);
-    // the strength: less of what was found, or more than that
+    // the strength: the share of what was found
     EXPECT_EQ(strongest(true, 0), 0.0F);
-    EXPECT_NEAR(strongest(true, 0.25), strongest(true) / 2, 0.002F);
-    EXPECT_GT(strongest(true, 1), 1.1F * strongest(true));
+    EXPECT_NEAR(strongest(true, 0.5), strongest(true) / 2, 0.002F);
 }
 
 TEST(Export, LosslessUprightIsAPermutation) {

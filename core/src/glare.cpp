@@ -177,17 +177,16 @@ class Bump {
     std::array<double, 3> height_{};
 };
 
-/// Reflected light in the places the user marked. Up to half `strength` it is a share of the light found:
-/// what lies above the dark parts right around the mark, fading out towards its edge. From there on it grows
-/// to all that keeps the darkest parts from being black, whether or not it looks like a reflection. Nothing
-/// outside a mark changes; marks that overlap do not add up.
+/// Reflected light in the places the user marked, `strength` of it: what lies above the dark parts right
+/// around the mark, fading out towards its edge. Nothing outside a mark changes; marks that overlap do not
+/// add up. (Taking away what does not look like a reflection, too, left dark blots on even areas and did not
+/// remove streaks, #157.)
 Grid lightMarked(const Shape& picture, const std::vector<float>& darkest, const Mat3& toScan,
                  const GlareMarks& marks) {
     constexpr double kRing = 1.7;       // the surroundings, in radii of the mark
     constexpr double kRingShare = 0.25; // the part of them taken for the picture's own dark
     constexpr double kCellsPerStep = 6; // small marks are looked at closely, large ones over 5 x 5 cells
-    const auto share = static_cast<float>(std::clamp(2 * marks.strength, 0.0, 1.0)),
-               beyond = static_cast<float>(std::clamp(2 * marks.strength - 1, 0.0, 1.0));
+    const auto share = static_cast<float>(std::clamp(marks.strength, 0.0, 1.0));
     std::array<std::optional<Detail>, 3> details;
     Grid light(static_cast<size_t>(kGrid) * kGrid);
     std::vector<double> away(light.size()); // from the mark's centre, 1 = its edge
@@ -211,8 +210,8 @@ Grid lightMarked(const Shape& picture, const std::vector<float>& darkest, const 
         std::vector<size_t> ring;
         for (size_t c = 0; c < away.size(); ++c)
             if (away[c] >= 1 && away[c] < kRing && d.weight[c] > 0) ring.push_back(c);
-        // a mark all over the picture has nothing around it: only `beyond` acts
-        const double own = ring.empty() ? 1.0 : darkLevel(d, std::move(ring), kRingShare);
+        if (ring.empty()) continue; // a mark all over the picture has nothing around it to compare with
+        const double own = darkLevel(d, std::move(ring), kRingShare);
         Grid lifted(light.size()), weight(light.size());
         for (size_t c = 0; c < lifted.size(); ++c)
             if (away[c] < 1) {
@@ -222,18 +221,13 @@ Grid lightMarked(const Shape& picture, const std::vector<float>& darkest, const 
         const double sigma = std::max(1.0, 0.4 * radius);
         const Grid sum = blurred(lifted, sigma), known = blurred(weight, sigma);
         const Bump bump(d, away, own);
-        Detail even = d; // even parts of the picture count as much as the others
-        for (float& w : even.weight)
-            w = w > 0 ? 1.0F : 0.0F;
-        const Bump whole(even, away, 0);
         for (size_t c = 0; c < light.size(); ++c) {
             if (away[c] >= 1) continue;
             const auto fade = static_cast<float>(std::min(1.0, 1.15 * (1 - away[c] * away[c])));
             const float most = d.dark[c] + 0.003f; // never much below black
             const float found =
                 std::min({fade * sum[c] / (known[c] + 0.002f), static_cast<float>(bump.at(away[c])), most});
-            const float every = std::max(found, std::min(static_cast<float>(whole.at(away[c])), most));
-            light[c] = std::max(light[c], 0.95f * (share * found + beyond * (every - found)));
+            light[c] = std::max(light[c], 0.95f * share * found);
         }
     }
     return light;

@@ -109,7 +109,7 @@ version does not know is kept. `reduceGlare` is `true` when reflected light is t
 and exports, absent otherwise; the file itself is never changed. `correctPerspective` is `false` when the user turned the
 correction off for a phone photo, absent otherwise. `glareMarks` (absent when empty) lists the places the user marked
 as reflections, each an ellipse as in `outer`/`inner` (`kind`, `center`, `rx`, `ry`, `angle`; scan coordinates): then
-reflected light is taken out only there. `glareStrength` (0–1, absent = 0.5, only with `glareMarks`) says how much.
+reflected light is taken out only there. `glareStrength` (0–1, absent = 1, only with `glareMarks`) is the share of it that is taken out.
 Earlier versions keep the five as unknown keys.
 `view.rotation` (since 0.7.0-alpha.4, UX-04, RFC-0011 §Whole-scan rotation): the whole-scan view, quarter turns
 clockwise 0–3 (other integers are taken modulo 4, anything else = 0). Display only: every boundary stays in the scan
