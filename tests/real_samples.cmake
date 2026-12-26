@@ -36,7 +36,10 @@
 # six whole ones are Polaroid 600, not halves of a cluster read as Instax Mini (#154).
 # photo-white-table-1: one of them made up on a white table with a soft shadow, at an angle: the outline follows the
 # card, not the shadow, which made it an Instax Square (#145, #150).
+# photo-cut-picture-2304: the same prints on black, the last one's picture cut by the lower border: what is left of it
+# looks like an Instax Wide and is not sure (#144; "lastunsure" = with --perspective, the last one below 0.6).
 set(cases
+  "photo-cut-picture-2304.jpg|6|polaroid_600|lastunsure"
   "photo-white-table-1.jpg|1|polaroid_600|persp"
   "photo-border-nine-1807.jpg|6|polaroid_600|anyangle"
   "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
@@ -75,7 +78,7 @@ foreach(c IN LISTS cases)
   list(GET parts 0 file)
   list(GET parts 1 want)
   set(flags "")
-  if(c MATCHES "(persp|cutoff|anyangle)$")
+  if(c MATCHES "(persp|cutoff|anyangle|lastunsure)$")
     set(flags "--perspective")
   endif()
   execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 ${flags} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
@@ -123,6 +126,13 @@ foreach(c IN LISTS cases)
       string(JSON reasons GET "${out}" items 0 reasons)
       if(NOT reasons MATCHES "perspective")
         message(FATAL_ERROR "${file}: not recognised as photographed at an angle")
+      endif()
+    endif()
+    if(check STREQUAL "lastunsure")
+      math(EXPR last "${n} - 1")
+      string(JSON confidence GET "${out}" items ${last} confidence)
+      if(NOT confidence LESS 0.6)
+        message(FATAL_ERROR "${file}: a cut-off print is sure (${confidence})")
       endif()
     endif()
     if(check STREQUAL "cutoff")

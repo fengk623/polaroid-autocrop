@@ -142,7 +142,9 @@ A print is returned only when its picture is complete in the photo (Scott, 2026-
 gets `frame_cut_off`: the outline is where the film type puts it (0.55 when a whole side is outside) and the app
 draws only the picture's box, and "full print" exports only the picture (`outlineEstimated`, until the outline is
 edited). This holds for the prints of the passes above too: one whose outline and picture
-reach the photo's border, or whose picture was only placed, not found, is left out (#144).
+reach the photo's border, or whose picture was only placed, not found, is left out (#144). A print at an angle right
+at the border that alone has another film type than two or more sure ones, all of one type, gives 0.45: it may be the
+visible part of a card.
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6

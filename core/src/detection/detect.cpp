@@ -2497,6 +2497,34 @@ void onlyCompletePictures(std::vector<DetectedItem>& items, const ImageInfo& inf
     });
 }
 
+/// #144: the visible part of a card that runs out of the photo can pass for a whole card of another type. A
+/// print right at the photo's border that alone has another film type than the sure ones is not sure.
+void doubtPartsAtTheBorder(std::vector<DetectedItem>& items, const ImageInfo& info) {
+    const auto atBorder = [&](const DetectedItem& it) {
+        const double near = 0.1 * std::sqrt(area(it.outer));
+        const RectI b = boundingRect(it.outer);
+        return static_cast<double>(b.x) < near || static_cast<double>(b.y) < near ||
+               static_cast<double>(info.width - b.right()) < near ||
+               static_cast<double>(info.height - b.bottom()) < near;
+    };
+    for (DetectedItem& it : items) {
+        if (it.confidence <= 0.45 || !gives(it, "perspective") || gives(it, "frame_cut_off") || !atBorder(it))
+            continue;
+        size_t others = 0;
+        bool alike = true; // the others are all of one type, and not of this one's
+        const std::string* type = nullptr;
+        for (const DetectedItem& o : items) {
+            if (&o == &it || o.confidence < 0.6) continue;
+            ++others;
+            alike = alike && o.filmTypeId != it.filmTypeId && (!type || *type == o.filmTypeId);
+            type = &o.filmTypeId;
+        }
+        if (!alike || others < 2) continue;
+        it.confidence = 0.45;
+        if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+    }
+}
+
 /// The prints found at an angle take the place of whatever the search for rectangles made of them.
 void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
                      const ImageInfo& info) {
@@ -2539,6 +2567,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
         for (auto& it : r.items)
             detail::typeByLayout(it, {info.width, info.height});
     dropFarTooSmall(r.items);
+    doubtPartsAtTheBorder(r.items, info);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
     if (params.maxCount > 0 && r.items.size() > most) {
