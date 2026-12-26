@@ -974,5 +974,66 @@ Core tests 403/403 in Release with `-DFK_WERROR=ON`.
 
 Not measured: Windows and macOS. The choice depends only on the size of the file and of the cache.
 
+### 3.22 Prints at an angle: outlines and readings on the detection threads, one reading per card size (U087), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-26. Before = a0ad220, after = this commit on U086
+(§3.21); timed in turns in the same run, best of 5, `fkcli detect --expected 0 --perspective`.
+
+With the option on, a 12 MP phone photo of three prints took 2.9 s against 0.6 s without it (a11bcb6, 4
+cores). A profile of that run (callgrind, 28.3 G instructions): 55 % in `detectTilted`, all of it on one
+thread while the detection threads were idle; reading every outline as every film type 6.65 G, the outlines
+of the photo 6.5 G, the refinement 2.1 G. What changed, none of it changing a result:
+- `cardOutlines` cuts the photo at up to nine levels (distance from the background, lightness, whiteness) and
+  takes the outlines of each cut. A cut depends on nothing but its level, so the cuts run several at a time
+  (`detail::inOrderAtOnce`, §3.11) and their outlines are added in the order of the cuts, as before. The
+  same for the even areas of each edge level, for the card placed around each picture
+  (`cardsAroundPictures`) and for the reading of each outline in `detectTilted`.
+- `readTilted` read a straightened outline once per film type. Polaroid 600 and Polaroid Round have the same
+  card (88 × 107 mm), the reading does not depend on the type it is tried for, and an equal score never
+  replaced the earlier one: a card size is read once.
+
+| `fkcli detect --perspective`, whole run (detection time) | Before | After |
+| --- | --- | --- |
+| `phone-wood-3p-a.jpg` (12 MP, three prints on wood) | 2.53 s (2.39 s) | 1.68 s (1.54 s) |
+| `phone-wood-3p-b.jpg` | 2.63 s (2.50 s) | 1.73 s (1.59 s) |
+| `phone-bed-2p-close.jpg`, `phone-glass-1p.jpg` | 1.39 s, 1.30 s | 1.11 s, 1.07 s |
+| `phone-hand-1p.jpg`, `phone-stone-1p.jpg` | 1.78 s, 1.65 s | 1.41 s, 1.37 s |
+| made-up photo of 12 prints, tilted camera | 3.59 s (3.37 s) | 2.63 s (2.41 s) |
+| made-up photo of 50 prints | 2.78 s (2.67 s) | 1.74 s (1.63 s) |
+| four prints on a checked cloth | 1.91 s (1.84 s) | 1.28 s (1.21 s) |
+| 6144 × 8192 16-bit LZW TIFF, three prints on wood (with §3.21: 4.94 s) | 5.38 s (4.44 s) | 3.73 s (2.80 s) |
+| the same size, 12 prints | 5.96 s (5.18 s) | 4.85 s (4.07 s) |
+| 120 corpus TIFFs (straight scans), sum of the detection times, once in each order | 218.5 s, 221.5 s | 147.0 s, 152.6 s (−32 %) |
+
+On one thread (`--detect-threads 1`, detection time, best of 4) nothing is slower beyond the noise of the VM:
+`phone-wood-3p-a.jpg` 2.92 → 2.80 s, `phone-glass-1p.jpg` 1.56 → 1.51 s, the 50 prints 3.02 → 3.06 s, the
+large TIFF 5.78 → 4.93 s (§3.21 and the one reading per card size). Peak RSS, largest of 4 runs: `phone-wood-3p-a.jpg` 234 → 236 MB,
+`phone-glass-1p.jpg` 228 → 217 MB, the 50 prints 225 → 225 MB, the large TIFF 426 → 441 MB (§3.21: 438 MB).
+Each cut holds two masks of the proxy's size while it runs, a byte a pixel.
+
+Same results: the detection JSON without timings is identical to a0ad220 with `--perspective` for 385
+photos of prints at an angle (the 6 public phone photos, 159 made-up photos of 1 to 50 prints on eight
+tables, with five film types, with decoys and without any print, from 1 × 1 to 12288 px wide, 204 crops whose border cuts cards, the 14
+photos filed with issues, the two large TIFFs), each also with `--detect-threads 1`, and for 395 single
+files, 273 corpus scans and the 105 real files; without the option for those 395 + 273 + 105, the 1440
+tagged copies of single-print crops and the 720 single prints in a margin. Tests:
+- `Detection.OutlinesOfAPhotoAreTheSameOnAnyNumberOfThreads`: `detail::cardOutlines` on three real photos
+  (`tests/data/real`), on 1 thread against 2, 4 and 8: the same outlines and pictures in the same order.
+- `Detection.PrintsAtAnAngleOnSeveralThreadsGiveTheSameResult`: `detectPrints` with the option on for two
+  of them, 1 thread against 2 and 4, every field of every print.
+Both run under TSan in CI (the threaded tests there are 20 now); locally without a report. Deliberate
+errors: each of the four loops in turn takes its results as they complete instead of in order. For
+the cuts and for the even areas the two tests are red in 3 of 3 runs. For the cards around pictures and for
+the readings they stay green: the prints of a photo are sorted after those loops, so the test photos give
+the same prints in any order (the order still decides between outlines of equal size and confidence, which
+these photos do not have). There the order rests on `inOrderAtOnce` itself, which has its own test
+(§3.11), and on the comparison above.
+Core tests 405/405 in Release with `-DFK_WERROR=ON`.
+
+A test that compares thread counts cannot see a change that is wrong on every count; that is what the
+comparison with a0ad220 above is for. Not measured: Windows and macOS (the threads are the ones of §3.11).
+
+Not touched: sampling the Lab proxy for a straightened card (`sampleLab`, 18.6 % of the instructions of
+that run at a11bcb6).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

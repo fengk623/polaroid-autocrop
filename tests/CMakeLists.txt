@@ -46,6 +46,8 @@ fk_add_gtest(test_export export core/test_export.cpp)
 target_include_directories(test_export PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
 fk_add_gtest(test_detection detection core/test_detection.cpp)
 target_include_directories(test_detection PRIVATE ${PROJECT_SOURCE_DIR}/core/src)
+# U087: phone photos of prints (tests/data/real), detected at any angle on one and on several threads
+target_compile_definitions(test_detection PRIVATE FK_REAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/real")
 # U072: the faster mask operations against the earlier code, bit for bit
 fk_add_gtest(test_cv_masks detection core/test_cv_masks.cpp)
 target_include_directories(test_cv_masks PRIVATE ${PROJECT_SOURCE_DIR}/core/src)

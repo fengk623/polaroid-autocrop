@@ -1619,6 +1619,120 @@ TEST(Detection, RefinementOfAScanHeldInMemoryOpensNoFurtherReader) {
     EXPECT_EQ(a.refineOffsetPx, b.refineOffsetPx);
 }
 
+// U087: with "any angle" on, the outlines of a photo, the cards placed around pictures and the reading of
+// each outline run on the detection threads, and are taken in the order one thread would have found them. The
+// result is the one of one thread: every item, in the same order, with every number equal.
+TEST(Detection, PrintsAtAnAngleOnSeveralThreadsGiveTheSameResult) {
+    CancelToken cancel;
+    for (const char* name : {"phone-wood-3p-a-2k.jpg", "phone-bed-1p-2k.jpg"}) {
+        const std::filesystem::path p = std::filesystem::path(FK_REAL_DIR) / name;
+        const auto run = [&](int threads) {
+            fk::detail::setDetectThreads(threads);
+            auto src = openScan(p);
+            EXPECT_TRUE(src.ok()) << name;
+            auto proxy = buildProxy(**src, 3000, cancel, {});
+            EXPECT_TRUE(proxy.ok()) << name;
+            DetectParams params;
+            params.expectedCount = 0;
+            params.perspective = true;
+            auto r = detectPrints(**src, *proxy, params, cancel, {});
+            EXPECT_TRUE(r.ok()) << name;
+            return r.ok() ? std::move(*r) : DetectionResult{};
+        };
+        const DetectionResult one = run(1);
+        // the photos are the ones meant: three prints on wood, one white print on white bedding
+        EXPECT_EQ(one.items.size(), std::string(name) == "phone-wood-3p-a-2k.jpg" ? 3u : 1u) << name;
+        for (const DetectedItem& it : one.items)
+            EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
+        for (const int threads : {2, 4}) {
+            const DetectionResult many = run(threads);
+            const std::string at = std::string(name) + ", " + std::to_string(threads) + " threads";
+            EXPECT_EQ(one.warnings, many.warnings) << at;
+            EXPECT_EQ(one.dpiUsed, many.dpiUsed) << at;
+            ASSERT_EQ(one.items.size(), many.items.size()) << at;
+            for (size_t i = 0; i < one.items.size(); ++i) {
+                const DetectedItem &a = one.items[i], &b = many.items[i];
+                EXPECT_TRUE(a.outer == b.outer) << at;
+                EXPECT_TRUE(a.inner == b.inner) << at;
+                EXPECT_EQ(a.cornerRadiusPx, b.cornerRadiusPx) << at;
+                EXPECT_EQ(a.filmTypeId, b.filmTypeId) << at;
+                EXPECT_EQ(a.upright, b.upright) << at;
+                EXPECT_EQ(a.confidence, b.confidence) << at;
+                EXPECT_EQ(a.outerConfidence, b.outerConfidence) << at;
+                EXPECT_EQ(a.innerConfidence, b.innerConfidence) << at;
+                EXPECT_EQ(a.reasons, b.reasons) << at;
+                EXPECT_EQ(a.refineOffsetPx, b.refineOffsetPx) << at;
+                EXPECT_EQ(a.contrast, b.contrast) << at;
+            }
+        }
+    }
+    fk::detail::setDetectThreads(0);
+}
+
+// U087: the outlines of a photo come from a dozen cuts of its brightness and its distance from the table,
+// made several at a time. An outline counts only where no earlier one is nearly the same, so the cuts are
+// taken in their order whichever finishes first: the lists are the ones of one thread, entry for entry.
+TEST(Detection, OutlinesOfAPhotoAreTheSameOnAnyNumberOfThreads) {
+    CancelToken cancel;
+    size_t outlinesInAll = 0, picturesInAll = 0;
+    for (const char* name :
+         {"phone-wood-3p-a-2k.jpg", "phone-bed-1p-2k.jpg", "photo-3-polaroid-600-1600.jpg"}) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        ASSERT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        ASSERT_TRUE(proxy.ok()) << name;
+        const detail::LabImage lab = detail::toLab(*proxy);
+        // a distance from the table as stage A gives it, made here: how far a pixel is from the photo's
+        // median lightness and colour
+        std::array<std::vector<float>, 3> channel;
+        for (int64_t i = 0; i < lab.w * lab.h; i += 7)
+            for (size_t c = 0; c < 3; ++c)
+                channel[c].push_back(lab.v[static_cast<size_t>(i) * 3 + c]);
+        std::array<float, 3> table{};
+        for (size_t c = 0; c < 3; ++c) {
+            std::nth_element(channel[c].begin(), channel[c].begin() + channel[c].size() / 2,
+                             channel[c].end());
+            table[c] = channel[c][channel[c].size() / 2];
+        }
+        cv::ImageF dist(lab.w, lab.h);
+        cv::Mask foreground(lab.w, lab.h);
+        const double thr = 12.0;
+        for (int64_t y = 0; y < lab.h; ++y)
+            for (int64_t x = 0; x < lab.w; ++x) {
+                const float* v = lab.at(x, y);
+                dist.at(x, y) = std::hypot(v[0] - table[0], std::hypot(v[1] - table[1], v[2] - table[2]));
+                foreground.at(x, y) = dist.at(x, y) > thr ? 1 : 0;
+            }
+        const auto run = [&](int threads, std::vector<Quad>& pictures) {
+            fk::detail::setDetectThreads(threads);
+            return detail::cardOutlines(lab, dist, thr, foreground, pictures);
+        };
+        std::vector<Quad> pictures1;
+        const std::vector<Quad> outlines1 = run(1, pictures1);
+        outlinesInAll += outlines1.size();
+        picturesInAll += pictures1.size();
+        for (const int threads : {2, 4, 8}) {
+            std::vector<Quad> pictures;
+            const std::vector<Quad> outlines = run(threads, pictures);
+            const std::string at = std::string(name) + ", " + std::to_string(threads) + " threads";
+            const auto same = [&](const std::vector<Quad>& a, const std::vector<Quad>& b, const char* what) {
+                ASSERT_EQ(a.size(), b.size()) << what << ", " << at;
+                for (size_t i = 0; i < a.size(); ++i)
+                    for (size_t k = 0; k < 4; ++k) {
+                        EXPECT_EQ(a[i].p[k].x, b[i].p[k].x) << what << " " << i << ", " << at;
+                        EXPECT_EQ(a[i].p[k].y, b[i].p[k].y) << what << " " << i << ", " << at;
+                    }
+            };
+            same(outlines1, outlines, "outline");
+            same(pictures1, pictures, "picture");
+        }
+    }
+    fk::detail::setDetectThreads(0);
+    // the photos give something to order: several outlines and several picture areas
+    EXPECT_GE(outlinesInAll, 6u);
+    EXPECT_GE(picturesInAll, 6u);
+}
+
 TEST(Detection, TemplateReproducesItems) {
     TempDir dir;
     const Scene s = twoMinis();

@@ -197,7 +197,7 @@ jobs:
           set -o pipefail
           tools/run-tests.sh build/san -j 4 2>&1 | tee build/san/test.log
       # U075: the tests that run several threads (decode workers, parallelFor, the resolution guesses of the
-      # detection) under ThreadSanitizer: a data race ends the test with exit code 66. Camera raw is left
+      # detection; U087: the outlines and readings of prints at any angle) under ThreadSanitizer: a data race ends the test with exit code 66. Camera raw is left
       # out: LibRaw's OpenMP runtime is not built for this tool and reports races that are not there.
       - name: Configure and build (threaded tests, ThreadSanitizer)
         run: |
@@ -213,9 +213,9 @@ jobs:
         run: |
           set -o pipefail
           ctest --test-dir build/tsan --output-on-failure --timeout 1200 -j 2 \
-            -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding|DecodedShare\.' \
+            -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding|DecodedShare\.|Detection\.PrintsAtAnAngleOn|Detection\.OutlinesOfAPhoto' \
             2>&1 | tee build/tsan/test.log
-          grep -q "tests passed, 0 tests failed out of 1[0-9]" build/tsan/test.log
+          grep -q "tests passed, 0 tests failed out of [12][0-9]" build/tsan/test.log
       - name: Test failures as annotations
         if: failure()
         run: |

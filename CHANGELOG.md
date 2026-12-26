@@ -186,6 +186,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   (0.89 s → 0.58 s for an A4 scan of three prints): the last step read the file a second time although the
   scan was in memory. A large TIFF photo of prints of several sizes is read once instead of once per size
   when perspective correction is on. The results are the same.
+- Perspective correction finds the prints of a phone photo about a third faster (three prints in a 12 MP
+  photo: 2.5 s → 1.7 s; 50 prints: 2.8 s → 1.7 s): the search for outlines and the reading of each print use
+  all processor cores. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

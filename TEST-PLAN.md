@@ -78,6 +78,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `ParallelDecode.ASourceHoldingItsWholePictureIsReadByOneWorker` require that a scan in its source's cache
   is read by one worker (`detail::holdsWholePicture`, `detail::siblingReadersOpened`) with the outlines of
   the read with several.
+- Prints at an angle on the detection threads (U087):
+  `Detection.OutlinesOfAPhotoAreTheSameOnAnyNumberOfThreads` requires `detail::cardOutlines` to give the
+  same outlines and pictures, in the same order, on 1, 2, 4 and 8 threads for three real photos, and
+  `Detection.PrintsAtAnAngleOnSeveralThreadsGiveTheSameResult` the same prints from `detectPrints` with the
+  option on. Both are among the tests CI runs under TSan.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.
