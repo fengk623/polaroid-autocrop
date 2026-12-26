@@ -184,4 +184,22 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked = nullptr,
                    bool keepUnmeasured = false, double reachMm = 0, bool onTheEdge = false);
 
+/// The same for items of different sizes in one photo (prints nearer to and further from a phone's camera):
+/// `dpiOfItem[i]` is the resolution of item i. One pass over the source, and each item's result is the one
+/// of a call with that item's resolution alone.
+Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std::vector<double>& dpiOfItem,
+                   int proxyScale, double safetyPx, std::vector<RefineStats>& stats,
+                   const CancelToken& cancel, const ProgressFn& progress,
+                   const std::vector<std::array<bool, 4>>* locked = nullptr, bool keepUnmeasured = false,
+                   double reachMm = 0, bool onTheEdge = false);
+
+/// refineItems for the prints of a photo taken at an angle, which differ in size: each group of similar size
+/// (within 1.3) with the resolution of its largest print, since a search as wide as the largest outline needs
+/// reaches the neighbours of a small one; a side lies along its edge points (`onTheEdge`). A photo that
+/// `src` holds decoded (a JPEG, a TIFF that fits its cache) is read group by group, which costs nothing and
+/// keeps only one group's samples in memory. Any other file would be decoded once per group: there all
+/// groups share one pass. The results are the same.
+Status refineBySize(ImageSource& src, std::vector<DetectedItem>& items, int proxyScale, double safetyPx,
+                    std::vector<RefineStats>& stats, const CancelToken& cancel);
+
 } // namespace fk::detail

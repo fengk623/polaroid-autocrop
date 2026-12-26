@@ -1337,6 +1337,288 @@ TEST(Detection, GuessesOnSeveralThreadsGiveTheSameResult) {
     }
 }
 
+// U086: prints of different sizes in one photo (nearer to and further from a phone's camera) are refined in
+// one pass over the file, each with its own resolution. What every print gets is what a call for that print
+// alone gives, whatever else is in the call.
+namespace {
+/// The same card at three distances (1, 1.5 and 0.75 times the size) in one scan, or at four (1.2 times as
+/// well), with the outlines as a search on a small copy leaves them: a little too large and a pixel or two
+/// off.
+struct ThreeSizes {
+    Scene s;
+    std::filesystem::path path;
+    std::vector<DetectedItem> start;
+    std::vector<double> dpi; ///< the resolution of each print
+};
+ThreeSizes threeSizes(const TempDir& dir, bool aFourth = false) {
+    ThreeSizes made;
+    Scene& s = made.s;
+    s.wMm = 260;
+    s.hMm = 200;
+    const std::array<double, 4> size{1.0, 1.5, 0.75, 1.2};
+    const std::array<std::array<double, 3>, 4> at{
+        {{40, 60, 2.5}, {125, 95, -4.0}, {215, 50, 88.0}, {215, 140, 3.0}}};
+    const size_t n = aFourth ? 4 : 3;
+    for (size_t k = 0; k < n; ++k) {
+        Card c;
+        c.cx = at[k][0] * pxPerMm(s);
+        c.cy = at[k][1] * pxPerMm(s);
+        c.angleDeg = at[k][2];
+        for (double* v : {&c.w, &c.h, &c.ix, &c.iy, &c.iw, &c.ih})
+            *v *= size[k];
+        s.cards.push_back(c);
+    }
+    made.path = writeScene(dir, s, "sizes.tif");
+    for (size_t k = 0; k < n; ++k) {
+        const Card& c = s.cards[k];
+        const auto quad = [&](double x, double y, double w, double h, double grow, Vec2 shift) {
+            std::array<Vec2, 4> q{toScan(s, c, x, y), toScan(s, c, x + w, y), toScan(s, c, x + w, y + h),
+                                  toScan(s, c, x, y + h)};
+            const Vec2 mid = (q[0] + q[2]) * 0.5;
+            for (Vec2& v : q)
+                v = mid + (v - mid) * grow + shift;
+            return Shape::fromQuad(normalizeQuad(q));
+        };
+        DetectedItem it;
+        it.outer = quad(0, 0, c.w, c.h, 1.012, {1.5, -1.0});
+        it.inner = quad(c.ix, c.iy, c.iw, c.ih, 0.99, {-1.0, 1.5});
+        it.innerConfidence = 0.7;
+        made.dpi.push_back(s.dpi * size[k]);
+        it.cornerRadiusPx = 1.5 * made.dpi.back() / 25.4;
+        made.start.push_back(it);
+    }
+    return made;
+}
+
+void expectSameRefinement(const DetectedItem& a, const detail::RefineStats& sa, const DetectedItem& b,
+                          const detail::RefineStats& sb, const std::string& what) {
+    EXPECT_TRUE(a.outer == b.outer) << what;
+    EXPECT_TRUE(a.inner == b.inner) << what;
+    EXPECT_EQ(a.refineOffsetPx, b.refineOffsetPx) << what;
+    EXPECT_EQ(a.innerConfidence, b.innerConfidence) << what;
+    EXPECT_EQ(sa.validFraction, sb.validFraction) << what;
+    EXPECT_EQ(sa.contrast, sb.contrast) << what;
+    EXPECT_EQ(sa.residualSigma, sb.residualSigma) << what;
+    EXPECT_EQ(sa.sidesLocked, sb.sidesLocked) << what;
+    EXPECT_EQ(sa.measured, sb.measured) << what;
+    EXPECT_EQ(sa.sidesKept, sb.sidesKept) << what;
+    EXPECT_EQ(sa.sideMeasured, sb.sideMeasured) << what;
+    EXPECT_EQ(sa.innerValidFraction, sb.innerValidFraction) << what;
+    EXPECT_TRUE(sa.outside == sb.outside) << what;
+}
+
+/// A source that says itself whether it holds its picture, and counts the passes over it: a pass begins
+/// where the rows asked for start again further up.
+class CountingSource final : public TiffSource {
+  public:
+    CountingSource(TiffSource& in, bool holdsPicture) : in_(in), holdsPicture_(holdsPicture) {}
+    const ImageInfo& info() const override { return in_.info(); }
+    Status readRows(int64_t y0, int64_t rows, int64_t x0, int64_t width, uint8_t* dst,
+                    size_t dstStride) override {
+        if (y0 < last_) ++passes_;
+        last_ = y0;
+        return in_.readRows(y0, rows, x0, width, dst, dstStride);
+    }
+    const MetadataSet& metadata() const override { return in_.metadata(); }
+    TiffAccessPath accessPath() const override { return in_.accessPath(); }
+    void setCacheBudget(uint64_t bytes) override { in_.setCacheBudget(bytes); }
+    uint64_t cachedBytes() const override {
+        return holdsPicture_ ? static_cast<uint64_t>(info().rowBytes()) * static_cast<uint64_t>(info().height)
+                             : 0;
+    }
+    uint64_t decodeCount() const override { return in_.decodeCount(); }
+    uint64_t restartCount() const override { return in_.restartCount(); }
+    int passes() const { return passes_; }
+
+  private:
+    TiffSource& in_;
+    bool holdsPicture_;
+    int64_t last_ = std::numeric_limits<int64_t>::max();
+    int passes_ = 0;
+};
+} // namespace
+
+TEST(Detection, RefinementWithAResolutionPerPrintIsTheOneOfEachPrintAlone) {
+    TempDir dir;
+    const ThreeSizes made = threeSizes(dir);
+    const Scene& s = made.s;
+    const std::vector<DetectedItem>& start = made.start;
+    const std::vector<double>& dpi = made.dpi;
+    auto src = openTiff(made.path);
+    ASSERT_TRUE(src.ok());
+
+    CancelToken cancel;
+    const auto& expectSame = expectSameRefinement;
+    struct Variant {
+        int proxyScale;
+        double reachMm;
+        bool keepUnmeasured, lockASide;
+        double innerOffPx = 0; ///< the large print's picture area starts this far off, along the card
+        bool onTheEdge = false;
+    };
+    bool edgeDiffers = false;
+    for (const Variant& v :
+         {Variant{4, 3.0, false, false}, Variant{4, 0.0, false, false}, Variant{8, 3.0, true, false, 36.0},
+          Variant{2, 3.0, false, true}, Variant{4, 3.0, false, false, 0.0, true}}) {
+        const std::string what = "scale " + std::to_string(v.proxyScale) + ", reach " +
+                                 std::to_string(v.reachMm) + (v.keepUnmeasured ? ", kept" : "") +
+                                 (v.lockASide ? ", locked" : "") + (v.onTheEdge ? ", on the edge" : "");
+        std::vector<std::array<bool, 4>> locked(3, std::array<bool, 4>{});
+        locked[1][2] = true;
+        const auto* lock = v.lockASide ? &locked : nullptr;
+
+        // A picture area found 36 px off is within the large print's reach (3 mm at its resolution) and
+        // beyond the first print's: how far a side may move is the print's own limit too.
+        std::vector<DetectedItem> from = start;
+        const double turn = s.cards[1].angleDeg * kPi / 180;
+        for (Vec2& q : from[1].inner.quad.p)
+            q = q + Vec2{std::cos(turn), std::sin(turn)} * v.innerOffPx;
+
+        std::vector<DetectedItem> together = from;
+        std::vector<detail::RefineStats> stats;
+        ASSERT_TRUE(detail::refineItems(**src, together, dpi, v.proxyScale, 1.0, stats, cancel, {}, lock,
+                                        v.keepUnmeasured, v.reachMm, v.onTheEdge)
+                        .ok());
+        ASSERT_EQ(stats.size(), 3u);
+        for (size_t k = 0; k < 3; ++k) {
+            std::vector<DetectedItem> alone{from[k]};
+            std::vector<detail::RefineStats> st;
+            const std::vector<std::array<bool, 4>> lockOne{locked[k]};
+            ASSERT_TRUE(detail::refineItems(**src, alone, dpi[k], v.proxyScale, 1.0, st, cancel, {},
+                                            v.lockASide ? &lockOne : nullptr, v.keepUnmeasured, v.reachMm,
+                                            v.onTheEdge)
+                            .ok());
+            expectSame(together[k], stats[k], alone[0], st[0], what + ", print " + std::to_string(k));
+            // the scene is the one meant: the sides are found, within a pixel and the safety margin
+            EXPECT_TRUE(st[0].measured) << what;
+            if (!v.keepUnmeasured && !v.lockASide) {
+                // along the edge points, a side may cut them; the outline outside all of them does not
+                const Shape& around = v.onTheEdge ? st[0].outside : alone[0].outer;
+                EXPECT_GE(worstContainment(s, s.cards[k], around), -0.5) << what;
+                EXPECT_LE(maxCornerError(s, s.cards[k], alone[0].outer), 6.0) << what;
+            }
+            if (v.onTheEdge && !(st[0].outside == alone[0].outer)) edgeDiffers = true;
+        }
+        // and the resolution matters: with the first print's resolution for all, the large print's result
+        // is another one
+        std::vector<DetectedItem> oneSize = from;
+        std::vector<detail::RefineStats> st;
+        ASSERT_TRUE(detail::refineItems(**src, oneSize, dpi[0], v.proxyScale, 1.0, st, cancel, {}, lock,
+                                        v.keepUnmeasured, v.reachMm, v.onTheEdge)
+                        .ok());
+        expectSame(together[0], stats[0], oneSize[0], st[0], what + ", first print with its own resolution");
+        if (v.reachMm > 0 && !v.keepUnmeasured && !v.lockASide) {
+            EXPECT_FALSE(together[1].outer == oneSize[1].outer && stats[1].contrast == st[1].contrast &&
+                         stats[1].validFraction == st[1].validFraction)
+                << what;
+        }
+    }
+
+    // the scene tells the two kinds of outline apart, so the comparison above covers both
+    EXPECT_TRUE(edgeDiffers);
+
+    // a resolution for every item, or an error
+    std::vector<DetectedItem> items = start;
+    std::vector<detail::RefineStats> stats;
+    const auto bad =
+        detail::refineItems(**src, items, std::vector<double>{300.0, 450.0}, 4, 1.0, stats, cancel, {});
+    ASSERT_FALSE(bad.ok());
+    EXPECT_EQ(bad.error().code, Errc::invalid_argument);
+}
+
+// U086: once the proxy is built, a scan that fits the source's cache is held decoded. The refinement pass
+// then reads from that cache alone. Before, a pass of 32 MB or more opened further readers, which decoded
+// the file again: 0.36 s instead of 0.006 s for a 51 MB scan.
+TEST(Detection, PrintsOfSeveralSizesShareOnePassUnlessTheSourceHoldsThePicture) {
+    TempDir dir;
+    const ThreeSizes made = threeSizes(dir, true);
+    auto src = openTiff(made.path);
+    ASSERT_TRUE(src.ok());
+    CancelToken cancel;
+    struct Run {
+        std::vector<DetectedItem> items;
+        std::vector<detail::RefineStats> stats;
+        int passes = 0;
+    };
+    const auto run = [&](bool holdsPicture) {
+        Run r;
+        CountingSource counted(**src, holdsPicture);
+        r.items = made.start;
+        EXPECT_TRUE(detail::refineBySize(counted, r.items, 4, 1.0, r.stats, cancel).ok());
+        r.passes = counted.passes();
+        return r;
+    };
+    // Sizes 1.5 and 1.2 are within 1.3 of each other, 1 and 0.75 are not: three groups. From memory a pass
+    // costs nothing; a file is decoded once.
+    const Run fromMemory = run(true), fromFile = run(false);
+    EXPECT_EQ(fromMemory.passes, 3);
+    EXPECT_EQ(fromFile.passes, 1);
+    ASSERT_EQ(fromMemory.stats.size(), 4u);
+    ASSERT_EQ(fromFile.stats.size(), 4u);
+    const std::array<size_t, 4> largestOfGroup{0, 1, 2, 1};
+    for (size_t k = 0; k < 4; ++k) {
+        const std::string what = "print " + std::to_string(k);
+        expectSameRefinement(fromFile.items[k], fromFile.stats[k], fromMemory.items[k], fromMemory.stats[k],
+                             what);
+        // each is the print alone, looked for 3 mm around its sides at the resolution that makes the longest
+        // side of its group's largest print 107 mm, along its edge points
+        const Quad& q = made.start[largestOfGroup[k]].outer.quad;
+        double longest = 0;
+        for (size_t i = 0; i < 4; ++i)
+            longest = std::max(longest, norm(q.p[(i + 1) % 4] - q.p[i]));
+        std::vector<DetectedItem> alone{made.start[k]};
+        std::vector<detail::RefineStats> st;
+        ASSERT_TRUE(detail::refineItems(**src, alone, longest * 25.4 / 107.0, 4, 1.0, st, cancel, {}, nullptr,
+                                        false, 3.0, true)
+                        .ok());
+        expectSameRefinement(fromFile.items[k], fromFile.stats[k], alone[0], st[0], what + ", alone");
+        EXPECT_TRUE(st[0].measured) << what;
+    }
+}
+
+TEST(Detection, RefinementOfAScanHeldInMemoryOpensNoFurtherReader) {
+    TempDir dir;
+    fk::test::TestTiffOptions strips;
+    strips.compression = COMPRESSION_LZW;
+    strips.rowsPerStrip = 16;
+    const auto p = dir / "held.tif";
+    fk::test::writeTestTiff(p, fk::test::makePatternImage(3000, 2400, 3, 16, 5), strips); // 43 MB decoded
+    // an outline over nearly all rows: the pass is large enough for several workers
+    DetectedItem it;
+    it.outer =
+        Shape::fromQuad(normalizeQuad({Vec2{100, 40}, Vec2{2900, 40}, Vec2{2900, 2360}, Vec2{100, 2360}}));
+    it.inner =
+        Shape::fromQuad(normalizeQuad({Vec2{400, 300}, Vec2{2600, 300}, Vec2{2600, 1900}, Vec2{400, 1900}}));
+    const bool several = detail::decodeThreadsFor(1ull << 30) > 1; // false on a machine with two threads
+    CancelToken cancel;
+    const auto refined = [&](bool readFirst, uint64_t& opened) {
+        auto src = openTiff(p);
+        EXPECT_TRUE(src.ok());
+        if (readFirst) { // as the proxy does
+            const size_t rowBytes = static_cast<size_t>((*src)->info().rowBytes());
+            std::vector<uint8_t> rows(rowBytes * 64);
+            for (int64_t y = 0; y < 2400; y += 64)
+                EXPECT_TRUE((*src)
+                                ->readRows(y, std::min<int64_t>(64, 2400 - y), 0, 3000, rows.data(), rowBytes)
+                                .ok());
+        }
+        std::vector<DetectedItem> items{it};
+        std::vector<detail::RefineStats> stats;
+        const uint64_t before = detail::siblingReadersOpened();
+        EXPECT_TRUE(detail::refineItems(**src, items, 300.0, 2, 1.0, stats, cancel, {}).ok());
+        opened = detail::siblingReadersOpened() - before;
+        return items[0];
+    };
+    uint64_t fresh = 0, held = 0;
+    const DetectedItem a = refined(false, fresh);
+    const DetectedItem b = refined(true, held);
+    EXPECT_EQ(fresh > 0, several) << "a file not read yet is decoded by several readers";
+    EXPECT_EQ(held, 0u) << "the picture is in the cache: no reader decodes it again";
+    EXPECT_TRUE(a.outer == b.outer);
+    EXPECT_TRUE(a.inner == b.inner);
+    EXPECT_EQ(a.refineOffsetPx, b.refineOffsetPx);
+}
+
 TEST(Detection, TemplateReproducesItems) {
     TempDir dir;
     const Scene s = twoMinis();

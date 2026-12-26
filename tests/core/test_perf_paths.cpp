@@ -350,6 +350,48 @@ TEST(ParallelDecode, SplitRangeIsContiguousAndAligned) {
     EXPECT_EQ(tiny.back(), 2);
 }
 
+// U086: a scan that fits the source's cache is held decoded once it has been read (the proxy does that). A
+// later pass over it copies rows from that cache; further readers would decode the file again, which made
+// the refinement pass of a 51 MB scan take 0.36 s instead of 0.006 s.
+TEST(ParallelDecode, ASourceHoldingItsWholePictureIsReadByOneWorker) {
+    ResetKnobs reset;
+    TempDir dir;
+    fk::test::TestTiffOptions strips;
+    strips.compression = COMPRESSION_LZW;
+    strips.rowsPerStrip = 16;
+    const auto img = fk::test::makePatternImage(640, 700, 3, 16, 3);
+    const auto p = dir / "held.tif";
+    fk::test::writeTestTiff(p, img, strips);
+    auto s = openTiff(p);
+    ASSERT_TRUE(s.ok());
+    TiffSource& src = **s;
+    const size_t rowBytes = static_cast<size_t>(src.info().rowBytes());
+    std::vector<uint8_t> rows(rowBytes * 700);
+    const uint64_t large = 1ull << 30; // a pass that gets several workers where the machine has them
+    const int workers = detail::decodeThreadsFor(large);
+
+    EXPECT_FALSE(detail::holdsWholePicture(src)) << "nothing read yet";
+    EXPECT_EQ(detail::decodeThreadsFor(large, src), workers);
+    ASSERT_TRUE(src.readRows(0, 350, 0, 640, rows.data(), rowBytes).ok());
+    EXPECT_FALSE(detail::holdsWholePicture(src)) << "half of it read";
+    EXPECT_EQ(detail::decodeThreadsFor(large, src), workers);
+    ASSERT_TRUE(src.readRows(0, 700, 0, 640, rows.data(), rowBytes).ok());
+    EXPECT_TRUE(detail::holdsWholePicture(src));
+    EXPECT_EQ(detail::decodeThreadsFor(large, src), 1);
+    EXPECT_EQ(detail::decodeThreadsFor(1, src), 1);
+
+    // a count forced by a test or a benchmark is kept
+    detail::setDecodeThreads(3);
+    EXPECT_EQ(detail::decodeThreadsFor(large, src), 3);
+    detail::setDecodeThreads(0);
+
+    // a cache made too small for the picture (2.7 MB) lets go of it: the workers as before
+    ASSERT_TRUE(src.readRows(0, 16, 0, 640, rows.data(), rowBytes).ok()); // what the last read used stays
+    src.setCacheBudget(1ull << 20);
+    EXPECT_FALSE(detail::holdsWholePicture(src));
+    EXPECT_EQ(detail::decodeThreadsFor(large, src), workers);
+}
+
 // ---- parallelFor -----------------------------------------------------------------------------------------
 
 TEST(ParallelFor, RunsEveryIndexOnceAndRethrowsTheFirstException) {

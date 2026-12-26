@@ -897,5 +897,82 @@ the ones `check-package.py` requires.
 
 With U084 the ZIP is 25 kB and the setup program 19 kB larger (libjpeg-turbo's SIMD code; run 51163127134).
 
+### 3.21 Refinement: a scan held in memory is read from memory; prints of several sizes in one pass (U086), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-26. Before = a0ad220, after = this commit on it; every
+pair below was timed in turns in the same run, best of 5, whole runs of `fkcli detect` (the `secondsDetect`
+of its output leaves out the refinement of ordinary detection).
+
+The refinement reads the lines across every print's sides from the full-resolution file in one pass, 64 rows
+at a time. When the pass has 32 MB or more to decode it opens up to three further readers of the file, so
+that the bands are decoded side by side (§3.2). But a TIFF of up to 128 MB decoded is in its source's cache as
+a whole by then: building the proxy has read every row. The further readers start with empty caches and
+decode the file a second time. With temporary timers on 46c67c7, `corp11/scan_0005.tif` (2551 × 3508, 16
+bit, deflate, 53.7 MB decoded): the pass took 0.363 s with three readers and 0.006 s from the cache. A file
+that does not fit the cache still gains from the readers (`corp29/scan_0027.tif`, 859 MB decoded, LZW tiles:
+1.62 s with them, 3.53 s without), so that stays.
+
+- `detail::holdsWholePicture(src)`: the source's cache holds as many bytes as the picture has.
+  `detail::decodeThreadsFor(bytes, src)` is 1 then, and `refineItems` asks it. A count forced with
+  `setDecodeThreads` is kept (benchmarks, tests).
+- `refineItems` has a second form with a resolution per print; how far it looks around a side, and what
+  counts as a corner zone or a ramp, follow from the print's own resolution, and nothing else in a print's
+  result depends on the other prints. `refineBySize` (photos taken at an angle: prints nearer to and further
+  from the camera) uses it where the file is not held in memory: all size groups share one pass instead of
+  one pass, and one decoding of those rows, per group. A photo that is held in memory (every JPEG, PNG and
+  small TIFF) is still read group by group: a pass costs nothing there, and only one group's samples are in
+  memory at a time (first tried with one pass for all: +28 MB at the peak of a 12 MP phone photo with two
+  groups, for no time).
+
+| `fkcli detect`, whole run | Before | After |
+| --- | --- | --- |
+| `corp11/scan_0005.tif` (16 bit, deflate, 53.7 MB decoded, 3 prints) | 0.89 s (refinement 0.343 s) | 0.58 s (0.037 s) |
+| `corp8/scan_0029.tif`, `corp29/scan_0029.tif` (the same kind) | 0.87 s, 0.86 s | 0.54 s, 0.52 s |
+| `corp11/scan_0009.tif` (418 MB, uncompressed: no further readers before either) | 0.97 s | 0.99 s |
+| `corp29/scan_0027.tif` (859 MB decoded, LZW tiles: not held, readers kept) | 3.39 s | 3.27 s |
+| `corp8/scan_0001.tif` (8 bit, 26.8 MB decoded: under 32 MB) | 0.22 s | 0.22 s |
+| `polaroid_19.jpg` (12 MP phone photo) | 0.92 s | 0.92 s |
+| `--perspective`: 6144 × 8192 16-bit LZW TIFF of three prints on wood, two size groups (302 MB decoded) | 5.38 s | 4.94 s |
+| `--perspective`: the same size, 12 prints of one size | 5.96 s | 5.97 s |
+| `--perspective`: `phone-wood-3p-a.jpg` (JPEG, two groups) | 2.53 s | 2.52 s |
+| 120 corpus TIFFs, sum of the refinement times (one run each; before first, then after first) | 17.2 s, 16.8 s | 15.9 s, 15.6 s |
+
+The whole-run sums of those two rounds say nothing: whichever build runs first on a file reads it from
+the disk (80.4 s against 73.9 s, then 73.2 s against 78.0 s).
+
+Three of the 120 corpus scans are of the kind that gains (16 bit, 300 dpi, compressed: 32 to 128 MB
+decoded); they lose a third of their run. Scans at 600 dpi and more, 8-bit scans at 300 dpi and
+uncompressed files take the same path as before, and their times differ by the noise of the VM. Peak RSS:
+unchanged for files held in memory (`phone-wood-3p-a.jpg` with `--perspective` 236 → 234 MB); the large TIFF
+with two size groups 426 → 438 MB, the samples of both groups being in memory during the one pass.
+
+Same results: the detection JSON without timings is identical to a0ad220 for 395 single files, 273 corpus
+scans, the 105 real files, the 1440 tagged copies of single-print crops and the 720 single prints in a
+margin (those with the reading of this unit and again with U087 on it); with `--perspective` for the 395,
+the 273 and the 105, and for 58 photos of prints at an angle (the 6 public phone photos, 36 made-up photos
+of 1 to 50 prints, the 14 photos filed with issues, the two large TIFFs), there also with
+`--detect-threads 1`. Tests:
+- `Detection.RefinementWithAResolutionPerPrintIsTheOneOfEachPrintAlone`: one card at three sizes in a scan;
+  the call with a resolution per print must give every print, bit for bit, the outline, picture area and
+  statistics of a call for that print alone, in five variants (proxy scale 2, 4, 8, with and without a reach,
+  a locked side, sides kept where unmeasured, outlines along the edge points), and another result for the
+  large print when all get the small print's resolution.
+- `Detection.PrintsOfSeveralSizesShareOnePassUnlessTheSourceHoldsThePicture`: four prints in three size
+  groups behind a source that counts the passes over it: three when it says it holds the picture, one when
+  not, the same results both ways, each the one of the print alone at its group's resolution.
+- `Detection.RefinementOfAScanHeldInMemoryOpensNoFurtherReader`: a 16-bit LZW TIFF of 43 MB decoded; a source
+  that has not read the file opens further readers where the machine has the cores, the one that holds it
+  opens none (`detail::siblingReadersOpened`), and both give the same outlines.
+- `ParallelDecode.ASourceHoldingItsWholePictureIsReadByOneWorker`: `holdsWholePicture` before a read, after
+  a full read and after the cache has let go of rows; the worker count for each; a forced count kept.
+
+Deliberate errors, one at a time: 10 in `refineItems` (the resolution, reach, corner zone and ramp of
+another print or of the first; the flag for outlines along the edge points dropped in either form), 5 in
+`parallel_read.cpp`, 1 where `refineItems` asks for the worker count, 10 in `refineBySize` (which sources
+get one pass, the resolution of a group, the reach, the flag, the group limit): every one turns one of the
+four tests red. One more, the flag left unused in the first form, does not compile with `-DFK_WERROR=ON`.
+Core tests 403/403 in Release with `-DFK_WERROR=ON`.
+
+Not measured: Windows and macOS. The choice depends only on the size of the file and of the cache.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
