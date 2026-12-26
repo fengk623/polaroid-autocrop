@@ -83,6 +83,13 @@ are not built — the contract test runs under `core`, the app is tested by its 
   same outlines and pictures, in the same order, on 1, 2, 4 and 8 threads for three real photos, and
   `Detection.PrintsAtAnAngleOnSeveralThreadsGiveTheSameResult` the same prints from `detectPrints` with the
   option on. Both are among the tests CI runs under TSan.
+- Round picture areas searched only where needed (U088): `Detection.ACardReadInTwoStepsIsTheCardReadAtOnce`
+  requires `detail::readCardStart` followed by `detail::readCardRound` to give what `detail::readCard` gives,
+  for six real and made cards seen from each of their four sides and with both steps of the search;
+  `Detection.RoundSearchOnlyWhereNeededGivesTheSame` requires the same prints from a photo with the search
+  run for every reading as before U088 (`detail::setRoundSearchWhenNeeded(false)`: the earlier code, kept
+  as the reference) and with it run only where needed, from `detectPrints` and from `detail::detectTilted`
+  alone on photos it makes of a round picture in a patterned frame, and bounds the number of searches.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

@@ -448,7 +448,92 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
     }
     const auto unit = squareToQuad(pq);
     if (!unit) return false;
-    double best = std::numeric_limits<double>::max();
+    constexpr double kNever = std::numeric_limits<double>::max();
+    /// The card straightened as one film type's size, and what is read there.
+    struct Reading {
+        const FilmType* t = nullptr;
+        bool turned = false;
+        double off = 0, pxPerMm = 0;
+        int64_t w = 0, h = 0, border = 0;
+        Mat3 cardToPhoto{};
+        cv::RotRect r{};
+        CardReading c;
+        // of a complete reading (`c.roundTypeId` empty): what it says and how well it fits, lower = better
+        const FilmType* found = nullptr;
+        int quarterTurns = 0;
+        double score = kNever;
+        bool projected = false; ///< `inner` holds the picture area in the photo, or nothing if it has none
+        std::optional<Shape> inner;
+    };
+    const auto flatOf = [&](const Reading& x) {
+        return straightened(lab, x.cardToPhoto, x.w, x.h, x.border);
+    };
+    const auto roundCellOf = [](const Reading& x) {
+        // 1 mm is as fine as a print this small is seen, and takes a seventh of the time (#142)
+        return x.pxPerMm < 2.5 ? 1.0 : 0.5;
+    };
+    const auto sizeOf = [](const Reading& x, const FilmType* f) {
+        return f && f->widthMm == x.t->widthMm && f->heightMm == x.t->heightMm;
+    };
+    // The picture not found, only placed: what a reading scores then, and also with a round picture area
+    // found by readCardRound, so before that search has run.
+    const auto placedScore = [](const Reading& x) {
+        return x.c.typeScore + 10.0 * x.off + kMisplaced * 0.02;
+    };
+    /// What a complete reading says. False: it is the reading of a neighbouring card size.
+    const auto judge = [&](Reading& x) {
+        const CardReading& c = x.c;
+        x.found = findFilmType(c.filmTypeId);
+        x.quarterTurns = c.quarterTurns;
+        // a neighbouring card size is read with its own proportions in its own turn
+        if (!sizeOf(x, x.found)) return false;
+        const bool placed = std::any_of(c.reasons.begin(), c.reasons.end(), [](const std::string& s) {
+            return s == "inner_prior_fallback" || s == "inner_circle_prior";
+        });
+        x.score = placedScore(x);
+        if (!placed && c.inner.kind == ShapeKind::quad) {
+            // Where the picture sits in the card tells card sizes of nearly the same shape apart (Instax
+            // Square and Polaroid 600), and unlike the shape it does not depend on the focal length. A
+            // picture found while reading the card as one size may fit the other better.
+            const double b0 = static_cast<double>(x.border);
+            const Quad& i = c.inner.quad;
+            const std::array<double, 4> seen{(0.5 * (i.p[0].x + i.p[3].x) - b0) / x.r.w,
+                                             (0.5 * (i.p[0].y + i.p[1].y) - b0) / x.r.h,
+                                             1 - (0.5 * (i.p[1].x + i.p[2].x) - b0) / x.r.w,
+                                             1 - (0.5 * (i.p[2].y + i.p[3].y) - b0) / x.r.h};
+            x.score = kNever;
+            for (const FilmType& u : builtinFilmTypes()) {
+                if ((known && &u != known) || u.innerShape != ShapeKind::quad) continue;
+                for (int turns = x.turned ? 1 : 0; turns < 4; turns += 2) {
+                    const double shape = x.turned ? u.heightMm / u.widthMm : u.widthMm / u.heightMm;
+                    const double away = std::abs(std::log(*shown / shape));
+                    if (away > std::log(1.2)) continue;
+                    const double fits =
+                        c.typeScore + 10.0 * away + kMisplaced * misplacedPicture(u, turns, seen);
+                    if (fits < x.score) {
+                        x.score = fits;
+                        x.found = &u;
+                        x.quarterTurns = turns;
+                    }
+                }
+            }
+        }
+        return true;
+    };
+    const auto innerOf = [&](Reading& x) -> const std::optional<Shape>& {
+        if (!x.projected) {
+            const double b = static_cast<double>(x.border), s = static_cast<double>(proxyScale);
+            x.inner = projectShape(x.c.inner, Mat3::scale(s, s) * x.cardToPhoto * Mat3::translate(-b, -b));
+            x.projected = true;
+        }
+        return x.inner;
+    };
+    const auto complete = [&](Reading& x) {
+        const LabImage flat = flatOf(x);
+        readCardRound(flat, x.r, 1.0 / x.pxPerMm, roundCellOf(x), x.c);
+    };
+
+    std::vector<Reading> readings;
     // Film types of one card size (Polaroid 600 and Polaroid Round) are read from the same straightened
     // card with the same result: once is enough, the second reading could never score better.
     std::vector<std::pair<double, double>> sizesRead;
@@ -463,69 +548,79 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
             // print does not show: a card within 20 % is tried, and the further off the worse.
             const double off = std::abs(std::log(*shown / (wmm / hmm)));
             if (off > std::log(1.2)) continue;
-            const double pxPerMm = longest / std::max(wmm, hmm);
-            const auto w = static_cast<int64_t>(std::lround(wmm * pxPerMm)),
-                       h = static_cast<int64_t>(std::lround(hmm * pxPerMm)),
-                       border = static_cast<int64_t>(std::lround(4 * pxPerMm)) + 2;
-            const Mat3 cardToPhoto =
-                *unit * Mat3::scale(1.0 / static_cast<double>(w), 1.0 / static_cast<double>(h));
-            const LabImage flat = straightened(lab, cardToPhoto, w, h, border);
-            cv::RotRect r;
-            r.w = static_cast<double>(w);
-            r.h = static_cast<double>(h);
-            r.c = {static_cast<double>(border) + r.w / 2, static_cast<double>(border) + r.h / 2};
-            // 1 mm is as fine as a print this small is seen, and takes a seventh of the time (#142)
-            const CardReading c = readCard(flat, r, 1.0 / pxPerMm, pxPerMm < 2.5 ? 1.0 : 0.5);
-            const FilmType* found = findFilmType(c.filmTypeId);
-            int quarterTurns = c.quarterTurns;
-            // a neighbouring card size is read with its own proportions in its own turn
-            if (!found || found->widthMm != t.widthMm || found->heightMm != t.heightMm) continue;
-            const bool placed = std::any_of(c.reasons.begin(), c.reasons.end(), [](const std::string& x) {
-                return x == "inner_prior_fallback" || x == "inner_circle_prior";
-            });
-            double score = c.typeScore + 10.0 * off + kMisplaced * 0.02; // the picture not found, only placed
-            if (!placed && c.inner.kind == ShapeKind::quad) {
-                // Where the picture sits in the card tells card sizes of nearly the same shape apart (Instax
-                // Square and Polaroid 600), and unlike the shape it does not depend on the focal length. A
-                // picture found while reading the card as one size may fit the other better.
-                const double b0 = static_cast<double>(border);
-                const Quad& i = c.inner.quad;
-                const std::array<double, 4> seen{(0.5 * (i.p[0].x + i.p[3].x) - b0) / r.w,
-                                                 (0.5 * (i.p[0].y + i.p[1].y) - b0) / r.h,
-                                                 1 - (0.5 * (i.p[1].x + i.p[2].x) - b0) / r.w,
-                                                 1 - (0.5 * (i.p[2].y + i.p[3].y) - b0) / r.h};
-                score = std::numeric_limits<double>::max();
-                for (const FilmType& u : builtinFilmTypes()) {
-                    if ((known && &u != known) || u.innerShape != ShapeKind::quad) continue;
-                    for (int turns = turned ? 1 : 0; turns < 4; turns += 2) {
-                        const double shape = turned ? u.heightMm / u.widthMm : u.widthMm / u.heightMm;
-                        const double away = std::abs(std::log(*shown / shape));
-                        if (away > std::log(1.2)) continue;
-                        const double fits =
-                            c.typeScore + 10.0 * away + kMisplaced * misplacedPicture(u, turns, seen);
-                        if (fits < score) {
-                            score = fits;
-                            found = &u;
-                            quarterTurns = turns;
-                        }
-                    }
-                }
+            Reading x;
+            x.t = &t;
+            x.turned = turned;
+            x.off = off;
+            x.pxPerMm = longest / std::max(wmm, hmm);
+            x.w = static_cast<int64_t>(std::lround(wmm * x.pxPerMm));
+            x.h = static_cast<int64_t>(std::lround(hmm * x.pxPerMm));
+            x.border = static_cast<int64_t>(std::lround(4 * x.pxPerMm)) + 2;
+            x.cardToPhoto =
+                *unit * Mat3::scale(1.0 / static_cast<double>(x.w), 1.0 / static_cast<double>(x.h));
+            x.r.w = static_cast<double>(x.w);
+            x.r.h = static_cast<double>(x.h);
+            x.r.c = {static_cast<double>(x.border) + x.r.w / 2, static_cast<double>(x.border) + x.r.h / 2};
+            {
+                const LabImage flat = flatOf(x);
+                // the reading as it was before U088, search and all, stays as the reference of the tests
+                x.c = roundSearchWhenNeeded()
+                          ? readCardStart(flat, x.r, 1.0 / x.pxPerMm)
+                          : readCard(flat, x.r, 1.0 / x.pxPerMm, x.pxPerMm < 2.5 ? 1.0 : 0.5);
             }
-            if (score >= best) continue;
-            const double b = static_cast<double>(border), s = static_cast<double>(proxyScale);
-            const auto inner =
-                projectShape(c.inner, Mat3::scale(s, s) * cardToPhoto * Mat3::translate(-b, -b));
-            if (!inner) continue;
-            best = score;
-            it.filmTypeId = found->id;
-            it.upright = (4 - quarterTurns) % 4;
-            it.inner = *inner;
-            it.innerConfidence = c.innerConfidence;
-            it.cornerRadiusPx = found->cornerRadiusMm * pxPerMm * s;
-            it.reasons = c.reasons;
+            readings.push_back(std::move(x));
         }
     }
-    return best < std::numeric_limits<double>::max();
+
+    // U088. The reading that is taken below is the first of those with the lowest score that are of their
+    // card's size and whose picture area can be shown in the photo. The search for a round picture area
+    // (readCardRound) cannot change a reading's score, so the readings are gone through from the lowest score
+    // up to the first that will be taken, and only those on the way get the search: 79 of 251 on a photo of
+    // 50 small prints (PERFORMANCE-BUDGET.md §3.23).
+    if (roundSearchWhenNeeded()) {
+        std::vector<size_t> inOrder;
+        bool plain = true; // every score is a number: the lowest one is taken
+        for (size_t i = 0; i < readings.size(); ++i) {
+            Reading& x = readings[i];
+            const bool open = !x.c.roundTypeId.empty();
+            if (!open && !judge(x)) continue;
+            if (open) x.score = placedScore(x);
+            if (std::isnan(x.score)) plain = false;
+            if (x.score < kNever) inOrder.push_back(i);
+        }
+        if (plain) {
+            std::stable_sort(inOrder.begin(), inOrder.end(),
+                             [&](size_t a, size_t b) { return readings[a].score < readings[b].score; });
+            for (const size_t i : inOrder) {
+                Reading& x = readings[i];
+                if (!x.c.roundTypeId.empty()) {
+                    complete(x);
+                    if (!judge(x)) continue;
+                }
+                if (innerOf(x)) break;
+            }
+        } else {
+            for (Reading& x : readings)
+                if (!x.c.roundTypeId.empty()) complete(x);
+        }
+    }
+
+    double best = kNever;
+    for (Reading& x : readings) {
+        if (!x.c.roundTypeId.empty()) continue; // could not be taken: see above
+        if (!judge(x)) continue;
+        if (x.score >= best) continue;
+        const std::optional<Shape>& inner = innerOf(x);
+        if (!inner) continue;
+        best = x.score;
+        it.filmTypeId = x.found->id;
+        it.upright = (4 - x.quarterTurns) % 4;
+        it.inner = *inner;
+        it.innerConfidence = x.c.innerConfidence;
+        it.cornerRadiusPx = x.found->cornerRadiusMm * x.pxPerMm * static_cast<double>(proxyScale);
+        it.reasons = x.c.reasons;
+    }
+    return best < kNever;
 }
 
 double longestSide(const DetectedItem& it) {

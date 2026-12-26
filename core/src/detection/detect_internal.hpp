@@ -132,9 +132,27 @@ struct CardReading {
     double innerConfidence = 0;
     Shape inner{}; ///< in the coordinates of `lab`
     std::vector<std::string> reasons;
+    /// readCardStart only: the round film type that readCardRound has still to look for. Empty: the reading
+    /// is complete.
+    std::string roundTypeId;
 };
 /// `roundCell` (mm): how finely a round picture area in a patterned frame is looked for.
 CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell = 0.5);
+
+/// U088. readCard in two steps: all of it but the search for a round picture area in a patterned frame, and
+/// that search, which runs only for a print whose picture area was not found by its frame colour and then
+/// takes most of the reading's time. It can change the film type (to `roundTypeId`), the turn, the picture
+/// area, its confidence and the reasons, never `typeScore`. Both steps give what readCard gives
+/// (Detection.ACardReadInTwoStepsIsTheCardReadAtOnce).
+CardReading readCardStart(const LabImage& lab, const cv::RotRect& card, double mmpp);
+void readCardRound(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell,
+                   CardReading& reading);
+/// How many of these searches have run in this process (tests and benchmarks).
+uint64_t roundSearches();
+/// Whether a print at an angle gets the search only for the reading that is taken (the default), or for
+/// every reading as before U088. The result is the same (Detection.RoundSearchOnlyWhereNeededGivesTheSame).
+bool roundSearchWhenNeeded();
+void setRoundSearchWhenNeeded(bool on);
 
 /// Four-sided outlines of card-like things in a photo (proxy px): the parts of `foreground` and the bright
 /// or dark parts of `lab` (`dist`: ΔE from the background, `thr` its threshold) whose hull is a quadrilateral

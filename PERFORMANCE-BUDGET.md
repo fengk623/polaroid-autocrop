@@ -1035,5 +1035,94 @@ comparison with a0ad220 above is for. Not measured: Windows and macOS (the threa
 Not touched: sampling the Lab proxy for a straightened card (`sampleLab`, 18.6 % of the instructions of
 that run at a11bcb6).
 
+### 3.23 Prints at an angle: the search for a round picture area only for the reading that is taken (U088), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-26. Before = f0b2958, after = this commit on it; timed
+in turns in the same run, best of 5, `fkcli detect --expected 0 --perspective`, whole run (detection time).
+
+Since small prints are looked for (#142, 1df51ba), a made-up 12 MP photo of 50 prints on a table took 5.4 s
+with the option on, against 1.8 s before (ba776c1, which found 16 of them; f0b2958 finds 41). A profile of
+that run on one thread at f0b2958 (callgrind, 84.7 G instructions): `readTilted` reads 220 outlines, 531
+straightened cards in all (one per card size and turn within 20 % of the outline's proportions), and 251 of
+those readings ended with the search for a round picture area (`roundFrameByStep`, #97): 44 G, 52 % of the
+run. That search is for a print whose picture area was not found by the colour of its frame and whose card
+has the size of a round film type (Polaroid 600 and Polaroid Round, 88 × 107 mm); a small print's picture
+area is often not found that way. Most of these searches could not matter: the reading was of a neighbouring
+card size, or another reading of the same outline was taken.
+
+What changed, none of it changing a result:
+- `detectInner` is `innerByFrame` (film type, orientation and picture area by the frame's colour) followed by
+  `roundFrameByStep`, as before for the ordinary passes. For a straightened card `detail::readCardStart` does
+  the first part and says whether the search is still to do, and `detail::readCardRound` does the search.
+- `readTilted` takes, of the readings that are of their card's size and whose picture area can be shown in
+  the photo, the first with the lowest score. A reading whose picture area was only placed scores the same
+  whether the search then finds a round picture area or not (the film type's score, the proportions and a
+  fixed part), so its score is known before the search. The readings are gone through from the lowest score
+  up, in their order where scores are equal, the search is run for those on the way that still lack it, and
+  the first that can be taken ends it. A score that is not a number (none seen) runs every search, as before.
+- The search looks for the circle at two places of the card in a blurred copy of it; the copy is made once
+  for both (`StepGrid`), which is 0.5 G of that run.
+
+| `fkcli detect --perspective`, whole run (detection time) | Before | After |
+| --- | --- | --- |
+| made-up photo of 50 small prints, tilted camera (41 found) | 5.38 s (5.27 s) | 3.81 s (3.70 s) |
+| the same from straight above (47 found) | 5.26 s (5.15 s) | 3.88 s (3.77 s) |
+| 42 prints | 3.53 s (3.42 s) | 3.34 s (3.23 s) |
+| 30 prints, 12 prints | 3.45 s, 2.87 s | 3.45 s, 2.82 s |
+| `phone-wood-3p-a.jpg`, `phone-wood-3p-b.jpg` (12 MP, three prints on wood) | 1.92 s, 1.96 s | 1.95 s, 1.89 s |
+| `phone-bed-2p-close.jpg`, `phone-glass-1p.jpg` | 1.46 s, 1.32 s | 1.45 s, 1.30 s |
+| `phone-hand-1p.jpg`, `phone-stone-1p.jpg` | 1.77 s, 1.48 s | 1.73 s, 1.48 s |
+| six decoys on grey, four prints on a checked cloth | 1.67 s, 1.06 s | 1.64 s, 1.06 s |
+| 6144 × 8192 16-bit LZW TIFF, three prints on wood | 4.00 s (3.06 s) | 3.96 s (2.98 s) |
+| `patterned-491-2k.jpg` (a round picture in a patterned frame, straight scan) | 1.76 s | 1.78 s |
+
+The 50 prints on one thread (`--detect-threads 1`, best of 4): 7.91 → 5.31 s; instructions of that run 84.7 →
+53.4 G (−37 %), searches 251 → 79. On one thread the 30 prints 4.91 → 4.86 s, `phone-wood-3p-a.jpg` 2.83 →
+2.83 s. Only photos of many small prints gain: where the frame's colour shows the picture area there was no
+search to leave out (`phone-wood-3p-a.jpg` runs one now). Without the option nothing changes, also for the
+scans that the search is for (`patterned-491-2k.jpg` 0.77 → 0.79 s, `patterned-494-2k.jpg` 0.78 → 0.77 s).
+Peak RSS, largest of 5 runs, is the same within 1 MB for every row but one (`phone-bed-2p-close.jpg` 220 →
+210 MB): 296 → 297 MB for the 50 prints, 237 → 238 MB for `phone-wood-3p-a.jpg`, 442 → 442 MB for the TIFF.
+A straightened card is made again for a reading that gets the search, instead of kept.
+
+Same results: the detection JSON without timings is identical to f0b2958 with `--perspective` for 371 photos
+of prints at an angle (the 6 public phone photos, 141 made-up photos of 1 to 50 prints on eight tables, with
+five film types, with decoys and without any print, 204 crops whose border cuts cards, the 18 photos filed
+with issues, the two large TIFFs), each also with `--detect-threads 1`, and for 395 single files, 273 corpus
+scans and the 105 real files; without the option for those 395 + 273. The version before the last change to
+`readTilted` (which only removed a test that left out 3 of 79 searches) was also compared without the option
+for the 105 real files, the 1440 tagged copies of single-print crops and the 720 single prints in a margin.
+Tests:
+- `Detection.ACardReadInTwoStepsIsTheCardReadAtOnce`: `readCardStart` + `readCardRound` against `readCard`
+  for four real prints and two made ones (`tests/data/real`), each card as detection finds it, seen from each
+  of its four sides and 3 % smaller, with the search's two steps (0.5 and 1 mm): every field, the number of
+  searches, and that a search which finds nothing leaves the reading as it was. 20 of the 60 readings find a
+  round picture, 12 search without finding one, 28 need no search.
+- `Detection.RoundSearchOnlyWhereNeededGivesTheSame`: the prints of a photo with
+  `detail::setRoundSearchWhenNeeded(false)`, which reads every card with `readCard` as the code before this
+  unit did, against the default: every field of every print. From `detectPrints` for a made table of five
+  small Polaroid 600 prints (25 searches before, 5 now) and three real files, and from `detail::detectTilted`
+  alone for four photos the test makes of the two real prints with a round picture in a patterned frame
+  (turned, seen from one side, one of them an eighth of the scan's size so that the search takes its coarser
+  step) and one
+  real photo of three prints: there the round picture is found by this search only. The number of searches
+  is bounded (one per print on the table, one per photo for the five photos).
+Deliberate errors, 28 in all, each built and run against these tests: `readCardRound` not copying back one of
+the five things it changes, not passing one of the three it is given, not clearing its mark; `readCardStart`
+not saying that a search is open, asking only after the reasons are gone, or doing the search itself; the
+search reporting wrongly, looking at one place twice, with the grid of another step; in `readTilted` the
+order reversed, the search never run,
+going on after the reading that is taken, open readings scored by the film type alone (more searches, same
+prints: the bound catches it), open or complete readings left out, every search run, the other step, another
+card size for either part. 26 are red. One is no error (readings still open at the end are skipped; they
+could not be taken anyway). One stays green: ending the walk at the first reading although its picture
+area cannot be shown in the photo. It needs a photo where the best reading is of a picture cut by the
+border and the next one is a round picture in a patterned frame; a build with that error gives the same
+JSON for 216 of the photos above (165 whole photos and 51 of the crops), so nothing here shows it.
+Core tests 409/409 in Release with `-DFK_WERROR=ON`.
+
+Not measured: Windows and macOS. Left for a later unit: the search itself (11.5 G for the 79 searches of
+that run), `sampleLab` for the straightened cards (7.4 G), the outlines of the cuts (`outlinesOf`,
+`signedDistance`, `cv::median` and `fitLineRobust` together 12.9 G).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

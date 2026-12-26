@@ -644,17 +644,20 @@ void blurApprox(cv::ImageF& im, double sigma);
 /// step 3 mm inside and outside it (friend's round prints: 23–25; whole-image guesses on photos: ≤ 8.5).
 constexpr double kRoundStepDeltaE = 14.0;
 
-/// #97 (patterned frames, friend's round prints): the round image area as the circle with the strongest
-/// colour step across it, on a copy of the print blurred over 1.5 mm (stripes and patterns average out; the
-/// step between picture and frame stays). Searched near the film type's circle. Returns the circle
-/// (rect-local proxy px) and its mean step (ΔE). `cell` (mm): how finely it looks.
-std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& lab, const cv::RotRect& r,
-                                                              double mmpp, Vec2 priorCenter,
-                                                              double priorRadius, double cell) {
+/// A print's rectangle as cells of `cell` mm, blurred over 1.5 mm: stripes and patterns average out, the step
+/// between picture and frame stays. What findCircleByStep looks at.
+struct StepGrid {
+    int64_t gw = 0, gh = 0;
+    double cell = 0, cellPx = 0; ///< a cell in mm and in proxy px
+    std::array<cv::ImageF, 3> g;
+};
+/// Nothing for a rectangle of fewer than 40 cells either way.
+std::optional<StepGrid> stepGridOf(const LabImage& lab, const cv::RotRect& r, double mmpp, double cell) {
     const int64_t gw = static_cast<int64_t>(r.w * mmpp / cell), gh = static_cast<int64_t>(r.h * mmpp / cell);
     if (gw < 40 || gh < 40) return std::nullopt;
-    std::array<cv::ImageF, 3> g{cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)};
-    const double cellPx = cell / mmpp;
+    StepGrid grid{gw, gh, cell, cell / mmpp, {cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)}};
+    auto& g = grid.g;
+    const double cellPx = grid.cellPx;
     const RectToProxy toProxy(r);
     for (int64_t y = 0; y < gh; ++y)
         for (int64_t x = 0; x < gw; ++x) {
@@ -672,6 +675,17 @@ std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& la
         }
     for (auto& ch : g)
         blurApprox(ch, 1.5 / cell);
+    return grid;
+}
+
+/// #97 (patterned frames, friend's round prints): the round image area as the circle with the strongest
+/// colour step across it, on a copy of the print blurred over 1.5 mm (`grid`). Searched near the film type's
+/// circle. Returns the circle (rect-local proxy px) and its mean step (ΔE). The grid's cell is how finely it
+/// looks.
+std::pair<cv::Circle, double> findCircleByStep(const StepGrid& grid, Vec2 priorCenter, double priorRadius) {
+    const int64_t gw = grid.gw, gh = grid.gh;
+    const double cell = grid.cell, cellPx = grid.cellPx;
+    const auto& g = grid.g;
     const auto at = [&](Vec2 q, float out[3]) { // q in cells
         const double x = std::clamp(q.x - 0.5, 0.0, static_cast<double>(gw - 1));
         const double y = std::clamp(q.y - 0.5, 0.0, static_cast<double>(gh - 1));
@@ -733,21 +747,34 @@ std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& la
     return std::make_pair(cv::Circle{bc * cellPx, br * cellPx}, best - around);
 }
 
-/// #97: a print whose picture area was not found by its frame colour (patterned frames) may be a round
-/// frame: if a strong circular step sits where a round frame's picture would be, it is one.
-void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double cell) {
-    if (!cand.type) return;
+/// #97: the round film type that roundFrameByStep looks for in a print: one of the print's card size, when
+/// the picture area was not found by its frame colour. nullptr: there is nothing to look for. Reads the
+/// candidate's film type and reasons only.
+const FilmType* roundTypeToLookFor(const Candidate& cand) {
+    if (!cand.type) return nullptr;
     const auto has = [&](const char* x) {
         return std::find(cand.reasons.begin(), cand.reasons.end(), x) != cand.reasons.end();
     };
     const bool ellipse = cand.type->innerShape == ShapeKind::ellipse;
-    if (ellipse ? !has("inner_circle_prior") : !has("inner_prior_fallback")) return;
+    if (ellipse ? !has("inner_circle_prior") : !has("inner_prior_fallback")) return nullptr;
     const FilmType* round = nullptr;
     for (const FilmType& t : builtinFilmTypes())
         if (t.innerShape == ShapeKind::ellipse && std::abs(t.widthMm - cand.type->widthMm) < 0.5 &&
             std::abs(t.heightMm - cand.type->heightMm) < 0.5)
             round = &t;
-    if (!round) return;
+    return round;
+}
+
+std::atomic<uint64_t> g_roundSearches{0};
+
+/// #97: a print whose picture area was not found by its frame colour (patterned frames) may be a round
+/// frame: if a strong circular step sits where a round frame's picture would be, it is one. Returns whether
+/// it is; the candidate is changed only then. Of the candidate it reads the film type, the reasons and the
+/// rectangle (readCardRound relies on that).
+bool roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double cell) {
+    const FilmType* round = roundTypeToLookFor(cand);
+    if (!round) return false;
+    g_roundSearches.fetch_add(1, std::memory_order_relaxed);
     const double wmm = cand.rect.w * mmpp, hmm = cand.rect.h * mmpp;
     const bool portrait = hmm >= wmm;
     const double k = std::max(wmm, hmm) / std::max(round->widthMm, round->heightMm);
@@ -757,15 +784,17 @@ void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double 
     const Vec2 mid{cand.rect.w / 2, cand.rect.h / 2};
     std::optional<std::pair<cv::Circle, double>> best;
     int bestTurns = 0;
-    for (int sgn : {-1, 1}) {
-        const Vec2 c = portrait ? mid + Vec2{0, sgn * up / mmpp} : mid + Vec2{sgn * up / mmpp, 0};
-        auto f = findCircleByStep(lab, cand.rect, mmpp, c, radius, cell);
-        if (f && (!best || f->second > best->second)) {
-            best = f;
-            bestTurns = portrait ? (sgn < 0 ? 0 : 2) : (sgn > 0 ? 1 : 3);
+    // the blurred copy is the same for both places the picture can be: made once (U088)
+    if (const std::optional<StepGrid> grid = stepGridOf(lab, cand.rect, mmpp, cell))
+        for (int sgn : {-1, 1}) {
+            const Vec2 c = portrait ? mid + Vec2{0, sgn * up / mmpp} : mid + Vec2{sgn * up / mmpp, 0};
+            const auto f = findCircleByStep(*grid, c, radius);
+            if (!best || f.second > best->second) {
+                best = f;
+                bestTurns = portrait ? (sgn < 0 ? 0 : 2) : (sgn > 0 ? 1 : 3);
+            }
         }
-    }
-    if (!best || best->second < kRoundStepDeltaE) return;
+    if (!best || best->second < kRoundStepDeltaE) return false;
     cand.reasons.erase(std::remove_if(cand.reasons.begin(), cand.reasons.end(),
                                       [](const std::string& x) {
                                           return x == "inner_prior_fallback" || x == "inner_asymmetric" ||
@@ -776,9 +805,12 @@ void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double 
     cand.quarterTurns = bestTurns;
     cand.innerLocal = Shape::fromEllipse(Ellipse{best->first.c, best->first.r, best->first.r, 0});
     cand.innerConf = 0.85;
+    return true;
 }
 
-void detectInner(const LabImage& lab, Candidate& cand, double mmpp, double roundCell = 0.5) {
+/// Film type, orientation and picture area of a print by the colour of its frame: detectInner without the
+/// search for a round picture area in a patterned frame.
+void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp) {
     std::array<std::array<float, 3>, 4> F{};
     std::array<float, 4> tau{};
     const auto prof = sideProfiles(lab, cand.rect, mmpp, F, tau);
@@ -852,6 +884,10 @@ void detectInner(const LabImage& lab, Candidate& cand, double mmpp, double round
     } else {
         cand.innerLocal = Shape::fromQuad(rectQuad(x0, y0, x1, y1));
     }
+}
+
+void detectInner(const LabImage& lab, Candidate& cand, double mmpp, double roundCell = 0.5) {
+    innerByFrame(lab, cand, mmpp);
     roundFrameByStep(lab, cand, mmpp, roundCell);
 }
 
@@ -3366,19 +3402,70 @@ Template makeTemplate(const std::vector<DetectedItem>& items, SizeI scanSize, do
 } // namespace fk
 
 namespace fk::detail {
-CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell) {
-    Candidate c;
-    c.rect = card;
-    detectInner(lab, c, mmpp, roundCell);
+namespace {
+/// The picture area of a candidate (rect-local) in the coordinates of the image its card lies in.
+Shape innerInImage(const Candidate& c, const cv::RotRect& card) {
+    return transformShape(c.innerLocal, Mat3::translate(card.c.x, card.c.y) * Mat3::rotate(card.angle) *
+                                            Mat3::translate(-card.w / 2, -card.h / 2));
+}
+CardReading readingOf(Candidate&& c, const cv::RotRect& card) {
     CardReading r;
     if (c.type) r.filmTypeId = c.type->id;
     r.quarterTurns = c.quarterTurns;
     r.typeScore = c.typeScore;
     r.innerConfidence = c.innerConf;
-    r.inner = transformShape(c.innerLocal, Mat3::translate(card.c.x, card.c.y) * Mat3::rotate(card.angle) *
-                                               Mat3::translate(-card.w / 2, -card.h / 2));
+    r.inner = innerInImage(c, card);
     r.reasons = std::move(c.reasons);
     return r;
+}
+} // namespace
+
+CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell) {
+    Candidate c;
+    c.rect = card;
+    detectInner(lab, c, mmpp, roundCell);
+    return readingOf(std::move(c), card);
+}
+
+CardReading readCardStart(const LabImage& lab, const cv::RotRect& card, double mmpp) {
+    Candidate c;
+    c.rect = card;
+    innerByFrame(lab, c, mmpp);
+    const FilmType* round = roundTypeToLookFor(c);
+    CardReading r = readingOf(std::move(c), card);
+    if (round) r.roundTypeId = round->id;
+    return r;
+}
+
+void readCardRound(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell,
+                   CardReading& r) {
+    if (r.roundTypeId.empty()) return;
+    r.roundTypeId.clear();
+    // the search reads the film type, the reasons and the rectangle, and changes the candidate only when it
+    // finds a round picture area
+    Candidate c;
+    c.rect = card;
+    c.type = findFilmType(r.filmTypeId);
+    c.reasons = r.reasons;
+    if (!roundFrameByStep(lab, c, mmpp, roundCell)) return;
+    r.filmTypeId = c.type->id;
+    r.quarterTurns = c.quarterTurns;
+    r.innerConfidence = c.innerConf;
+    r.inner = innerInImage(c, card);
+    r.reasons = std::move(c.reasons);
+}
+
+namespace {
+std::atomic<bool> g_roundSearchWhenNeeded{true};
+}
+uint64_t roundSearches() {
+    return g_roundSearches.load(std::memory_order_relaxed);
+}
+bool roundSearchWhenNeeded() {
+    return g_roundSearchWhenNeeded.load(std::memory_order_relaxed);
+}
+void setRoundSearchWhenNeeded(bool on) {
+    g_roundSearchWhenNeeded.store(on, std::memory_order_relaxed);
 }
 
 const TypeEnding& pickTypeEnding(const std::vector<TypeEnding>& endings, bool& uncertain) {
