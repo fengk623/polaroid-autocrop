@@ -816,6 +816,33 @@ TEST(Detection, DistanceFromTheBackgroundIsTheOneOfEachPixel) {
     EXPECT_EQ(cases, 18);
 }
 
+// U091: stage A hands the passes its two masks as bits. A patch of a print's size that is further from the
+// ground than the weak threshold but nearer than the strong one holds no strong pixel, and is no print. With
+// the weak pixels handed over as the strong ones it came back as a third print at 0.20, and no test saw it.
+TEST(Detection, AFaintPatchWithoutAStrongPixelIsNoPrint) {
+    TempDir dir;
+    for (double level : {0.15}) {
+        Scene s = twoMinis();
+        s.wMm = 240;
+        Card faint = s.cards[0];
+        faint.cx = 195 * pxPerMm(s);
+        faint.cy = 60 * pxPerMm(s);
+        faint.angleDeg = 0;
+        faint.frame = {level, level, level};
+        faint.flatImage = faint.frame;
+        s.cards.push_back(faint);
+        const auto d = detect(writeScene(dir, s, "faint.tif"), 0);
+        ASSERT_EQ(d.res.items.size(), 2u) << "level " << level;
+        for (int k = 0; k < 2; ++k) {
+            const DetectedItem* it = nearest(d.res, s.cards[static_cast<size_t>(k)]);
+            ASSERT_NE(it, nullptr);
+            EXPECT_EQ(it->filmTypeId, "instax_mini") << "level " << level;
+            EXPECT_LT(maxCornerError(s, s.cards[static_cast<size_t>(k)], it->outer), 3.0)
+                << "level " << level;
+        }
+    }
+}
+
 // U083: the foreground of a pass is made from the two masks stage A thresholded once, and the weak
 // components are filtered by their runs. The earlier steps, word for word, are the oracle: thresholds in the
 // pass, every weak component numbered, the ones holding a strong pixel kept. The pictures hold what the steps
@@ -897,9 +924,10 @@ TEST(Detection, ForegroundOfAPassIsTheOneOfTheEarlierSteps) {
         detail::thresholdMasks(dist, thr, thrWeak, strong, weak);
         ASSERT_EQ(strong.w, w);
         ASSERT_EQ(weak.h, h);
+        const cv::BitMask strongBits = cv::toBits(strong), weakBits = cv::toBits(weak); // U091
         for (const Radii& r : {Radii{1, 1, 1}, Radii{1, 2, 3}, Radii{2, 4, 7}, Radii{3, 6, 10}}) {
             const cv::Mask want = earlier(dist, r.open, r.close, r.wide, true, true);
-            const cv::Mask got = detail::foregroundOfPass(strong, weak, r.open, r.close, r.wide);
+            const cv::Mask got = detail::foregroundOfPass(strongBits, weakBits, r.open, r.close, r.wide);
             ASSERT_EQ(got.v, want.v) << "picture " << picture << ", radii " << r.open << " " << r.close << " "
                                      << r.wide;
             openingMatters += earlier(dist, r.open, r.close, r.wide, false, true).v != want.v ? 1 : 0;
@@ -912,6 +940,8 @@ TEST(Detection, ForegroundOfAPassIsTheOneOfTheEarlierSteps) {
         detail::thresholdMasks(dist, thr, thrWeak, strongAgain, weakAgain);
         ASSERT_EQ(strong.v, strongAgain.v);
         ASSERT_EQ(weak.v, weakAgain.v);
+        ASSERT_EQ(strongBits.v, cv::toBits(strongAgain).v);
+        ASSERT_EQ(weakBits.v, cv::toBits(weakAgain).v);
         EXPECT_EQ(strong.at(0, 0), 0);
         EXPECT_EQ(weak.at(1, 0), 0);
     }

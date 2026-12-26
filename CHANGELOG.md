@@ -241,6 +241,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - With perspective correction on, a large flatbed scan needs less memory (four prints at 1200 dpi: 539 MB → 451 MB
   at the peak, and 5.7 s → 4.9 s): the last step kept 44 bytes for every pixel it reads along the edges of every outline it tries,
   and keeps 6 now. The results are the same.
+- Files that are tried at several resolutions, or searched a second time because they are grainy, are searched
+  faster (two such scans: 1.28 s → 1.07 s and 1.37 s → 1.24 s; a phone photo: 1.75 s → 1.57 s): the masks of a
+  search stay packed, 64 pixels to a word, through all of its steps, and the lines read along a print's sides
+  take less work a sample. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

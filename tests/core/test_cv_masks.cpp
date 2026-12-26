@@ -434,6 +434,214 @@ TEST(CvMasks, HolesAreFilledAsBefore) {
     EXPECT_GT(filled, 500); // there were holes to fill
 }
 
+// U091: the masks of a pass stay bits from stage A to the pass's foreground. Every operation on bits must
+// give the mask the code before U072 gave on bytes, for widths below, at and above a multiple of 64.
+namespace {
+const Size kBitSizes[] = {{1, 1},    {1, 9},   {9, 1},   {2, 2},   {7, 5},   {63, 5},
+                          {64, 3},   {65, 7},  {3, 64},  {127, 4}, {128, 9}, {129, 66},
+                          {131, 97}, {191, 3}, {192, 2}, {193, 5}, {320, 33}};
+
+cv::Mask zeroOrOne(const cv::Mask& m) {
+    cv::Mask out = m;
+    for (uint8_t& v : out.v)
+        v = v ? 1 : 0;
+    return out;
+}
+
+/// the bits from w on in every row's last word are clear
+bool tailsClear(const cv::BitMask& b) {
+    if (b.w % 64 == 0) return true;
+    for (int64_t y = 0; y < b.h; ++y)
+        if (b.row(y)[b.words - 1] >> (b.w % 64)) return false;
+    return true;
+}
+
+void oldKeepComponentsWith(cv::Mask& mask, const cv::Mask& seed) {
+    std::vector<int32_t> wl;
+    const auto wc = oldConnectedComponents(mask, wl);
+    std::vector<uint8_t> keep(wc.size() + 1, 0);
+    for (size_t i = 0; i < mask.v.size(); ++i)
+        if (seed.v[i] && wl[i] > 0) keep[static_cast<size_t>(wl[i])] = 1;
+    for (size_t i = 0; i < mask.v.size(); ++i)
+        mask.v[i] = wl[i] > 0 && keep[static_cast<size_t>(wl[i])] ? 1 : 0;
+}
+
+/// square rings: closed, open by an edge pixel, open by a corner only (as in HolesAreFilledAsBefore)
+void addRings(cv::Mask& src, int how, std::mt19937& rng) {
+    if (src.w < 16 || src.h < 16) return;
+    for (int k = 0; k < 6; ++k) {
+        const int64_t x0 = static_cast<int64_t>(rng() % static_cast<unsigned>(src.w - 8)),
+                      y0 = static_cast<int64_t>(rng() % static_cast<unsigned>(src.h - 8));
+        const int64_t side = 3 + static_cast<int64_t>(rng() % 4);
+        for (int64_t i = 0; i < side; ++i) {
+            src.at(x0 + i, y0) = 1;
+            src.at(x0, y0 + i) = 1;
+            src.at(x0 + i, y0 + side - 1) = 1;
+            src.at(x0 + side - 1, y0 + i) = 1;
+        }
+        for (int64_t yy = 1; yy < side - 1; ++yy)
+            for (int64_t xx = 1; xx < side - 1; ++xx)
+                src.at(x0 + xx, y0 + yy) = 0;
+        if (how == 1) src.at(x0 + 1, y0) = 0;
+        if (how == 2) src.at(x0, y0) = 0;
+    }
+}
+} // namespace
+
+TEST(CvMasks, BitsAndBytesHoldTheSameMask) {
+    std::mt19937 rng(91);
+    for (const Size& s : kBitSizes)
+        for (int kind = 0; kind < 8; ++kind) {
+            cv::Mask src = makeMask(s.w, s.h, kind, rng);
+            for (uint8_t& v : src.v) // set pixels with other values than 1
+                if (v && rng() % 3 == 0) v = static_cast<uint8_t>(2 + rng() % 254);
+            const cv::BitMask bits = cv::toBits(src);
+            ASSERT_EQ(bits.w, s.w);
+            ASSERT_EQ(bits.h, s.h);
+            ASSERT_EQ(bits.words, (s.w + 63) / 64);
+            ASSERT_EQ(bits.v.size(), static_cast<size_t>(bits.words * s.h));
+            ASSERT_TRUE(tailsClear(bits)) << s.w << "x" << s.h << " kind " << kind;
+            for (int64_t y = 0; y < s.h; ++y)
+                for (int64_t x = 0; x < s.w; ++x)
+                    ASSERT_EQ(bits.at(x, y), src.at(x, y) != 0) << x << "," << y;
+            const cv::Mask back = cv::toMask(bits);
+            ASSERT_EQ(back.w, s.w);
+            ASSERT_EQ(back.h, s.h);
+            ASSERT_EQ(back.v, zeroOrOne(src).v) << s.w << "x" << s.h << " kind " << kind;
+        }
+    const cv::BitMask none = cv::toBits(cv::Mask(0, 0));
+    EXPECT_EQ(none.v.size(), 0u);
+    EXPECT_EQ(cv::toMask(none).v.size(), 0u);
+}
+
+TEST(CvMasks, OpeningAndClosingOnBitsAreTheEarlierOnes) {
+    std::mt19937 rng(92);
+    int cases = 0, changed = 0;
+    for (const Size& s : kBitSizes)
+        for (int kind = 0; kind < 8; ++kind) {
+            const cv::Mask src = makeMask(s.w, s.h, kind, rng);
+            for (int r : {-1, 0, 1, 2, 3, 5, 9, 31, 32, 33, 64, 70, 400})
+                for (bool opening : {true, false}) {
+                    cv::Mask want = zeroOrOne(src);
+                    oldMorph(want, r, !opening); // an opening erodes first
+                    oldMorph(want, r, opening);
+                    cv::BitMask got = cv::toBits(src);
+                    if (opening)
+                        cv::openMask(got, r);
+                    else
+                        cv::closeMask(got, r);
+                    ASSERT_TRUE(tailsClear(got));
+                    ASSERT_EQ(cv::toMask(got).v, want.v) << s.w << "x" << s.h << " kind " << kind << " r "
+                                                         << r << (opening ? " open" : " close");
+                    changed += want.v != zeroOrOne(src).v ? 1 : 0;
+                    ++cases;
+                }
+        }
+    EXPECT_EQ(cases, 17 * 8 * 13 * 2);
+    EXPECT_GT(changed, 800);
+    // nothing to do on a mask without pixels
+    cv::BitMask none = cv::toBits(cv::Mask(0, 0));
+    cv::openMask(none, 3);
+    cv::closeMask(none, 3);
+    EXPECT_EQ(none.v.size(), 0u);
+}
+
+TEST(CvMasks, HolesAreFilledOnBitsAsBefore) {
+    std::mt19937 rng(93);
+    int filled = 0, cases = 0;
+    for (const Size& s : kBitSizes)
+        for (int kind = 0; kind < 8; ++kind)
+            for (int rep = 0; rep < 4; ++rep) {
+                cv::Mask src = makeMask(s.w, s.h, kind, rng);
+                if (rep >= 1) addRings(src, rep - 1, rng);
+                cv::Mask want = src;
+                oldFillHoles(want);
+                cv::BitMask got = cv::toBits(src);
+                cv::fillHoles(got);
+                ASSERT_TRUE(tailsClear(got));
+                ASSERT_EQ(cv::toMask(got).v, want.v)
+                    << s.w << "x" << s.h << " kind " << kind << " rep " << rep;
+                for (size_t i = 0; i < src.v.size(); ++i)
+                    filled += src.v[i] == 0 && want.v[i] == 1 ? 1 : 0;
+                ++cases;
+            }
+    EXPECT_EQ(cases, 17 * 8 * 4);
+    EXPECT_GT(filled, 500); // there were holes to fill
+    cv::BitMask none = cv::toBits(cv::Mask(0, 0));
+    cv::fillHoles(none);
+    EXPECT_EQ(none.v.size(), 0u);
+}
+
+TEST(CvMasks, ComponentsHoldingASeedAreKeptOnBitsAsBefore) {
+    std::mt19937 rng(94);
+    int cases = 0, kept = 0, dropped = 0;
+    for (const Size& s : kBitSizes)
+        for (int kind = 0; kind < 8; ++kind)
+            for (int seedKind = 0; seedKind < 8; ++seedKind) {
+                const cv::Mask src = makeMask(s.w, s.h, kind, rng);
+                cv::Mask seed = makeMask(s.w, s.h, seedKind, rng);
+                if (seedKind % 2 == 1) { // a few single seed pixels instead: components with and without one
+                    std::fill(seed.v.begin(), seed.v.end(), uint8_t{0});
+                    for (int k = 0; k < 5; ++k)
+                        seed.v[rng() % seed.v.size()] = 200;
+                }
+                cv::Mask want = src;
+                oldKeepComponentsWith(want, seed);
+                cv::BitMask got = cv::toBits(src);
+                const cv::BitMask seedBits = cv::toBits(seed);
+                cv::keepComponentsWith(got, seedBits);
+                ASSERT_TRUE(tailsClear(got));
+                ASSERT_EQ(cv::toMask(got).v, want.v)
+                    << s.w << "x" << s.h << " kind " << kind << " seed " << seedKind;
+                ASSERT_EQ(seedBits.v, cv::toBits(seed).v); // the seed is only read
+                for (size_t i = 0; i < src.v.size(); ++i) {
+                    kept += src.v[i] && want.v[i] ? 1 : 0;
+                    dropped += src.v[i] && !want.v[i] ? 1 : 0;
+                }
+                ++cases;
+            }
+    EXPECT_EQ(cases, 17 * 8 * 8);
+    EXPECT_GT(kept, 10000);
+    EXPECT_GT(dropped, 10000);
+    // a seed of another size holds nothing
+    cv::BitMask m = cv::toBits(makeMask(70, 20, 1, rng));
+    cv::keepComponentsWith(m, cv::toBits(makeMask(69, 20, 7, rng)));
+    EXPECT_EQ(std::count(m.v.begin(), m.v.end(), uint64_t{0}), static_cast<std::ptrdiff_t>(m.v.size()));
+}
+
+TEST(CvMasks, TheStepsOfAPassOnBitsAreTheEarlierOnes) {
+    // the order of a pass on a mask the size of a proxy: the strong mask opened; the weak one closed, opened
+    // wide, its components with a strong pixel kept, closed again, holes filled
+    std::mt19937 rng(95);
+    for (int kind : {0, 2, 3, 5})
+        for (int unit : {1, 2, 3}) {
+            cv::Mask weak = makeMask(701, 467, kind, rng);
+            addRings(weak, 0, rng);
+            cv::Mask strong = weak;
+            for (uint8_t& v : strong.v) // a part of the weak pixels is strong
+                if (v && rng() % 4 != 0) v = 0;
+            cv::Mask wantStrong = zeroOrOne(strong), want = zeroOrOne(weak);
+            oldMorph(wantStrong, unit, false);
+            oldMorph(wantStrong, unit, true);
+            oldMorph(want, 2 * unit, true);
+            oldMorph(want, 2 * unit, false);
+            oldMorph(want, 3 * unit, false);
+            oldMorph(want, 3 * unit, true);
+            oldKeepComponentsWith(want, wantStrong);
+            oldMorph(want, 2 * unit, true);
+            oldMorph(want, 2 * unit, false);
+            oldFillHoles(want);
+            cv::BitMask gotStrong = cv::toBits(strong), got = cv::toBits(weak);
+            cv::openMask(gotStrong, unit);
+            cv::closeMask(got, 2 * unit);
+            cv::openMask(got, 3 * unit);
+            cv::keepComponentsWith(got, gotStrong);
+            cv::closeMask(got, 2 * unit);
+            cv::fillHoles(got);
+            ASSERT_EQ(cv::toMask(got).v, want.v) << "kind " << kind << " unit " << unit;
+        }
+}
+
 // U089: the robust line fit leaves a candidate line as soon as it cannot beat the best one, and takes its
 // medians without copying. The fit as it was before (commit 6872076) is kept here, word for word, as the
 // oracle: line and weights must be the same bit for bit.

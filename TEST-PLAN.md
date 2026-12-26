@@ -105,6 +105,19 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.SpansReadByOneReaderOrSeveralAreTheSame` and
   `Detection.RefinementOfALinearScanFindsTheEdgesOfTheEncodedOne` (a dim print stored with a linear tone
   curve is refined as the same picture stored sRGB-encoded, #112).
+- The masks of a pass as bits (U091), against the code before U072 on bytes, kept in `test_cv_masks.cpp`
+  word for word, for 17 sizes with widths below, at and above a multiple of 64 and eight kinds of mask:
+  `CvMasks.BitsAndBytesHoldTheSameMask` (`cv::toBits`, `cv::toMask`, every pixel, no bit set beyond a row's
+  end), `CvMasks.OpeningAndClosingOnBitsAreTheEarlierOnes` (13 radii from none to wider than the mask),
+  `CvMasks.HolesAreFilledOnBitsAsBefore` (rings closed, open by an edge and open only by a corner),
+  `CvMasks.ComponentsHoldingASeedAreKeptOnBitsAsBefore` (also single seed pixels and a seed of another
+  size) and `CvMasks.TheStepsOfAPassOnBitsAreTheEarlierOnes` (the whole order of a pass on masks the size
+  of a proxy). `Detection.ForegroundOfAPassIsTheOneOfTheEarlierSteps` now hands `detail::foregroundOfPass`
+  the bits. `Detection.AFaintPatchWithoutAStrongPixelIsNoPrint` holds what no test held before: a patch of
+  a print's size between the weak and the strong threshold is no print (with the weak pixels handed to the
+  passes as the strong ones it came back as a third print at 0.20, and the whole suite passed). The lines
+  along a print's side, which take one term of a sample's position once a run now, stay under
+  `Detection.EdgeLinesAreTheOnesOfTheSampleGrid` (U081).
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.
