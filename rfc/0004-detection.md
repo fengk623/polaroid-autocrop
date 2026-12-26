@@ -108,7 +108,7 @@ corner evidence (round frames: the image-square corners are frame coloured). Bes
 but where a round type wins and the middle of the picture is frame coloured too (a dark picture in a black frame,
 #136), the corners say nothing: a rectangular type whose card fits better by 0.5 mm wins, and among types of the
 same card the one whose picture area separates the mean colours inside and outside it best (squared ΔE weighted
-with both areas; a rectangle needs 1.15 times the circle's value and at least 0.05). Then
+with both areas; a rectangle needs 1.15 times the circle's value and at least 0.05, and its picture area gets 0.45). Then
 the inner quad uses found edges, the prior elsewhere (`inner_prior_fallback`). Left/right asymmetry
 > max(1.5 mm, 35 %) → `inner_asymmetric`. Round frames: radial refinement on the proxy, circle prior otherwise
 (`inner_circle_prior`). Orientation = the type's upright border layout (widest border at the bottom).

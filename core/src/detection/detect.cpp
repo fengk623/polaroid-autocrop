@@ -491,7 +491,8 @@ struct TypeChoice {
     /// #136: kept over the round type, whose card fits less well, because the picture area is frame-coloured
     /// in its corners and its middle (no evidence of its shape)
     bool pictureLikeFrame = false;
-    double sizeErr = 0; ///< mm
+    bool byShape = false; ///< #136: chosen among cards of one size by `separation`
+    double sizeErr = 0;   ///< mm
 };
 
 double frameLikeFraction(const LabImage& lab, const cv::RotRect& r, const std::vector<Vec2>& localPts,
@@ -644,9 +645,9 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
     if (best.type && best.type->innerShape == ShapeKind::ellipse && best.pictureLikeFrame) {
         // cards of one size: the shape that separates picture and frame best, square or round (under 0.05 the
         // print is of one colour, which is no evidence)
-        const TypeChoice* quad = nullptr;
+        TypeChoice* quad = nullptr;
         double quadBy = 0, roundBy = 0;
-        for (const TypeChoice& tc : likeFrames) {
+        for (TypeChoice& tc : likeFrames) {
             if (std::abs(tc.type->widthMm - best.type->widthMm) > 0.5 ||
                 std::abs(tc.type->heightMm - best.type->heightMm) > 0.5)
                 continue;
@@ -658,7 +659,10 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                 quad = &tc;
             }
         }
-        if (quad && quadBy > 0.05 && quadBy > 1.15 * roundBy) return *quad;
+        if (quad && quadBy > 0.05 && quadBy > 1.15 * roundBy) {
+            quad->byShape = true;
+            return *quad;
+        }
     }
     best.pictureLikeFrame = false;
     return best;
@@ -905,6 +909,8 @@ void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp) {
             // #136: kept over the round type by its card size; its picture area, placed by the film type, is
             // as sure as the round one placed by its circle prior (0.45)
             if (tc.pictureLikeFrame) cand.innerConf = std::max(cand.innerConf, 0.45);
+            // the edges in such a print are faint, and can be another card's outline: no surer than that
+            if (tc.byShape) cand.innerConf = 0.45;
             // left/right symmetry check (all supported types are centred horizontally when upright)
             const int o = tc.quarterTurns;
             const int a = (o & 1) ? 0 : 1, b = (o & 1) ? 2 : 3;

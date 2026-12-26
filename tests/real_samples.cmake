@@ -25,6 +25,8 @@
 # synthetic-instax-wide-black-cream-e12: a dark picture in a black frame is no round picture area (#136).
 # synthetic-polaroid-*-black-dark-e5: a picture as dark as its black frame, square and round: cards of one size, told
 # apart by which shape separates the colours better (#136).
+# synthetic-instax-wide-black-dark-u: such a print whose whole file has the shape of a Polaroid card: the card in it,
+# not the file, is the print (#136).
 # synthetic-polaroid-600-colour-dark-e18: a true tag rescaled by a first box 6 % too large (#137);
 # -72dpi: the same pixels tagged 72 dpi (the refined card's shape gives the resolution).
 # phone-*: Scott's phone photos of Polaroid 600 prints on wood and on glass, at an angle, scaled to 2k, no DPI tag
@@ -51,6 +53,7 @@
 # patterned-491-1400: the pattern's edge beside the card's is no bent side (#155; "straight" = with --perspective,
 # not at an angle).
 set(cases
+  "synthetic-instax-wide-black-dark-u.jpg|1|instax_wide|nofill"
   "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
   "synthetic-polaroid-round-black-dark-e5.jpg|1|polaroid_round"
   "photo-cut-picture-2304x2523.jpg|6|polaroid_600|anyangle"
