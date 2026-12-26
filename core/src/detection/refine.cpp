@@ -309,6 +309,15 @@ std::array<Line, 2> endsOf(const Line& side, const std::vector<Vec2>& pts, Vec2 
             off.push_back(std::abs(signedDistance(*l, p)));
             offSide.push_back(std::abs(signedDistance(side, p)));
         }
+        // #155: paper bends without a jump. Points that still lie on `side` where the line has left it mean
+        // that the line runs along something in the card's pattern.
+        const double clear = std::max(5.0, 0.004 * len);
+        const auto onSide = std::count_if(part.begin(), part.end(), [&](const Vec2& p) {
+            const Vec2 foot = side.p + side.d * dot(p - side.p, side.d);
+            const double gap = std::abs(signedDistance(*l, foot));
+            return gap > clear && std::abs(signedDistance(side, p)) < 0.3 * gap;
+        });
+        if (onSide >= 2 && 10 * static_cast<size_t>(onSide) >= part.size()) continue;
         const double sigma = 1.4826 * medianOf(off), before = 1.4826 * medianOf(offSide);
         const double turn = std::abs(side.d.x * l->d.y - side.d.y * l->d.x);
         if (sigma > 0.0015 * len || before < 2 * sigma || before < 0.002 * len || before > 0.03 * len ||

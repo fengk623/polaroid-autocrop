@@ -127,7 +127,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    points, plus the safety margin, not outside all of them as on a scan: shadows and paper that does not lie flat
    would push it out (#150). Bent paper has curved sides: where the first or last 30 % of a side's points lie on
    a line of their own clearly better than on the side's (at least twice, by 0.2 to 3 % of its length), the corner
-   there is where these lines meet. Only when that strays from the outline found is the containing one tried. The card is straightened with its homography and
+   there is where these lines meet; not where some of the points still lie on the side's line (a
+   pattern in the frame, #155). Only when that strays from the outline found is the containing one tried. The card is straightened with its homography and
    film type, turn and picture area are read there as on a scan (`detectInner`); quads and circles are mapped back
    exactly (a circle becomes the ellipse of its projected conic). The film type is the one whose margins are
    nearest to those around the picture found: the card's proportions alone (Polaroid 600 0.822, Instax Square
