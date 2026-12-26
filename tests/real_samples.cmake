@@ -10,6 +10,7 @@
 # (no people; public with the friend's consent, 2026-12-18), tagged 132 or 72 dpi as received (#97).
 # raf-*: Scott's Fujifilm X-T4 re-photographs of Instax Square prints (on a laptop, keyboard in view),
 # developed by LibRaw and scaled to 2k, no DPI tag (#115; originals on branch testdata/raw-2026-12).
+# mosaic-0003-tag2p2x-1k: the same at half the size, tagged 2.2 times its real resolution (#138).
 # mosaic-0003-tag2x-2k: Scott's four-print scan img20260702_0003 with the people pixelated (public with his
 # consent; branch testdata/real-scans-0001), scaled to 2k and tagged at twice its resolution: one card's size
 # at the tag, but four prints, not one in a wide margin (#133).
@@ -48,6 +49,7 @@ set(cases
   "raf-7431-2k.jpg|1|instax_square"
   "raf-7435-2k.jpg|1|instax_square"
   "mosaic-0003-tag2x-2k.jpg|4|polaroid_600"
+  "mosaic-0003-tag2p2x-1k.jpg|4|polaroid_600"
   "synthetic-polaroid-round-black-grey-e5.jpg|1|polaroid_round"
   "synthetic-instax-wide-white-white-e8.jpg|1|instax_wide"
   "synthetic-instax-mini-tag115.jpg|1|instax_mini|inside"

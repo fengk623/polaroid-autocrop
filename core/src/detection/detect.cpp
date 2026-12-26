@@ -2228,10 +2228,15 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
             return !it.filmTypeId.empty() && it.confidence >= 0.5;
         });
     };
-    const bool onlyWholeScan =
-        r->items.size() == 1 && std::find(r->items[0].reasons.begin(), r->items[0].reasons.end(),
-                                          "print_fills_scan") != r->items[0].reasons.end();
-    if (dpiTagTrusted(info) && (surePrints(*r) == 0 || onlyWholeScan)) {
+    const auto says = [](const DetectedItem& it, const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+    };
+    const bool onlyWholeScan = r->items.size() == 1 && says(r->items[0], "print_fills_scan");
+    // #138: the same with a frame that hardly shows around nearly the whole scan
+    const bool nearlyWholeScan =
+        r->items.size() == 1 && says(r->items[0], "low_frame_contrast") &&
+        area(r->items[0].outer) > 0.8 * static_cast<double>(info.width) * static_cast<double>(info.height);
+    if (dpiTagTrusted(info) && (surePrints(*r) == 0 || onlyWholeScan || nearlyWholeScan)) {
         Result<DetectionResult> m = makeError(Errc::not_found, "No prints found");
         if (surePrints(*r) == 0) {
             // U072: `r` is the pass the search falls back to; it is handed over instead of being run again
@@ -2241,12 +2246,17 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
             // quick guesses instead of the full search, which would make every scanner-cropped print slow
             const double longPx = static_cast<double>(std::max(info.width, info.height));
             double bestDpi = 0;
-            for (double mm : {290.0}) { // A4 and US Letter both within the ±6 % the card sizes then correct
+            bool several = false; // more than one thing in the scan, whatever its size
+            // A4 and US Letter both within the ±6 % the card sizes then correct; then (#138) a sheet of 2 × 2
+            // cards cut out of a scan, only when the first guess shows that there are several things
+            for (double mm : {290.0, 230.0}) {
+                if (mm < 290.0 && (!several || bestDpi > 0)) break;
                 DetectParams p = params;
                 p.dpiOverride = longPx * 25.4 / mm;
                 p.refine = false; // the count decides; the winner is refined below
                 auto g = detectWithDpi(src, proxy, p, cancel, {}, &pre);
                 if (!g && g.error().code == Errc::cancelled) return g;
+                several = several || (g && g->items.size() > 1);
                 if (g && surePrints(*g) > surePrints(*r) && (!m || surePrints(*g) > surePrints(*m))) {
                     bestDpi = p.dpiOverride;
                     m = std::move(g);

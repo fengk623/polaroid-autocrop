@@ -181,6 +181,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   card that runs out of the photo gets only its image area boxed.
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
+- A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch
