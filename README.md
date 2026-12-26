@@ -13,6 +13,7 @@ Made-up photos and scans that show the findings of the retest of `fkcli detect -
 | untagged-3-polaroid-600.jpg (+ .json) | 3 Polaroid 600 on wood, straight down, no resolution tag | all three `instax_square` at 1.00 / 0.94 / 1.00, on and off, and in every build back to 026 |
 | cut-picture-8-percent.jpg | crop of a 4-card photo; the bottom border cuts 8 % of one picture | that card is returned as `instax_square` 0.80 `perspective` |
 | cut-picture-19-percent.jpg | crop of a 4-card photo; the left border cuts 19 % of one picture | that card is returned as `instax_mini` 0.60 `touches_scan_edge` |
+| empty-checked-cloth.jpg | an empty red and white checked cloth (25 mm squares), tilted camera | 52211fd: 1 item `instax_square` 0.20; a11bcb6: 33 items `instax_square` 0.20 |
 | slow-96x128.jpg | a 96 x 128 px photo | 0 items after 0.87 s (off: 0.01 s) |
 
 The `.json` next to a photo has the true card corners in photo px (TL TR BR BL of the upright card).
