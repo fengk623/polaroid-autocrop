@@ -90,6 +90,15 @@ are not built — the contract test runs under `core`, the app is tested by its 
   run for every reading as before U088 (`detail::setRoundSearchWhenNeeded(false)`: the earlier code, kept
   as the reference) and with it run only where needed, from `detectPrints` and from `detail::detectTilted`
   alone on photos it makes of a round picture in a patterned frame, and bounds the number of searches.
+- Lines of an outline, medians and the order of the refinement's pixels (U089), each against the code
+  before the unit, kept in the test word for word: `CvLines.RobustLineFitIsTheEarlierOneBitForBit` (the line
+  and the weights of `cv::fitLineRobust` for 0 to 4000 points with up to 80 % of them elsewhere, one point
+  40 times, a staircase and a corner), `CvLines.MedianInPlaceIsTheMedian`, `CvLines.CountNearALineEndsOnlyWhenItCannotBeTheMost`
+  (`cv::countNearLine` gives the full count whenever that is more than the number to beat, and a point at
+  the distance itself does not count), `Detection.TheLineOfASideIsTheOneTheFullCountsGave`
+  (`detail::lineThroughMost` for outlines along up to three nearly equal lines) and
+  `Detection.PixelNeedsAreOrderedByRowAndColumn` (`detail::sortByRowAndColumn` gives the order of the
+  comparison sort, every entry once).
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

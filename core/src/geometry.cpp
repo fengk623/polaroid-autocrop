@@ -193,10 +193,6 @@ std::optional<Vec2> intersect(const Line& a, const Line& b) {
     return a.p + a.d * t;
 }
 
-double signedDistance(const Line& l, Vec2 q) {
-    return dot(q - l.p, perp(l.d));
-}
-
 Shape expandShape(const Shape& s, double px) {
     if (s.kind == ShapeKind::ellipse) {
         Shape r = s;

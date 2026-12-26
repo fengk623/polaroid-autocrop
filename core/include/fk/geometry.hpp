@@ -166,7 +166,10 @@ struct Line {
     Vec2 d{}; ///< unit direction
 };
 std::optional<Vec2> intersect(const Line& a, const Line& b);
-double signedDistance(const Line& l, Vec2 q); ///< positive on the side of perp(d)
+/// Positive on the side of perp(d). Inline: detection calls it for every point of every line it tries.
+inline double signedDistance(const Line& l, Vec2 q) {
+    return dot(q - l.p, perp(l.d));
+}
 
 // ---- export geometry -----------------------------------------------------------------------
 enum class GeometryMode : int { pixel_crop = 0, straightened = 1, standard_size = 2 };

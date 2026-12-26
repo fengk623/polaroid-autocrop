@@ -1124,5 +1124,112 @@ Not measured: Windows and macOS. Left for a later unit: the search itself (11.5 
 that run), `sampleLab` for the straightened cards (7.4 G), the outlines of the cuts (`outlinesOf`,
 `signedDistance`, `cv::median` and `fitLineRobust` together 12.9 G).
 
+### 3.24 Prints at an angle: the lines of an outline, medians and the order of the refinement's pixels (U089), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-26. Before = 1cc15c1, after = this commit on it; timed
+in turns in the same run, best of 5, `fkcli detect --expected 0 --perspective`, whole run (detection time).
+
+A profile of `phone-wood-3p-a.jpg` with the option on (one thread, callgrind, 26.2 G instructions at 1cc15c1)
+showed five places that did more work than their result needs:
+
+- `signedDistance(Line, Vec2)`, one dot product, was a call into another translation unit: 1.1 G of that
+  run, and 3.6 G of the 50-print photo of §3.23 (264 M calls). It is inline in `fk/geometry.hpp` now.
+- `cv::median` takes its vector by value. `fitLineRobust` passed it a vector that it kept, for every
+  candidate line and every round, so all distances were copied each time (`cv::median` 1.1 G in all).
+  `cv::medianInPlace` reorders the vector it is given; `fitLineRobust` uses it and no longer allocates
+  inside its 12 rounds.
+- `fitLineRobust` starts from the line through two of the points (up to 192 candidates) whose distances to
+  all points have the lowest median. A candidate is now left as soon as more than half of its distances are
+  not below the best median so far: its median cannot be lower then, and is not computed. 1.9 → 0.7 G for
+  the fits of that run.
+- For each side of an outline, `quadAround` takes the line through two of up to 40 outline points that has
+  the most points within 1.5 px (up to 780 lines, each counted over all points of the side). A count now ends
+  when the points still to come cannot bring it above the most so far (`cv::countNearLine`, called from
+  `detail::lineThroughMost`, which is that search moved out of `quadAround`). `outlinesOf` 4.3 → 2.2 G.
+- `refineItems` puts the pixels it will read, one entry per sample of every profile across a side, in the
+  order of the file (row, then column) and sorted all of them by comparison: 2.1 G, 8.2 % of that run. The
+  rows are now counted, each entry is put into its row's range in place, and only the entries of one row are
+  sorted by column (`detail::sortByRowAndColumn`, 0.2 G). Which of two entries of one pixel comes first is
+  not the same as before and cannot matter: both get that pixel.
+
+| `fkcli detect --perspective`, whole run (detection time) | Before | After |
+| --- | --- | --- |
+| made-up photo of 50 small prints, tilted camera (41 found) | 4.15 s (4.03 s) | 3.37 s (3.25 s) |
+| the same from straight above (47 found) | 4.62 s (4.51 s) | 3.75 s (3.63 s) |
+| 42 prints | 3.55 s (3.43 s) | 2.61 s (2.50 s) |
+| 30 prints | 3.46 s (3.35 s) | 2.82 s (2.71 s) |
+| 12 prints | 3.11 s (2.88 s) | 2.56 s (2.34 s) |
+| `phone-wood-3p-a.jpg`, `phone-wood-3p-b.jpg` (12 MP, three prints on wood) | 1.90 s, 1.93 s | 1.69 s, 1.74 s |
+| `phone-bed-2p-close.jpg`, `phone-glass-1p.jpg` | 1.40 s, 1.18 s | 1.21 s, 1.13 s |
+| `phone-hand-1p.jpg`, `phone-stone-1p.jpg` | 1.71 s, 1.51 s | 1.60 s, 1.41 s |
+| 6144 × 8192 16-bit LZW TIFF, three prints on wood | 4.67 s (3.52 s) | 4.58 s (3.40 s) |
+
+The times of this table and of §3.23 are of different runs of the machine and are not to be compared with
+each other (the 50 prints: 3.81 s there after U088, 4.15 s here before this unit, for 53.4 G instructions
+both times); before and after within a table are.
+
+On one thread (`--detect-threads 1`, best of 4): the 50 prints 5.49 → 4.55 s, the 42 prints 5.66 → 4.21 s,
+`phone-wood-3p-a.jpg` 2.95 → 2.67 s. Instructions on one thread: `phone-wood-3p-a.jpg` 26.2 → 23.7 G
+(−10 %), the 50 prints 53.4 → 45.0 G (−16 %; `outlinesOf` 13.2 → 5.3 G, `fitLineRobust` 7.0 → 2.9 G, the
+order of the pixels 3.4 → 0.3 G). The 42 prints gain a quarter of their time; their instructions were not
+counted.
+
+Without the option the same code runs in the refinement (the order of the pixels) and in a few line fits,
+and nothing measurable changes: `corp11/scan_0005.tif` (47 MB, three prints) 0.65 → 0.60 s and on one
+thread 0.71 → 0.71 s, 8.72 → 8.68 G instructions (60 % of them decode the TIFF); a 27 MB scan of one print
+0.33 → 0.32 s; the 903 MB
+tiled LZW TIFF `corp29/scan_0027.tif` 4.17 → 4.25 s (reading it is most of that); `phone-wood-3p-a.jpg`
+0.65 → 0.66 s; the 16-bit TIFF photo 2.07 → 2.15 s; the 50 prints 0.57 → 0.52 s.
+
+Peak RSS, largest of 5 runs, is the same within 2 MB for every row of both lists but one
+(`phone-bed-2p-close.jpg` 223 → 209 MB; §3.23 had 210 MB for the code that is Before here, so that file's
+peak differs from run to run): 297 → 296 MB
+for the 50 prints, 237 → 236 MB for `phone-wood-3p-a.jpg`, 443 → 442 MB for the TIFF photo, 322 → 321 MB
+for `corp11/scan_0005.tif`, 468 → 467 MB for the 903 MB TIFF. The row counts of `sortByRowAndColumn` are two
+numbers per row of the file that is touched.
+
+Same results: the detection JSON without timings is identical to 1cc15c1 for 4077 files, each also with
+`--detect-threads 1`. With `--perspective`: 167 photos of prints at an angle (the 6 public phone photos, 141
+made-up photos of 1 to 50 prints on eight tables, with five film types, with decoys and without any print,
+the 18 photos filed with issues, the two large TIFFs), 204 crops whose border cuts cards, 395 single files,
+273 corpus scans and the 105 real files. Without it: the 395 single files, the 273 corpus scans, the 105
+real files, 1440 tagged copies of single-print crops and 720 single prints in a margin; and the 110 runs of
+the sweep with wrong resolution tags give the same types, confidences and resolutions.
+
+Tests, each against the code before this unit, which the test holds word for word:
+- `CvLines.RobustLineFitIsTheEarlierOneBitForBit`: line and weights of `cv::fitLineRobust` for 0 to 4000
+  points along a line, without noise and with it, with up to 80 % of the points elsewhere (204 sets), for one
+  point 40 times, for a staircase of whole-pixel positions (many equal distances) and for two sides of a
+  corner: every number equal bit for bit.
+- `CvLines.MedianInPlaceIsTheMedian`: the value for 0 to 1000 numbers with many equal ones, and the vector
+  still holds the same numbers.
+- `CvLines.CountNearALineEndsOnlyWhenItCannotBeTheMost`: `cv::countNearLine` for 400 point sets and seven
+  numbers to beat: the full count whenever that is more than the number to beat, never more than it
+  otherwise; that it does end early (in more than 100 of the cases); a point at the distance itself is not
+  near.
+- `Detection.TheLineOfASideIsTheOneTheFullCountsGave`: `detail::lineThroughMost` for 300 outlines of 0 to
+  900 points along one to three lines a few pixels and degrees apart, with strays: the same line, bit for
+  bit, as the search with full counts.
+- `Detection.PixelNeedsAreOrderedByRowAndColumn`: `detail::sortByRowAndColumn` against `std::sort` by row
+  and column for none, one, three entries of one pixel, 2 to 50 000 entries over 1 to 3000 rows and 1 to
+  4000 columns, and profiles across a side in both directions: rows and columns in the same order, every
+  entry there once, entries of one pixel still of that pixel.
+Deliberate errors, 22 in all, each built and run against these tests (the two at call sites against the
+whole suite): `fitLineRobust` leaving a candidate one distance too early, with exactly half of the distances
+not below the best, or with half counted one too low, and keeping the first round's distances for the scale
+of later rounds; the median taking the upper of two middle values; the count ending one point too early,
+counting points at the distance, saying one less; the rows' entries not sorted by column, sorted from the
+right, the last row left unsorted; `refineItems` not ordering at all (36 tests red); `lineThroughMost`
+counting against a number 3 or 1 too high, within 1 px, taking a later line with as many points, not
+keeping the most; `quadAround` not using the line found (2 tests red). 18 are red. Four are no errors and
+give the same results: counting the distances above the best median instead of those not below it (fewer
+candidates are left early), computing the median of a candidate that was left (more than half of what the
+vector then holds is still not below the best, so it is never taken), ending a count one point later, and
+swapping an entry that is already in its row with itself.
+Core tests 414/414 in Release with `-DFK_WERROR=ON`.
+
+Not measured: Windows and macOS. What is left in that profile (23.7 G): `cbrtf` in the conversion to Lab
+2.4 G, which no exact change makes cheaper; `sampleLab` 4.5 G; the copies of `cv::median` for the side
+profiles of the ordinary passes 0.3 G; the search for a round picture area (§3.23).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

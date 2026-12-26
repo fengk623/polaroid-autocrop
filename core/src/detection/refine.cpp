@@ -15,6 +15,36 @@
 
 namespace fk::detail {
 
+void sortByRowAndColumn(std::vector<PixelNeed>& needs) {
+    if (needs.empty()) return;
+    int64_t lo = needs[0].y, hi = lo;
+    for (const PixelNeed& n : needs) {
+        lo = std::min(lo, n.y);
+        hi = std::max(hi, n.y);
+    }
+    // where each row's needs begin, by counting them
+    std::vector<size_t> begin(static_cast<size_t>(hi - lo) + 2, 0);
+    for (const PixelNeed& n : needs)
+        ++begin[static_cast<size_t>(n.y - lo) + 1];
+    for (size_t r = 1; r < begin.size(); ++r)
+        begin[r] += begin[r - 1];
+    // each need is swapped into the next free place of its row, without a second copy of them
+    std::vector<size_t> next(begin.begin(), begin.end() - 1);
+    for (size_t r = 0; r + 1 < begin.size(); ++r)
+        while (next[r] < begin[r + 1]) {
+            PixelNeed& n = needs[next[r]];
+            const size_t row = static_cast<size_t>(n.y - lo);
+            if (row == r)
+                ++next[r];
+            else
+                std::swap(n, needs[next[row]++]);
+        }
+    for (size_t r = 0; r + 1 < begin.size(); ++r)
+        std::sort(needs.begin() + static_cast<std::ptrdiff_t>(begin[r]),
+                  needs.begin() + static_cast<std::ptrdiff_t>(begin[r + 1]),
+                  [](const PixelNeed& a, const PixelNeed& b) { return a.x < b.x; });
+}
+
 namespace {
 
 constexpr double kPi = std::numbers::pi;
@@ -37,10 +67,7 @@ struct ProfileLine {
     size_t offset = 0; ///< index of the first sample in the value store
 };
 
-struct Need {
-    int64_t y, x;
-    uint32_t sample; ///< global sample index
-};
+using Need = PixelNeed;
 
 struct Sample {
     float v[3];
@@ -427,8 +454,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             needs.push_back({y, x, static_cast<uint32_t>(idx)});
         }
     }
-    std::sort(needs.begin(), needs.end(),
-              [](const Need& a, const Need& b) { return a.y < b.y || (a.y == b.y && a.x < b.x); });
+    sortByRowAndColumn(needs);
 
     // ---- 3. one increasing-row pass ----
     const int ch = info.channels;

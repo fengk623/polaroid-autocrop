@@ -10,7 +10,7 @@
 
 namespace fk::cv {
 
-double median(std::vector<double> v) {
+double medianInPlace(std::vector<double>& v) {
     if (v.empty()) return 0;
     const size_t n = v.size() / 2;
     std::nth_element(v.begin(), v.begin() + n, v.end());
@@ -20,6 +20,9 @@ double median(std::vector<double> v) {
         m = 0.5 * (m + lo);
     }
     return m;
+}
+double median(std::vector<double> v) {
+    return medianInPlace(v);
 }
 
 double madSigma(const std::vector<double>& v, double med) {
@@ -580,6 +583,13 @@ RotRect minAreaRect(const std::vector<Vec2>& hull) {
     return best;
 }
 
+size_t countNearLine(const std::vector<Vec2>& pts, const Line& l, double dist, size_t toBeat) {
+    size_t on = 0;
+    for (size_t q = 0; q < pts.size() && on + (pts.size() - q) > toBeat; ++q)
+        on += std::abs(signedDistance(l, pts[q])) < dist;
+    return on;
+}
+
 std::optional<Line> fitLineRobust(const std::vector<Vec2>& pts, std::vector<double>* weightsOut) {
     if (pts.size() < 2) return std::nullopt;
     std::vector<double> w(pts.size(), 1.0);
@@ -600,9 +610,16 @@ std::optional<Line> fitLineRobust(const std::vector<Vec2>& pts, std::vector<doub
                 const double len = std::hypot(d.x, d.y);
                 if (len < 1e-9) continue;
                 const Line cand{pts[i], {d.x / len, d.y / len}};
-                for (size_t q = 0; q < n; ++q)
+                // A median below the best so far needs more than half of the distances below it (for an
+                // even number the two middle ones: their mean is not below it unless the lower one is). A
+                // line that cannot have that is left as soon as that shows, without its median (U089).
+                size_t notBelow = 0;
+                for (size_t q = 0; q < n && notBelow <= n / 2; ++q) {
                     absr[q] = std::abs(signedDistance(cand, pts[q]));
-                const double med = median(absr);
+                    notBelow += absr[q] >= bestMed;
+                }
+                if (notBelow > n / 2) continue;
+                const double med = medianInPlace(absr);
                 if (med < bestMed) {
                     bestMed = med;
                     best = cand;
@@ -617,6 +634,7 @@ std::optional<Line> fitLineRobust(const std::vector<Vec2>& pts, std::vector<doub
             }
         }
     }
+    std::vector<double> res(pts.size()), absr(pts.size());
     for (int iter = 0; iter < 12; ++iter) {
         double sw = 0, mx = 0, my = 0;
         for (size_t i = 0; i < pts.size(); ++i) {
@@ -636,13 +654,11 @@ std::optional<Line> fitLineRobust(const std::vector<Vec2>& pts, std::vector<doub
         }
         const double theta = 0.5 * std::atan2(2 * sxy, sxx - syy);
         line = Line{{mx, my}, {std::cos(theta), std::sin(theta)}};
-        std::vector<double> res(pts.size());
-        for (size_t i = 0; i < pts.size(); ++i)
+        for (size_t i = 0; i < pts.size(); ++i) {
             res[i] = signedDistance(line, pts[i]);
-        std::vector<double> absr(res.size());
-        for (size_t i = 0; i < res.size(); ++i)
             absr[i] = std::abs(res[i]);
-        const double s = std::max(0.25, 1.4826 * median(absr));
+        }
+        const double s = std::max(0.25, 1.4826 * medianInPlace(absr));
         const double c = 4.685 * s;
         for (size_t i = 0; i < pts.size(); ++i) {
             const double u = res[i] / c;

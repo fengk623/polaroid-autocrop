@@ -9,6 +9,26 @@
 #include <numeric>
 
 namespace fk::detail {
+
+Line lineThroughMost(const std::vector<Vec2>& near, const Line& side, double len) {
+    const size_t every = std::max<size_t>(1, near.size() / 40);
+    size_t most = 0;
+    Line best = side;
+    for (size_t m = 0; m < near.size(); m += every)
+        for (size_t k = m + every; k < near.size(); k += every) {
+            if (norm(near[k] - near[m]) < 0.3 * len) continue;
+            const Line through{near[m], normalized(near[k] - near[m])};
+            if (std::abs(dot(through.d, side.d)) < 0.9) continue;
+            // counted until the points that are left cannot make it more than the most so far (U089)
+            const size_t on = cv::countNearLine(near, through, 1.5, most);
+            if (on > most) {
+                most = on;
+                best = through;
+            }
+        }
+    return best;
+}
+
 namespace {
 
 /// An outline covers at least this share of the photo (50 prints on a table with gaps: 0.5 % each, #142).
@@ -62,23 +82,7 @@ std::optional<Quad> quadAround(const std::vector<Vec2>& outline) {
             if (t > 0.1 * len && t < 0.9 * len && std::abs(signedDistance(l, p)) < 0.12 * len)
                 near.push_back(p);
         }
-        // the line through two of up to 40 of these points that has the most points within 1.5 px
-        const size_t every = std::max<size_t>(1, near.size() / 40);
-        size_t most = 0;
-        Line best = l;
-        for (size_t m = 0; m < near.size(); m += every)
-            for (size_t k = m + every; k < near.size(); k += every) {
-                if (norm(near[k] - near[m]) < 0.3 * len) continue;
-                const Line through{near[m], normalized(near[k] - near[m])};
-                if (std::abs(dot(through.d, l.d)) < 0.9) continue;
-                const auto on = static_cast<size_t>(std::count_if(near.begin(), near.end(), [&](Vec2 p) {
-                    return std::abs(signedDistance(through, p)) < 1.5;
-                }));
-                if (on > most) {
-                    most = on;
-                    best = through;
-                }
-            }
+        const Line best = lineThroughMost(near, l, len);
         std::erase_if(near, [&](Vec2 p) { return std::abs(signedDistance(best, p)) >= 1.5; });
         const auto fit = near.size() >= 8 ? cv::fitLineRobust(near) : std::nullopt;
         lines[i] = fit ? *fit : best;
