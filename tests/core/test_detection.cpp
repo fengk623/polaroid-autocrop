@@ -85,6 +85,7 @@ ImageBuffer render(const Scene& s) {
         rng = rng * 1664525u + 1013904223u;
         return ((rng >> 8) & 0xffff) / 65535.0 - 0.5;
     };
+    const double around = std::max({s.bandMm, s.lineMm + s.rampMm, s.rightShadeMm});
     for (int64_t y = 0; y < H; ++y)
         for (int64_t x = 0; x < W; ++x) {
             double acc[3] = {0, 0, 0};
@@ -93,6 +94,9 @@ ImageBuffer render(const Scene& s) {
                     const double px = x + (sx + 0.5) / 4, py = y + (sy + 0.5) / 4;
                     double col[3] = {s.bg, s.bg, s.bg};
                     for (const Card& c : s.cards) {
+                        // far from this card and from the shades around it (at most `around` mm wide)
+                        const double far = (0.5 * (c.w + c.h) + around) * pxPerMm(s);
+                        if (std::abs(px - c.cx) > far || std::abs(py - c.cy) > far) continue;
                         const Vec2 q = toCard(s, c, px, py);
                         if (q.x < 0 || q.y < 0 || q.x >= c.w || q.y >= c.h) {
                             const double dx = std::max({0.0, -q.x, q.x - c.w}),
@@ -1664,6 +1668,47 @@ TEST(Detection, RefinementOfAScanHeldInMemoryOpensNoFurtherReader) {
     EXPECT_TRUE(a.outer == b.outer);
     EXPECT_TRUE(a.inner == b.inner);
     EXPECT_EQ(a.refineOffsetPx, b.refineOffsetPx);
+}
+
+// #142: thirty prints on a table, each 0.6 % of the photo and 190 px long: all are found, and none claims to
+// be sure of its film type, which a pixel or two decide at this size.
+TEST(Detection, ManySmallPrintsInOnePhotoAreFound) {
+    TempDir dir;
+    const FilmType* type = findFilmType("polaroid_600");
+    ASSERT_NE(type, nullptr);
+    Scene s;
+    s.dpi = 45;
+    s.wMm = 1100;
+    s.hMm = 1430;
+    for (int k = 0; k < 30; ++k) {
+        Card c;
+        c.w = type->widthMm;
+        c.h = type->heightMm;
+        c.ix = type->imageLeftMm;
+        c.iy = type->imageTopMm;
+        c.iw = type->imageWidthMm;
+        c.ih = type->imageHeightMm;
+        c.cx = (110 + 220 * (k % 5)) * pxPerMm(s);
+        c.cy = (120 + 238.0 * (k / 5)) * pxPerMm(s);
+        c.angleDeg = -12 + 5 * (k % 6);
+        s.cards.push_back(c);
+    }
+    auto src = openTiff(writeScene(dir, s, "table.tif"));
+    ASSERT_TRUE(src.ok());
+    CancelToken cancel;
+    auto proxy = buildProxy(**src, 3000, cancel, {});
+    ASSERT_TRUE(proxy.ok());
+    DetectParams params;
+    params.expectedCount = 0;
+    params.perspective = true;
+    params.maxCount = 60;
+    const auto r = detectPrints(**src, *proxy, params, cancel, {});
+    ASSERT_TRUE(r.ok());
+    EXPECT_EQ(r->items.size(), 30u);
+    for (const DetectedItem& it : r->items) {
+        EXPECT_GT(it.confidence, 0.3);
+        EXPECT_LT(it.confidence, 0.6);
+    }
 }
 
 // U087: with "any angle" on, the outlines of a photo, the cards placed around pictures and the reading of

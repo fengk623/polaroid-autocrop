@@ -11,10 +11,12 @@
 namespace fk::detail {
 namespace {
 
-/// An outline covers at least this share of the photo (49 prints in one photo: about 1.5 % each).
-constexpr double kMinShare = 0.008;
-/// A picture inside its paper frame: 49 prints in one photo leave each picture about 0.8 %.
-constexpr double kMinPictureShare = 0.003;
+/// An outline covers at least this share of the photo (50 prints on a table with gaps: 0.5 % each, #142).
+constexpr double kMinShare = 0.004;
+/// A picture inside its paper frame: of 50 such prints 0.25 % each.
+constexpr double kMinPictureShare = 0.0018;
+/// Photo px: the film type of a shorter print is not sure (#142).
+constexpr double kSmallPrintPx = 290;
 
 /// The quadrilateral around a convex hull: the side whose removal adds the least area goes first, until four
 /// are left; each is then fitted to the hull's boundary along it (rounded corners left out).
@@ -472,7 +474,8 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
             r.w = static_cast<double>(w);
             r.h = static_cast<double>(h);
             r.c = {static_cast<double>(border) + r.w / 2, static_cast<double>(border) + r.h / 2};
-            const CardReading c = readCard(flat, r, 1.0 / pxPerMm);
+            // 1 mm is as fine as a print this small is seen, and takes a seventh of the time (#142)
+            const CardReading c = readCard(flat, r, 1.0 / pxPerMm, pxPerMm < 2.5 ? 1.0 : 0.5);
             const FilmType* found = findFilmType(c.filmTypeId);
             int quarterTurns = c.quarterTurns;
             // a neighbouring card size is read with its own proportions in its own turn
@@ -871,6 +874,12 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         if ((has("inner_prior_fallback") || has("inner_circle_prior")) &&
             (has("refine_residual") || has("low_contrast")))
             return std::nullopt;
+        // #142: the margins that tell Instax Square from Polaroid 600 differ by a pixel or two on a print
+        // this small
+        if (longestSide(it) < kSmallPrintPx) {
+            c = std::min(c, 0.55);
+            it.reasons.push_back("film_type_uncertain");
+        }
         it.outerConfidence = c;
         // a faint outline is only known to a pixel or two, which alone can look like a slight tilt
         if (perspectiveAngle(it.outer.quad) >= (faint ? 2.0 : 1.0) * kTiltedPrintAngle)
@@ -897,8 +906,11 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
                 out[i].innerConfidence = again[i].innerConfidence;
             }
     }
-    for (auto& it : out)
+    for (auto& it : out) {
         it.confidence = std::min(it.outerConfidence, it.innerConfidence);
+        // something small in a picture or on the table, not a print
+        if (longestSide(it) < kSmallPrintPx && it.confidence < 0.3) it.confidence = 0;
+    }
     // #143: the paper around a picture is plain. A patterned ring is a tablecloth around something else, or a
     // printed frame: not sure either way.
     for (size_t i = 0; i < out.size(); ++i) {

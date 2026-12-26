@@ -647,11 +647,10 @@ constexpr double kRoundStepDeltaE = 14.0;
 /// #97 (patterned frames, friend's round prints): the round image area as the circle with the strongest
 /// colour step across it, on a copy of the print blurred over 1.5 mm (stripes and patterns average out; the
 /// step between picture and frame stays). Searched near the film type's circle. Returns the circle
-/// (rect-local proxy px) and its mean step (ΔE).
+/// (rect-local proxy px) and its mean step (ΔE). `cell` (mm): how finely it looks.
 std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& lab, const cv::RotRect& r,
                                                               double mmpp, Vec2 priorCenter,
-                                                              double priorRadius) {
-    const double cell = 0.5; // mm
+                                                              double priorRadius, double cell) {
     const int64_t gw = static_cast<int64_t>(r.w * mmpp / cell), gh = static_cast<int64_t>(r.h * mmpp / cell);
     if (gw < 40 || gh < 40) return std::nullopt;
     std::array<cv::ImageF, 3> g{cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)};
@@ -736,7 +735,7 @@ std::optional<std::pair<cv::Circle, double>> findCircleByStep(const LabImage& la
 
 /// #97: a print whose picture area was not found by its frame colour (patterned frames) may be a round
 /// frame: if a strong circular step sits where a round frame's picture would be, it is one.
-void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp) {
+void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double cell) {
     if (!cand.type) return;
     const auto has = [&](const char* x) {
         return std::find(cand.reasons.begin(), cand.reasons.end(), x) != cand.reasons.end();
@@ -760,7 +759,7 @@ void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp) {
     int bestTurns = 0;
     for (int sgn : {-1, 1}) {
         const Vec2 c = portrait ? mid + Vec2{0, sgn * up / mmpp} : mid + Vec2{sgn * up / mmpp, 0};
-        auto f = findCircleByStep(lab, cand.rect, mmpp, c, radius);
+        auto f = findCircleByStep(lab, cand.rect, mmpp, c, radius, cell);
         if (f && (!best || f->second > best->second)) {
             best = f;
             bestTurns = portrait ? (sgn < 0 ? 0 : 2) : (sgn > 0 ? 1 : 3);
@@ -779,7 +778,7 @@ void roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp) {
     cand.innerConf = 0.85;
 }
 
-void detectInner(const LabImage& lab, Candidate& cand, double mmpp) {
+void detectInner(const LabImage& lab, Candidate& cand, double mmpp, double roundCell = 0.5) {
     std::array<std::array<float, 3>, 4> F{};
     std::array<float, 4> tau{};
     const auto prof = sideProfiles(lab, cand.rect, mmpp, F, tau);
@@ -853,7 +852,7 @@ void detectInner(const LabImage& lab, Candidate& cand, double mmpp) {
     } else {
         cand.innerLocal = Shape::fromQuad(rectQuad(x0, y0, x1, y1));
     }
-    roundFrameByStep(lab, cand, mmpp);
+    roundFrameByStep(lab, cand, mmpp, roundCell);
 }
 
 /// Splits a component whose rectangle matches k prints side by side along one axis.
@@ -3367,10 +3366,10 @@ Template makeTemplate(const std::vector<DetectedItem>& items, SizeI scanSize, do
 } // namespace fk
 
 namespace fk::detail {
-CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp) {
+CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell) {
     Candidate c;
     c.rect = card;
-    detectInner(lab, c, mmpp);
+    detectInner(lab, c, mmpp, roundCell);
     CardReading r;
     if (c.type) r.filmTypeId = c.type->id;
     r.quarterTurns = c.quarterTurns;

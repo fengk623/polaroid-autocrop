@@ -133,7 +133,8 @@ struct CardReading {
     Shape inner{}; ///< in the coordinates of `lab`
     std::vector<std::string> reasons;
 };
-CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp);
+/// `roundCell` (mm): how finely a round picture area in a patterned frame is looked for.
+CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell = 0.5);
 
 /// Four-sided outlines of card-like things in a photo (proxy px): the parts of `foreground` and the bright
 /// or dark parts of `lab` (`dist`: ΔE from the background, `thr` its threshold) whose hull is a quadrilateral
