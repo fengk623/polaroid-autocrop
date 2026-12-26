@@ -1576,6 +1576,53 @@ TEST(Detection, PrintsOfSeveralSizesShareOnePassUnlessTheSourceHoldsThePicture) 
     }
 }
 
+// #150: a print held in the hand is bent, so its sides are curved in the photo. One line per side runs beside
+// the paper at the corners; they come from the ends of the sides.
+TEST(Detection, CornersOfABentPrintLieOnThePaper) {
+    TempDir dir;
+    const Vec2 tl{200, 150}, br{1000, 900};
+    for (const double bow :
+         {0.0, 10.0, -10.0}) { // how far the middle of the upper and lower side is bent down
+        ImageBuffer img = fk::test::makePatternImage(1200, 1050, 3, 8);
+        for (int64_t y = 0; y < img.height(); ++y)
+            for (int64_t x = 0; x < img.width(); ++x) {
+                const double u = (static_cast<double>(x) + 0.5 - tl.x) / (br.x - tl.x);
+                const double down = bow * 4 * u * (1 - u), py = static_cast<double>(y) + 0.5 - down;
+                const bool paper = u > 0 && u < 1 && py > tl.y && py < br.y;
+                std::fill_n(img.row(y) + x * 3, 3, static_cast<uint8_t>(paper ? 225 : 70));
+            }
+        const auto p = dir / ("bent" + std::to_string(static_cast<int>(bow)) + ".tif");
+        fk::test::writeTestTiff(p, img, {});
+        auto src = openTiff(p);
+        ASSERT_TRUE(src.ok());
+        DetectedItem it;
+        const std::array<Vec2, 4> corners{tl, Vec2{br.x, tl.y}, br, Vec2{tl.x, br.y}};
+        it.outer = Shape::fromQuad(normalizeQuad(corners));
+        it.inner =
+            Shape::fromQuad(normalizeQuad({Vec2{260, 210}, Vec2{940, 210}, Vec2{940, 750}, Vec2{260, 750}}));
+        const auto farthest = [&](bool onTheEdge) {
+            std::vector<DetectedItem> items{it};
+            std::vector<detail::RefineStats> stats;
+            CancelToken cancel;
+            EXPECT_TRUE(detail::refineItems(**src, items, 230.0, 4, 1.0, stats, cancel, {}, nullptr, false,
+                                            3.0, onTheEdge)
+                            .ok());
+            double far = 0;
+            for (const Vec2& c : corners) {
+                double nearest = 1e9;
+                for (const Vec2& q : items[0].outer.quad.p)
+                    nearest = std::min(nearest, norm(q - c));
+                far = std::max(far, nearest);
+            }
+            return far;
+        };
+        EXPECT_LT(farthest(true), 2.5) << "bent by " << bow;
+        if (bow != 0) {
+            EXPECT_GT(farthest(false), 5.0) << "one line per side misses the corners";
+        }
+    }
+}
+
 TEST(Detection, RefinementOfAScanHeldInMemoryOpensNoFurtherReader) {
     TempDir dir;
     fk::test::TestTiffOptions strips;

@@ -282,6 +282,43 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
     return std::numeric_limits<double>::quiet_NaN();
 }
 
+/// A card that does not lie flat has curved sides: one line per side misses the corners. The lines along the
+/// first and the last part of the edge points `pts` of the side from `a` to `b`, where these lie on a line
+/// better than on `side`; otherwise `side`.
+std::array<Line, 2> endsOf(const Line& side, const std::vector<Vec2>& pts, Vec2 a, Vec2 b, double safetyPx) {
+    const Line whole{side.p - perp(side.d) * safetyPx, side.d};
+    std::array<Line, 2> out{whole, whole};
+    const double t0 = dot(a - side.p, side.d), len = dot(b - side.p, side.d) - t0;
+    if (len <= 0) return out;
+    constexpr double kPart = 0.3;
+    for (const bool atEnd : {false, true}) {
+        std::vector<Vec2> part;
+        double nearest = 1;
+        for (const Vec2& p : pts) {
+            const double t = (dot(p - side.p, side.d) - t0) / len, from = atEnd ? 1 - t : t;
+            if (from > kPart) continue;
+            part.push_back(p);
+            nearest = std::min(nearest, from);
+        }
+        if (part.size() < 12 || nearest > 0.12) continue;
+        auto l = cv::fitLineRobust(part);
+        if (!l) continue;
+        if (dot(l->d, side.d) < 0) l->d = l->d * -1.0;
+        std::vector<double> off, offSide;
+        for (const Vec2& p : part) {
+            off.push_back(std::abs(signedDistance(*l, p)));
+            offSide.push_back(std::abs(signedDistance(side, p)));
+        }
+        const double sigma = 1.4826 * medianOf(off), before = 1.4826 * medianOf(offSide);
+        const double turn = std::abs(side.d.x * l->d.y - side.d.y * l->d.x);
+        if (sigma > 0.0015 * len || before < 2 * sigma || before < 0.002 * len || before > 0.03 * len ||
+            turn > 0.1)
+            continue;
+        out[atEnd ? 1 : 0] = {l->p - perp(l->d) * safetyPx, l->d};
+    }
+    return out;
+}
+
 } // namespace
 
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
@@ -458,6 +495,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
         const int half = reachOf[i].half;
         const double cornerZone = std::max(4.0 * pxPerMm, item.cornerRadiusPx + 1.0 * pxPerMm);
         std::array<Line, 4> finalLines{};
+        std::array<std::array<Line, 2>, 4> ends{};
         std::array<Line, 4> outside{}; // the same, moved out until every edge point is inside
         int validTotal = 0, linesTotal = 0;
         std::vector<double> contrasts, residAll;
@@ -589,6 +627,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 shift = o;
             }
             outside[s] = Line{L.p - perp(L.d) * (shift + safetyPx), L.d};
+            ends[s] = onTheEdge ? endsOf(L, fitPts, a, b, safetyPx) : std::array<Line, 2>{L, L};
             finalLines[s] = onTheEdge ? Line{L.p - perp(L.d) * safetyPx, L.d} : outside[s];
             if (keepUnmeasured) {
                 // #140: a print that fills the scan has no edge to see there. What was measured at the scan's
@@ -619,7 +658,20 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             const Shape q = Shape::fromQuad(normalizeQuad(corners));
             return isValid(q) ? q : fallback;
         };
-        const Shape refined = enclosed(finalLines);
+        Shape refined = enclosed(finalLines);
+        if (onTheEdge) {
+            for (size_t s = 0; s < 4; ++s)
+                if (!st.sideMeasured[s]) ends[s] = {finalLines[s], finalLines[s]};
+            std::array<Vec2, 4> corners;
+            bool ok = true;
+            for (size_t s = 0; s < 4 && ok; ++s) {
+                const auto c = intersect(ends[(s + 3) % 4][1], ends[s][0]);
+                if (c) corners[s] = *c;
+                ok = c.has_value();
+            }
+            const Shape bent = ok ? Shape::fromQuad(normalizeQuad(corners)) : refined;
+            if (isValid(bent)) refined = bent;
+        }
         if (onTheEdge) {
             for (size_t s = 0; s < 4; ++s)
                 if (!st.sideMeasured[s]) outside[s] = finalLines[s];

@@ -179,6 +179,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   straight above. Settings ▸ "Correct perspective automatically" does so for every detection; it is off by
   default, and off means the same results as before. Each such print has its own check box in the right rail. A
   card that runs out of the photo gets only its image area boxed.
+- With perspective correction on, the outline of a bent print (held in the hand, on an uneven surface) has its
+  corners on the paper; they were up to 55 px beside it in a 12 MP photo (#150).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
 - A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).

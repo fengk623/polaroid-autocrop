@@ -31,6 +31,9 @@ bool holdsWholePicture(const ImageSource& src);
 /// file again (U086: 0.36 s against 0.006 s for the refinement pass of a 51 MB scan).
 int decodeThreadsFor(uint64_t bytes, const ImageSource& src);
 
+/// Further readers opened by runPartsInParallel so far in this process (diagnostics, tests).
+uint64_t siblingReadersOpened();
+
 /// Up to `extra` additional readers of the TIFF behind `src`. Empty when `src` is not a TIFF read through
 /// strips or tiles (the scanline cursor of huge strips cannot be split, T10), when it is uncompressed (I/O
 /// bound: parallel reads would only seek), or when the file at its path no longer matches `src`.
@@ -40,8 +43,6 @@ std::vector<std::unique_ptr<ImageSource>> openSiblingReaders(ImageSource& src, i
 /// with `src`). `parts` is 1 + the readers that could be opened, at most `wanted`. `stopped()` turns true
 /// once an earlier part has failed, so later parts can give up early; the error of the earliest failing
 /// part is returned (as the serial pass would have reported it). Exceptions are rethrown on the caller.
-/// Further readers opened by runPartsInParallel so far in this process (diagnostics, tests).
-uint64_t siblingReadersOpened();
 using PartFn =
     std::function<Status(ImageSource& reader, int part, int parts, const std::function<bool()>& stopped)>;
 Status runPartsInParallel(ImageSource& src, int wanted, const PartFn& fn);

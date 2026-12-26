@@ -197,8 +197,8 @@ jobs:
           set -o pipefail
           tools/run-tests.sh build/san -j 4 2>&1 | tee build/san/test.log
       # U075: the tests that run several threads (decode workers, parallelFor, the resolution guesses of the
-      # detection; U087: the outlines and readings of prints at any angle) under ThreadSanitizer: a data race ends the test with exit code 66. Camera raw is left
-      # out: LibRaw's OpenMP runtime is not built for this tool and reports races that are not there.
+      # detection; U087: the outlines and readings of prints at any angle) under ThreadSanitizer: a data race
+      # ends the test with exit code 66. Camera raw is left out: LibRaw's OpenMP runtime is not built for this tool and reports races that are not there.
       - name: Configure and build (threaded tests, ThreadSanitizer)
         run: |
           # GCC 13's runtime does not start with 32 bits of address randomisation (newer kernels' default)
