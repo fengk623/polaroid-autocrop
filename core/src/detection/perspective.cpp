@@ -116,7 +116,9 @@ bool sideOnBorder(const Quad& q, int64_t w, int64_t h) {
     return false;
 }
 
-void addOutlines(const cv::Mask& mask, double toProxy, double minShare, std::vector<Quad>& out) {
+/// The card-like outlines of a mask's parts, in the order of the parts.
+std::vector<Quad> outlinesOf(const cv::Mask& mask, double toProxy, double minShare) {
+    std::vector<Quad> found;
     std::vector<int32_t> labels;
     const int64_t margin = 1;
     for (const auto& c : cv::connectedComponents(mask, labels)) {
@@ -132,6 +134,14 @@ void addOutlines(const cv::Mask& mask, double toProxy, double minShare, std::vec
         Quad p = *q;
         for (auto& v : p.p)
             v = v * toProxy;
+        found.push_back(p);
+    }
+    return found;
+}
+
+/// Adds the outlines that are not there yet, in their order.
+void addNew(const std::vector<Quad>& found, std::vector<Quad>& out) {
+    for (const Quad& p : found) {
         const Shape s = Shape::fromQuad(p);
         const bool known = std::any_of(out.begin(), out.end(), [&](const Quad& o) {
             const double ratio = area(s) / area(Shape::fromQuad(o));
@@ -142,6 +152,10 @@ void addOutlines(const cv::Mask& mask, double toProxy, double minShare, std::vec
         });
         if (!known) out.push_back(p);
     }
+}
+
+void addOutlines(const cv::Mask& mask, double toProxy, double minShare, std::vector<Quad>& out) {
+    addNew(outlinesOf(mask, toProxy, minShare), out);
 }
 
 /// How much of an outline shows an edge: each side in 12 pieces, averaged along the side, with a step of 2 ΔE
@@ -309,12 +323,12 @@ struct PlacedCard {
 std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vector<Quad>& pictures) {
     std::vector<PlacedCard> cards;
     const SizeI photo{lab.w, lab.h};
-    for (const Quad& picture : pictures) {
+    const auto around = [&](const Quad& picture) {
+        PlacedCard card;
         const auto shown = rectifiedAspect(picture, photo);
         const auto unit = squareToQuad(picture);
-        if (!shown || !unit) continue;
+        if (!shown || !unit) return card;
         double best = 0.7;
-        PlacedCard card;
         for (const FilmType& t : builtinFilmTypes()) {
             if (t.innerShape != ShapeKind::quad) continue;
             for (int turns = 0; turns < 4; ++turns) {
@@ -328,18 +342,26 @@ std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vect
                 const std::array<double, 4> m{t.imageLeftMm, t.imageTopMm, right, bottom};
                 const auto at = [&](int k) { return m[static_cast<size_t>((k + 4 - turns) % 4)]; };
                 const Quad mm = rectQuad(-at(0), -at(1), iw + at(2), ih + at(3));
-                const auto around =
+                const auto placed =
                     projectShape(Shape::fromQuad(mm), *unit * Mat3::scale(1.0 / iw, 1.0 / ih));
-                if (!around || !looksLikeACard(around->quad)) continue;
-                const EdgeFit fit = fitToEdges(lab, around->quad);
+                if (!placed || !looksLikeACard(placed->quad)) continue;
+                const EdgeFit fit = fitToEdges(lab, placed->quad);
                 if (fit.support > best && plainMargins(lab, picture, fit.outline)) {
                     best = fit.support;
                     card = {picture, fit.outline, &t, turns, fit.cutOff, fit.judged, fit.support};
                 }
             }
         }
-        if (card.type) cards.push_back(card);
-    }
+        return card;
+    };
+    // one picture does not depend on another: several at a time, taken in their order
+    inOrderAtOnce(
+        pictures.size(), static_cast<size_t>(std::max(1, detectThreads())),
+        [&](size_t i) { return around(pictures[i]); },
+        [&](size_t, PlacedCard&& card) {
+            if (card.type) cards.push_back(card);
+            return false;
+        });
     return cards;
 }
 
@@ -397,8 +419,14 @@ bool readTilted(const LabImage& lab, int proxyScale, SizeI photo, const FilmType
     const auto unit = squareToQuad(pq);
     if (!unit) return false;
     double best = std::numeric_limits<double>::max();
+    // Film types of one card size (Polaroid 600 and Polaroid Round) are read from the same straightened
+    // card with the same result: once is enough, the second reading could never score better.
+    std::vector<std::pair<double, double>> sizesRead;
     for (const FilmType& t : builtinFilmTypes()) {
         if (known && &t != known) continue;
+        const std::pair<double, double> size{t.widthMm, t.heightMm};
+        if (std::find(sizesRead.begin(), sizesRead.end(), size) != sizesRead.end()) continue;
+        sizesRead.push_back(size);
         for (const bool turned : {false, true}) {
             const double wmm = turned ? t.heightMm : t.widthMm, hmm = turned ? t.widthMm : t.heightMm;
             // The proportions depend on the focal length, which a photo taken square to one side of the
@@ -548,7 +576,20 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
             away[static_cast<size_t>(y * w + x)] = static_cast<float>(far / n);
         }
     const int64_t side = std::min(w, h);
-    const auto cut = [&](const std::vector<float>& v, double level, bool above) {
+    struct Cut {
+        const std::vector<float>* values;
+        double level;
+        bool above;
+    };
+    struct CutFound {
+        std::vector<Quad> pictures, apart, cards;
+    };
+    std::vector<Cut> cuts;
+    const auto cutAt = [&](const Cut& c) {
+        const std::vector<float>& v = *c.values;
+        const double level = c.level;
+        const bool above = c.above;
+        CutFound found;
         cv::Mask m(w, h);
         for (size_t i = 0; i < v.size(); ++i)
             m.v[i] = (v[i] > level) == above ? 1 : 0;
@@ -559,14 +600,19 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
         keepEnclosed(holes);
         cv::fillHoles(holes);
         cv::openMask(holes, static_cast<int>(std::max<int64_t>(1, side / 200)));
-        addOutlines(holes, static_cast<double>(f), kMinPictureShare, pictures);
+        found.pictures = outlinesOf(holes, static_cast<double>(f), kMinPictureShare);
         // holes first: a thin frame would not survive the opening that cuts bridges to other things
         cv::fillHoles(m);
         cv::openMask(m, static_cast<int>(std::max<int64_t>(2, side / 60)));
-        addOutlines(m, static_cast<double>(f), kMinShare, out); // cards a narrow gap apart, before it closes
+        found.apart =
+            outlinesOf(m, static_cast<double>(f), kMinShare); // cards a narrow gap apart, before it closes
         cv::closeMask(m, static_cast<int>(std::max<int64_t>(2, side / 80)));
         cv::fillHoles(m);
-        addOutlines(m, static_cast<double>(f), kMinShare, out);
+        found.cards = outlinesOf(m, static_cast<double>(f), kMinShare);
+        return found;
+    };
+    const auto cut = [&](const std::vector<float>& v, double level, bool above) {
+        cuts.push_back({&v, level, above});
     };
     for (const double k : {0.5, 1.0, 2.0})
         cut(away, k * thr, true);
@@ -582,6 +628,16 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
         if (upper.size() > v->size() / 20) cut(*v, cv::otsuThreshold(upper, 100.0), true);
         if (v == &light && lower.size() > v->size() / 20) cut(*v, cv::otsuThreshold(lower, 100.0), false);
     }
+    // the cuts do not depend on each other: several at a time, taken in their order
+    const auto atOnce = static_cast<size_t>(std::max(1, detectThreads()));
+    inOrderAtOnce(
+        cuts.size(), atOnce, [&](size_t i) { return cutAt(cuts[i]); },
+        [&](size_t, CutFound&& found) {
+            addNew(found.pictures, pictures);
+            addNew(found.apart, out);
+            addNew(found.cards, out);
+            return false;
+        });
     // A picture whose bright side is as light as its paper: the edge around it still encloses it. So: the
     // even areas of the photo, and what each of them runs around.
     std::vector<float> edge(light.size(), 100.0f);
@@ -597,15 +653,24 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
             even.v[i] = edge[i] < level ? 1 : 0;
         std::vector<int32_t> labels;
         const auto parts = cv::connectedComponents(even, labels);
-        for (size_t k = 0; k < parts.size(); ++k) {
-            if (static_cast<double>(parts[k].area) < kMinPictureShare * static_cast<double>(w * h)) continue;
-            cv::Mask holes(w, h);
-            for (size_t i = 0; i < labels.size(); ++i)
-                holes.v[i] = labels[i] == parts[k].label ? 0 : 1;
-            keepEnclosed(holes);
-            cv::openMask(holes, static_cast<int>(std::max<int64_t>(1, side / 200)));
-            addOutlines(holes, static_cast<double>(f), kMinPictureShare, pictures);
-        }
+        std::vector<size_t> large;
+        for (size_t k = 0; k < parts.size(); ++k)
+            if (static_cast<double>(parts[k].area) >= kMinPictureShare * static_cast<double>(w * h))
+                large.push_back(k);
+        inOrderAtOnce(
+            large.size(), atOnce,
+            [&](size_t n) {
+                cv::Mask holes(w, h);
+                for (size_t i = 0; i < labels.size(); ++i)
+                    holes.v[i] = labels[i] == parts[large[n]].label ? 0 : 1;
+                keepEnclosed(holes);
+                cv::openMask(holes, static_cast<int>(std::max<int64_t>(1, side / 200)));
+                return outlinesOf(holes, static_cast<double>(f), kMinPictureShare);
+            },
+            [&](size_t, std::vector<Quad>&& found) {
+                addNew(found, pictures);
+                return false;
+            });
     }
     return out;
 }
@@ -706,7 +771,8 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
     if (params.refine) {
         FK_TRY(refineBySize(src, items, proxyScale, params.safetyMarginPx, stats, cancel));
     }
-    for (size_t i = 0; i < items.size(); ++i) {
+    // What becomes of one outline does not depend on the others: several at a time, taken in their order.
+    const auto read = [&](size_t i) -> std::optional<DetectedItem> {
         DetectedItem it = items[i];
         const PlacedCard* card = i < seen ? nullptr : &placed[i - seen];
         // White paper on a white table: the step at the edge is too faint for the lines of the refinement,
@@ -727,12 +793,13 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
             strayed = false;
         }
         if (strayed) it.outer = found[i].outer;
-        if (!looksLikeACard(it.outer.quad)) continue;
+        if (!looksLikeACard(it.outer.quad)) return std::nullopt;
         // it was placed around a picture, so that picture must be found in it
         if (!readTilted(lab, proxyScale, photo, card ? card->type : nullptr, it) ||
             (card &&
              std::find(it.reasons.begin(), it.reasons.end(), "inner_prior_fallback") != it.reasons.end())) {
-            if (!card || faint) continue; // a faint outline counts only with its picture found in it
+            if (!card || faint)
+                return std::nullopt; // a faint outline counts only with its picture found in it
             it.filmTypeId = card->type->id;
             it.upright = (4 - card->turns) % 4;
             it.inner = items[i].inner;
@@ -774,14 +841,21 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         };
         if ((has("inner_prior_fallback") || has("inner_circle_prior")) &&
             (has("refine_residual") || has("low_contrast")))
-            continue;
+            return std::nullopt;
         it.outerConfidence = c;
         // a faint outline is only known to a pixel or two, which alone can look like a slight tilt
         if (perspectiveAngle(it.outer.quad) >= (faint ? 2.0 : 1.0) * kTiltedPrintAngle)
             it.reasons.push_back("perspective");
-        out.push_back(std::move(it));
-        fromPicture.push_back(card != nullptr);
-    }
+        return it;
+    };
+    inOrderAtOnce(items.size(), static_cast<size_t>(std::max(1, detectThreads())), read,
+                  [&](size_t i, std::optional<DetectedItem>&& it) {
+                      if (it) {
+                          out.push_back(std::move(*it));
+                          fromPicture.push_back(i >= seen);
+                      }
+                      return false;
+                  });
     if (cancel.cancelled()) return cancelledError();
     // the picture area at full resolution, from where the straightened card shows it
     if (params.refine && !out.empty()) {
