@@ -21,6 +21,7 @@ Made-up photos and scans that show the findings of the retest of `fkcli detect -
 | cut-picture-sure-0.80.jpg | a0ad220 retest: nine Polaroid 600 on black, the lower border cuts 15 % off the pictures of the lowest row (six whole prints above) | the right one of the cut pictures is returned as `instax_wide`: 46c67c7 0.48 with `refine_residual`, a0ad220 0.80 without it |
 | cut-picture-sure-0.80-b.jpg | ef89e1d retest: the photo of cut-picture-sure-0.80.jpg cropped 52 px lower, so that only 3 % of the right picture of the lowest row is cut | ef89e1d: that picture is still `instax_wide` 0.80 with `perspective` only (the crop of cut-picture-sure-0.80.jpg gives 0.45 with `film_type_uncertain` now) |
 | cut-picture-sure-0.80-c.jpg | ef89e1d retest: a Polaroid 600 on wood, tilted camera, the upper border cuts 9 % off its picture | `instax_wide` 0.80 with `perspective` only; the same since 46c67c7 |
+| patterned-491-1400.jpg | ba776c1 retest (#150): `tests/data/real/patterned-491-2k.jpg` at 1288 x 1400, tagged 72 dpi; a straight scan of a patterned border, run with `--perspective` | ef89e1d: outer box 163,108 to 1132,1281, no reason. ba776c1 and 51ed3eb: `perspective`, lower left corner at 199,1275, 36 px inside the card (the last part of the left side follows the pattern) |
 
 The `.json` next to a photo has the true card corners in photo px (TL TR BR BL of the upright card).
 
@@ -28,6 +29,8 @@ The cards in the photos are Scott's Polaroid scans from `testdata/real-2026-12` 
 synthetic prints; the scan is a synthetic fixture.
 
 `tools/` holds the scripts that made and checked the photos (`make_photo.py`, `make_sets.sh`,
-`check_photos.py`, `cut_at_border.py`). They were run in the tester's container and name its folders:
+`check_photos.py`, `cut_at_border.py`). `paper_edge.py` measures, on the public phone photos (branch
+`testdata/phone-2026-12`, with `corners.csv`), where the paper's edge is along each side and how far a build's
+outline is from it. They were run in the tester's container and name its folders:
 `CROPS` (single-print pictures where the print fills the file) and `/tmp/p1/cards` (the Polaroid scans resized
 to 1480 x 1800) have to point at your own copies.
