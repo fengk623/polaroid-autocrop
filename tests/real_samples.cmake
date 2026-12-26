@@ -34,7 +34,10 @@
 # card around the pair (#141). Both with --perspective ("anyangle").
 # photo-border-nine-1807: the same prints on black, the lower border runs through the paper of the last three: the
 # six whole ones are Polaroid 600, not halves of a cluster read as Instax Mini (#154).
+# photo-white-table-1: one of them made up on a white table with a soft shadow, at an angle: the outline follows the
+# card, not the shadow, which made it an Instax Square (#145, #150).
 set(cases
+  "photo-white-table-1.jpg|1|polaroid_600|persp"
   "photo-border-nine-1807.jpg|6|polaroid_600|anyangle"
   "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
   "phone-wood-3p-b-2k.jpg|3|polaroid_600|persp"

@@ -2535,6 +2535,9 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
                       r.items.end());
         r.items.push_back(std::move(t));
     }
+    if (!scaleKnown)
+        for (auto& it : r.items)
+            detail::typeByLayout(it, {info.width, info.height});
     dropFarTooSmall(r.items);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));

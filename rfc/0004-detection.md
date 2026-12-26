@@ -120,16 +120,20 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    projected around the picture; it counts when ≥ 70 % of every side inside the photo shows an edge and the
    margins are plain paper. This finds cards that touch, have a covered corner, or lie on a white table.
 3. **Reading.** Sides are refined at full resolution (stage B), outlines of similar size together and at most
-   3 mm to each side, so that small prints are not refined on their neighbours. The card is straightened with its homography and
+   3 mm to each side, so that small prints are not refined on their neighbours. A side lies along its edge
+   points, plus the safety margin, not outside all of them as on a scan: shadows and paper that does not lie flat
+   would push it out (#150). Only when that strays from the outline found is the containing one tried. The card is straightened with its homography and
    film type, turn and picture area are read there as on a scan (`detectInner`); quads and circles are mapped back
    exactly (a circle becomes the ellipse of its projected conic). The film type is the one whose margins are
    nearest to those around the picture found: the card's proportions alone (Polaroid 600 0.822, Instax Square
-   0.837) depend on the focal length (#145).
+   0.837) depend on the focal length (#145). Without a resolution this is repeated for every print with the
+   measured outline and picture: a layout that fits clearly better replaces the film type; two that fit almost
+   equally well give 0.7 at most and `film_type_uncertain`.
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
    the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
 5. **What is not a print** (#141, #143). Dropped: an outline around two or more prints; the picture area of a
-   print found straight on; with a trusted resolution that fits a sure print, a card more than 10 % off its film
+   print found straight on, or of a card placed around it; with a trusted resolution that fits a sure print, a card more than 10 % off its film
    type's size; a card more than 2.5 times smaller than the prints beside it. A ring that is not plain paper
    gives 0.45 at most. Without a trusted tag, a reading of 0.8 with nothing in doubt also replaces a surer one
    of another film type with the same outline.

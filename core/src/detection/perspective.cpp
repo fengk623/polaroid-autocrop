@@ -498,7 +498,7 @@ Status refineBySize(ImageSource& src, std::vector<DetectedItem>& items, int prox
             group.push_back(items[order[to++]]);
         std::vector<RefineStats> st;
         FK_TRY(refineItems(src, group, dpi[order[from]], proxyScale, safetyPx, st, cancel, {}, nullptr, false,
-                           3.0));
+                           3.0, true));
         for (size_t k = from; k < to; ++k) {
             items[order[k]] = std::move(group[k - from]);
             stats[order[k]] = st[k - from];
@@ -620,6 +620,53 @@ bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>&
     return in.size() >= 2 && sum > 0.3 * whole;
 }
 
+void typeByLayout(DetectedItem& it, SizeI photo) {
+    if (it.outer.kind != ShapeKind::quad || it.inner.kind != ShapeKind::quad) return;
+    const Quad &q = it.outer.quad, &picture = it.inner.quad;
+    const auto shown = rectifiedAspect(q, photo);
+    const auto unit = squareToQuad(q);
+    const auto back = unit ? unit->inverse() : std::nullopt;
+    if (!shown || !back) return;
+    std::array<Vec2, 4> p;
+    for (size_t k = 0; k < 4; ++k)
+        p[k] = back->apply(picture.p[k]);
+    const std::array<double, 4> seen{0.5 * (p[0].x + p[3].x), 0.5 * (p[0].y + p[1].y),
+                                     1 - 0.5 * (p[1].x + p[2].x), 1 - 0.5 * (p[2].y + p[3].y)};
+    const FilmType* type = nullptr;
+    int quarterTurns = 0;
+    double best = std::numeric_limits<double>::max(), next = best;
+    for (const FilmType& t : builtinFilmTypes()) {
+        if (t.innerShape != ShapeKind::quad) continue;
+        double fits = std::numeric_limits<double>::max();
+        int as = 0;
+        for (int turns = 0; turns < 4; ++turns) {
+            const double shape = turns % 2 != 0 ? t.heightMm / t.widthMm : t.widthMm / t.heightMm;
+            const double off = std::abs(std::log(*shown / shape));
+            const double f = 10.0 * off + kMisplaced * misplacedPicture(t, turns, seen);
+            if (off <= std::log(1.2) && f < fits) {
+                fits = f;
+                as = turns;
+            }
+        }
+        if (fits < best) {
+            next = best;
+            best = fits;
+            type = &t;
+            quarterTurns = as;
+        } else {
+            next = std::min(next, fits);
+        }
+    }
+    if (!type) return;
+    if (next < best + 0.5 && it.confidence > 0.7) {
+        it.confidence = 0.7;
+        it.reasons.emplace_back("film_type_uncertain");
+    }
+    if (type->id == it.filmTypeId || best > 3.0 || next < best + 3.0) return;
+    it.filmTypeId = type->id;
+    it.upright = (4 - quarterTurns) % 4;
+}
+
 Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage& lab, const cv::ImageF& dist,
                                                double thr, const cv::Mask& foreground, int proxyScale,
                                                const DetectParams& params, const CancelToken& cancel) {
@@ -658,10 +705,18 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         const bool faint = card && params.refine && (!stats[i].measured || stats[i].validFraction < 0.8);
         if (card && (faint || card->cutOff)) it.outer = found[i].outer;
         // a side refined on something else in the photo: keep the outline as it was found
-        double moved = 0;
-        for (size_t k = 0; k < 4; ++k)
-            moved = std::max(moved, norm(it.outer.quad.p[k] - normalizeQuad(found[i].outer.quad.p).p[k]));
-        const bool strayed = moved > 0.03 * std::sqrt(area(found[i].outer));
+        const auto strays = [&](const Shape& outline) {
+            double moved = 0;
+            for (size_t k = 0; k < 4; ++k)
+                moved = std::max(moved, norm(outline.quad.p[k] - normalizeQuad(found[i].outer.quad.p).p[k]));
+            return moved > 0.03 * std::sqrt(area(found[i].outer));
+        };
+        bool strayed = strays(it.outer);
+        if (strayed && params.refine && !strays(stats[i].outside)) {
+            // most of a side's points lie on something inside the card; the outermost ones are its edge
+            it.outer = stats[i].outside;
+            strayed = false;
+        }
         if (strayed) it.outer = found[i].outer;
         if (!looksLikeACard(it.outer.quad)) continue;
         // it was placed around a picture, so that picture must be found in it
@@ -746,6 +801,19 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
     std::vector<bool> aroundPrints(out.size(), false);
     for (size_t i = 0; i < out.size(); ++i)
         aroundPrints[i] = holdsSeveralPrints(out[i], out, 0.6);
+    // A picture can pass for a card without a picture in it: not where a card was found around it.
+    for (size_t i = 0; i < out.size(); ++i)
+        if (std::find(out[i].reasons.begin(), out[i].reasons.end(), "inner_prior_fallback") !=
+            out[i].reasons.end())
+            for (size_t k = 0; k < out.size(); ++k) {
+                if (!fromPicture[k] || out[k].confidence < 0.6 || out[k].inner.kind != ShapeKind::quad)
+                    continue;
+                const double same = area(out[i].outer) / area(out[k].inner);
+                if (same > 0.85 && same < 1.15 &&
+                    norm(centroid(out[i].outer) - centroid(out[k].inner)) <
+                        0.05 * std::sqrt(area(out[k].inner)))
+                    out[i].confidence = 0;
+            }
     // Several outlines of one print: the surer one, then the one whose film type fits the picture found
     // first, then the larger.
     std::vector<size_t> order(out.size());

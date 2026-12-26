@@ -287,7 +287,7 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked,
-                   bool keepUnmeasured, double reachMm) {
+                   bool keepUnmeasured, double reachMm, bool onTheEdge) {
     const ImageInfo& info = src.info();
     const double pxPerMm = dpi / 25.4;
     const int widest = 4 * proxyScale + 16;
@@ -433,6 +433,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
         const Shape start = expandShape(item.outer, proxyScale * 0.5);
         const double cornerZone = std::max(4.0 * pxPerMm, item.cornerRadiusPx + 1.0 * pxPerMm);
         std::array<Line, 4> finalLines{};
+        std::array<Line, 4> outside{}; // the same, moved out until every edge point is inside
         int validTotal = 0, linesTotal = 0;
         std::vector<double> contrasts, residAll;
         const double rampMin = std::max(6.0, 0.2 * pxPerMm);
@@ -562,7 +563,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                 }
                 shift = o;
             }
-            finalLines[s] = Line{L.p - perp(L.d) * (shift + safetyPx), L.d};
+            outside[s] = Line{L.p - perp(L.d) * (shift + safetyPx), L.d};
+            finalLines[s] = onTheEdge ? Line{L.p - perp(L.d) * safetyPx, L.d} : outside[s];
             if (keepUnmeasured) {
                 // #140: a print that fills the scan has no edge to see there. What was measured at the scan's
                 // border is no edge when it puts the side outside the file: the side stays where it was.
@@ -581,19 +583,23 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
         st.validFraction = linesTotal ? static_cast<double>(validTotal) / linesTotal : 0.0;
         st.contrast = contrasts.empty() ? 0.0 : cv::median(contrasts);
         st.residualSigma = residAll.empty() ? 0.0 : *std::max_element(residAll.begin(), residAll.end());
-        std::array<Vec2, 4> corners;
-        bool ok = true;
-        for (int s = 0; s < 4; ++s) {
-            auto c = intersect(finalLines[(s + 3) % 4], finalLines[s]);
-            if (!c) {
-                ok = false;
-                break;
-            }
-            corners[s] = *c;
-        }
         const Shape fallback = keepUnmeasured ? item.outer : expandShape(start, safetyPx);
-        Shape refined = ok ? Shape::fromQuad(normalizeQuad(corners)) : fallback;
-        if (!isValid(refined)) refined = fallback;
+        const auto enclosed = [&](const std::array<Line, 4>& sides) {
+            std::array<Vec2, 4> corners;
+            for (size_t s = 0; s < 4; ++s) {
+                const auto c = intersect(sides[(s + 3) % 4], sides[s]);
+                if (!c) return fallback;
+                corners[s] = *c;
+            }
+            const Shape q = Shape::fromQuad(normalizeQuad(corners));
+            return isValid(q) ? q : fallback;
+        };
+        const Shape refined = enclosed(finalLines);
+        if (onTheEdge) {
+            for (size_t s = 0; s < 4; ++s)
+                if (!st.sideMeasured[s]) outside[s] = finalLines[s];
+            st.outside = enclosed(outside);
+        }
         for (int s = 0; s < 4; ++s) {
             const Vec2 a = item.outer.quad.p[s], b = item.outer.quad.p[(s + 1) % 4];
             const Line orig{a, normalized(b - a)};

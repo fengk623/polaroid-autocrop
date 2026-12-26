@@ -153,6 +153,11 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
                                                double thr, const cv::Mask& foreground, int proxyScale,
                                                const DetectParams& params, const CancelToken& cancel);
 
+/// Without a resolution, card sizes of nearly the same shape are told apart by where the picture sits in the
+/// card, once both are measured: another film type whose layout fits clearly better replaces the one found
+/// first (#145). Where two fit almost equally well, the print says so and is less sure.
+void typeByLayout(DetectedItem& it, SizeI photo);
+
 struct RefineStats {
     double validFraction = 0; ///< fraction of outer profile lines with a detectable edge
     double contrast = 0;      ///< median paper/background distance divided by noise
@@ -162,6 +167,7 @@ struct RefineStats {
     int sidesKept = 0;        ///< sides that could not be refined (proxy estimate kept)
     std::array<bool, 4> sideMeasured{}; ///< outer side s was fitted to measured edge points
     double innerValidFraction = 0;
+    Shape outside{}; ///< with `onTheEdge`: the outline outside all its edge points
 };
 
 /// Stage B: refines outer quads (containment by construction) and inner shapes of all items in one
@@ -171,10 +177,11 @@ struct RefineStats {
 /// material (a touching neighbour); it is not refined inward (no background to measure against) and keeps its
 /// proxy estimate plus the safety margin. `keepUnmeasured`: a side that cannot be measured stays exactly
 /// where it starts (no outward proxy step, no safety margin); snapping uses it, so repeated passes do not
-/// push such a side out (#119).
+/// push such a side out (#119). `onTheEdge`: a side lies along its edge points instead of outside all of
+/// them: in a photo, a shadow beside the card or paper that does not lie flat would push it out (#150).
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked = nullptr,
-                   bool keepUnmeasured = false, double reachMm = 0);
+                   bool keepUnmeasured = false, double reachMm = 0, bool onTheEdge = false);
 
 } // namespace fk::detail
