@@ -288,19 +288,42 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked,
                    bool keepUnmeasured, double reachMm, bool onTheEdge) {
+    return refineItems(src, items, std::vector<double>(items.size(), dpi), proxyScale, safetyPx, stats,
+                       cancel, progress, locked, keepUnmeasured, reachMm, onTheEdge);
+}
+
+Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std::vector<double>& dpiOfItem,
+                   int proxyScale, double safetyPx, std::vector<RefineStats>& stats,
+                   const CancelToken& cancel, const ProgressFn& progress,
+                   const std::vector<std::array<bool, 4>>* locked, bool keepUnmeasured, double reachMm,
+                   bool onTheEdge) {
     const ImageInfo& info = src.info();
-    const double pxPerMm = dpi / 25.4;
+    if (dpiOfItem.size() != items.size())
+        return makeError(Errc::invalid_argument, "refineItems: one resolution per item is needed");
     const int widest = 4 * proxyScale + 16;
-    const int half =
-        reachMm > 0 ? std::clamp(static_cast<int>(std::lround(reachMm * pxPerMm)), 6, widest) : widest;
-    // The proxy estimate may include a scanner shadow (~1 mm) along the edge: outer profiles reach 2 mm
-    // further inside so that their inner end is real paper.
-    const int extraIn = static_cast<int>(std::lround(2.0 * pxPerMm));
+    // What follows from an item's resolution. Nothing else in an item's result depends on the other items:
+    // they only share the pass over the source.
+    struct Reach {
+        double pxPerMm = 0;
+        int half = 0;    ///< search this far on each side of a line
+        int extraIn = 0; ///< and this much further inside on an outer line
+    };
+    std::vector<Reach> reachOf(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+        Reach& r = reachOf[i];
+        r.pxPerMm = dpiOfItem[i] / 25.4;
+        r.half =
+            reachMm > 0 ? std::clamp(static_cast<int>(std::lround(reachMm * r.pxPerMm)), 6, widest) : widest;
+        // The proxy estimate may include a scanner shadow (~1 mm) along the edge: outer profiles reach 2 mm
+        // further inside so that their inner end is real paper.
+        r.extraIn = static_cast<int>(std::lround(2.0 * r.pxPerMm));
+    }
     stats.assign(items.size(), RefineStats{});
 
     // ---- 1. build profile lines ----
     std::vector<ProfileLine> lines;
     for (size_t i = 0; i < items.size(); ++i) {
+        const int half = reachOf[i].half, extraIn = reachOf[i].extraIn;
         // start from the proxy quad expanded by one proxy pixel (outside the paper)
         const Shape outer = expandShape(items[i].outer, proxyScale * 0.5);
         for (int s = 0; s < 4; ++s) {
@@ -381,7 +404,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
     // Same bands, split into contiguous groups read in parallel with one reader each (perf audit #4); every
     // sample is written by exactly one band, so the samples are identical to the serial pass.
     const uint64_t decodeBytes = static_cast<uint64_t>(bands.size()) * kBand * info.rowBytes();
-    const int wanted = detail::decodeThreadsFor(decodeBytes);
+    const int wanted = detail::decodeThreadsFor(decodeBytes, src);
     std::mutex progressMutex;
     size_t needsDone = 0;
     const bool linear = detail::linearEncoded(info); // #112
@@ -431,6 +454,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
         DetectedItem& item = items[i];
         RefineStats& st = stats[i];
         const Shape start = expandShape(item.outer, proxyScale * 0.5);
+        const double pxPerMm = reachOf[i].pxPerMm;
+        const int half = reachOf[i].half;
         const double cornerZone = std::max(4.0 * pxPerMm, item.cornerRadiusPx + 1.0 * pxPerMm);
         std::array<Line, 4> finalLines{};
         std::array<Line, 4> outside{}; // the same, moved out until every edge point is inside

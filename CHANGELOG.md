@@ -182,6 +182,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
 - A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).
+- Detection of 16-bit scans at 300 dpi saved with compression (32 to 128 MB of pixels) is a third faster
+  (0.89 s → 0.58 s for an A4 scan of three prints): the last step read the file a second time although the
+  scan was in memory. A large TIFF photo of prints of several sizes is read once instead of once per size
+  when perspective correction is on. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

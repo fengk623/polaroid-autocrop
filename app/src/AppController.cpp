@@ -269,6 +269,7 @@ const char* const kInternalErrors[] = {
     "TIFF without PhotometricInterpretation is not supported",
     "Unsupported TIFF photometric interpretation",
     "libpng initialization failed",
+    "refineItems: one resolution per item is needed",
 };
 // internal-errors-end
 

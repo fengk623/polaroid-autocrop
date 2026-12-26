@@ -7,7 +7,8 @@
 namespace fk::detail {
 namespace {
 std::atomic<int> g_decodeThreads{0};
-}
+std::atomic<uint64_t> g_siblingsOpened{0};
+} // namespace
 
 int decodeThreadsFor(uint64_t bytes) {
     const int forced = g_decodeThreads.load(std::memory_order_relaxed);
@@ -22,6 +23,20 @@ void setDecodeThreads(int n) {
     g_decodeThreads.store(std::max(0, n), std::memory_order_relaxed);
 }
 
+bool holdsWholePicture(const ImageSource& src) {
+    const auto* cached = dynamic_cast<const TiffSource*>(&src);
+    if (!cached) return false;
+    const ImageInfo& info = src.info();
+    return cached->cachedBytes() >=
+           static_cast<uint64_t>(info.rowBytes()) * static_cast<uint64_t>(info.height);
+}
+
+int decodeThreadsFor(uint64_t bytes, const ImageSource& src) {
+    const int workers = decodeThreadsFor(bytes);
+    if (workers <= 1 || g_decodeThreads.load(std::memory_order_relaxed) > 0) return workers;
+    return holdsWholePicture(src) ? 1 : workers;
+}
+
 std::vector<int64_t> splitRange(int64_t n, int parts, int64_t align) {
     parts = std::max(1, parts);
     align = std::max<int64_t>(1, align);
@@ -34,9 +49,14 @@ std::vector<int64_t> splitRange(int64_t n, int parts, int64_t align) {
     return b;
 }
 
+uint64_t siblingReadersOpened() {
+    return g_siblingsOpened.load(std::memory_order_relaxed);
+}
+
 Status runPartsInParallel(ImageSource& src, int wanted, const PartFn& fn) {
     std::vector<std::unique_ptr<ImageSource>> sib;
     if (wanted > 1) sib = openSiblingReaders(src, wanted - 1);
+    g_siblingsOpened.fetch_add(sib.size(), std::memory_order_relaxed);
     const int parts = 1 + static_cast<int>(sib.size());
     std::atomic<int> firstFailed{parts};
     std::vector<Status> st(static_cast<size_t>(parts));

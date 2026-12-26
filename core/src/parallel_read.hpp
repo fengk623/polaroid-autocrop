@@ -23,6 +23,14 @@ int decodeThreadsFor(uint64_t bytes);
 /// Benchmarks and tests: forces the decode worker count (0 = automatic).
 void setDecodeThreads(int n);
 
+/// `src` holds its whole picture decoded: a scan that fits the cache, once it has been read (the proxy of a
+/// 51 MB scan leaves it so), or a PNG or JPEG. Call it on the thread that reads `src`.
+bool holdsWholePicture(const ImageSource& src);
+/// Decode workers for a pass over `src` that reads `bytes`: as decodeThreadsFor(bytes), but 1 when `src`
+/// holds the whole picture. Rows are then copied from its cache, while every further reader would decode the
+/// file again (U086: 0.36 s against 0.006 s for the refinement pass of a 51 MB scan).
+int decodeThreadsFor(uint64_t bytes, const ImageSource& src);
+
 /// Up to `extra` additional readers of the TIFF behind `src`. Empty when `src` is not a TIFF read through
 /// strips or tiles (the scanline cursor of huge strips cannot be split, T10), when it is uncompressed (I/O
 /// bound: parallel reads would only seek), or when the file at its path no longer matches `src`.
@@ -32,6 +40,8 @@ std::vector<std::unique_ptr<ImageSource>> openSiblingReaders(ImageSource& src, i
 /// with `src`). `parts` is 1 + the readers that could be opened, at most `wanted`. `stopped()` turns true
 /// once an earlier part has failed, so later parts can give up early; the error of the earliest failing
 /// part is returned (as the serial pass would have reported it). Exceptions are rethrown on the caller.
+/// Further readers opened by runPartsInParallel so far in this process (diagnostics, tests).
+uint64_t siblingReadersOpened();
 using PartFn =
     std::function<Status(ImageSource& reader, int part, int parts, const std::function<bool()>& stopped)>;
 Status runPartsInParallel(ImageSource& src, int wanted, const PartFn& fn);

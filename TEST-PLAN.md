@@ -68,6 +68,16 @@ are not built — the contract test runs under `core`, the app is tested by its 
   4:2:2, 4:4:0, 4:1:1, restart markers, progressive, grey) and of a real phone picture, and the bytes and
   pixels of five pictures written as the exporter writes them. It must pass on every platform, whichever
   SIMD code the build and the processor have (SSE2, AVX2, NEON, none).
+- Refinement reading (a scan held in memory is read from memory, prints of several sizes in one pass, U086):
+  `Detection.RefinementWithAResolutionPerPrintIsTheOneOfEachPrintAlone` requires `detail::refineItems` with
+  a resolution per print to give each print, bit for bit, the result of a call for that print alone (five
+  variants, among them outlines along the edge points);
+  `Detection.PrintsOfSeveralSizesShareOnePassUnlessTheSourceHoldsThePicture` counts the passes of
+  `detail::refineBySize` over a source (one per size group from memory, one in all from a file) and requires
+  the same results both ways; `Detection.RefinementOfAScanHeldInMemoryOpensNoFurtherReader` and
+  `ParallelDecode.ASourceHoldingItsWholePictureIsReadByOneWorker` require that a scan in its source's cache
+  is read by one worker (`detail::holdsWholePicture`, `detail::siblingReadersOpened`) with the outlines of
+  the read with several.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

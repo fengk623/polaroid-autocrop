@@ -1,5 +1,6 @@
 // Prints photographed at an angle: four-sided outlines, straightened before they are read.
 #include "detect_internal.hpp"
+#include "parallel_read.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -479,8 +480,8 @@ double nominalDpi(const DetectedItem& it) {
     return longestSide(it) * 25.4 / 107.0;
 }
 
-/// refineItems for prints of different sizes in one photo: each group of similar size with its own
-/// resolution, since a search as wide as the largest outline needs reaches the neighbours of a small one.
+} // namespace
+
 Status refineBySize(ImageSource& src, std::vector<DetectedItem>& items, int proxyScale, double safetyPx,
                     std::vector<RefineStats>& stats, const CancelToken& cancel) {
     std::vector<size_t> order(items.size());
@@ -490,25 +491,33 @@ Status refineBySize(ImageSource& src, std::vector<DetectedItem>& items, int prox
         dpi.push_back(nominalDpi(it));
     std::sort(order.begin(), order.end(),
               [&](size_t a, size_t b) { return dpi[a] != dpi[b] ? dpi[a] > dpi[b] : a < b; });
-    stats.assign(items.size(), {});
+    const bool onePass = !holdsWholePicture(src);
+    std::vector<double> dpiOf(items.size());
+    stats.assign(items.size(), RefineStats{});
     for (size_t from = 0; from < order.size();) {
         size_t to = from;
         std::vector<DetectedItem> group;
-        while (to < order.size() && dpi[order[to]] * 1.3 >= dpi[order[from]])
-            group.push_back(items[order[to++]]);
-        std::vector<RefineStats> st;
-        FK_TRY(refineItems(src, group, dpi[order[from]], proxyScale, safetyPx, st, cancel, {}, nullptr, false,
-                           3.0, true));
-        for (size_t k = from; k < to; ++k) {
-            items[order[k]] = std::move(group[k - from]);
-            stats[order[k]] = st[k - from];
+        while (to < order.size() && dpi[order[to]] * 1.3 >= dpi[order[from]]) {
+            dpiOf[order[to]] = dpi[order[from]];
+            if (!onePass) group.push_back(items[order[to]]);
+            ++to;
+        }
+        if (!onePass) {
+            std::vector<RefineStats> st;
+            FK_TRY(refineItems(src, group, dpi[order[from]], proxyScale, safetyPx, st, cancel, {}, nullptr,
+                               false, 3.0, true));
+            for (size_t k = from; k < to; ++k) {
+                items[order[k]] = std::move(group[k - from]);
+                stats[order[k]] = st[k - from];
+            }
         }
         from = to;
     }
+    if (onePass)
+        FK_TRY(refineItems(src, items, dpiOf, proxyScale, safetyPx, stats, cancel, {}, nullptr, false, 3.0,
+                           true));
     return {};
 }
-
-} // namespace
 
 std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, double thr,
                                const cv::Mask& foreground, std::vector<Quad>& pictures) {
