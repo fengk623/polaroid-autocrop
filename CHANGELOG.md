@@ -201,6 +201,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   `--glare-strength`, and `notes` in its report.
 - With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer
   marked as having an uncertain film type (#158).
+- A single print inside an even white margin is no longer boxed as the whole file when dark ground shows beside it, also
+  when it is slightly tilted, nor (then unsure) with a black frame around a dark picture; without a usable resolution a
+  Polaroid 600 is told from an Instax Square by where its picture sits (#131).
 - The arrow keys move a focused slider instead of stepping to the next print.
 - Library: several files can be selected in the scans view (Ctrl/⌘ or Shift + click, Select All), so the photo source
   of many files is set at once (#161). The Edit panel's source controls act on the files of all selected prints (#162),

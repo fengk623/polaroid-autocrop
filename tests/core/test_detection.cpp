@@ -1127,10 +1127,81 @@ TEST(Detection, WhitePolaroidInAWhiteMarginIsFoundInsideIt) {
         const auto p = writeScene(dir, s, "one.tif", 72);
         const auto d = detect(p, 0);
         ASSERT_EQ(d.res.items.size(), 1u) << "margin " << margin;
+        // told from an Instax Square, which has nearly this shape, by where the picture sits
+        EXPECT_EQ(d.res.items[0].filmTypeId, "polaroid_600") << "margin " << margin;
         const double pad = margin * a.w * pxPerMm(s);
         for (const Vec2& q : d.res.items[0].outer.quad.p) {
             EXPECT_GT(q.x, pad - 1.0 * pxPerMm(s)) << "margin " << margin;
             EXPECT_GT(q.y, pad - 1.0 * pxPerMm(s)) << "margin " << margin;
+        }
+    }
+}
+
+// #131: a cropped photo of a card with strips of dark ground beside it, set into an even white margin,
+// untagged. It is not "the whole file is one print": the card inside is found, also as a tilted one, and a
+// Polaroid 600 is told from an Instax Square, which has nearly its shape, by where the picture sits. A black
+// frame around a dark picture on such a strip cannot be told from it; the card is unsure then.
+TEST(Detection, ACardOnADarkStripIsFoundInAWhiteMargin) {
+    struct Case {
+        const char* type;
+        double w, h, ix, iy, side, strip, margin, angle;
+        bool black;
+    };
+    for (const Case& c : {Case{"instax_square", 72, 86, 5, 7, 62, 2, 5, 1.3, false},
+                          Case{"polaroid_600", 88, 107, 4.5, 6, 79, 2, 7, 1.3, false},
+                          Case{"polaroid_600", 88, 107, 4.5, 6, 79, 1, 5, 1.3, false},
+                          Case{"instax_square", 72, 86, 5, 7, 62, 1.5, 7, 0, true}}) {
+        const std::string which = std::string(c.type) + " strip " + std::to_string(c.strip);
+        TempDir dir;
+        Scene s;
+        s.bg = 1.0;
+        s.wMm = c.w + 2 * (c.strip + c.margin);
+        s.hMm = c.h + 2 * (c.strip + c.margin);
+        s.dpi = 1000.0 / s.hMm * 25.4;
+        Card a;
+        a.w = c.w;
+        a.h = c.h;
+        a.ix = c.ix;
+        a.iy = c.iy;
+        a.iw = a.ih = c.side;
+        a.angleDeg = c.angle;
+        a.frame = {0.88, 0.88, 0.91};
+        if (c.black) {
+            a.frame = {0.08, 0.08, 0.08};
+            a.flatImage = {0.07, 0.07, 0.08};
+        }
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        Card ground = a; // the dark ground: a card of one colour under the print
+        ground.angleDeg = 0;
+        ground.w = c.w + 2 * c.strip;
+        ground.h = c.h + 2 * c.strip;
+        ground.ix = ground.iy = 1;
+        ground.iw = ground.w - 2;
+        ground.ih = ground.h - 2;
+        ground.frame = {0.09, 0.09, 0.10};
+        ground.flatImage = ground.frame;
+        s.cards = {ground, a};
+        const auto p = writeScene(dir, s, "one.tif", 72);
+        const auto d = detect(p, 0);
+        ASSERT_EQ(d.res.items.size(), 1u) << which;
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_EQ(it.filmTypeId, c.type) << which;
+        EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") == it.reasons.end())
+            << which;
+        if (c.black) {
+            EXPECT_LT(it.confidence, 0.6);
+            continue;
+        }
+        EXPECT_GE(it.confidence, 0.8) << which;
+        const Vec2 middle{a.cx, a.cy};
+        const double t = c.angle * kPi / 180;
+        for (const Vec2& q : it.outer.quad.p) {
+            const Vec2 r = q - middle; // turned back upright
+            const double x = std::abs(std::cos(t) * r.x + std::sin(t) * r.y),
+                         y = std::abs(-std::sin(t) * r.x + std::cos(t) * r.y);
+            EXPECT_NEAR(x, c.w / 2 * pxPerMm(s), 5.0) << which;
+            EXPECT_NEAR(y, c.h / 2 * pxPerMm(s), 5.0) << which;
         }
     }
 }

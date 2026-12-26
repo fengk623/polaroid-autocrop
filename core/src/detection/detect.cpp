@@ -2014,8 +2014,9 @@ void blurApprox(cv::ImageF& im, double sigma) {
 
 /// #97: the print's outline from the steepest step of lightness across each side of a first guess. The
 /// guess comes from blurred detail, which spills over the print's edge into drop shadows; the print's own
-/// edge is the sharpest step near it.
-std::optional<Quad> snapToSteps(const cv::ImageF& L, const cv::RotRect& guess) {
+/// edge is the sharpest step near it. `brightInside`: only steps up into the guess count (#131: a bright card
+/// on a narrow strip of dark ground; the step from the strip to a white margin behind it is the steeper one).
+std::optional<Quad> snapToSteps(const cv::ImageF& L, const cv::RotRect& guess, bool brightInside) {
     const auto sample = [&](Vec2 p) {
         const double x = std::clamp(p.x - 0.5, 0.0, static_cast<double>(L.w - 1));
         const double y = std::clamp(p.y - 0.5, 0.0, static_cast<double>(L.h - 1));
@@ -2037,7 +2038,8 @@ std::optional<Quad> snapToSteps(const cv::ImageF& L, const cv::RotRect& guess) {
             const Vec2 base = a + (b - a) * (0.1 + 0.8 * k / 63.0);
             double bestStep = 0, bestO = 0;
             for (double o = -reach; o <= reach; o += 0.5) {
-                const double step = std::abs(sample(base + n * (o + 1.0)) - sample(base + n * (o - 1.0)));
+                const double up = sample(base + n * (o - 1.0)) - sample(base + n * (o + 1.0));
+                const double step = brightInside ? up : std::abs(up);
                 if (step > bestStep) {
                     bestStep = step;
                     bestO = o;
@@ -2069,7 +2071,7 @@ struct SharpCard {
 /// the print is sharp and the background is not: the print is the one sharp, card-shaped area away from the
 /// image edges. Scans and phone photos have sharp detail at their edges and are left alone.
 std::optional<SharpCard> finishCard(const cv::ImageF& L, const cv::RotRect& guess, int64_t f, int proxyScale,
-                                    const LabImage& lab, double aspectTol);
+                                    const LabImage& lab, double aspectTol, bool brightInside);
 
 /// The proxy's lightness reduced to at most 1200 px (factor `f`).
 cv::ImageF reducedLightness(const LabImage& lab, int64_t& f) {
@@ -2114,10 +2116,21 @@ std::optional<SharpCard> findBrightCard(const LabImage& lab, int proxyScale) {
         for (size_t i = 0; i < m.v.size(); ++i)
             m.v[i] = L.v[i] > thr ? 1 : 0;
         cv::openMask(m, static_cast<int>(std::max<int64_t>(2, std::min(w, h) / 60)));
+        std::vector<int32_t> labels;
+        // #131: what reaches the image's edge is not the card. A bright margin all round it goes before gaps
+        // and holes are filled: the card on the dark ground inside it would become part of the margin.
+        {
+            const auto all = cv::connectedComponents(m, labels);
+            std::vector<char> atEdge(all.size() + 1, 0);
+            for (const auto& c : all)
+                atEdge[static_cast<size_t>(c.label)] =
+                    c.x0 < margin || c.y0 < margin || c.x1 >= w - margin || c.y1 >= h - margin;
+            for (size_t i = 0; i < m.v.size(); ++i)
+                if (m.v[i] && atEdge[static_cast<size_t>(labels[i])]) m.v[i] = 0;
+        }
         cv::closeMask(m,
                       static_cast<int>(std::max<int64_t>(2, std::min(w, h) / 80))); // a smudge on the frame
         cv::fillHoles(m);
-        std::vector<int32_t> labels;
         const auto comps = cv::connectedComponents(m, labels);
         for (const auto& c : comps) {
             if (c.area <= bestArea) continue;
@@ -2145,7 +2158,7 @@ std::optional<SharpCard> findBrightCard(const LabImage& lab, int proxyScale) {
                     }
                 if (hit < 0.7 * n) continue;
             }
-            if (auto card = finishCard(L, guess, f, proxyScale, lab, 0.04)) {
+            if (auto card = finishCard(L, guess, f, proxyScale, lab, 0.04, true)) {
                 best = std::move(card);
                 bestArea = c.area;
             }
@@ -2215,14 +2228,14 @@ std::optional<SharpCard> findSharpCard(const LabImage& lab, int proxyScale) {
     if (!card) return std::nullopt;
     const cv::RotRect guess = cv::minAreaRect(cv::convexHull(card->boundaryCorners));
     if (static_cast<double>(card->area) < 0.85 * guess.area()) return std::nullopt;
-    return finishCard(L, guess, f, proxyScale, lab, 0.03);
+    return finishCard(L, guess, f, proxyScale, lab, 0.03, false);
 }
 
 /// The card outline snapped to its lightness steps, the DPI of every film type of its shape (aspect within
 /// `aspectTol`), and its mask at proxy size. `f`: the reduction of `L` from the proxy.
 std::optional<SharpCard> finishCard(const cv::ImageF& L, const cv::RotRect& guess, int64_t f, int proxyScale,
-                                    const LabImage& lab, double aspectTol) {
-    const auto outline = snapToSteps(L, guess);
+                                    const LabImage& lab, double aspectTol, bool brightInside) {
+    const auto outline = snapToSteps(L, guess, brightInside);
     if (!outline) return std::nullopt;
     const cv::RotRect r = cv::minAreaRect(cv::convexHull({outline->p.begin(), outline->p.end()}));
     SharpCard out;
@@ -2255,12 +2268,12 @@ bool hasTypedPrint(const DetectionResult& r) {
 /// #97: when nothing of a film type was found, look for one sharp print on a blurred background.
 /// `sa` is stage A of this proxy; it receives the found print's mask, so it is of no use to other passes
 /// after. `type`: the film type that another reading gave, which wins between two that fit as well.
-std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const Proxy& proxy,
-                                                         const DetectParams& params,
-                                                         const CancelToken& cancel, StageA& sa,
-                                                         const std::string& type = {}) {
+/// `brightOnly`: only the bright card on a dark ground is looked for.
+std::optional<Result<DetectionResult>>
+sharpCardFallback(ImageSource& src, const Proxy& proxy, const DetectParams& params, const CancelToken& cancel,
+                  StageA& sa, const std::string& type = {}, bool brightOnly = false) {
     if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
-    auto card = findSharpCard(sa.lab, proxy.scale);
+    auto card = brightOnly ? std::nullopt : findSharpCard(sa.lab, proxy.scale);
     if (!card) card = findBrightCard(sa.lab, proxy.scale); // #115: a re-photographed print
     if (!card) return std::nullopt;
     sa.sharpMask = std::move(card->mask);
@@ -2302,18 +2315,31 @@ std::optional<Result<DetectionResult>> sharpCardFallback(ImageSource& src, const
 } // namespace
 
 namespace {
-/// One sure print of a film type, its picture area found where the type has it, away from the file's border.
-bool cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
-    if (d.items.size() != 1) return false;
+/// How well a reading shows one print of a film type away from the file's border.
+enum class InsideCard {
+    no,
+    placed, ///< with as much margin on all four sides, its picture area placed by the film type (#131: a
+            ///< black-frame print on a white margin, whose dark picture does not show; a white frame around a
+            ///< picture that was taken for a card is wider below)
+    sure    ///< its picture area found where the type has it
+};
+InsideCard cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
+    if (d.items.size() != 1) return InsideCard::no;
     const DetectedItem& it = d.items[0];
-    if (it.filmTypeId.empty() || it.confidence < 0.5) return false;
-    for (const char* unsure :
-         {"inner_prior_fallback", "inner_circle_prior", "refine_residual", "print_fills_scan"})
-        if (std::find(it.reasons.begin(), it.reasons.end(), unsure) != it.reasons.end()) return false;
+    const auto says = [&](const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+    };
+    if (it.filmTypeId.empty() || says("refine_residual") || says("print_fills_scan")) return InsideCard::no;
     const RectD b = boundsOf(it.outer);
-    const double away = 0.01 * static_cast<double>(std::min(info.width, info.height));
-    return b.x0 > away && b.y0 > away && b.x1 < static_cast<double>(info.width) - away &&
-           b.y1 < static_cast<double>(info.height) - away;
+    const auto [least, most] = std::minmax(
+        {b.x0, b.y0, static_cast<double>(info.width) - b.x1, static_cast<double>(info.height) - b.y1});
+    const double shortSide = static_cast<double>(std::min(info.width, info.height));
+    if (least <= 0.01 * shortSide) return InsideCard::no;
+    if (it.confidence >= 0.5 && !says("inner_prior_fallback") && !says("inner_circle_prior"))
+        return InsideCard::sure;
+    return it.confidence >= 0.3 && least > 0.02 * shortSide && most - least < 0.1 * most + 2.0
+               ? InsideCard::placed
+               : InsideCard::no;
 }
 
 Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
@@ -2435,18 +2461,26 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
             s && (!*s || probeScore(**s) > probeScore(*r)))
             return std::move(*s);
     // #131: a card on a background of its own (a photo of a card, set into a margin) is not the whole file
-    if (r->items.size() == 1 && says(r->items[0], "print_fills_scan"))
-        if (auto s = sharpCardFallback(src, proxy, params, cancel, pre, r->items[0].filmTypeId)) {
-            if (!*s && s->error().code == Errc::cancelled) return std::move(*s);
-            if (*s && cardInsideTheFile(**s, info)) return std::move(*s);
-        }
+    if (r->items.size() == 1 && says(r->items[0], "print_fills_scan")) {
+        std::optional<DetectionResult> placed;
+        for (const bool brightOnly : {false, true})
+            if (auto s =
+                    sharpCardFallback(src, proxy, params, cancel, pre, r->items[0].filmTypeId, brightOnly)) {
+                if (!*s && s->error().code == Errc::cancelled) return std::move(*s);
+                const InsideCard card = *s ? cardInsideTheFile(**s, info) : InsideCard::no;
+                if (card == InsideCard::sure) return std::move(*s);
+                if (card == InsideCard::placed && !placed) placed = std::move(**s);
+            }
+        if (placed) return std::move(*placed);
+    }
     return r;
 }
 /// #137: a first box a few % too large (a colour frame on a dark margin) settled the resolution and the type
 /// (a Polaroid 600 read as Instax Wide at 258 dpi for its 244 dpi tag; at any other tag the same). The
 /// refined box is the card; when its shape is that of one card size (aspect within 0.6 %) and not of the type
 /// chosen (2 % off), the pass at the resolution that card implies is run without rescaling and kept when it
-/// finds a card of that size with as much confidence. Returns no result when nothing changes.
+/// finds a card of that size with as much confidence. The same with the type that the picture's place shows,
+/// when the resolution is not known (#131). Returns no result when nothing changes.
 Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Proxy& proxy,
                                                       const DetectParams& params, const CancelToken& cancel,
                                                       const DetectionResult& r) {
@@ -2464,25 +2498,53 @@ Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Pr
     const auto aspectOf = [](const FilmType& t) {
         return std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
     };
-    const FilmType* card = nullptr;
-    for (const FilmType& t : builtinFilmTypes()) {
-        if (std::abs(aspectOf(t) / aspect - 1.0) > 0.006) continue;
-        if (t.id == it.filmTypeId) return std::optional<DetectionResult>{}; // the chosen type has this shape
-        if (card &&
-            (std::abs(card->widthMm - t.widthMm) > 0.5 || std::abs(card->heightMm - t.heightMm) > 0.5))
-            return std::optional<DetectionResult>{}; // two card sizes have this shape
-        if (!card) card = &t;
-    }
+    const auto shaped = [&]() -> const FilmType* {
+        const FilmType* card = nullptr;
+        for (const FilmType& t : builtinFilmTypes()) {
+            if (std::abs(aspectOf(t) / aspect - 1.0) > 0.006) continue;
+            if (t.id == it.filmTypeId) return nullptr; // the chosen type has this shape
+            if (card &&
+                (std::abs(card->widthMm - t.widthMm) > 0.5 || std::abs(card->heightMm - t.heightMm) > 0.5))
+                return nullptr; // two card sizes have this shape
+            if (!card) card = &t;
+        }
+        for (const FilmType& t : builtinFilmTypes())
+            if (t.id == it.filmTypeId && std::abs(aspectOf(t) / aspect - 1.0) < 0.02) return nullptr;
+        return card;
+    };
+    // #131: without a resolution, card sizes of nearly the same shape (Instax Square, Polaroid 600) are told
+    // apart by where the picture sits, once it was found
+    DetectedItem retyped = it;
+    const auto laidOut = [&]() -> const FilmType* {
+        if (std::none_of(r.warnings.begin(), r.warnings.end(), [](const std::string& w) {
+                return w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
+            }))
+            return nullptr;
+        for (const char* placed : {"inner_prior_fallback", "inner_circle_prior", "inner_asymmetric"})
+            if (std::find(it.reasons.begin(), it.reasons.end(), placed) != it.reasons.end()) return nullptr;
+        // a real Polaroid 600 misses its own layout by 4.2, an Instax Square's by 7.5
+        detail::typeByLayout(retyped, {src.info().width, src.info().height}, 5.0);
+        if (retyped.filmTypeId == it.filmTypeId) return nullptr;
+        for (const FilmType& t : builtinFilmTypes())
+            if (t.id == retyped.filmTypeId && std::abs(aspectOf(t) / aspect - 1.0) < 0.03) return &t;
+        return nullptr;
+    };
+    const FilmType* card = laidOut();
+    const bool sameOutline = card != nullptr; // only the type and the resolution are others
+    if (!card) card = shaped();
     if (!card) return std::optional<DetectionResult>{};
-    for (const FilmType& t : builtinFilmTypes())
-        if (t.id == it.filmTypeId && std::abs(aspectOf(t) / aspect - 1.0) < 0.02)
-            return std::optional<DetectionResult>{};
     DetectParams p = params;
     p.dpiOverride = 0.5 *
                     (longPx / std::max(card->widthMm, card->heightMm) +
                      shortPx / std::min(card->widthMm, card->heightMm)) *
                     25.4;
-    auto t = detectWithDpi(src, proxy, p, cancel, {}, nullptr, false, true);
+    auto t = sameOutline ? Result<DetectionResult>(r)
+                         : detectWithDpi(src, proxy, p, cancel, {}, nullptr, false, true);
+    if (t && sameOutline) {
+        t->items[0] = std::move(retyped);
+        t->dpiUsed = p.dpiOverride;
+        std::erase_if(t->warnings, [](const std::string& w) { return w.rfind("dpi_", 0) == 0; });
+    }
     if (!t) {
         if (t.error().code == Errc::cancelled) return t.error();
         return std::optional<DetectionResult>{};

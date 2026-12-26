@@ -874,7 +874,7 @@ bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>&
     return in.size() >= 2 && sum > 0.3 * whole;
 }
 
-void typeByLayout(DetectedItem& it, SizeI photo) {
+void typeByLayout(DetectedItem& it, SizeI photo, double within) {
     if (it.outer.kind != ShapeKind::quad || it.inner.kind != ShapeKind::quad) return;
     const Quad &q = it.outer.quad, &picture = it.inner.quad;
     const auto shown = rectifiedAspect(q, photo);
@@ -916,7 +916,7 @@ void typeByLayout(DetectedItem& it, SizeI photo) {
         it.confidence = 0.7;
         it.reasons.emplace_back("film_type_uncertain");
     }
-    if (type->id == it.filmTypeId || best > 3.0 || next < best + 3.0) return;
+    if (type->id == it.filmTypeId || best > within || next < best + 3.0) return;
     it.filmTypeId = type->id;
     it.upright = (4 - quarterTurns) % 4;
 }

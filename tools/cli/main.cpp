@@ -164,7 +164,7 @@ fk::Result<fk::GlareMarks> glareMarksFrom(const Args& a, const fk::ImageInfo& sc
         fk::Ellipse e;
         int end = 0;
         if (std::sscanf(place.c_str(), "%lf,%lf,%lf,%lf %n", &e.c.x, &e.c.y, &e.rx, &e.ry, &end) != 4 ||
-            static_cast<size_t>(end) != place.size())
+            static_cast<size_t>(end) != place.size() || !std::isfinite(e.c.x + e.c.y + e.rx + e.ry))
             return wrong("--glare-at takes x,y,rx,ry[;x,y,rx,ry…] in scan pixels");
         if (!fk::isValid(fk::Shape::fromEllipse(e))) return wrong("--glare-at: the radii must be above 0");
         if (e.c.x < 0 || e.c.y < 0 || e.c.x > static_cast<double>(scan.width) ||
@@ -173,9 +173,15 @@ fk::Result<fk::GlareMarks> glareMarksFrom(const Args& a, const fk::ImageInfo& sc
         marks.places.push_back(e);
     }
     if (marks.empty()) return wrong("--glare-at takes x,y,rx,ry[;x,y,rx,ry…] in scan pixels");
-    const double percent = a.num("glare-strength", 100 * marks.strength);
-    if (!(percent >= 0 && percent <= 100)) return wrong("--glare-strength takes 0 to 100");
-    marks.strength = percent / 100;
+    if (a.has("glare-strength")) {
+        const std::string text = a.get("glare-strength", "");
+        double percent = 0;
+        int end = 0;
+        if (std::sscanf(text.c_str(), "%lf%n", &percent, &end) != 1 ||
+            static_cast<size_t>(end) != text.size() || !(percent >= 0 && percent <= 100))
+            return wrong("--glare-strength takes 0 to 100");
+        marks.strength = percent / 100;
+    }
     return marks;
 }
 
