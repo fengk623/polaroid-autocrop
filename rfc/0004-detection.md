@@ -6,7 +6,10 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
 1. Proxy: exact box filter while streaming rows; factor `s = ceil(longSide / target)` (target 3000);
    float RGB in [0,1] of the encoded values (grey replicated).
 2. Background model: median of a 2 % border band, then a 2nd-order polynomial surface (L, a, b) fitted to
-   background-classified pixels (two iterations) absorbs uneven lighting; σ_bg = MAD of ΔE on background.
+   background-classified pixels (two iterations) absorbs uneven lighting; σ_bg = MAD of ΔE on background. ΔE up to
+   max(3σ + 3, 6) counts as background; when σ comes out above 0.9, the fit is repeated with 6 at most, and kept when
+   that shows a calm ground (σ < 1 and < 0.75 of the first): a JPEG's coarse colours otherwise let pale frames on
+   white (ΔE 7 to 9) into the model (#138). Grounds with a real texture stay above 1.1 there.
 3. Distance: CIE76 ΔE in approximate Lab (sRGB assumption only for detection) to the local background.
 4. Hysteresis mask. Strong: ΔE > max(6σ_bg + 3, min(Otsu, 20)), opened (≈ 0.3 mm). Weak:
    ΔE > max(3.5σ_bg + 1.5, 2.5), closed (≈ 0.6 mm) then opened with ≈ 1 mm (frames are ≥ 4 mm wide; dust and
@@ -208,13 +211,12 @@ merged; it only decides the `count_mismatch` warning.
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
   implies. A reading is kept when all its prints are of that type and more pictures are found, or as many and surer.
 - **Grain**: when a print is unsure (below 0.8) or none is found, and half of the neighbouring proxy pixels differ by
-  more than 1 of 255 or the file is at most 1000 px long (JPEG blocks do the same, #167), or the ground's noise is
-  above 1.2 (a JPEG's coarse colours: the background model then takes pale frames on white for ground, 1.6 to 1.9 in
-  copies of img20260702_0001, at most 1.4 in scans that are read well), the search runs again on a proxy averaged
-  twice over 3 × 3 pixels (not when the search at an angle found a print of 0.5 or more: its result is taken anyway).
-  It counts when the summed confidence is at least 0.5 higher; the scale check above follows on the chosen proxy.
-  Large files are averaged by the proxy itself. Measured on 48 made-up files (1100 to 2100 px, noise of 3 levels, 120
-  prints): 95 right and sure, 25 without it; 702 other files: one changed, for the better.
+  more than 1 of 255 or the file is at most 1000 px long (JPEG blocks do the same, #167; and does not show one sure
+  print with its picture in place), the search runs again on a proxy averaged twice over 3 × 3 pixels (not when the
+  search at an angle found a print of 0.5 or more: its result is taken anyway). It counts when the summed confidence
+  is at least 0.5 higher; the scale check above follows on the chosen proxy. Large files are averaged by the proxy
+  itself. Measured on 48 made-up files (1100 to 2100 px, noise of 3 levels, 120 prints): 95 right and sure, 25 without
+  it; 702 other files: one changed, for the better.
 - **A single print inside a margin** that was read as the whole file is looked for once more: the sharp card, then the
   bright card on a strip of dark ground, whose edge is the step up to it, not the steeper one from the margin (#131).
 
