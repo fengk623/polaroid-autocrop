@@ -332,6 +332,49 @@ bool plainMargins(const LabImage& lab, const Quad& picture, const Quad& card) {
     return !all.empty() && cv::quantile(all, 0.95) - cv::quantile(all, 0.05) <= 45.0;
 }
 
+/// Whether a card goes on past one of its ends to the photo's border (#144): beyond both corners of that end
+/// the margin is still the same paper, with something else beside it, all the way. The end is then a line
+/// across the picture, and the photo shows only a part of the card.
+bool goesOnToTheBorder(const LabImage& lab, const Quad& picture, const Quad& card) {
+    const double w = static_cast<double>(lab.w), h = static_cast<double>(lab.h);
+    const double size = std::sqrt(area(Shape::fromQuad(card)));
+    const auto colour = [&](Vec2 p) {
+        std::array<double, 3> sum{};
+        for (const Vec2 d : {Vec2{0, 0}, Vec2{1, 0}, Vec2{-1, 0}, Vec2{0, 1}, Vec2{0, -1}}) {
+            float v[3];
+            sampleLab(lab, {std::clamp(p.x + d.x, 0.0, w - 1), std::clamp(p.y + d.y, 0.0, h - 1)}, v);
+            for (size_t c = 0; c < 3; ++c)
+                sum[c] += v[c] / 5.0;
+        }
+        return sum;
+    };
+    const auto apart = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    };
+    // from corner `from` of the card along the side that ends in corner `to`
+    const auto paperAfter = [&](size_t from, size_t to) {
+        const Vec2 along = (card.p[to] - card.p[from]) * (1.0 / norm(card.p[to] - card.p[from]));
+        Vec2 in = picture.p[to] - card.p[to];
+        in = in - along * dot(in, along); // across the margin, to the picture
+        const double margin = norm(in);
+        if (margin < 3 || margin > 0.2 * size) return false;
+        const std::array<double, 3> paper = colour(card.p[to] - along * (0.06 * size) + in * 0.5);
+        int seen = 0, same = 0;
+        for (double d = std::max(2.0, 0.01 * size); d < 0.6 * size; d += std::max(1.0, 0.01 * size)) {
+            const Vec2 mid = card.p[to] + along * d + in * 0.5, beside = mid - in;
+            if (mid.x < 1 || mid.y < 1 || mid.x > w - 2 || mid.y > h - 2)
+                return seen >= 3 && same >= 0.9 * seen;
+            const std::array<double, 3> here = colour(mid);
+            ++seen;
+            same += apart(here, paper) < 8.0 && apart(here, colour(beside)) > 12.0;
+        }
+        return false; // the border is not near: whatever goes on there is not this card
+    };
+    for (size_t s = 0; s < 4; ++s) // the end between corners s and s + 1
+        if (paperAfter((s + 3) % 4, s) && paperAfter((s + 2) % 4, (s + 1) % 4)) return true;
+    return false;
+}
+
 /// A card placed around a picture area: its film type is the one whose layout fits.
 struct PlacedCard {
     Quad picture{}, outline{};
@@ -1012,8 +1055,12 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
         DetectedItem& it = out[i];
         if (fromPicture[i] || it.inner.kind != ShapeKind::quad) continue;
         const Mat3 back = Mat3::scale(1.0 / proxyScale, 1.0 / proxyScale);
-        if (plainMargins(lab, transformShape(it.inner, back).quad, transformShape(it.outer, back).quad))
+        const Quad picture = transformShape(it.inner, back).quad, card = transformShape(it.outer, back).quad;
+        if (goesOnToTheBorder(lab, picture, card)) {
+            it.confidence = 0;
             continue;
+        }
+        if (plainMargins(lab, picture, card)) continue;
         it.confidence = it.confidence < 0.3 ? 0.0 : std::min(it.confidence, 0.45);
     }
     // #143: one outline around several prints (stripes of the table join them) is not a print
@@ -1050,6 +1097,14 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
                 return contains(k.outer, centroid(out[i].outer)) || contains(out[i].outer, centroid(k.outer));
             }))
             kept.push_back(std::move(out[i]));
+    // #142: an outline that is a little too large must not make one of many small prints a sure one
+    const auto small = [&](const DetectedItem& it) { return longestSide(it) < kSmallPrintPx; };
+    if (2 * std::count_if(kept.begin(), kept.end(), small) > static_cast<int64_t>(kept.size()))
+        for (DetectedItem& it : kept)
+            if (!small(it) && longestSide(it) < 1.15 * kSmallPrintPx) {
+                it.confidence = std::min(it.confidence, 0.55);
+                it.reasons.emplace_back("film_type_uncertain");
+            }
     return kept;
 }
 

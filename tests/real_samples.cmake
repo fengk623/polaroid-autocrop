@@ -37,14 +37,24 @@
 # photo-white-table-1: one of them made up on a white table with a soft shadow, at an angle: the outline follows the
 # card, not the shadow, which made it an Instax Square (#145, #150).
 # photo-cut-picture-2304: the same prints on black, the last one's picture cut by the lower border: what is left of it
-# looks like an Instax Wide and is not sure (#144; "lastunsure" = with --perspective, the last one below 0.6).
+# looks like an Instax Wide and is left out, like the two beside it (#144).
 # photo-corner-cut-1045: one print on black, a corner of its paper outside the photo, its picture complete (#154).
+# photo-cut-picture-2304x2523: nine of them on black (the picture with a person pixelated), the last three cut by the
+# lower border: the end of what looks like an Instax Wide is a line across a picture, and the paper goes on to the
+# border on both sides of it: left out (#144).
+# photo-small-cards-1800: prints of 285 px on wood (a person pixelated): one outline comes out 7 % too large, and is
+# no surer of its film type than the others ("allunsure" = with --perspective, every print below 0.6; #142).
+# synthetic-six-black-mini-200dpi: fixture scan (seed 29, no. 24), six black Instax Mini on black: the sixth is not
+# found, and no part of it is taken for a print at an angle (#142).
 # patterned-491-1400: the pattern's edge beside the card's is no bent side (#155; "straight" = with --perspective,
 # not at an angle).
 set(cases
+  "photo-cut-picture-2304x2523.jpg|6|polaroid_600|anyangle"
+  "photo-small-cards-1800.jpg|14|-|allunsure"
+  "synthetic-six-black-mini-200dpi.jpg|4|-|anyangle"
   "patterned-491-1400.jpg|1|polaroid_round|straight"
   "photo-corner-cut-1045.jpg|1|polaroid_600|cutoff"
-  "photo-cut-picture-2304.jpg|6|polaroid_600|lastunsure"
+  "photo-cut-picture-2304.jpg|5|polaroid_600|anyangle"
   "photo-white-table-1.jpg|1|polaroid_600|persp"
   "photo-border-nine-1807.jpg|6|polaroid_600|anyangle"
   "phone-wood-3p-a-2k.jpg|3|polaroid_600|persp"
@@ -83,7 +93,7 @@ foreach(c IN LISTS cases)
   list(GET parts 0 file)
   list(GET parts 1 want)
   set(flags "")
-  if(c MATCHES "(persp|cutoff|anyangle|lastunsure|straight)$")
+  if(c MATCHES "(persp|cutoff|anyangle|allunsure|straight)$")
     set(flags "--perspective")
   endif()
   execute_process(COMMAND "${FKCLI}" detect "${DATA}/${file}" --expected 0 ${flags} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
@@ -133,12 +143,14 @@ foreach(c IN LISTS cases)
         message(FATAL_ERROR "${file}: not recognised as photographed at an angle")
       endif()
     endif()
-    if(check STREQUAL "lastunsure")
+    if(check STREQUAL "allunsure")
       math(EXPR last "${n} - 1")
-      string(JSON confidence GET "${out}" items ${last} confidence)
-      if(NOT confidence LESS 0.6)
-        message(FATAL_ERROR "${file}: a cut-off print is sure (${confidence})")
-      endif()
+      foreach(k RANGE ${last})
+        string(JSON confidence GET "${out}" items ${k} confidence)
+        if(NOT confidence LESS 0.6)
+          message(FATAL_ERROR "${file}: a small print is sure (${confidence})")
+        endif()
+      endforeach()
     endif()
     if(check STREQUAL "straight")
       string(JSON reasons GET "${out}" items 0 reasons)

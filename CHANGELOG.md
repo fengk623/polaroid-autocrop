@@ -185,7 +185,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   found (#154), and fewer cut-off pictures pass for a sure print of another film type (#144).
 - With perspective correction on, many small prints in one photo are found (#142): of 30 to 50 prints on a table in
   a 12 MP photo about nine in ten, before about four in ten. A print less than 290 px long is marked as having an
-  uncertain film type.
+  uncertain film type, and so is a slightly longer one among them.
+- With perspective correction on, a part of a print that was not found is no longer returned as a small print of its
+  own on a straight scan (#142).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).
 - A scan of four prints whose resolution tag is 2 to 2.7 times too high gives four prints, not one big one (#138).

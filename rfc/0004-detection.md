@@ -140,7 +140,9 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
 5. **What is not a print** (#141, #143). Dropped: an outline around two or more prints; the picture area of a
    print found straight on, or of a card placed around it; with a trusted resolution that fits a sure print, a card more than 10 % off its film
-   type's size; a card more than 2.5 times smaller than the prints beside it. A ring that is not plain paper
+   type's size; a card more than 2.5 times smaller than the prints beside it; where three or more
+   prints lie square to the camera, one at an angle below 0.5 that covers less than 0.3 of what they do (a straight
+   scan with a print that was not found, #142). A ring that is not plain paper
    gives 0.45 at most. Without a trusted tag, a reading of 0.8 with nothing in doubt also replaces a surer one
    of another film type with the same outline.
 
@@ -148,7 +150,9 @@ A print is returned only when its picture is complete in the photo (Scott, 2026-
 gets `frame_cut_off`: the outline is where the film type puts it (0.55 when a whole side is outside) and the app
 draws only the picture's box, and "full print" exports only the picture (`outlineEstimated`, until the outline is
 edited). This holds for the prints of the passes above too: one whose outline and picture
-reach the photo's border, or whose picture was only placed, not found, is left out (#144). A print at an angle right
+reach the photo's border, or whose picture was only placed, not found, is left out (#144). So is a part of a card
+that ends short of the border: beyond both corners of one end the margin goes on as the same paper (ΔE < 8, with
+something else beside it, ΔE > 12) all the way to the border, so that end is a line across the picture. A print at an angle right
 at the border that alone has another film type than two or more sure ones, all of one type, gives 0.45: it may be the
 visible part of a card. A print not at an angle gives the same if all the sure ones are, and so does a cut-off card
 whose picture's margins do not fit its film type (`inner_asymmetric`).

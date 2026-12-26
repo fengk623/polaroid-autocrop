@@ -2504,6 +2504,19 @@ void dropFarTooSmall(std::vector<DetectedItem>& items) {
         return s > 0 && s * 2.5 < usual;
     });
 }
+/// #142: where three or more prints lie square to the camera, an unsure one at an angle that covers less than
+/// a third of what they do is a part of something (a straight scan with a print that was not found).
+void dropUnsureParts(std::vector<DetectedItem>& items) {
+    std::vector<double> flat;
+    for (const auto& it : items)
+        if (it.confidence >= 0.35 && !gives(it, "perspective")) flat.push_back(area(it.outer));
+    if (flat.size() < 3) return;
+    std::sort(flat.begin(), flat.end());
+    const double usual = flat[flat.size() / 2];
+    std::erase_if(items, [&](const DetectedItem& it) {
+        return it.confidence < 0.5 && gives(it, "perspective") && area(it.outer) < 0.3 * usual;
+    });
+}
 /// #144: only prints whose picture is complete in the photo are returned, whichever search found them. A
 /// card that runs out of the photo with its picture complete is marked, for only the picture's box to be
 /// shown.
@@ -2606,6 +2619,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
         for (auto& it : r.items)
             detail::typeByLayout(it, {info.width, info.height});
     dropFarTooSmall(r.items);
+    dropUnsureParts(r.items);
     doubtPartsAtTheBorder(r.items, info);
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
