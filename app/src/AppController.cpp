@@ -2918,7 +2918,7 @@ struct AppController::DetectResult {
 };
 
 void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
-                                bool replaceManual, bool perspective) {
+                                bool replaceManual, bool perspective, bool sourceChanged) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     if (pendingRedetect_.erase(scanId)) Q_EMIT redetectReviewChanged(); // a newer detection replaces it
@@ -3040,7 +3040,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             res->det = std::move(*det);
             res->ok = true;
         },
-        [this, res, scanId, snap, replaceManual](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, replaceManual, sourceChanged](const JobOutcome& o) -> JobDone {
             fk::ScanRecord* s = findScan(scanId);
             if (!s || !sameProject(snap)) return JobApply::outdated; // scan removed or project replaced
             detectJobs_.erase(scanId);
@@ -3086,7 +3086,12 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             opt.replaceManual = replaceManual;
             // F17 H2: prints that are not found again are removed only when the user says so
             const fk::RedetectResult plan = fk::mergeRedetection(s->items, res->det.items, opt);
-            if (!plan.removedIds.empty()) {
+            // RFC-0019: choosing the source of a file, perhaps of many at once, replaces what was only
+            // detected
+            const fk::ItemDataSummary& lost = plan.removedData;
+            const bool nothingLost = sourceChanged && !res->det.items.empty() && !lost.hasUserData() &&
+                                     lost.reviewed == 0 && lost.excluded == 0;
+            if (!plan.removedIds.empty() && !nothingLost) {
                 pendingRedetect_[scanId] = {res,
                                             opt,
                                             projectGen_,
@@ -4184,7 +4189,7 @@ void AppController::setCaptureSource(const QStringList& scanIds, const QString& 
     for (const QString& id : scanIds)
         refreshGlare(toStd(id));
     for (const auto& id : detect)
-        startDetect(id, nullptr, false, source == QLatin1String("phone"));
+        startDetect(id, nullptr, false, source == QLatin1String("phone"), true);
 }
 
 void AppController::setPhonePerspective(const QStringList& scanIds, bool corrected) {

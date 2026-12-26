@@ -223,7 +223,8 @@ Detecting a scan again never rebuilds its prints blindly (`fk/redetect.hpp`, `me
   (`docs/project-format.md` explains why).
 - Prints not found again are reported with what they carry (`ItemDataSummary`: ratings, picks, labels, manual
   order, exports, relinks, final outputs, strokes, hand-edited boundaries and hand turns); the app removes them
-  only after the user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel").
+  only after the user chose "Remove" (or keeps them with "Keep them", or discards the new result with "Cancel"). Choosing a file's photo source asks only when
+  those prints carry something of the user's (RFC-0019).
 - New detections get new ids and the smallest index not used by a kept print nor by a removed print that was
   exported (export file names carry the index, and relinking by file name uses it). Indices may therefore have
   gaps; the format is unchanged.

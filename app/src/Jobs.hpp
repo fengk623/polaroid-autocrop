@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QThreadPool>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -94,7 +95,8 @@ class JobRunner : public QObject {
     Q_INVOKABLE void cancel(int id);
     void cancelAll();
     bool busy() const;
-    /// Jobs queued or running (FK-001: replacing the project cancels them).
+    /// Jobs queued or running (FK-001: replacing the project cancels them). One that was cancelled no longer
+    /// counts, also while its work is still winding down: there is nothing left to stop (#165).
     int activeCount() const;
     /// Blocks until every job has finished (shutdown, self-test).
     void waitAll();
@@ -150,6 +152,9 @@ class JobModel : public QAbstractListModel {
         QElapsedTimer timer;
         qint64 finishedMs = -1;
     };
+    static bool underWay(const Row& r) {
+        return r.state == QLatin1String("queued") || r.state == QLatin1String("running");
+    }
     explicit JobModel(QObject* parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(rows_.size()); }
     QVariant data(const QModelIndex& index, int role) const override;
@@ -158,8 +163,12 @@ class JobModel : public QAbstractListModel {
     int activeCount() const {
         int n = 0;
         for (const auto& r : rows_)
-            if (r.state == QLatin1String("queued") || r.state == QLatin1String("running")) ++n;
+            if (underWay(r)) ++n;
         return n;
+    }
+    bool underWay(int id) const {
+        return std::any_of(rows_.begin(), rows_.end(),
+                           [&](const Row& r) { return r.id == id && underWay(r); });
     }
     double overallProgress() const;
     QString summary() const;

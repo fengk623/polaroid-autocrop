@@ -683,6 +683,24 @@ void SelfTest::runTaskSafety(const QString& exportDir, const QString& projectPat
               jobs->finalState(id) == QLatin1String("cancelled") && temps.isEmpty(),
               QStringLiteral("job %1, temp files %2").arg(jobs->finalState(id)).arg(temps.size()));
     }
+    {
+        jobs->setTestDelayMs(300);
+        app_->exportImageAreas({});
+        const int id = jobs->lastJobId();
+        const int running = app_->replaceInfo().value("jobs").toInt();
+        app_->newProject();
+        const bool windingDown = jobs->active(id);
+        const int left = app_->replaceInfo().value("jobs").toInt();
+        app_->waitIdle(300000);
+        jobs->setTestDelayMs(0);
+        check(QStringLiteral("#165 a canceled job is not asked about again while it winds down"),
+              running >= 1 && windingDown && left == 0 && app_->openProject(projectPath),
+              QStringLiteral("running %1, winding down %2, asked about %3")
+                  .arg(running)
+                  .arg(windingDown)
+                  .arg(left));
+        app_->waitIdle(300000);
+    }
 
     // TS4: a job that fails is shown as failed, not done
     {
@@ -4533,6 +4551,7 @@ void SelfTest::runWorkspaces() {
     };
     QMetaObject::invokeMethod(window_, "closeDialogs");
     app_->newProject();
+    app_->waitIdle(300000);
 
     // A1 (UX-05): a new library → import → grid / single → filter and sort → edit → back to the same print
     app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));

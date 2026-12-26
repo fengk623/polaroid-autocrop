@@ -202,6 +202,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Library: several files can be selected in the scans view (Ctrl/⌘ or Shift + click, Select All), so the photo source
   of many files is set at once (#161). The Edit panel's source controls act on the files of all selected prints (#162),
   and files that differ say so instead of showing one file's values (#163).
+- Choosing a file's photo source replaces prints that were only detected without asking about each file; it still asks
+  when prints that are not found again carry anything of yours.
+- Opening a library right after closing a project no longer asks about jobs that were already canceled (#165).
 - A photo of a card with a grey or dark margin around it gives the card, not the whole file (#131).
 - Snap Outer to Edges leaves the box where it is when the print fills the scan; its corners went outside the file,
   further with every snap (#140).

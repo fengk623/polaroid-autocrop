@@ -15,8 +15,9 @@ docs/project-format.md) and never guessed.
 | phone photo | with `DetectParams::perspective` | tried at once; switch | switch |
 
 Choosing scan or copy shot does not detect again, so their results stay exactly as they are. Choosing phone photo detects
-again at once, and so does changing a phone photo back; boundaries set by hand are kept, prints that are not found again
-are asked about, as with "Detect again". The perspective switch of a phone photo only turns the correction of its prints
+again at once, and so does changing a phone photo back; boundaries set by hand are kept. Prints that are not found again
+are asked about, as with "Detect again", when they carry anything of the user's (ratings, edits, exports, a review mark,
+…) or when nothing is found; prints that were only detected make way without a question. The perspective switch of a phone photo only turns the correction of its prints
 on and off (one undo step); its prints are looked for at any angle either way.
 
 ## Reflected light

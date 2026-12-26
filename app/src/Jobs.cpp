@@ -210,7 +210,9 @@ void JobRunner::cancelAll() {
 }
 
 int JobRunner::activeCount() const {
-    return model_->activeCount();
+    return static_cast<int>(std::count_if(jobs_.begin(), jobs_.end(), [&](const auto& j) {
+        return !j->ctx.cancel.cancelled() && model_->underWay(j->id);
+    }));
 }
 
 bool JobRunner::busy() const {

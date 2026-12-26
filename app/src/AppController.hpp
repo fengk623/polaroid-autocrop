@@ -586,8 +586,10 @@ class AppController : public QObject {
     /// ST-U047-1: a library's cached print thumbnails follow an upright turn (or its undo) while the scan's
     /// preview is not in memory: the file's picture is turned, or dropped when it shows other boundaries.
     void followDiskItemThumbs(const fk::ScanRecord& s);
+    /// `sourceChanged`: the file's photo source was just chosen; prints that carry nothing of the user's then
+    /// make way without a question.
     void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
-                     bool replaceManual = false, bool perspective = false);
+                     bool replaceManual = false, bool perspective = false, bool sourceChanged = false);
     /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
     bool canEdit();
     // ---- F17 H2: identity-preserving re-detection ----

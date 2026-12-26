@@ -396,7 +396,14 @@ void SelfTest::runCaptureSource() {
     const auto leftmost =
         std::min_element(scan().items.begin(), scan().items.end(),
                          [&](const auto& l, const auto& r) { return leftOf(l) < leftOf(r); });
-    const int64_t cut = (leftOf(*leftmost) + fk::boundingRect(leftmost->inner).x) / 2;
+    // a tilted card: between its whole left side and the picture, so that the cut runs through the border
+    // only
+    std::array<double, 4> xs{};
+    for (size_t i = 0; i < xs.size(); ++i)
+        xs[i] = leftmost->outer.quad.p[i].x;
+    std::sort(xs.begin(), xs.end());
+    const double picture = fk::boundsOf(leftmost->inner).x0;
+    const auto cut = static_cast<int64_t>((xs[1] < picture ? xs[1] + picture : xs[0] + picture) / 2);
     fk::ImageInfo info;
     const auto whole = fk::readImageFile(toPath(scan_), &info);
     const QString path = QDir(dir_).filePath(QStringLiteral("cut-off.png"));
@@ -415,12 +422,47 @@ void SelfTest::runCaptureSource() {
     app_->waitIdle(300000);
     if (written) app_->importScans({QUrl::fromLocalFile(path)});
     app_->waitIdle(300000);
-    if (!app_->project().scans.empty()) app_->setCaptureSource({toQ(scan().scanId)}, QStringLiteral("phone"));
-    settle();
+    // a print that the new detection does not find: gone without a question while nobody touched it
+    const auto misplace = [&](int rating) {
+        auto& it = const_cast<fk::ItemRecord&>(scan().items.front()); // as a wrong detection would leave it
+        it.outer = fk::Shape::fromQuad(fk::rectQuad(1, 1, 21, 21));
+        it.inner = fk::Shape::fromQuad(fk::rectQuad(4, 4, 18, 18));
+        it.library.rating = rating;
+        return it.itemId;
+    };
+    if (!app_->project().scans.empty() && !scan().items.empty()) {
+        const QStringList file{toQ(scan().scanId)};
+        const std::string wrong = misplace(0);
+        const auto still = [&] {
+            return std::any_of(scan().items.begin(), scan().items.end(),
+                               [&](const fk::ItemRecord& it) { return it.itemId == wrong; });
+        };
+        app_->setCaptureSource(file, QStringLiteral("phone"));
+        settle();
+        const bool replaced = app_->redetectReview().isEmpty() && !still() && !scan().items.empty();
+        misplace(3);
+        app_->setCaptureSource(file, QString());
+        settle();
+        const bool asked = !app_->redetectReview().isEmpty();
+        app_->resolveRedetection(file.front(), QStringLiteral("remove"));
+        app_->setCaptureSource(file, QStringLiteral("phone"));
+        settle();
+        check(QStringLiteral(
+                  "SOURCE choosing the source replaces untouched prints, and asks about a rated one"),
+              replaced && asked,
+              QStringLiteral("replaced %1, asked %2, %3 prints")
+                  .arg(replaced)
+                  .arg(asked)
+                  .arg(scan().items.size()));
+    }
     QString cutOff;
     if (!app_->project().scans.empty())
         for (const auto& it : scan().items)
             if (fk::outlineEstimated(it)) cutOff = toQ(it.itemId);
+    QStringList found; // for the report
+    if (!app_->project().scans.empty())
+        for (const auto& it : scan().items)
+            found << toQ(it.filmType) + QLatin1Char(' ') + toQ(it.reasons.empty() ? "" : it.reasons.front());
     app_->selectItem(cutOff);
     app_->setSetting(QStringLiteral("rightTab"), 0);
     settle();
@@ -435,10 +477,12 @@ void SelfTest::runCaptureSource() {
         check(QStringLiteral("#147 the outer corners of a card that runs out of the photo are offered with "
                              "the Outer tool only"),
               !cutOff.isEmpty() && hidden && editable,
-              QStringLiteral("cut-off print '%1', hidden %2, with the tool %3")
+              QStringLiteral("cut-off print '%1', hidden %2, with the tool %3; cut at %4, found %5")
                   .arg(cutOff)
                   .arg(hidden)
-                  .arg(editable));
+                  .arg(editable)
+                  .arg(cut)
+                  .arg(found.join(QStringLiteral(", "))));
     }
     app_->newProject();
     app_->waitIdle(300000);
