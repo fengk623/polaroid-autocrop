@@ -15,6 +15,9 @@ Made-up photos and scans that show the findings of the retest of `fkcli detect -
 | cut-picture-19-percent.jpg | crop of a 4-card photo; the left border cuts 19 % of one picture | that card is returned as `instax_mini` 0.60 `touches_scan_edge` |
 | empty-checked-cloth.jpg | an empty red and white checked cloth (25 mm squares), tilted camera | 52211fd: 1 item `instax_square` 0.20; a11bcb6: 33 items `instax_square` 0.20 |
 | slow-96x128.jpg | a 96 x 128 px photo | 0 items after 0.87 s (off: 0.01 s) |
+| border-two-whole-prints.jpg | 46c67c7 retest: four Polaroid 600 on grey, the photo's lower border runs through the pictures of the lower two; the upper two are whole | a11bcb6: the two whole prints `polaroid_600` 0.80; 46c67c7: no `polaroid_600`, five `instax_mini` 0.24 to 0.30 (`touching_split`) |
+| border-nine-prints.jpg | 46c67c7 retest: nine Polaroid 600 on black, the lower border runs through the paper margin of the lowest row | a11bcb6: six `polaroid_600` 0.75 to 0.80; 46c67c7: three `polaroid_600` and four `instax_mini` 0.30 (two whole prints as two halves each) |
+| border-complete-picture.jpg | 46c67c7 retest: the upper border cuts the paper margin of one Polaroid 600, its picture is complete; another print is whole | a11bcb6: both `polaroid_600` 0.80 (the cut one with `frame_cut_off`); 46c67c7: one item |
 
 The `.json` next to a photo has the true card corners in photo px (TL TR BR BL of the upright card).
 
