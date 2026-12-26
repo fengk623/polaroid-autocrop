@@ -36,6 +36,8 @@
 
 namespace fkapp {
 
+struct ExportOutcome;
+
 class AppController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
@@ -603,6 +605,8 @@ class AppController : public QObject {
     void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o);
     QString dataLossText(const fk::ItemDataSummary& d) const;
     /// F17 M12: names the prints of `itemIds` whose scan file is missing (an error notice); returns how many.
+    /// What an export found out only while writing, told once for all its prints.
+    void tellExportNotes(const std::vector<ExportOutcome>& outcomes);
     int reportMissingScans(const std::vector<std::string>& itemIds);
     // ---- F17 H4: undo of a removed scan ----
     struct RemovedScan {

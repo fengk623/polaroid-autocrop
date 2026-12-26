@@ -328,6 +328,28 @@ void SelfTest::runCaptureSource() {
               .arg(back)
               .arg(none));
 
+    // #157: a mark that finds nothing (here: all over the picture) is told after the export
+    {
+        const QVariant folder = app_->settings().value("exportFolder");
+        app_->setSetting(QStringLiteral("exportFolder"), QDir(dir_).filePath(QStringLiteral("glare-export")));
+        QStringList told;
+        const auto nc = connect(app_, &AppController::notification, this,
+                                [&](const QString& text, const QString&) { told << text; });
+        const fk::ItemRecord first = scan().items.front();
+        const fk::RectD b = fk::boundsOf(first.inner);
+        app_->addGlareMark(toStd(ids.front()),
+                           {{(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2}, b.x1 - b.x0, b.y1 - b.y0, 0});
+        app_->exportImageAreas({toQ(first.itemId)}, true);
+        settle();
+        disconnect(nc);
+        app_->clearGlareMarks(ids.front());
+        app_->setSetting(QStringLiteral("exportFolder"), folder);
+        check(QStringLiteral("SOURCE an export says when a marked place has no reflection"),
+              told.filter(QStringLiteral("marked places")).size() == 1 &&
+                  told.join(QLatin1Char(' ')).contains(toQ(first.label)),
+              told.join(QStringLiteral(" | ")));
+    }
+
     app_->setCaptureSource(ids, QStringLiteral("scan"));
     settle();
     check(QStringLiteral("SOURCE marking ends when the file has no Reduce glare any more"),

@@ -5,9 +5,11 @@
 #include "pixel_ops.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <numeric>
+#include <utility>
 
 namespace fk {
 namespace {
@@ -137,6 +139,44 @@ Grid lightFound(const Detail& d) {
     return blurred(light, 1.0);
 }
 
+/// The highest smooth bump that fits under what is lifted inside a mark: 1 = the mark's centre, 0 = its edge.
+/// Reflected light is such a bump. Without this limit a light subject under a generous mark, or a mark
+/// without a reflection, would lose its own light (#157): the dark parts it does have keep the bump low.
+class Bump {
+  public:
+    Bump(const Detail& d, const std::vector<double>& away, double own) {
+        constexpr double kCore = 0.75;  // beyond it the bump is too low to tell its height
+        constexpr double kUnder = 0.10; // share of what is seen that may lie below the bump
+        constexpr double kRoom = 1.2;   // reflections are not exactly this shape
+        for (size_t i = 0; i < kPowers.size(); ++i) {
+            std::vector<std::pair<double, double>> heights; // the height each place allows, its weight
+            double all = 0, seen = 0;
+            for (size_t c = 0; c < away.size(); ++c) {
+                if (away[c] >= kCore) continue;
+                const double part = std::pow(1 - away[c] * away[c], kPowers[i]);
+                heights.emplace_back(std::max(0.0, d.dark[c] - own) / part, d.weight[c] * part);
+                all += heights.back().second;
+            }
+            std::sort(heights.begin(), heights.end());
+            for (const auto& [height, weight] : heights) {
+                height_[i] = kRoom * height;
+                seen += weight;
+                if (seen >= kUnder * all) break;
+            }
+        }
+    }
+    [[nodiscard]] double at(double away) const {
+        double most = 0;
+        for (size_t i = 0; i < kPowers.size(); ++i)
+            most = std::max(most, height_[i] * std::pow(1 - away * away, kPowers[i]));
+        return most;
+    }
+
+  private:
+    static constexpr std::array<double, 3> kPowers{1.5, 3, 6}; // as wide as the mark, narrower, narrow
+    std::array<double, 3> height_{};
+};
+
 /// Reflected light in the places the user marked: what lies above the dark parts right around the mark,
 /// fading out towards its edge. Nothing outside a mark changes; marks that overlap do not add up.
 Grid lightMarked(const Detail& d, const Mat3& toScan, const std::vector<Ellipse>& marks) {
@@ -169,11 +209,12 @@ Grid lightMarked(const Detail& d, const Mat3& toScan, const std::vector<Ellipse>
             }
         const double sigma = std::max(1.0, 0.4 * std::sqrt(static_cast<double>(inside) / std::numbers::pi));
         const Grid sum = blurred(lifted, sigma), known = blurred(weight, sigma);
+        const Bump bump(d, away, own);
         for (size_t c = 0; c < light.size(); ++c) {
             if (away[c] >= 1) continue;
             const auto fade = static_cast<float>(std::min(1.0, 1.15 * (1 - away[c] * away[c])));
-            light[c] =
-                std::max(light[c], 0.95f * std::min(fade * sum[c] / (known[c] + 0.002f), d.dark[c] + 0.02f));
+            const float seen = std::min(fade * sum[c] / (known[c] + 0.002f), d.dark[c] + 0.02f);
+            light[c] = std::max(light[c], 0.95f * std::min(seen, static_cast<float>(bump.at(away[c]))));
         }
     }
     return light;

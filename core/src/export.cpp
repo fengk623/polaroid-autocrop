@@ -191,7 +191,11 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
         if (!glare) {
             std::erase(rep.notExactReasons, kGlareReason);
             rep.frameBitExact = rep.notExactReasons.empty();
-            rep.notes.push_back("no reflected light found");
+            const bool marked =
+                std::any_of(req.glareMarks.begin(), req.glareMarks.end(),
+                            [&](const Ellipse& e) { return contains(*req.reduceGlareIn, e.c); });
+            rep.notes.push_back(marked ? "no reflected light at the marked places"
+                                       : "no reflected light found");
         }
     }
     const double glareCurve = glare ? glareGamma(in) : 1.0;

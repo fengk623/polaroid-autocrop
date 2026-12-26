@@ -149,6 +149,21 @@ bool wantsPrint(const fk::DetectedItem& it, const Args& a) {
            std::find(it.reasons.begin(), it.reasons.end(), "frame_cut_off") == it.reasons.end();
 }
 
+/// --glare-at x,y,rx,ry[;…]; nothing when a place is not written like that.
+std::optional<std::vector<fk::Ellipse>> glareMarksFrom(const Args& a) {
+    std::vector<fk::Ellipse> marks;
+    std::istringstream places(a.get("glare-at", ""));
+    for (std::string place; std::getline(places, place, ';');) {
+        fk::Ellipse e;
+        int end = 0;
+        if (std::sscanf(place.c_str(), "%lf,%lf,%lf,%lf %n", &e.c.x, &e.c.y, &e.rx, &e.ry, &end) != 4 ||
+            static_cast<size_t>(end) != place.size())
+            return std::nullopt;
+        marks.push_back(e);
+    }
+    return marks;
+}
+
 fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const std::filesystem::path& out) {
     fk::ExportRequest r;
     const bool print = wantsPrint(it, a);
@@ -163,17 +178,14 @@ fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const s
     r.write.compression = fk::Compression::lzw;
     r.allowDepthReduction = a.has("allow-8bit");
     if (a.has("reduce-glare") && fk::isValid(it.inner)) r.reduceGlareIn = it.inner;
-    std::istringstream places(a.get("glare-at", ""));
-    for (std::string place; std::getline(places, place, ';');) {
-        fk::Ellipse e;
-        if (std::sscanf(place.c_str(), "%lf,%lf,%lf,%lf", &e.c.x, &e.c.y, &e.rx, &e.ry) == 4)
-            r.glareMarks.push_back(e);
-    }
+    r.glareMarks = glareMarksFrom(a).value_or(std::vector<fk::Ellipse>{});
     r.output = out;
     return r;
 }
 
 int cmdExport(const Args& a) {
+    if (!glareMarksFrom(a))
+        return fail(fk::makeError(fk::Errc::invalid_argument, "--glare-at takes x,y,rx,ry[;x,y,rx,ry…]"));
     auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), true, 0,
                            a.has("perspective"));
     if (!d) return fail(d.error());
@@ -202,6 +214,7 @@ int cmdExport(const Args& a) {
                         {"bits", rep->bits},
                         {"frameBitExact", rep->frameBitExact},
                         {"notExactReasons", rep->notExactReasons},
+                        {"notes", rep->notes},
                         {"seconds", rep->seconds},
                         {"peakAccountedMB", rep->peakAccountedBytes / 1048576.0}});
     }

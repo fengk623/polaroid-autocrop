@@ -45,18 +45,25 @@ the marked places change, in every print:
    its radii). What lies above it inside the mark is reflected light.
 2. It is smoothed over 0.4 of the mark's mean radius, inside the mark only, and fades out towards the edge as
    `min(1, 1.15 (1 − r²))`. Marks that overlap do not add up.
-3. A mark on another print, or one that covers the whole picture (nothing around it to compare with), changes nothing.
+3. It is never more than the highest smooth bump `h (1 − r²)^p` (p = 1.5, 3 or 6) that fits under what is lifted: 10 %
+   of the weighted places may lie below it, and it gets 1.2 of that height. The dark parts a light subject has of its
+   own keep the bump low, so a generous mark on a light subject takes little of the subject's light (#157).
+4. A mark on another print, or one that covers the whole picture (nothing around it to compare with), changes nothing.
 
-Measured with reflections of four sizes and strengths added to 31 real pictures: marks of 1.4 times the reflection's
-size take away 35–46 % of the difference (looking for it: 0–22 %) and 97–100 % of the pictures get closer to the clean
-one. A mark where there is no reflection darkens the picture by 1.3 levels of 255 on average (looking for it: 3.6).
+Measured with reflections of four sizes and strengths added to 31 real pictures, the mark 15 % off centre: marks of 1.5
+times the reflection's size take away 30–39 % of the difference (looking for it: 0–22 %), and 97–100 % of the pictures
+get closer to the clean one; at 2 times 27–42 % (84–100 %), at 3 times 0–34 % (58–97 %). A mark of 0.15 or 0.3 of the
+picture's sides where there is no reflection darkens the marked place by 1.1 or 1.5 levels of 255 (3.0 and 5.2 without
+step 3).
 
 The scan file is never written. `ExportRequest::reduceGlareIn` switches it on for one export; the plan then says
 "reflected light reduced", and the export counts as not bit-exact. When no reflected light is found (< 1 % of white) the
-pixels are copied unchanged and the report says "no reflected light found".
+pixels are copied unchanged and the report says "no reflected light found", or "no reflected light at the marked
+places"; the app tells the latter after the export.
 
 Limits: what is burnt out in the photo stays white; a picture that really is hazier in one part looks the same as one
 with a weak reflection, so the switch is off by default and per file.
 
-Tests: `Export.ReducesReflectedLightInsideThePictureOnly` (found and marked), `Project.CaptureSourceRoundTripsAndIsAbsentByDefault`,
-self-test "source".
+Tests: `Export.ReducesReflectedLightInsideThePictureOnly` (found and marked),
+`Export.AMarkOnALightSubjectKeepsItsOwnLight`, `Project.CaptureSourceRoundTripsAndIsAbsentByDefault`, self-test
+"source".

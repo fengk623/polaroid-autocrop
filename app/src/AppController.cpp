@@ -5523,6 +5523,8 @@ struct ExportJobItem {
     fk::ItemRecord item;
     fk::ExportRequest req;
 };
+} // namespace
+
 struct ExportOutcome {
     std::string itemId;
     bool ok = false;
@@ -5532,9 +5534,23 @@ struct ExportOutcome {
     std::string fullPath;
     std::string regradedSha256; ///< FK-007: graded file graded again (same picture) — new hash to record
     std::optional<fk::MaskParams> mask; ///< UX-08: the mask a real-frame final output was composited with
+    std::string label;
+    std::vector<std::string> notes; ///< ExportReport::notes
 };
 
-} // namespace
+void AppController::tellExportNotes(const std::vector<ExportOutcome>& outcomes) {
+    // what only the export itself can tell; the rest is in the plan shown before it
+    const std::pair<const char*, QString> told[] = {
+        {"no reflected light at the marked places", tr("No reflection found at the marked places: %1")},
+        {"damaged colour profile left out (PNG cannot carry it)",
+         tr("The scan's color profile is damaged and was left out of the PNG file: %1")}};
+    for (const auto& [note, text] : told) {
+        QStringList labels;
+        for (const auto& o : outcomes)
+            if (std::find(o.notes.begin(), o.notes.end(), note) != o.notes.end()) labels << toQ(o.label);
+        if (!labels.isEmpty()) notify(text.arg(labels.join(tr(", "))), QStringLiteral("warning"));
+    }
+}
 
 int AppController::reportMissingScans(const std::vector<std::string>& itemIds) {
     QStringList names;
@@ -5646,10 +5662,13 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 o.ok = true;
                 o.ev = ev;
                 o.record = sc;
+                o.label = w.item.label;
+                o.notes = rep->notes;
                 outcomes->push_back(o);
             }
         },
         [this, outcomes, folder, snap, skipped](const JobOutcome& jo) -> JobDone {
+            tellExportNotes(*outcomes);
             int ok = 0, failed = skipped, unrecorded = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {
@@ -5768,11 +5787,14 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                 } else {
                     o.ok = true;
                     o.fullPath = fk::pathToUtf8(rep->output);
+                    o.label = w.item.label;
+                    o.notes = rep->notes;
                 }
                 outcomes->push_back(o);
             }
         },
         [this, outcomes, folder, snap, skipped](const JobOutcome&) -> JobDone {
+            tellExportNotes(*outcomes);
             int ok = 0, failed = skipped;
             for (const auto& o : *outcomes) {
                 if (o.ok)
