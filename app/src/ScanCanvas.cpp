@@ -800,7 +800,7 @@ void ScanCanvas::drawGlareMarks(QPainter* p) {
     if (tool_ != QLatin1String("glare") || !app_ || pyramid_.empty()) return;
     p->setRenderHint(QPainter::Antialiasing, true);
     QPen pen(accentColor_, 2);
-    for (const fk::Ellipse& e : app_->canvasScan().glareMarks)
+    for (const fk::Ellipse& e : app_->canvasScan().glareMarks.places)
         drawShape(p, fk::Shape::fromEllipse(e), pen, false);
     pen.setDashPattern({4, 3});
     if (marking_) drawShape(p, fk::Shape::fromEllipse(draggedMark()), pen, false);
@@ -814,7 +814,7 @@ void ScanCanvas::finishMark() {
         return;
     }
     if (std::hypot(by.x(), by.y()) >= kSmallestMark) return; // neither a click nor an area
-    const auto marks = app_->canvasScan().glareMarks;
+    const auto marks = app_->canvasScan().glareMarks.places;
     for (size_t i = marks.size(); i-- > 0;)
         if (fk::contains(fk::Shape::fromEllipse(marks[i]), toScan(pressPos_))) {
             app_->removeGlareMark(scan, i);

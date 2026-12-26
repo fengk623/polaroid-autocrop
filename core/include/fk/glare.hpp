@@ -24,7 +24,7 @@ class GlareMap {
     /// reflected light shows, or for a shape that is not valid. `marks` (scan coordinates): the places the
     /// user marked as reflections; empty = look for them.
     static std::optional<GlareMap> fromSamples(const Shape& picture, const std::vector<float>& darkest,
-                                               const std::vector<Ellipse>& marks = {});
+                                               const GlareMarks& marks = {});
 
     /// The reflected light at a point of the scan (linear [0,1]); 0 outside the picture area.
     float at(Vec2 scan) const;
@@ -38,8 +38,8 @@ class GlareMap {
 };
 
 /// Reads the scan at the sample points. `gamma`: see glareGamma.
-Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& picture,
-                                              const std::vector<Ellipse>& marks, const CancelToken& cancel);
+Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& picture, const GlareMarks& marks,
+                                              const CancelToken& cancel);
 /// The exponent that turns the image's values into linear light, near enough for a slowly changing haze.
 double glareGamma(const ImageInfo& info);
 /// Takes the light out of `n` pixels of one row (8 or 16 bits, interleaved; alpha stays as it is). `toScan`

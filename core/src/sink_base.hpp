@@ -35,9 +35,10 @@ class SinkBase : public ImageSink {
 
 /// #156: the profile as libpng takes it. It refuses one that is not as long as its header says (phone photos
 /// have a few bytes behind Apple's Display P3) or, from version 4 on, not a multiple of 4: what follows the
-/// profile is left out and the length made up with zeros. Empty for a damaged
-/// one, which PNG cannot carry (#160).
-std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc);
+/// profile is left out and the length made up with zeros. Empty for one that
+/// libpng does not give back from a file with `channels` samples per pixel: damaged, or made for other pixels
+/// (#160).
+std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc, int channels);
 
 /// U077: true when 16-bit rows (native byte order, `channels` samples per pixel) hold data of at most
 /// about 8 bits per sample: every channel shows at most 256 different values, and at least nine in ten of

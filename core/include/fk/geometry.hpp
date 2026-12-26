@@ -53,6 +53,16 @@ struct Ellipse {
     friend bool operator==(const Ellipse&, const Ellipse&) = default;
 };
 
+/// Places of a photo marked as reflections by the user (RFC-0019), in scan coordinates.
+struct GlareMarks {
+    std::vector<Ellipse> places;
+    /// 0–1. Up to 0.5: that share (doubled) of the reflected light found there. Above: more and more of all
+    /// that lifts the marked place above black, whether or not it looks like a reflection.
+    double strength = 0.5;
+    [[nodiscard]] bool empty() const { return places.empty(); }
+    friend bool operator==(const GlareMarks&, const GlareMarks&) = default;
+};
+
 enum class ShapeKind : int { quad = 0, ellipse = 1 };
 
 struct Shape {

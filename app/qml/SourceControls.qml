@@ -99,6 +99,34 @@ ColumnLayout {
             onClicked: App.clearGlareMarks(App.currentScanId)
         }
     }
+    RowLayout {
+        visible: marks.visible && App.currentScan.glareMarks > 0
+        Layout.fillWidth: true
+        spacing: 8
+        Text {
+            text: qsTr("Strength")
+            font.pixelSize: Theme.fontBody
+            color: Theme.textSecondary
+        }
+        FkSlider {
+            id: strength
+            objectName: "glareStrength"
+            Layout.fillWidth: true
+            from: 0; to: 100; stepSize: 5
+            value: Math.round((App.currentScan.glareStrength ?? 0.5) * 100)
+            onSettled: (v) => App.setGlareStrength(App.currentScanId, v / 100)
+            Accessible.name: qsTr("Glare reduction strength")
+            ToolTip.visible: hovered && !pressed; ToolTip.delay: 600
+            ToolTip.text: qsTr("How much is taken away at the marked places. 50% takes what looks like a reflection, more also darkens places that do not.")
+        }
+        Text {
+            Layout.preferredWidth: 36
+            horizontalAlignment: Text.AlignRight
+            text: Math.round(strength.value) + "%"
+            font.pixelSize: Theme.fontBody
+            color: Theme.textPrimary
+        }
+    }
     Text {
         objectName: "sourceAppliesTo"
         visible: controls.scanIds.length > 1

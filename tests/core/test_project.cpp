@@ -111,7 +111,7 @@ TEST(Project, CaptureSourceRoundTripsAndIsAbsentByDefault) {
 
     p.scans[0].captureSource = "phone";
     p.scans[0].reduceGlare = true;
-    p.scans[0].glareMarks = {{{120, 80}, 30, 20, 0}, {{40, 50}, 10, 10, 0.25}};
+    p.scans[0].glareMarks = {{{{120, 80}, 30, 20, 0}, {{40, 50}, 10, 10, 0.25}}, 0.8};
     p.scans[0].correctPerspective = false;
     const auto file = dir / "phone.fkproj";
     ASSERT_TRUE(saveProject(p, file).ok());
@@ -119,9 +119,10 @@ TEST(Project, CaptureSourceRoundTripsAndIsAbsentByDefault) {
     ASSERT_TRUE(q.ok()) << q.error().message;
     EXPECT_EQ(q->scans[0].captureSource, "phone");
     EXPECT_TRUE(q->scans[0].reduceGlare);
-    ASSERT_EQ(q->scans[0].glareMarks.size(), 2u);
-    EXPECT_EQ(q->scans[0].glareMarks[0].c, (Vec2{120, 80}));
-    EXPECT_EQ(q->scans[0].glareMarks[1].angleRad, 0.25);
+    ASSERT_EQ(q->scans[0].glareMarks.places.size(), 2u);
+    EXPECT_EQ(q->scans[0].glareMarks.places[0].c, (Vec2{120, 80}));
+    EXPECT_EQ(q->scans[0].glareMarks.places[1].angleRad, 0.25);
+    EXPECT_EQ(q->scans[0].glareMarks.strength, 0.8);
     EXPECT_FALSE(q->scans[0].correctPerspective);
 
     p.scans[0].captureSource = "drone";

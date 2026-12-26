@@ -89,7 +89,7 @@ Status verifyOutput(const std::filesystem::path& p, const ExportReport& rep, con
                          img.error().message);
     if (ii.width != rep.size.w || ii.height != rep.size.h)
         return makeError(Errc::internal, "Verification failed: size differs");
-    if (ii.icc != (w.format == FileFormat::png ? profileForPng(w.icc) : w.icc))
+    if (ii.icc != (w.format == FileFormat::png ? profileForPng(w.icc, rep.channels) : w.icc))
         return makeError(Errc::internal, "Verification failed: ICC profile differs");
     if (w.format == FileFormat::png) {
         if (ii.bitsPerSample != rep.bits || ii.channels != rep.channels)
@@ -198,7 +198,7 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
                 "round image area: the corners keep the scanned frame (Linear DNG has no transparency)");
         }
     }
-    if (p.write.format == FileFormat::png && !w_.icc.empty() && profileForPng(w_.icc).empty()) {
+    if (p.write.format == FileFormat::png && !w_.icc.empty() && profileForPng(w_.icc, lay_.outCh).empty()) {
         w_.icc.clear();
         lay_.notes.push_back("damaged colour profile left out (PNG cannot carry it)");
     }

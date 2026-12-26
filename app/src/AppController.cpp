@@ -4229,7 +4229,7 @@ void AppController::setReduceGlare(const QStringList& scanIds, bool on) {
         refreshGlare(toStd(id));
 }
 
-void AppController::setGlareMarks(fk::ScanRecord& scan, std::vector<fk::Ellipse> marks) {
+void AppController::setGlareMarks(fk::ScanRecord& scan, fk::GlareMarks marks) {
     scan.glareMarks = std::move(marks);
     const std::string id = scan.scanId;
     touch(false);
@@ -4241,16 +4241,16 @@ void AppController::addGlareMark(const std::string& scanId, const fk::Ellipse& m
     if (!canEdit() || !s || !fk::isValid(fk::Shape::fromEllipse(mark))) return;
     pushScanUndo(*s);
     auto marks = s->glareMarks;
-    marks.push_back(mark);
+    marks.places.push_back(mark);
     setGlareMarks(*s, std::move(marks));
 }
 
 void AppController::removeGlareMark(const std::string& scanId, size_t index) {
     fk::ScanRecord* s = findScan(scanId);
-    if (!canEdit() || !s || index >= s->glareMarks.size()) return;
+    if (!canEdit() || !s || index >= s->glareMarks.places.size()) return;
     pushScanUndo(*s);
     auto marks = s->glareMarks;
-    marks.erase(marks.begin() + static_cast<std::ptrdiff_t>(index));
+    marks.places.erase(marks.places.begin() + static_cast<std::ptrdiff_t>(index));
     setGlareMarks(*s, std::move(marks));
 }
 
@@ -4259,6 +4259,16 @@ void AppController::clearGlareMarks(const QString& scanId) {
     if (!canEdit() || !s || s->glareMarks.empty()) return;
     pushScanUndo(*s);
     setGlareMarks(*s, {});
+}
+
+void AppController::setGlareStrength(const QString& scanId, double strength) {
+    fk::ScanRecord* s = findScan(toStd(scanId));
+    strength = std::clamp(strength, 0.0, 1.0);
+    if (!canEdit() || !s || s->glareMarks.empty() || s->glareMarks.strength == strength) return;
+    pushScanUndo(*s);
+    fk::GlareMarks marks = s->glareMarks;
+    marks.strength = strength;
+    setGlareMarks(*s, std::move(marks));
 }
 
 QStringList AppController::libraryScanIds(const QString& scope) const {
@@ -4593,7 +4603,8 @@ QVariantMap AppController::currentScan() const {
     m["captureSource"] = toQ(s->captureSource); // RFC-0019
     m["correctPerspective"] = s->correctPerspective;
     m["reduceGlare"] = s->reduceGlare;
-    m["glareMarks"] = static_cast<int>(s->glareMarks.size());
+    m["glareMarks"] = static_cast<int>(s->glareMarks.places.size());
+    m["glareStrength"] = s->glareMarks.strength;
     m["colorReadAs"] = toQ(s->colorReadAs);
     m["colorReadAsUsed"] = readAsIdOf(*s, settings_);
     m["dpi"] = s->info.dpiX;
@@ -4754,8 +4765,8 @@ void takeLightOut(QImage& img, const std::vector<fk::GlareMap>& light, fk::Vec2 
             fk::reduceGlare(map, kDisplayGamma, toScan, y, img.scanLine(y), img.width(), 4, 8);
 }
 
-std::optional<fk::GlareMap> glareIn(const QImage& img, const fk::Shape& area,
-                                    const std::vector<fk::Ellipse>& marks, double scale) {
+std::optional<fk::GlareMap> glareIn(const QImage& img, const fk::Shape& area, const fk::GlareMarks& marks,
+                                    double scale) {
     const std::vector<fk::Vec2> at = fk::GlareMap::samplePoints(area);
     std::vector<float> darkest;
     darkest.reserve(at.size());
@@ -4779,7 +4790,7 @@ void AppController::refreshGlare(const std::string& scanId) {
         if (!r.glare) return;
         r.glare = nullptr;
         r.glareAreas.clear();
-        r.glareMarks.clear();
+        r.glareMarks = {};
         r.withoutGlare = QImage();
         showGlareChange(scanId);
         return;
@@ -4789,7 +4800,7 @@ void AppController::refreshGlare(const std::string& scanId) {
     for (const auto& it : s->items)
         if (fk::isValid(it.inner)) areas.push_back(it.inner);
     const qint64 of = r.display.cacheKey();
-    const std::vector<fk::Ellipse> marks = s->glareMarks;
+    const fk::GlareMarks marks = s->glareMarks;
     if (r.glare && r.withoutGlareOf == of && r.glareAreas == areas && r.glareMarks == marks) return;
     struct Made {
         QImage picture;
@@ -5546,7 +5557,8 @@ struct ExportOutcome {
 void AppController::tellExportNotes(const std::vector<ExportOutcome>& outcomes) {
     // what only the export itself can tell; the rest is in the plan shown before it
     const std::pair<const char*, QString> told[] = {
-        {"no reflected light at the marked places", tr("No reflection found at the marked places: %1")},
+        {"no reflected light at the marked places",
+         tr("No reflection found at the marked places (a higher strength may help): %1")},
         {"damaged colour profile left out (PNG cannot carry it)",
          tr("The scan's color profile is damaged and was left out of the PNG file: %1")}};
     for (const auto& [note, text] : told) {

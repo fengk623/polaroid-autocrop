@@ -574,8 +574,10 @@ json scanJson(const ScanRecord& s) {
     if (!s.colorReadAs.empty()) out["colorReadAs"] = s.colorReadAs; // F12, U066
     if (!s.captureSource.empty()) out["captureSource"] = s.captureSource;
     if (s.reduceGlare) out["reduceGlare"] = true;
-    for (const Ellipse& e : s.glareMarks)
+    for (const Ellipse& e : s.glareMarks.places)
         out["glareMarks"].push_back(shapeJson(Shape::fromEllipse(e)));
+    if (!s.glareMarks.empty() && s.glareMarks.strength != GlareMarks{}.strength)
+        out["glareStrength"] = s.glareMarks.strength;
     if (!s.correctPerspective) out["correctPerspective"] = false;
     mergeUnknown(out, s.unknownJson);
     return out;
@@ -624,7 +626,9 @@ ScanRecord scanFrom(const json& j) {
     if (j.contains("glareMarks") && j["glareMarks"].is_array())
         for (const json& m : j["glareMarks"])
             if (m.is_object() && m.value("kind", "") == "ellipse")
-                if (const Shape e = shapeFrom(m); isValid(e)) s.glareMarks.push_back(e.ellipse);
+                if (const Shape e = shapeFrom(m); isValid(e)) s.glareMarks.places.push_back(e.ellipse);
+    if (j.contains("glareStrength") && j["glareStrength"].is_number())
+        s.glareMarks.strength = std::clamp(j["glareStrength"].get<double>(), 0.0, 1.0);
     s.correctPerspective = !(j.contains("correctPerspective") && j["correctPerspective"] == false);
     s.unknownJson = unknownOf(j, scanJson(s));
     return s;

@@ -36,7 +36,8 @@ int usage() {
         << "               [--format tif|png|jpg|dng] [--bits 8|16] [--upright] [--expected N]\n"
         << "               [--perspective]   (prints photographed at an angle, corrected)\n"
            "               [--reduce-glare]  (reflected light taken out of the picture areas)\n"
-           "               [--glare-at x,y,rx,ry[;…]]  (only at these places of the scan)\n"
+           "               [--glare-at x,y,rx,ry[;…]]  (only at these places, in scan pixels)\n"
+           "               [--glare-strength 0-100]  (at these places; 50 = what looks like a reflection)\n"
         << "  fkcli roundtrip <scan.tif> --out-dir DIR [--expected N] [--mode crop|straighten]\n"
         << "  fkcli perf <scan.tif> --out-dir DIR [--expected N]   (detect + export all + composite, "
            "memory)\n"
@@ -149,18 +150,32 @@ bool wantsPrint(const fk::DetectedItem& it, const Args& a) {
            std::find(it.reasons.begin(), it.reasons.end(), "frame_cut_off") == it.reasons.end();
 }
 
-/// --glare-at x,y,rx,ry[;…]; nothing when a place is not written like that.
-std::optional<std::vector<fk::Ellipse>> glareMarksFrom(const Args& a) {
-    std::vector<fk::Ellipse> marks;
+/// --glare-at x,y,rx,ry[;…] and --glare-strength 0–100; an error text when they make no sense for the scan.
+fk::Result<fk::GlareMarks> glareMarksFrom(const Args& a, const fk::ImageInfo& scan) {
+    const auto wrong = [](const char* why) { return fk::makeError(fk::Errc::invalid_argument, why); };
+    fk::GlareMarks marks;
+    if (!a.has("glare-at")) {
+        if (a.has("glare-strength")) return wrong("--glare-strength needs --glare-at");
+        return marks;
+    }
+    if (!a.has("reduce-glare")) return wrong("--glare-at needs --reduce-glare");
     std::istringstream places(a.get("glare-at", ""));
     for (std::string place; std::getline(places, place, ';');) {
         fk::Ellipse e;
         int end = 0;
         if (std::sscanf(place.c_str(), "%lf,%lf,%lf,%lf %n", &e.c.x, &e.c.y, &e.rx, &e.ry, &end) != 4 ||
             static_cast<size_t>(end) != place.size())
-            return std::nullopt;
-        marks.push_back(e);
+            return wrong("--glare-at takes x,y,rx,ry[;x,y,rx,ry…] in scan pixels");
+        if (!fk::isValid(fk::Shape::fromEllipse(e))) return wrong("--glare-at: the radii must be above 0");
+        if (e.c.x < 0 || e.c.y < 0 || e.c.x > static_cast<double>(scan.width) ||
+            e.c.y > static_cast<double>(scan.height))
+            return wrong("--glare-at: the centre lies outside the scan");
+        marks.places.push_back(e);
     }
+    if (marks.empty()) return wrong("--glare-at takes x,y,rx,ry[;x,y,rx,ry…] in scan pixels");
+    const double percent = a.num("glare-strength", 100 * marks.strength);
+    if (!(percent >= 0 && percent <= 100)) return wrong("--glare-strength takes 0 to 100");
+    marks.strength = percent / 100;
     return marks;
 }
 
@@ -178,17 +193,16 @@ fk::ExportRequest makeRequest(const fk::DetectedItem& it, const Args& a, const s
     r.write.compression = fk::Compression::lzw;
     r.allowDepthReduction = a.has("allow-8bit");
     if (a.has("reduce-glare") && fk::isValid(it.inner)) r.reduceGlareIn = it.inner;
-    r.glareMarks = glareMarksFrom(a).value_or(std::vector<fk::Ellipse>{});
     r.output = out;
     return r;
 }
 
 int cmdExport(const Args& a) {
-    if (!glareMarksFrom(a))
-        return fail(fk::makeError(fk::Errc::invalid_argument, "--glare-at takes x,y,rx,ry[;x,y,rx,ry…]"));
     auto d = openAndDetect(a.positional.at(0), static_cast<int>(a.num("expected", 4)), true, 0,
                            a.has("perspective"));
     if (!d) return fail(d.error());
+    const auto marks = glareMarksFrom(a, d->src->info());
+    if (!marks) return fail(marks.error());
     const auto dir = fk::pathFromUtf8(a.get("out-dir", "."));
     std::filesystem::create_directories(dir);
     const std::string stem = fk::pathToUtf8(fk::pathFromUtf8(a.positional[0]).stem());
@@ -200,6 +214,7 @@ int cmdExport(const Args& a) {
         const auto out =
             fk::nextFreeVersionPath(dir, stem + "_" + fk::itemLabel(idx++) + kind, fk::fileExtension(fmt));
         fk::ExportRequest req = makeRequest(it, a, out);
+        req.glareMarks = *marks;
         if (std::find(it.reasons.begin(), it.reasons.end(), "perspective") != it.reasons.end()) {
             const fk::FilmType* t = fk::findFilmType(it.filmTypeId);
             const auto& info = d->src->info();

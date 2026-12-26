@@ -109,7 +109,7 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
             }
         }
     const Shape picture = Shape::fromQuad(rectQuad(70, 70, 570, 570));
-    std::vector<Ellipse> marks;
+    GlareMarks marks;
     const auto exported = [&](const ImageBuffer& im, const char* name) {
         const auto scan = dir / (std::string(name) + ".tif");
         fk::test::writeTestTiff(scan, im, {});
@@ -138,7 +138,7 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
     EXPECT_LT(after, 0.75 * before);
 
     // marked by the user: more of it goes, and only the marked place changes
-    marks = {{{400, 250}, 190, 190, 0}};
+    marks.places = {{{400, 250}, 190, 190, 0}};
     const auto [marked, best] = exported(lit, "marked");
     EXPECT_FALSE(marked.frameBitExact);
     double left = 0;
@@ -153,14 +153,14 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
     EXPECT_LT(left, 0.65 * before);
     // a mark on another print, or over all of this one, changes nothing
     for (const Ellipse& e : {Ellipse{{2000, 2000}, 50, 50, 0}, Ellipse{{320, 320}, 900, 900, 0}}) {
-        marks = {e};
+        marks.places = {e};
         const auto rep = exported(lit, e.rx < 100 ? "elsewhere" : "allover").first;
         EXPECT_TRUE(rep.frameBitExact);
         EXPECT_EQ(rep.notes,
                   std::vector<std::string>{e.rx < 100 ? "no reflected light found"
                                                       : "no reflected light at the marked places"});
     }
-    marks.clear();
+    marks = {};
 
     // without reflected light the picture stays exactly as scanned, and the report says so
     const auto [same, untouched] = exported(clean, "clean");
@@ -172,7 +172,7 @@ TEST(Export, ReducesReflectedLightInsideThePictureOnly) {
 TEST(Export, AMarkOnALightSubjectKeepsItsOwnLight) {
     const Shape picture = Shape::fromQuad(rectQuad(0, 0, 640, 640));
     const Ellipse mark{{320, 320}, 200, 200, 0};
-    const auto strongest = [&](bool reflection) {
+    const auto strongest = [&](bool reflection, double strength = 0.5) {
         std::vector<float> darkest;
         for (const Vec2& at : GlareMap::samplePoints(picture)) {
             const Vec2 v = at - mark.c;
@@ -182,11 +182,15 @@ TEST(Export, AMarkOnALightSubjectKeepsItsOwnLight) {
             const double light = reflection ? 0.12 * std::exp(-dot(v, v) / (110.0 * 110.0)) : 0;
             darkest.push_back(static_cast<float>(own + light));
         }
-        const auto map = GlareMap::fromSamples(picture, darkest, {mark});
+        const auto map = GlareMap::fromSamples(picture, darkest, {{mark}, strength});
         return map ? map->strongest() : 0.0F;
     };
     EXPECT_GT(strongest(true), 0.035F);
     EXPECT_LT(strongest(false), 0.01F);
+    // the strength: less of what was found, or more than that
+    EXPECT_EQ(strongest(true, 0), 0.0F);
+    EXPECT_NEAR(strongest(true, 0.25), strongest(true) / 2, 0.002F);
+    EXPECT_GT(strongest(true, 1), 1.1F * strongest(true));
 }
 
 TEST(Export, LosslessUprightIsAPermutation) {
@@ -440,7 +444,10 @@ TEST(Export, PngIsWrittenWithoutADamagedProfile) {
     std::vector<uint8_t> early = icc; // the header gives 200 bytes: the tags lie behind the end
     early[0] = early[1] = early[2] = 0;
     early[3] = 200;
-    for (const auto& damaged : {cut, begun, none, early}) {
+    std::vector<uint8_t> overwritten = icc, cmyk = icc; // the header is whole, the tag table is not
+    std::fill(overwritten.begin() + 132, overwritten.end(), uint8_t{0xEE});
+    std::copy_n("CMYK", 4, cmyk.begin() + 16); // for other pixels than these
+    for (const auto& damaged : {cut, begun, none, early, overwritten, cmyk}) {
         auto s = makeScan(3, 8, COMPRESSION_LZW, 800, damaged);
         auto src = openTiff(s->path);
         ASSERT_TRUE(src.ok());

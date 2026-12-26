@@ -43,22 +43,29 @@ ellipse, a click removes the one under it; `ScanRecord::glareMarks`, one undo st
 the marked places change, in every print:
 
 1. The picture's own black level is that of the darker 25 % of the weighted places right around the mark (up to 1.7 of
-   its radii). What lies above it inside the mark is reflected light.
+   its radii). What lies above it inside the mark is reflected light. Small marks are looked at cell by cell, large ones
+   over up to 5 x 5 cells.
 2. It is smoothed over 0.4 of the mark's mean radius, inside the mark only, and fades out towards the edge as
    `min(1, 1.15 (1 − r²))`. Marks that overlap do not add up.
 3. It is never more than the highest smooth bump `h (1 − r²)^p` (p = 1.5, 3 or 6) that fits under what is lifted: 10 %
    of the weighted places may lie below it, and it gets 1.2 of that height. The dark parts a light subject has of its
    own keep the bump low, so a generous mark on a light subject takes little of the subject's light (#157).
-4. A mark on another print, or one that covers the whole picture (nothing around it to compare with), changes nothing.
+4. A mark on another print changes nothing.
+5. The strength (`GlareMarks::strength`, a slider from 0 to 100 % shown when there are marks, `fkcli --glare-strength`):
+   up to 50 %, the usual one, it is the share of this light that is taken away. Above, it grows to the whole bump that
+   fits under the marked place itself, with nothing taken for the picture's own dark and even parts counting as much as
+   others. That also reaches a haze larger than the mark and a streak on an even area, which look like the picture's own
+   light, and it darkens places without a reflection: the user decides by the preview. A mark over the whole picture has
+   nothing around it to compare with and acts only above 50 %.
 
-Measured with reflections of four sizes and strengths added to 31 real pictures, the mark 15 % off centre: marks of 1.5
-times the reflection's size take away 30–39 % of the difference (looking for it: 0–22 %), and 97–100 % of the pictures
-get closer to the clean one; at 2 times 27–42 % (84–100 %), at 3 times 0–34 % (58–97 %). A mark of 0.15 or 0.3 of the
-picture's sides where there is no reflection darkens the marked place by 1.1 or 1.5 levels of 255 (3.0 and 5.2 without
-step 3).
+Measured at 50 % with reflections of four sizes and strengths added to 31 real pictures, the mark 15 % off centre: marks
+of 1.5 times the reflection's size take away 31–38 % of the difference (looking for it: 0–22 %), and 97–100 % of the
+pictures get closer to the clean one; at 2 times 29–42 % (84–100 %), at 3 times 4–38 % (65–97 %). A mark of 0.15 or 0.3
+of the picture's sides where there is no reflection darkens the marked place by 1.2 or 1.5 levels of 255 (3.0 and 5.2
+without step 3).
 
 The scan file is never written. `ExportRequest::reduceGlareIn` switches it on for one export; the plan then says
-"reflected light reduced", and the export counts as not bit-exact. When no reflected light is found (< 1 % of white) the
+"reflected light reduced", and the export counts as not bit-exact. When no reflected light is found (< 1 % of white, at marked places < 0.1 %) the
 pixels are copied unchanged and the report says "no reflected light found", or "no reflected light at the marked
 places"; the app tells the latter after the export.
 

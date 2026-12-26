@@ -196,9 +196,12 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Reflections can be marked in the Edit panel (Mark reflections, RFC-0019): Reduce glare then works only there and
   takes away more than when it looks for them itself, also when the mark is larger than the reflection; a light subject
   under it keeps most of its own light. The export says when a marked place has no reflection (#157), and when a
-  damaged color profile was left out of a PNG (#160). `fkcli export --glare-at`, and `notes` in its report.
+  damaged color profile was left out of a PNG (#160). A strength slider
+  decides how much goes; above 50 % it also acts where nothing looks like a reflection. `fkcli export --glare-at` and
+  `--glare-strength`, and `notes` in its report.
 - With perspective correction on, prints on a flatbed scan whose resolution tag is a few percent off are no longer
   marked as having an uncertain film type (#158).
+- The arrow keys move a focused slider instead of stepping to the next print.
 - Library: several files can be selected in the scans view (Ctrl/⌘ or Shift + click, Select All), so the photo source
   of many files is set at once (#161). The Edit panel's source controls act on the files of all selected prints (#162),
   and files that differ say so instead of showing one file's values (#163).

@@ -244,7 +244,7 @@ Rectangle {
                         FkMenuItem { text: qsTr("Descending"); keys: view.v.descending ? "✓" : ""; onTriggered: App.setLibraryView("descending", true) }
                     }
                 }
-                Slider {
+                FkSlider {
                     id: sizeSlider
                     objectName: "libraryThumbSize"
                     visible: bar.showSlider
@@ -253,7 +253,6 @@ Rectangle {
                     to: Theme.thumbSizeMax
                     stepSize: 4
                     value: view.thumbSize
-                    focusPolicy: Qt.TabFocus
                     onMoved: view.setThumbSize(value)
                     Accessible.name: qsTr("Thumbnail size")
                     // W-13 (#81): an own tip whose text follows the value (the shared tip kept the text it had
@@ -264,23 +263,6 @@ Rectangle {
                         visible: sizeSlider.hovered || sizeSlider.pressed
                         delay: 600
                         text: qsTr("Thumbnail size (%1 + wheel)").arg(view.cmd.mod.replace("+", "")) + " · " + view.thumbSize + " px"
-                    }
-                    background: Rectangle {
-                        x: sizeSlider.leftPadding
-                        y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2
-                        width: sizeSlider.availableWidth
-                        height: 4
-                        radius: 2
-                        color: Theme.controlFill
-                        Rectangle { width: sizeSlider.visualPosition * parent.width; height: parent.height; radius: 2; color: Theme.textTertiary }
-                    }
-                    handle: Rectangle {
-                        x: sizeSlider.leftPadding + sizeSlider.visualPosition * (sizeSlider.availableWidth - width)
-                        y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2
-                        width: 12; height: 12; radius: 6
-                        color: sizeSlider.pressed ? Theme.textPrimary : Theme.textSecondary
-                        border.color: Theme.accent
-                        border.width: sizeSlider.visualFocus ? Theme.focusRingWidth : 0
                     }
                 }
                 ToolBtn {

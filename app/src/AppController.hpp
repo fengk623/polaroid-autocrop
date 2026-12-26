@@ -319,6 +319,8 @@ class AppController : public QObject {
     void addGlareMark(const std::string& scanId, const fk::Ellipse& mark);
     void removeGlareMark(const std::string& scanId, size_t index);
     Q_INVOKABLE void clearGlareMarks(const QString& scanId);
+    /// How much is taken away at the marks (GlareMarks::strength, 0–1).
+    Q_INVOKABLE void setGlareStrength(const QString& scanId, double strength);
     /// The files behind the entries that the library's keys act on (`scope` as in libraryApplyKey).
     Q_INVOKABLE QStringList libraryScanIds(const QString& scope) const;
     /// The files of the selected prints, or the current file (Edit panel, #162).
@@ -407,7 +409,7 @@ class AppController : public QObject {
         bool ready = false;
         QString state, error;
         std::vector<const fk::ItemRecord*> items;
-        std::vector<fk::Ellipse> glareMarks; ///< the places marked as reflections
+        fk::GlareMarks glareMarks; ///< the places marked as reflections
     };
     CanvasScan canvasScan() const;
     /// UX-08 (self-test): {preview, final} masks last used for the print (mode -1 = not made yet).
@@ -511,7 +513,7 @@ class AppController : public QObject {
         QImage withoutGlare;
         qint64 withoutGlareOf = 0; ///< cacheKey of the display it was made from
         std::vector<fk::Shape> glareAreas;
-        std::vector<fk::Ellipse> glareMarks; ///< the user's marks it was made with
+        fk::GlareMarks glareMarks; ///< the user's marks it was made with
         std::shared_ptr<const std::vector<fk::GlareMap>> glare;
         int glareJob = 0;
         /// What is shown: `withoutGlare` when it belongs to the display, else the display.
@@ -550,7 +552,7 @@ class AppController : public QObject {
     /// `seq`.
     struct ScanStep {
         int rotation = 0;
-        std::vector<fk::Ellipse> glareMarks;
+        fk::GlareMarks glareMarks;
         quint64 seq = 0;
     };
     struct ScanUndo {
@@ -708,7 +710,7 @@ class AppController : public QObject {
     void afterScanRotation(const std::string& scanId);
     void pushScanUndo(const fk::ScanRecord& scan);
     void restoreScan(fk::ScanRecord& scan, const ScanStep& step);
-    void setGlareMarks(fk::ScanRecord& scan, std::vector<fk::Ellipse> marks);
+    void setGlareMarks(fk::ScanRecord& scan, fk::GlareMarks marks);
     void refreshScanColors(const std::string& onlyScan); ///< F12: untagged scans read again ("" = all)
     std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected_; ///< itemId → detected outer/inner
     std::map<std::string, QImage> compositePreviews_;

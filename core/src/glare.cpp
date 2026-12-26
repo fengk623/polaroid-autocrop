@@ -177,44 +177,63 @@ class Bump {
     std::array<double, 3> height_{};
 };
 
-/// Reflected light in the places the user marked: what lies above the dark parts right around the mark,
-/// fading out towards its edge. Nothing outside a mark changes; marks that overlap do not add up.
-Grid lightMarked(const Detail& d, const Mat3& toScan, const std::vector<Ellipse>& marks) {
+/// Reflected light in the places the user marked. Up to half `strength` it is a share of the light found:
+/// what lies above the dark parts right around the mark, fading out towards its edge. From there on it grows
+/// to all that keeps the darkest parts from being black, whether or not it looks like a reflection. Nothing
+/// outside a mark changes; marks that overlap do not add up.
+Grid lightMarked(const Shape& picture, const std::vector<float>& darkest, const Mat3& toScan,
+                 const GlareMarks& marks) {
     constexpr double kRing = 1.7;       // the surroundings, in radii of the mark
     constexpr double kRingShare = 0.25; // the part of them taken for the picture's own dark
-    Grid light(d.dark.size());
-    std::vector<double> away(d.dark.size()); // from the mark's centre, 1 = its edge
-    for (const Ellipse& mark : marks) {
+    constexpr double kCellsPerStep = 6; // small marks are looked at closely, large ones over 5 x 5 cells
+    const auto share = static_cast<float>(std::clamp(2 * marks.strength, 0.0, 1.0)),
+               beyond = static_cast<float>(std::clamp(2 * marks.strength - 1, 0.0, 1.0));
+    std::array<std::optional<Detail>, 3> details;
+    Grid light(static_cast<size_t>(kGrid) * kGrid);
+    std::vector<double> away(light.size()); // from the mark's centre, 1 = its edge
+    for (const Ellipse& mark : marks.places) {
         if (!isValid(Shape::fromEllipse(mark))) continue;
         const double co = std::cos(mark.angleRad), si = std::sin(mark.angleRad);
-        std::vector<size_t> ring;
         size_t inside = 0;
         for (int y = 0; y < kGrid; ++y)
             for (int x = 0; x < kGrid; ++x) {
                 const size_t c = cell(x, y);
                 const Vec2 v = toScan.apply({(x + 0.5) / kGrid, (y + 0.5) / kGrid}) - mark.c;
                 away[c] = std::hypot((co * v.x + si * v.y) / mark.rx, (co * v.y - si * v.x) / mark.ry);
-                if (away[c] < 1)
-                    ++inside;
-                else if (away[c] < kRing && d.weight[c] > 0)
-                    ring.push_back(c);
+                if (away[c] < 1) ++inside;
             }
-        if (inside == 0 || ring.empty()) continue; // on another print, or all over this one
-        const double own = darkLevel(d, std::move(ring), kRingShare);
-        Grid lifted(d.dark.size()), weight(d.dark.size());
+        if (inside == 0) continue;                                                       // on another print
+        const double radius = std::sqrt(static_cast<double>(inside) / std::numbers::pi); // in cells
+        const int around = std::clamp(static_cast<int>(radius / kCellsPerStep), 0, 2);
+        auto& kept = details[static_cast<size_t>(around)];
+        if (!kept) kept = detailOf(picture, darkest, around);
+        const Detail& d = *kept;
+        std::vector<size_t> ring;
+        for (size_t c = 0; c < away.size(); ++c)
+            if (away[c] >= 1 && away[c] < kRing && d.weight[c] > 0) ring.push_back(c);
+        // a mark all over the picture has nothing around it: only `beyond` acts
+        const double own = ring.empty() ? 1.0 : darkLevel(d, std::move(ring), kRingShare);
+        Grid lifted(light.size()), weight(light.size());
         for (size_t c = 0; c < lifted.size(); ++c)
             if (away[c] < 1) {
                 weight[c] = d.weight[c];
                 lifted[c] = weight[c] * static_cast<float>(std::max(0.0, d.dark[c] - own));
             }
-        const double sigma = std::max(1.0, 0.4 * std::sqrt(static_cast<double>(inside) / std::numbers::pi));
+        const double sigma = std::max(1.0, 0.4 * radius);
         const Grid sum = blurred(lifted, sigma), known = blurred(weight, sigma);
         const Bump bump(d, away, own);
+        Detail even = d; // even parts of the picture count as much as the others
+        for (float& w : even.weight)
+            w = w > 0 ? 1.0F : 0.0F;
+        const Bump whole(even, away, 0);
         for (size_t c = 0; c < light.size(); ++c) {
             if (away[c] >= 1) continue;
             const auto fade = static_cast<float>(std::min(1.0, 1.15 * (1 - away[c] * away[c])));
-            const float seen = std::min(fade * sum[c] / (known[c] + 0.002f), d.dark[c] + 0.02f);
-            light[c] = std::max(light[c], 0.95f * std::min(seen, static_cast<float>(bump.at(away[c]))));
+            const float most = d.dark[c] + 0.003f; // never much below black
+            const float found =
+                std::min({fade * sum[c] / (known[c] + 0.002f), static_cast<float>(bump.at(away[c])), most});
+            const float every = std::max(found, std::min(static_cast<float>(whole.at(away[c])), most));
+            light[c] = std::max(light[c], 0.95f * (share * found + beyond * (every - found)));
         }
     }
     return light;
@@ -237,7 +256,7 @@ std::vector<Vec2> GlareMap::samplePoints(const Shape& picture) {
 }
 
 std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::vector<float>& darkest,
-                                              const std::vector<Ellipse>& marks) {
+                                              const GlareMarks& marks) {
     const auto q = quadAround(picture);
     const auto m = q ? squareToQuad(*q) : std::nullopt;
     const auto back = m ? m->inverse() : std::nullopt;
@@ -247,9 +266,9 @@ std::optional<GlareMap> GlareMap::fromSamples(const Shape& picture, const std::v
     out.picture_ = picture;
     out.box_ = boundsOf(picture);
     out.toGrid_ = Mat3::scale(kGrid, kGrid) * *back;
-    out.light_ = marks.empty() ? lightFound(detailOf(picture, darkest, 3))
-                               : lightMarked(detailOf(picture, darkest, 2), *m, marks);
-    if (out.strongest() < 0.01f) return std::nullopt;
+    out.light_ =
+        marks.empty() ? lightFound(detailOf(picture, darkest, 3)) : lightMarked(picture, darkest, *m, marks);
+    if (out.strongest() < (marks.empty() ? 0.01f : 0.001f)) return std::nullopt;
     return out;
 }
 
@@ -291,8 +310,8 @@ void reduceGlare(const GlareMap& map, double gamma, const Mat3& toScan, int64_t 
     }
 }
 
-Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& picture,
-                                              const std::vector<Ellipse>& marks, const CancelToken& cancel) {
+Result<std::optional<GlareMap>> estimateGlare(ImageSource& src, const Shape& picture, const GlareMarks& marks,
+                                              const CancelToken& cancel) {
     const std::vector<Vec2> at = GlareMap::samplePoints(picture);
     if (at.empty()) return std::optional<GlareMap>{};
     const ImageInfo& in = src.info();

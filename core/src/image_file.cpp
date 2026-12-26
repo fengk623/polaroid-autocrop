@@ -64,8 +64,78 @@ uint64_t estimateOutputBytes(SizeI size, int channels, int bits, const WriteOpti
 }
 
 // ================================ PNG ======================================================
+namespace {
+struct PngErr {
+    jmp_buf jb;
+    char msg[256] = {0};
+};
+void pngError(png_structp p, png_const_charp m) {
+    auto* e = static_cast<PngErr*>(png_get_error_ptr(p));
+    std::snprintf(e->msg, sizeof(e->msg), "%s", m);
+    longjmp(e->jb, 1);
+}
+void pngWarn(png_structp, png_const_charp) {}
+
+struct PngBytes {
+    std::vector<uint8_t> data;
+    size_t at = 0;
+};
+void pngToBytes(png_structp p, png_bytep from, size_t n) {
+    auto& out = static_cast<PngBytes*>(png_get_io_ptr(p))->data;
+    out.insert(out.end(), from, from + n);
+}
+void pngFromBytes(png_structp p, png_bytep to, size_t n) {
+    auto* in = static_cast<PngBytes*>(png_get_io_ptr(p));
+    if (n > in->data.size() - in->at) png_error(p, "end of data");
+    std::memcpy(to, in->data.data() + in->at, n);
+    in->at += n;
+}
+/// A file of one pixel with the profile, written into `file` by libpng.
+void writeProfileProbe(const std::vector<uint8_t>& icc, int channels, PngBytes& file) {
+    PngErr err;
+    png_infop info = nullptr;
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, &err, pngError, pngWarn);
+    if (!png) return;
+    if (!setjmp(err.jb)) {
+        info = png_create_info_struct(png);
+        png_set_benign_errors(png, 1);
+        png_set_write_fn(png, &file, pngToBytes, nullptr);
+        png_set_IHDR(png, info, 1, 1, 8, channels <= 2 ? PNG_COLOR_TYPE_GRAY : PNG_COLOR_TYPE_RGB,
+                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+        png_set_iCCP(png, info, "ICC Profile", 0, icc.data(), static_cast<png_uint_32>(icc.size()));
+        png_write_info(png, info);
+        const png_byte pixel[3] = {0, 0, 0};
+        png_write_row(png, pixel);
+        png_write_end(png, info);
+    }
+    png_destroy_write_struct(&png, &info);
+}
+/// Whether libpng reads exactly this profile back from `file`.
+bool readsProfileBack(PngBytes& file, const std::vector<uint8_t>& icc) {
+    PngErr err;
+    png_infop info = nullptr;
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &err, pngError, pngWarn);
+    if (!png) return false;
+    volatile bool same = false;
+    if (!setjmp(err.jb)) {
+        info = png_create_info_struct(png);
+        png_set_benign_errors(png, 1);
+        png_set_read_fn(png, &file, pngFromBytes);
+        png_read_info(png, info);
+        png_charp name = nullptr;
+        int method = 0;
+        png_bytep profile = nullptr;
+        png_uint_32 n = 0;
+        same = png_get_iCCP(png, info, &name, &method, &profile, &n) != 0 && n == icc.size() &&
+               std::memcmp(profile, icc.data(), n) == 0;
+    }
+    png_destroy_read_struct(&png, &info, nullptr);
+    return same;
+}
+} // namespace
+
 namespace detail {
-std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc) {
+std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc, int channels) {
     if (icc.size() < 132) return {};
     size_t size = 0;
     for (size_t i = 0; i < 4; ++i)
@@ -79,6 +149,10 @@ std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc) {
             icc[i] = static_cast<uint8_t>(size >> (8 * (3 - i)));
     }
     if (!Profile::fromIcc(icc)) return {};
+    // libpng has more rules (its tag table, a colour space that fits the pixels): ask it
+    PngBytes probe;
+    writeProfileProbe(icc, channels, probe);
+    if (!readsProfileBack(probe, icc)) return {};
     return icc;
 }
 
@@ -127,17 +201,6 @@ bool pixelsFitFile(const std::filesystem::path& path, uint64_t rowBytes, uint64_
     return ec || need <= static_cast<long double>(fileBytes) * 4096.0L + 64.0L * 1024 * 1024;
 }
 
-struct PngErr {
-    jmp_buf jb;
-    char msg[256] = {0};
-};
-void pngError(png_structp p, png_const_charp m) {
-    auto* e = static_cast<PngErr*>(png_get_error_ptr(p));
-    std::snprintf(e->msg, sizeof(e->msg), "%s", m);
-    longjmp(e->jb, 1);
-}
-void pngWarn(png_structp, png_const_charp) {}
-
 class PngSink final : public detail::SinkBase {
   public:
     using SinkBase::SinkBase;
@@ -170,7 +233,7 @@ class PngSink final : public detail::SinkBase {
                                        : PNG_COLOR_TYPE_RGB_ALPHA;
         png_set_IHDR(png_, info_, static_cast<png_uint_32>(size.w), static_cast<png_uint_32>(size.h), bits,
                      ct, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-        icc_ = detail::profileForPng(opt_.icc);
+        icc_ = detail::profileForPng(opt_.icc, channels);
         if (!icc_.empty())
             png_set_iCCP(png_, info_, "ICC Profile", 0, icc_.data(), static_cast<png_uint_32>(icc_.size()));
         if (opt_.dpiX > 0 && opt_.dpiY > 0)
