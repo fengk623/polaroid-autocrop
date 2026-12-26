@@ -2412,6 +2412,18 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {
         return contains(a.outer, centroid(b.outer)) || contains(b.outer, centroid(a.outer));
     };
+    // A photo that shows one print clearly at an angle shows the others at that angle too: a rectangle is
+    // then only an approximation, however sharp its edges are. (Not where the tilted one is much smaller:
+    // that is the picture of a flat print.)
+    if (std::any_of(tilted.begin(), tilted.end(), [](const DetectedItem& t) {
+            return t.confidence >= 0.8 &&
+                   std::find(t.reasons.begin(), t.reasons.end(), "perspective") != t.reasons.end();
+        }))
+        for (auto& it : r.items)
+            if (std::none_of(tilted.begin(), tilted.end(), [&](const DetectedItem& t) {
+                    return overlap(t, it) && t.confidence >= 0.8 && area(t.outer) < 0.7 * area(it.outer);
+                }))
+                it.confidence = std::min(it.confidence, 0.75);
     for (auto& t : tilted) {
         if (std::any_of(r.items.begin(), r.items.end(),
                         [&](const DetectedItem& it) { return overlap(t, it) && !tiltedIsBetter(t, it); }))
