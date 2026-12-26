@@ -321,7 +321,7 @@ bool sameTurned(const QString& a, const QString& b, int k, QString& why) {
     return true;
 }
 /// A scanner bed with the first print of `src` four times, turned 0°, 90°, 180° and 270° (UX-04 test scan),
-/// at about 300 dpi on the scan's own background.
+/// at about 300 dpi on the background around that print.
 bool writeFourOrientations(const QString& src, const fk::Shape& outer, const QString& dst,
                            uint32_t seed = 11) {
     fk::ImageInfo info;
@@ -330,20 +330,22 @@ bool writeFourOrientations(const QString& src, const fk::Shape& outer, const QSt
     const double dpi = info.dpiX > 0 ? info.dpiX : 300.0;
     const int64_t k = std::max<int64_t>(1, std::llround(dpi / 300.0));
     const int ch = img->channels();
-    std::vector<uint16_t> bg(static_cast<size_t>(ch));
-    const int64_t band = std::max<int64_t>(4, std::min(img->width(), img->height()) / 50);
-    for (int c = 0; c < ch; ++c) {
-        std::vector<uint16_t> v;
-        for (int64_t y = 0; y < img->height(); y += 3)
-            for (int64_t x = 0; x < img->width(); x += 3)
-                if (x < band || y < band || x >= img->width() - band || y >= img->height() - band)
-                    v.push_back(img->sample16(x, y, c));
-        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
-        bg[static_cast<size_t>(c)] = v[v.size() / 2];
-    }
     // the print with 1.5 mm around it, at 300 dpi (every k-th pixel)
     const fk::RectI b =
         fk::boundingRect(fk::expandShape(outer, 1.5 / 25.4 * dpi), fk::SizeI{img->width(), img->height()});
+    // the bed's colour where the crop ends, not at the scan's border: a lid is not equally light everywhere,
+    // and a crop that stands out from the bed is a card of its own (#126)
+    std::vector<uint16_t> bg(static_cast<size_t>(ch));
+    const int64_t band = std::max<int64_t>(1, std::llround(dpi / 25.4 / 3));
+    for (int c = 0; c < ch; ++c) {
+        std::vector<uint16_t> v;
+        for (int64_t y = 0; y < b.h; ++y)
+            for (int64_t x = 0; x < b.w; ++x)
+                if (x < band || y < band || x >= b.w - band || y >= b.h - band)
+                    v.push_back(img->sample16(b.x + x, b.y + y, c));
+        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
+        bg[static_cast<size_t>(c)] = v[v.size() / 2];
+    }
     // a scan filled by its print has no backing to copy (its border is the print's frame): use a dark lid, as
     // a user would for white frames, so the bed is a valid detection input
     if (static_cast<double>(b.w) * static_cast<double>(b.h) >=
