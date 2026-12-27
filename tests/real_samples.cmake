@@ -55,6 +55,7 @@
 # mosaic-0001-1200-q50, -3200-q50: the same without a resolution: real Polaroid 600 cards, whose picture is smaller than the
 # published 79 x 79 mm, are not taken for Instax Square (#167).
 # mosaic-0001-3300-q90-tag1200: made smaller with the scanner's tag kept; no print was found (#170).
+# mosaic-0001-1800-q30: coarse JPEG colours that look like a ground of two levels (#170).
 # synthetic-instax-square-white-white-72dpi: its margins lie between the measured layouts (#170).
 # synthetic-two-level-ground-150dpi, -light: fixture prints on a sheet that ends inside the scan (#138, #170).
 # synthetic-150dpi-q85, -tag-right: a print whose picture was not found is no sure Polaroid 600 or Instax Wide ("placedunsure" =
@@ -76,6 +77,7 @@ set(cases
   "mosaic-0001-1200-q50.jpg|4|polaroid_600"
   "mosaic-0001-3200-q50.jpg|4|polaroid_600"
   "mosaic-0001-3300-q90-tag1200.jpg|4|polaroid_600"
+  "mosaic-0001-1800-q30.jpg|4|polaroid_600"
   "synthetic-instax-square-white-white-72dpi.jpg|1|instax_square"
   "synthetic-two-level-ground-light.jpg|4|instax_square"
   "synthetic-two-level-ground-150dpi.jpg|4|polaroid_600"
