@@ -86,6 +86,13 @@ CardSearchWork cardSearchWork() {
             count(g_cardSearchWork.sharpFound), count(g_cardSearchWork.brightFound)};
 }
 
+namespace {
+std::atomic<uint64_t> g_guessesTaken{0};
+} // namespace
+uint64_t guessesTaken() {
+    return g_guessesTaken.load(std::memory_order_relaxed);
+}
+
 void blurApprox(cv::ImageF& im, double sigma) {
     const int r =
         std::max(1, static_cast<int>(std::lround((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0)));
@@ -1078,6 +1085,17 @@ bool matchesAnyCard(const cv::RotRect& r, double mmpp, const SizeTol& tol) {
     return false;
 }
 
+/// Whether a rectangle has the shape of a card of some film type, whatever its size (#178).
+bool hasACardsShape(const cv::RotRect& r) {
+    const double a = std::min(r.w, r.h), b = std::max(r.w, r.h);
+    if (a <= 0) return false;
+    for (const FilmType& t : builtinFilmTypes()) {
+        const double ta = std::min(t.widthMm, t.heightMm), tb = std::max(t.widthMm, t.heightMm);
+        if (std::abs((b / a) / (tb / ta) - 1.0) < 0.03) return true;
+    }
+    return false;
+}
+
 /// How far (mm) a rectangle is from the nearest card size beyond that card's tolerance (≤ 0 = matches).
 double cardExcessMm(const cv::RotRect& r, double mmpp, const SizeTol& tolerance) {
     const double a = std::min(r.w, r.h) * mmpp, b = std::max(r.w, r.h) * mmpp;
@@ -2019,7 +2037,7 @@ StageA stageA(const Proxy& proxy, const DetectParams& params);
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
                                       const StageA* pre = nullptr, bool scaleProbe = false,
-                                      bool keepScale = false);
+                                      bool keepScale = false, int* cardShapedLeft = nullptr);
 
 /// #95 (Windows test, 2026-12-18): phones, WeChat and many exports tag 72 or 96 dpi (or nothing). Such a tag
 /// cannot be a scan's resolution when it is low or makes the scan larger than an A3 flatbed. Neither can the
@@ -3578,10 +3596,13 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     // whose card has the scan's shape (#99 left this no score, so 72-dpi single-print scans fell back to the
     // tag)
     double fillsDpi = 0, fillsConf = 0, fillsDev = 1;
-    const auto passAt = [&](double mm) {
+    // #178: the rectangles of a card's shape that a guess leaves as no card (written by the guess's own pass)
+    std::vector<int> cardShapedLeft(plan.size(), 0);
+    bool held = false; // a guess with every print sure left such a rectangle: see below
+    const auto passAt = [&](size_t i) {
         DetectParams q = probe;
-        q.dpiOverride = longPx * 25.4 / mm;
-        return detectWithDpi(src, proxy, q, cancel, {}, &pre, true);
+        q.dpiOverride = longPx * 25.4 / plan[i];
+        return detectWithDpi(src, proxy, q, cancel, {}, &pre, true, false, &cardShapedLeft[i]);
     };
     // U075: a guess's pass reads the proxy and stage A and writes nothing shared, so the next few guesses run
     // at the same time, one per thread. Their results are taken in the order of `plan`, and the guess that
@@ -3590,14 +3611,22 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     std::optional<Error> stopped;
     detail::inOrderAtOnce(
         plan.size(), static_cast<size_t>(std::max(1, detail::detectThreads())),
-        [&](size_t i) { return passAt(plan[i]); },
+        [&](size_t i) { return passAt(i); },
         [&](size_t i, Result<DetectionResult>&& r) {
             if (!r) {
                 if (r.error().code == Errc::cancelled) stopped = r.error();
                 return stopped.has_value();
             }
+            detail::g_guessesTaken.fetch_add(1, std::memory_order_relaxed);
             const double sc = probeScore(*r);
-            if (sc > bestScore + 1e-9) {
+            const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+                return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") !=
+                       it.reasons.end();
+            });
+            // every print of this guess is sure: such a guess ends the search
+            const bool sure = !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
+            const auto takeIfBetter = [&] {
+                if (sc <= bestScore + 1e-9) return;
                 bestScore = sc;
                 bestDpi = r->dpiUsed;
                 bestPartLike = r->items.size() == 1 &&
@@ -3608,11 +3637,16 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                                                       x == "touches_scan_edge";
                                            });
                 bestWeak = weakEvidence(*r);
+            };
+            if (held) {
+                // #178: the search is open only for a guess that explains those rectangles as well, with
+                // every print sure. Any other guess counts for nothing, so a scan without such a guess is
+                // read as if the search had ended where it was held.
+                if (!sure || cardShapedLeft[i] > 0) return false;
+                takeIfBetter();
+                return true;
             }
-            const bool fills = std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
-                return std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") !=
-                       it.reasons.end();
-            });
+            takeIfBetter();
             if (fills && r->items.size() == 1) {
                 const DetectedItem& it = r->items.front();
                 const bool implausible =
@@ -3631,8 +3665,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                     }
                 }
             }
-            const bool ends = !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
-            if (ends && i < nFirst && r->items.size() == 1) {
+            if (sure && i < nFirst && r->items.size() == 1) {
                 const DetectedItem& it = r->items.front();
                 endings.push_back({typeFit(it), r->dpiUsed, sc,
                                    std::any_of(it.reasons.begin(), it.reasons.end(),
@@ -3651,7 +3684,14 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                         return false;
                 return true;
             }
-            return ends || (!endings.empty() && i + 1 >= nFirst);
+            // #178: a guess that would end the search leaves a rectangle of a card's shape as no card. A
+            // later guess may explain it too: the search is held open for that one. (Not once a card-size
+            // guess has ended with one print: those endings decide whatever comes after.)
+            if (sure && cardShapedLeft[i] > 0 && endings.empty()) {
+                held = true;
+                return false;
+            }
+            return sure || (!endings.empty() && i + 1 >= nFirst);
         });
     if (stopped) return *stopped;
     bool typeUncertain = false;
@@ -3850,7 +3890,8 @@ StageA stageA(const Proxy& proxy, const DetectParams& params) {
 
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
-                                      const StageA* pre, bool scaleProbe, bool keepScale) {
+                                      const StageA* pre, bool scaleProbe, bool keepScale,
+                                      int* cardShapedLeft) {
     const auto t0 = std::chrono::steady_clock::now();
     DetectionResult res;
     res.proxyScale = proxy.scale;
@@ -3984,7 +4025,13 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             c.touchesEdge = comp.x0 == 0 || comp.y0 == 0 || comp.x1 == lab.w - 1 || comp.y1 == lab.h - 1;
             // #95 scale probe: only objects that are a card at this resolution count (splitting and frame
             // searches are what make a wrong guess slow)
-            if (scaleProbe && !matchesAnyCard(r, mmpp, tol)) continue;
+            if (scaleProbe && !matchesAnyCard(r, mmpp, tol)) {
+                // #178: a clean rectangle inside the scan with a card's shape that is no card at this
+                // resolution may be a print of another type at another one
+                if (cardShapedLeft && !c.touchesEdge && c.rectangularity >= 0.95 && hasACardsShape(r))
+                    ++*cardShapedLeft;
+                continue;
+            }
             if (!matchesAnyCard(r, mmpp, tol)) {
                 // 1. merged touching prints: split by geometry, then fall back to equal division
                 auto parts = splitByHull(comp.boundaryCorners, mmpp, 3, tol);

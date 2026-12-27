@@ -142,6 +142,21 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- A resolution that leaves a card-shaped rectangle unexplained (U099, #178):
+  `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` writes two Instax Squares and an
+  Instax Wide on dark ground, 216 × 245 mm at 300 dpi without a tag: the resolution is 300 to 6 dpi and the
+  three types are right at 0.8 or more (before: the Instax Wide without a type at 0.4). Then the same prints
+  on 216 × 297 mm at 150 dpi, where the first guess of a scan's size is right, with the guesses counted
+  (`detail::guessesTaken`): a clean rectangle of an Instax Wide's shape that is no card (65 × 52 mm) makes
+  the search take more guesses; the same rectangle as a U (0.6 filled), a clean strip a third off a card's
+  shape, and the rectangle cut by the scan's border take exactly as many as the scan without them; the
+  prints are right in all five. Last, an Instax Square with two prints of no known format (Instax Wides at
+  three quarters of their size): at 0.75 of the resolution those two are Instax Wides and the Instax
+  Square is no card; neither resolution explains all three, so the scan stays at its resolution with the
+  Instax Square, as before this unit. The same with two blank cards of an Instax Mini's shape at 0.8 of
+  its size: at 0.8 of the resolution everything is a card and the score is higher, but no print is sure,
+  and the scan stays. 19 of 21 seeded errors turn it red (PERFORMANCE-BUDGET §3.34 lists them); two change
+  no result.
 - A file that is one print and larger than its card (U098): `Detection.AFileLargerThanItsCardIsNotConfirmedByItsTag`
   writes a crop 1.5 % inside a Polaroid 600 with its true tag, and the whole card with a tag 4 % too high
   (84.6 × 102.9 mm, smaller than the card): the type stays confirmed (0.8 or more, no `film_type_uncertain`).

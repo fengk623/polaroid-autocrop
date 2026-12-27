@@ -295,6 +295,11 @@ struct CardSearchWork {
 };
 CardSearchWork cardSearchWork();
 
+/// The resolution guesses whose results the measurement of a scan's resolution has looked at since the start
+/// of the process (tests; #178: a guess that leaves a rectangle of a card's shape as no card holds the
+/// search open, which shows in this count).
+uint64_t guessesTaken();
+
 /// Gaussian blur approximated by three passes of a box mean along x and along y, edges clamped; the box is
 /// 2r + 1 wide with r = max(1, round((sqrt(4 sigma² + 1) - 1) / 2)).
 void blurApprox(cv::ImageF& im, double sigma);

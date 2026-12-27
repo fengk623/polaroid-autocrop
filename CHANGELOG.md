@@ -260,6 +260,14 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- Detection (#178): in a scan without a usable resolution tag, a resolution that makes some prints sure no
+  longer ends the measurement at once when a clean rectangle with a card's shape fits no card at it: a
+  resolution that fits that rectangle too, with every print sure, is looked for and taken. A scan 245 mm
+  long with two Instax Squares and an Instax Wide was read at 240 dpi instead of 300: the Instax Squares
+  became Polaroid 600 (one of them "accepted automatically") and the Instax Wide lost its type. All three
+  are right now, and such a scan takes 1.0 s instead of 3.2 s. Found with scans in which a print is cut
+  off by the scan's border, which is what gave the scan that length. Where no resolution fits everything,
+  the result is the one from before.
 - Detection: a file that is one print and whose resolution tag is used as it is counts as confirmed by that
   tag ("accepted automatically", 0.90) only when the file is not larger than that card by more than the
   3.4 to 3.6 mm that detection allows a card. A larger file with no margin found in it holds something that

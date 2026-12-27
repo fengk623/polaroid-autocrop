@@ -1903,5 +1903,86 @@ Checked by `Detection.AFileLargerThanItsCardIsNotConfirmedByItsTag`, which faile
 wrongly tagged crops). 18 seeded errors: 17 turn it red; one, the rule not called at all, does not compile
 (an unused function) and is the state the test was first written against.
 
+### 3.34 A resolution that leaves a card-shaped rectangle unexplained (U099, #178), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-27. Before = d915dfb, after = this unit on it. A unit for
+right results; the measurements say what it changes and what it costs.
+
+Without a usable tag the resolution is measured by guesses of the scan's size, the nearest to 297 mm
+first, each a quick pass; the first guess whose prints are all sure ends the search. In a quick pass a
+component that is no card at the guess is skipped. Found with the scans of §3.33's retest in which a print
+is cut off by the scan's border: a scan 245 mm long gets the guess "306 mm long" (240 dpi) before the
+right one (300 dpi). At 240 dpi an Instax Square is 90 × 107 mm with a picture of 77.5 mm, a Polaroid 600
+to 2 mm; the Instax Wide beside it is 135 × 107.5 mm, no card, and was skipped. The cut print took no
+part in it.
+
+The rule: a guess with every print sure that leaves a clean rectangle inside the scan (0.95 of it filled,
+not on the border) with a card's shape (sides within 3 % of a film type's) as no card holds the search
+open. From then on only one kind of guess counts: one with every print sure that leaves no such
+rectangle. It ends the search and is taken when its score is higher. Without one the result is the one
+the held guess gave before.
+
+A first version let the highest score of all the guesses win once the search was held. It gave the same
+numbers on the scans below and changed two of 204 crops of made-up table photos with perspective
+correction on: one print fell from 0.75 to 0.55 at another resolution, and one photo got two Instax Minis
+at 0.24 that are not there. The rule above leaves both as they were.
+
+| A fixture scan on dark ground at 300 dpi, cropped from below, no tag (whole: two Instax Squares, an Instax Wide) | Before | After |
+|---|---|---|
+| 2890 rows (245 mm) | 240 dpi: Polaroid 600 1.00, no type 0.40, Polaroid 600 0.70 | 301 dpi: Instax Square 1.00, Instax Wide 1.00, Instax Square 1.00 |
+| 2700 rows (229 mm) | 249 dpi: Polaroid 600 1.00, no type, two Instax Minis 0.30 | 301 dpi, the three right at 1.00 |
+| 2950 rows (250 mm) | 301 dpi: the Instax Wide without a type at 0.40 | 302 dpi, the three right at 1.00 |
+
+The cut set (162 scans made from three fixtures: every side cut a little or through a card, white and
+dark ground, true tag, 96 dpi tag, no tag; 600 whole prints), perspective correction off:
+
+| | Before | After |
+|---|---|---|
+| Whole prints right | 458 | 470 |
+| Whole prints wrong at 0.80 or more | 2 | 0 |
+| Whole prints wrong below 0.80 | 52 | 42 |
+| Whole prints lost | 88 | 88 |
+| Prints with the frame cut, picture right (of 84) | 64 | 64 |
+| Prints with the picture cut, not given (of 126) | 86 | 86 |
+| Files whose result differs | | 4 |
+
+Where the search is held (a count from a build that prints it; the regular sets are those of §3.33):
+
+| Set | Files | Held | Results that differ |
+|---|---|---|---|
+| Cut set, option off | 162 | 20 | 4, all above |
+| Cut set, option on | 162 | 20 | 4: the same scans, their three prints 0.80 → 1.00 |
+| Real scans, option off and on | 105 | 0 | 0 |
+| Fixture crops without a usable tag | 395 | 0 | 0 |
+| Generated corpus | 273 | 2 | 0 |
+| Grounds (PNG), pale frames, margins, files without prints | 300 + 84 + 70 + 148 | 0 | 0 |
+| Made-up table photos, option on | 141 | 9 | 0 |
+| Crops of table photos, option on | 204 | 7 | 0 |
+
+Time, best of 5 on an idle machine, whole run of `fkcli detect` (before → after):
+
+| File | Held | Time |
+|---|---|---|
+| The fixture scan cropped to 2890 rows | yes, and another guess is taken | 3.17 → 1.00 s (peak 426 → 341 MB) |
+| The same cropped to 2700 rows | yes, and another guess is taken | 2.88 → 0.76 s |
+| Three scans of the cut set whose result stays | yes | 0.36 → 0.39 s, 0.35 → 0.37 s, 0.34 → 0.35 s |
+| Two scans of the generated corpus | yes | 0.74 → 0.76 s, 0.40 → 0.42 s |
+| A margin scan, a corpus TIFF, a real scan | no | 1.87 → 1.88 s, 1.94 → 1.99 s, 0.97 → 1.01 s |
+| Five table photos, option on | yes | 0.62 → 0.94 s, 0.80 → 1.07 s, 0.94 → 1.09 s, 0.94 → 1.16 s, 2.12 → 2.30 s |
+| A table photo, option on | yes | 2.16 → 2.05 s |
+
+The two cropped scans are also faster; where the time went at the wrong resolution was not looked into.
+A held search runs every remaining guess, each a quick pass: 0.01 to 0.03 s more for a scan,
+0.15 to 0.3 s more for a table photo with the option on (16 of 345 such photos are held). Not done here:
+running only the guesses at which the held rectangles would be cards, which would take most of that back.
+
+Checked by `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen`, which failed on d915dfb
+(the Instax Wide without a type at 0.40). 21 seeded
+errors: 19 turn it red (nothing counted or the count not used, the border, the filling and the shape each not
+asked for or asked for the wrong way round, the shape's tolerance 0.5 or 0, the card turned, the search held
+at every sure guess or only without a rectangle, a held search taking any better guess, ending at a sure
+guess that leaves a rectangle, at an unsure one that leaves none, at none, at the next, or without taking
+the guess that ends it, the guesses not counted); two change no result (a search held also after a
+card-size ending, which is only slower; every guess counted twice).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -3423,6 +3423,130 @@ TEST(Detection, AFileLargerThanItsCardIsNotConfirmedByItsTag) {
     }
 }
 
+// #178: a scan without a resolution tag has its resolution measured by guesses, the nearest to an A4 scan
+// first, and the first guess whose prints are all sure ended the search. In a scan 245 mm long the guess
+// at 240 dpi comes before the one at 300; at 240 an Instax Square is a Polaroid 600 to 2 mm, and the Instax
+// Wide beside it, a clean rectangle of a card's shape that is no card at 240, was not looked at.
+TEST(Detection, ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen) {
+    TempDir dir;
+    Scene s;
+    s.dpi = 300;
+    s.wMm = 216;
+    s.hMm = 245;
+    s.bg = 0.08;
+    const auto card = [&](double w, double h, double ix, double iy, double iw, double ih, double cxMm,
+                          double cyMm, double angle) {
+        Card c;
+        c.w = w;
+        c.h = h;
+        c.ix = ix;
+        c.iy = iy;
+        c.iw = iw;
+        c.ih = ih;
+        c.darkImage = true;
+        c.angleDeg = angle;
+        c.cx = cxMm * pxPerMm(s);
+        c.cy = cyMm * pxPerMm(s);
+        return c;
+    };
+    // two Instax Squares and an Instax Wide, at the scene's resolution
+    const auto prints = [&] {
+        return std::vector<Card>{card(72, 85.6, 5, 7, 62, 62, 56, 62, 1.5),
+                                 card(72, 85.6, 5, 7, 62, 62, 158, 60, -2.0),
+                                 card(108, 86, 4.5, 6.5, 99, 62, 80, 178, 1.0)};
+    };
+    // the three prints are found with their types, whatever else is in the scan
+    const auto printsRight = [&](const Scene& scene, const char* name) {
+        const uint64_t before = detail::guessesTaken();
+        const auto d = detect(writeScene(dir, scene, name, -1), 0);
+        EXPECT_NEAR(d.res.dpiUsed, scene.dpi, 0.02 * scene.dpi) << name;
+        std::vector<std::string> sure;
+        for (const DetectedItem& it : d.res.items)
+            if (it.confidence >= 0.8) sure.push_back(it.filmTypeId);
+        std::sort(sure.begin(), sure.end());
+        EXPECT_EQ(sure, (std::vector<std::string>{"instax_square", "instax_square", "instax_wide"})) << name;
+        return detail::guessesTaken() - before;
+    };
+    s.cards = prints();
+    printsRight(s, "squares-and-wide.tif");
+
+    // What keeps the search open, counted in guesses. On a scan as long as an A4 the first guess of a scan's
+    // size is right and ends the search.
+    // (The scenes from here on are at 150 dpi: a quarter of the pixels, the same sizes in mm.)
+    s.hMm = 297;
+    s.dpi = 150;
+    s.cards = prints();
+    const uint64_t plain = printsRight(s, "a4.tif");
+    const std::array<double, 3> pale{0.9, 0.9, 0.88}, ground{0.08, 0.08, 0.08};
+    // a thing that is not a print: its frame and picture are the ground's colour, its patches show
+    const auto thing = [&](double w, double h, double cxMm, double cyMm) {
+        Card c = card(w, h, 0, 0, w, h, cxMm, cyMm, 0);
+        c.frame = ground;
+        c.darkImage = false;
+        c.flatImage = ground;
+        return c;
+    };
+    {
+        // a clean rectangle of an Instax Wide's shape, 65 × 52 mm: no card at any guess that fits the prints
+        Scene with = s;
+        Card c = thing(64.8, 51.6, 160, 250);
+        c.patches = {{{0, 0, 64.8, 51.6}, pale}};
+        with.cards.push_back(c);
+        EXPECT_GT(printsRight(with, "a4-and-a-card-shaped-thing.tif"), plain);
+    }
+    {
+        // the same rectangle as a U: all four corners are there, but only 0.6 of the rectangle is filled
+        Scene with = s;
+        Card c = thing(64.8, 51.6, 160, 250);
+        c.patches = {{{0, 0, 14, 51.6}, pale}, {{50.8, 0, 14, 51.6}, pale}, {{0, 37.6, 64.8, 14}, pale}};
+        with.cards.push_back(c);
+        EXPECT_EQ(printsRight(with, "a4-and-a-u.tif"), plain);
+    }
+    {
+        // a clean strip twice as long as wide: a third off the nearest card's shape
+        Scene with = s;
+        Card c = thing(30, 64.8, 160, 250);
+        c.patches = {{{0, 0, 30, 64.8}, pale}};
+        with.cards.push_back(c);
+        EXPECT_EQ(printsRight(with, "a4-and-a-strip.tif"), plain);
+    }
+    {
+        // the card-shaped rectangle cut by the scan's border: what is seen of it says nothing of its shape
+        Scene with = s;
+        Card c = thing(64.8, 80, 160, 297 - 51.6 + 40);
+        c.patches = {{{0, 0, 64.8, 80}, pale}};
+        with.cards.push_back(c);
+        EXPECT_EQ(printsRight(with, "a4-and-a-thing-at-the-border.tif"), plain);
+    }
+
+    // The search is held open only for a resolution that explains every such rectangle with every print
+    // sure. An Instax Square with two things beside it; no resolution does that, so the first one stands,
+    // as it would have without the two.
+    const auto onlyTheSquare = [&](const Card& a, const Card& b, const char* name) {
+        Scene three = s;
+        three.cards = {s.cards[0], a, b};
+        const auto d = detect(writeScene(dir, three, name, -1), 0);
+        EXPECT_NEAR(d.res.dpiUsed, three.dpi, 0.02 * three.dpi) << name;
+        std::vector<std::string> sure;
+        for (const DetectedItem& it : d.res.items)
+            if (it.confidence >= 0.8) sure.push_back(it.filmTypeId);
+        EXPECT_EQ(sure, std::vector<std::string>{"instax_square"}) << name;
+    };
+    // two prints of no film type, Instax Wides at three quarters of their size: at 0.75 of the resolution
+    // they are two sure Instax Wides, and the Instax Square is no card
+    onlyTheSquare(card(81, 64.5, 3.375, 4.875, 74.25, 46.5, 150, 60, -1.0),
+                  card(81, 64.5, 3.375, 4.875, 74.25, 46.5, 80, 180, 1.0),
+                  "a-square-and-two-small-wides.tif");
+    // two blank cards of an Instax Mini's shape at 0.8 of its size: at 0.8 of the resolution everything is
+    // a card (a Polaroid 600 and two Instax Minis) and the score is higher, but no print is sure
+    {
+        Card a = thing(43.2, 68.8, 150, 60), b = thing(43.2, 68.8, 80, 180);
+        a.patches = {{{0, 0, 43.2, 68.8}, pale}};
+        b.patches = a.patches;
+        onlyTheSquare(a, b, "a-square-and-two-blank-small-cards.tif");
+    }
+}
+
 TEST(Detection, ScaledOutputWithNominalDpiTag) {
     // The scanner software scaled the output to 103 % but tagged the nominal resolution.
     TempDir dir;

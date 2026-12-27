@@ -229,6 +229,14 @@ merged; it only decides the `count_mismatch` warning.
   Square whose shape it has; an outline outside its card is not confirmed by the tag, one inside it is a print
   cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
+- **A resolution that explains only some of the prints** (#178): without a usable tag the resolution is measured by
+  guesses, the nearest to an A4 scan first, and the first guess whose prints are all sure ends the search. An Instax
+  Square at 0.8 of its resolution is a Polaroid 600 to 2 mm, so in a scan 245 mm long two Instax Squares ended the
+  search at 240 dpi while the Instax Wide beside them was no card there. When such a guess leaves a clean rectangle
+  inside the scan (0.95 of it filled) with a card's shape (within 3 %) as no card, the search is held open for one
+  guess only: one with every print sure that leaves no such rectangle. It takes the held guess's place when its
+  score is higher. No other guess counts, so a scan with a card-shaped thing that is no print, or with prints of a
+  format that is not known, is read as before.
 - **A scale a few % off** cuts a card in two or takes it for a neighbouring type (Instax Wide). When a print's picture was
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
