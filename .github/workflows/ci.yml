@@ -213,7 +213,7 @@ jobs:
         run: |
           set -o pipefail
           ctest --test-dir build/tsan --output-on-failure --timeout 1200 -j 2 \
-            -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding|DecodedShare\.|Detection\.PrintsAtAnAngleOn|Detection\.OutlinesOfAPhoto' \
+            -R 'ParallelDecode\.|ParallelFor\.|Detection\.Guess|Detection\.ParallelDecoding|DecodedShare\.|Detection\.PrintsAtAnAngleOn|Detection\.OutlinesOfAPhoto|Detection\.AnOutlineIsRefinedTheSame' \
             2>&1 | tee build/tsan/test.log
           grep -q "tests passed, 0 tests failed out of [12][0-9]" build/tsan/test.log
       - name: Test failures as annotations
