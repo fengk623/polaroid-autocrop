@@ -208,7 +208,9 @@ merged; it only decides the `count_mismatch` warning.
 
 - **Types of nearly the same shape** (Instax Square, Polaroid 600): all prints of a file share one resolution. When all
   were taken for one type and more than half show another type's layout, with an outline of its shape (within 3 %), all
-  get that type, and the resolution is the one their outlines then give (#131, #145).
+  get that type, and the resolution is the one their outlines then give (#131, #145). Of several prints each needs to
+  fit the other layout better by 1 mm only (2 mm for a single print, 3 mm where the layout fits by more than 2 mm):
+  JPEG copies of a real scan show 1.2 to 1.8 (#167).
 - **A scale a few % off** cuts a card in two or takes it for a neighbouring type (Instax Wide). When a print's picture was
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type

@@ -52,7 +52,7 @@
 # not believed (#167).
 # mosaic-0001-1800-q80: pale frames on white in a JPEG whose coarse colours make the ground noisy (#138; people
 # pixelated).
-# mosaic-0001-1200-q50: the same without a resolution: real Polaroid 600 cards, whose picture is smaller than the
+# mosaic-0001-1200-q50, -3200-q50: the same without a resolution: real Polaroid 600 cards, whose picture is smaller than the
 # published 79 x 79 mm, are not taken for Instax Square (#167).
 # synthetic-two-level-ground-150dpi: fixture prints on a sheet that ends inside the scan (#138).
 # synthetic-150dpi-q85, -tag-right: a print whose picture was not found is no sure Polaroid 600 or Instax Wide ("placedunsure" =
@@ -72,6 +72,7 @@ set(cases
   "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
   "synthetic-polaroid-round-black-dark-e5.jpg|1|polaroid_round"
   "mosaic-0001-1200-q50.jpg|4|polaroid_600"
+  "mosaic-0001-3200-q50.jpg|4|polaroid_600"
   "synthetic-two-level-ground-150dpi.jpg|4|polaroid_600"
   "synthetic-150dpi-q85.jpg|4|polaroid_600|placedunsure"
   "synthetic-150dpi-tag-right.jpg|4|polaroid_600|placedunsure"

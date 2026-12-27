@@ -2590,7 +2590,9 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
             continue;
         DetectedItem other = it;
         // a real Polaroid 600 misses its own layout by 4.2, an Instax Square's by 7.5
-        detail::typeByLayout(other, {info.width, info.height}, 5.0);
+        // several prints that agree need less of a difference each: 1.2 to 1.8 on copies of img20260702_0001
+        // (#167)
+        detail::typeByLayout(other, {info.width, info.height}, 5.0, r.items.size() > 1 ? 1.0 : 2.0);
         if (other.filmTypeId == before) continue;
         if (after.empty()) after = other.filmTypeId;
         if (other.filmTypeId != after) return;
@@ -3096,7 +3098,8 @@ void doubtTypesOfOneSize(DetectionResult& r) {
             }))
             continue;
         it.confidence = 0.7;
-        it.reasons.emplace_back("film_type_uncertain");
+        if (std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") == it.reasons.end())
+            it.reasons.emplace_back("film_type_uncertain");
     }
 }
 
