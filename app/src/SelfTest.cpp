@@ -6777,6 +6777,32 @@ int SelfTest::runTextLayout() {
 
     bool menuOk = true, libraryWideOk = true, dialogFits = true;
     QStringList menuDetail, libraryWideDetail, dialogDetail;
+    // A new window size, a rail that comes back from folded and a newly shown tab get their widths over some
+    // frames; a busy computer has not drawn them after settle() (Linux CI, 2026-12-27: section headers of the
+    // new tab at 515 px in a 300 px rail; rails as tall as the window had been). Waits for them, 3 s at most:
+    // a rail that stays too wide is judged as it is.
+    const auto railsLaidOut = [&] {
+        for (const char* name : {"leftRail", "rightRail"}) {
+            QQuickItem* rail = findItem(QString::fromLatin1(name));
+            if (!rail || !rail->isVisible()) continue;
+            if (rail->mapToScene(QPointF(0, rail->height())).y() > window_->height() + 1) return false;
+            const double right = rail->mapToScene(QPointF(rail->width(), 0)).x() + 1;
+            if (findItemIf([&](QQuickItem* i) {
+                    return i->objectName() == QLatin1String("sectionHeader") && i->isVisible() &&
+                           rail->isAncestorOf(i) && i->mapToScene(QPointF(i->width(), 0)).x() > right;
+                }))
+                return false;
+        }
+        return true;
+    };
+    const auto waitForRails = [&] {
+        if (waitFor(railsLaidOut, 3000)) return;
+        const QQuickItem* content = window_->contentItem();
+        observe(QStringLiteral("FK-009 rails not laid out after 3 s"),
+                {{"window", QStringLiteral("%1×%2").arg(window_->width()).arg(window_->height())},
+                 {"content", QStringLiteral("%1×%2").arg(content->width()).arg(content->height())},
+                 {"exposed", window_->isExposed()}});
+    };
     // ---- the matrix: theme × window size × rails × right-rail tab; then the dialogs (A-Q-M15: the smallest
     // size is the minimum window, 1100×640)
     const QString id = app_->currentItemId();
@@ -6790,6 +6816,7 @@ int SelfTest::runTextLayout() {
                 for (int tab = 0; tab < (rails ? 3 : 1); ++tab) {
                     app_->setSetting(QStringLiteral("rightTab"), tab);
                     settle();
+                    waitForRails();
                     inspect(QStringLiteral("%1 %2×%3 %4 tab %5")
                                 .arg(theme)
                                 .arg(sz.width())
@@ -6838,6 +6865,7 @@ int SelfTest::runTextLayout() {
     // the rails come back from folded and the window shrinks: let every layout take its new width before the
     // dialog states are judged (Windows CI judged a 254 px left rail with its sections still at 256 px)
     waitFor([] { return false; }, 400);
+    waitForRails();
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("light")}) {
         app_->setSetting(QStringLiteral("theme"), theme);
         for (const char* open : {"showSettings", "showAbout"}) {
