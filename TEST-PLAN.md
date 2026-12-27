@@ -142,6 +142,23 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- The refinement of the outlines (U097): `Detection.AnOutlineIsRefinedTheSameWithEveryLineAnalysedTwice`
+  refines four scenes the earlier way, kept as a path of its own behind a switch for tests (each side's
+  lines found by the earlier filter over all lines, every outer line analysed twice, one print after the
+  other), and the new way on three threads and on one: three sizes of prints inside the scan; prints
+  with a sliver of ground at the left border, over the top border at an angle and beyond the right border,
+  and a whole one with a dark label on an edge; a print that fills the scan; a print with 1.2 mm of
+  ground around it and a pale label on an edge. Five variants each (proxy scales 4 and 2, the reach given
+  or not, unmeasured sides kept, a locked side, outlines on the edge points). Outlines, offsets and
+  statistics are the same bit for bit; as many outer lines are analysed, the earlier way analyses each
+  twice, the new way none again inside the scan and in the narrow margin and fewer than a quarter where
+  the border cuts prints; the labels cost lines (valid fraction between 0.80 and 0.97, 0.90 and 0.97 in
+  the margin); whole prints are contained and their corners within 6 px.
+  `Detection.AnOutlineRefinedAloneIsTheOneRefinedWithItsPicture`: the outlines alone, as the tag check
+  asks for them, are the ones refined together with the picture areas, with the same offsets and
+  statistics, and the picture areas stay untouched (a quad and an ellipse, around the edges and on them).
+  Reading a span's part of a band is covered by the tests of U091 (`Detection.SpansReadByOneReaderOrSeveralAreTheSame`,
+  `Detection.TheSamplesOfALineAreTheOnesTheEarlierPassStored`), which 13 seeded errors in the new search turn red.
 - The serial parts of stage A (U096), each against the earlier code kept word for word:
   `Detection.StageAsMasksAsBitsAreTheBitsOfTheThresholdMasks` (widths around the 64 pixels of a word,
   values at a limit and a float above and below it, limits that no float holds, that lie past the floats

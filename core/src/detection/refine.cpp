@@ -7,6 +7,7 @@
 #include "parallel_read.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -15,7 +16,10 @@
 
 namespace fk::detail {
 
-SpanPixel pixelOf(const ProfileSpan& span, int k, const ImageInfo& info) {
+namespace {
+// pixelOf, for the loops of this file (U097: a call for every position of every span took a fifth of the
+// refinement's time)
+inline SpanPixel pixelAt(const ProfileSpan& span, int k, const ImageInfo& info) {
     const Vec2 p = span.base + span.n * static_cast<double>(span.first + k);
     const int64_t ux = static_cast<int64_t>(std::floor(p.x)), uy = static_cast<int64_t>(std::floor(p.y));
     SpanPixel at;
@@ -23,6 +27,24 @@ SpanPixel pixelOf(const ProfileSpan& span, int k, const ImageInfo& info) {
     at.y = std::clamp<int64_t>(uy, 0, info.height - 1);
     at.outside = ux != at.x || uy != at.y;
     return at;
+}
+/// The first k in [0, count) from which on `past(row of position k)` holds: the rows of a span's positions
+/// never turn back, so it holds from one position on (or for none: count).
+template <class Past> int firstPast(const ProfileSpan& span, const ImageInfo& info, Past&& past) {
+    int lo = 0, hi = span.count;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (past(pixelAt(span, mid, info).y))
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    return lo;
+}
+} // namespace
+
+SpanPixel pixelOf(const ProfileSpan& span, int k, const ImageInfo& info) {
+    return pixelAt(span, k, info);
 }
 
 Status readSpans(ImageSource& src, const std::vector<ProfileSpan>& spans, std::vector<uint16_t>& values,
@@ -38,7 +60,7 @@ Status readSpans(ImageSource& src, const std::vector<ProfileSpan>& spans, std::v
         offset[i] = total;
         total += static_cast<size_t>(spans[i].count);
         for (int k = 0; k < spans[i].count; ++k) {
-            const int64_t y = pixelOf(spans[i], k, info).y;
+            const int64_t y = pixelAt(spans[i], k, info).y;
             ++inRow[static_cast<size_t>(y)];
             top[i] = k == 0 ? y : std::min(top[i], y);
             bottom[i] = k == 0 ? y : std::max(bottom[i], y);
@@ -94,11 +116,25 @@ Status readSpans(ImageSource& src, const std::vector<ProfileSpan>& spans, std::v
                 const Band& band = bands[static_cast<size_t>(b)];
                 FK_TRY(
                     reader.readRows(band.y0, band.rows, 0, info.width, rowsOfBand->data(), info.rowBytes()));
+                const int64_t yEnd = band.y0 + band.rows;
                 for (const uint32_t i : band.spans) {
-                    uint16_t* out = values.data() + 3 * offset[i];
-                    for (int k = 0; k < spans[i].count; ++k, out += 3) {
-                        const SpanPixel at = pixelOf(spans[i], k, info);
-                        if (at.y < band.y0 || at.y >= band.y0 + band.rows) continue;
+                    const ProfileSpan& span = spans[i];
+                    // U097. A span that lies in several bands: only its positions in this one. Along a span
+                    // the rows only rise or only fall, so these lie one after the other.
+                    int from = 0, to = span.count;
+                    if (top[i] < band.y0 || bottom[i] >= yEnd) {
+                        const bool rising = pixelAt(span, 0, info).y <= pixelAt(span, span.count - 1, info).y;
+                        if (rising) {
+                            from = firstPast(span, info, [&](int64_t y) { return y >= band.y0; });
+                            to = firstPast(span, info, [&](int64_t y) { return y >= yEnd; });
+                        } else {
+                            from = firstPast(span, info, [&](int64_t y) { return y < yEnd; });
+                            to = firstPast(span, info, [&](int64_t y) { return y < band.y0; });
+                        }
+                    }
+                    uint16_t* out = values.data() + 3 * (offset[i] + static_cast<size_t>(from));
+                    for (int k = from; k < to; ++k, out += 3) {
+                        const SpanPixel at = pixelAt(span, k, info);
                         const uint8_t* px = rowsOfBand->data() +
                                             static_cast<size_t>(at.y - band.y0) * info.rowBytes() +
                                             static_cast<size_t>(at.x) * ch * bps;
@@ -125,7 +161,7 @@ void samplesOfSpan(const ProfileSpan& span, const uint16_t* numbers, const Image
     out.resize(static_cast<size_t>(span.count));
     for (int k = 0; k < span.count; ++k, numbers += 3) {
         ProfileSample& s = out[static_cast<size_t>(k)];
-        const SpanPixel at = pixelOf(span, k, info);
+        const SpanPixel at = pixelAt(span, k, info);
         s.outside = at.outside;
         s.tau = static_cast<float>(s.outside ? span.first + k
                                              : dot(Vec2{at.x + 0.5, at.y + 0.5} - span.base, span.n));
@@ -172,6 +208,10 @@ double medianOf(std::vector<double> v) {
 double analyse(const Sample* s, int n, double& contrastOut, double& noiseOut, int persist) {
     const int q = std::max(3, n / 5);
     std::vector<double> c0[3], c1[3];
+    for (int c = 0; c < 3; ++c) {
+        c0[c].reserve(static_cast<size_t>(q));
+        c1[c].reserve(static_cast<size_t>(q));
+    }
     for (int i = 0; i < q; ++i)
         for (int c = 0; c < 3; ++c) {
             c0[c].push_back(s[i].v[c]);
@@ -179,8 +219,8 @@ double analyse(const Sample* s, int n, double& contrastOut, double& noiseOut, in
         }
     double a[3], b[3];
     for (int c = 0; c < 3; ++c) {
-        a[c] = medianOf(c0[c]);
-        b[c] = medianOf(c1[c]);
+        a[c] = medianOf(std::move(c0[c]));
+        b[c] = medianOf(std::move(c1[c]));
     }
     std::vector<double> dist(n);
     for (int i = 0; i < n; ++i) {
@@ -194,7 +234,8 @@ double analyse(const Sample* s, int n, double& contrastOut, double& noiseOut, in
         C2 += (b[c] - a[c]) * (b[c] - a[c]);
     const double C = std::sqrt(C2) * 100.0;
     std::vector<double> head(dist.begin(), dist.begin() + q);
-    const double noise = std::max(0.3, cv::madSigma(head, cv::median(head)) + 0.5 * cv::median(head));
+    const double medHead = cv::median(head);
+    const double noise = std::max(0.3, cv::madSigma(head, medHead) + 0.5 * medHead);
     contrastOut = C;
     noiseOut = noise;
     if (C < std::max(4.0 * noise, 4.0)) return std::numeric_limits<double>::quiet_NaN();
@@ -248,12 +289,14 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
     double a[3], b[3];
     for (int c = 0; c < 3; ++c) {
         std::vector<double> c0, c1;
+        c0.reserve(static_cast<size_t>(q));
+        c1.reserve(static_cast<size_t>(q));
         for (int i = 0; i < q; ++i) {
             c0.push_back(s[k0 + i].v[c]);
             c1.push_back(s[n - 1 - i].v[c]);
         }
-        a[c] = medianOf(c0);
-        b[c] = medianOf(c1);
+        a[c] = medianOf(std::move(c0));
+        b[c] = medianOf(std::move(c1));
     }
     paperOut = {b[0], b[1], b[2]};
     std::vector<double> distB(n), smB(n);
@@ -289,7 +332,8 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
     const double own = std::sqrt(C2) * 100.0;
     const double C = k0 > 0 && contrastHint > 0 ? contrastHint : own;
     std::vector<double> tail(distB.end() - q, distB.end());
-    const double noise = std::max(0.3, cv::madSigma(tail, cv::median(tail)) + 0.5 * cv::median(tail));
+    const double medTail = cv::median(tail);
+    const double noise = std::max(0.3, cv::madSigma(tail, medTail) + 0.5 * medTail);
     contrastOut = own;
     truncated = k0 > 0;
     noiseOut = noise;
@@ -298,13 +342,15 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
     double noiseBg = noise;
     if (k0 == 0) {
         std::vector<double> head;
+        head.reserve(static_cast<size_t>(q));
         for (int i = 0; i < q; ++i) {
             double d2 = 0;
             for (int c = 0; c < 3; ++c)
                 d2 += (s[i].v[c] - a[c]) * (s[i].v[c] - a[c]);
             head.push_back(std::sqrt(d2) * 100.0);
         }
-        noiseBg = std::max(0.3, cv::madSigma(head, cv::median(head)) + 0.5 * cv::median(head));
+        const double medHead = cv::median(head);
+        noiseBg = std::max(0.3, cv::madSigma(head, medHead) + 0.5 * medHead);
     }
     if (C < std::max(4.0 * noiseBg, 3.0) || (k0 > 0 && own < std::max(4.0 * noise, 3.0))) {
         if (k0 > 0) { // nothing but paper up to the scan border
@@ -442,21 +488,31 @@ std::array<Line, 2> endsOf(const Line& side, const std::vector<Vec2>& pts, Vec2 
     return out;
 }
 
+std::atomic<bool> g_refineAsBefore{false};
+std::atomic<uint64_t> g_outerLines{0}, g_outerLinesAgain{0};
+
 } // namespace
+
+void setRefineAsBefore(bool on) {
+    g_refineAsBefore.store(on, std::memory_order_relaxed);
+}
+RefineWork refineWork() {
+    return {g_outerLines.load(std::memory_order_relaxed), g_outerLinesAgain.load(std::memory_order_relaxed)};
+}
 
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked,
-                   bool keepUnmeasured, double reachMm, bool onTheEdge) {
+                   bool keepUnmeasured, double reachMm, bool onTheEdge, bool picture) {
     return refineItems(src, items, std::vector<double>(items.size(), dpi), proxyScale, safetyPx, stats,
-                       cancel, progress, locked, keepUnmeasured, reachMm, onTheEdge);
+                       cancel, progress, locked, keepUnmeasured, reachMm, onTheEdge, picture);
 }
 
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std::vector<double>& dpiOfItem,
                    int proxyScale, double safetyPx, std::vector<RefineStats>& stats,
                    const CancelToken& cancel, const ProgressFn& progress,
                    const std::vector<std::array<bool, 4>>* locked, bool keepUnmeasured, double reachMm,
-                   bool onTheEdge) {
+                   bool onTheEdge, bool picture) {
     const ImageInfo& info = src.info();
     if (dpiOfItem.size() != items.size())
         return makeError(Errc::invalid_argument, "refineItems: one resolution per item is needed");
@@ -481,12 +537,19 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
     stats.assign(items.size(), RefineStats{});
 
     // ---- 1. build profile lines ----
+    // An item's lines lie one after the other: those of its outer sides 0 to 3, then its picture's (the sides
+    // of a quad, or all the rays of a circle). Side s has the lines from [s] up to [s + 1].
+    struct LinesOf {
+        std::array<size_t, 5> outer{}, inner{};
+    };
+    std::vector<LinesOf> linesOf(items.size());
     std::vector<ProfileLine> lines;
     for (size_t i = 0; i < items.size(); ++i) {
         const int half = reachOf[i].half, extraIn = reachOf[i].extraIn;
         // start from the proxy quad expanded by one proxy pixel (outside the paper)
         const Shape outer = expandShape(items[i].outer, proxyScale * 0.5);
         for (int s = 0; s < 4; ++s) {
+            linesOf[i].outer[static_cast<size_t>(s)] = lines.size();
             const Vec2 a = outer.quad.p[s], b = outer.quad.p[(s + 1) % 4];
             const double len = norm(b - a);
             const Vec2 d = normalized(b - a);
@@ -496,9 +559,13 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 lines.push_back({i, s, Kind::outer, a + (b - a) * t, perp(d), t, half, extraIn, 0});
             }
         }
+        linesOf[i].outer[4] = lines.size();
+        linesOf[i].inner.fill(lines.size());
+        if (!picture) continue;
         const Shape& in = items[i].inner;
         if (in.kind == ShapeKind::quad) {
             for (int s = 0; s < 4; ++s) {
+                linesOf[i].inner[static_cast<size_t>(s)] = lines.size();
                 const Vec2 a = in.quad.p[s], b = in.quad.p[(s + 1) % 4];
                 const double len = norm(b - a);
                 const Vec2 d = normalized(b - a);
@@ -516,6 +583,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 lines.push_back({i, k, Kind::innerCircle, e.c + dir * e.rx, dir * -1.0, th, half, 0, 0});
             }
         }
+        linesOf[i].inner[4] = lines.size();
     }
 
     // ---- 2. the pixels of the lines, read in one increasing-row pass ----
@@ -533,15 +601,32 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
 
     // ---- 3. a line's samples as the analysis reads them ----
     const bool linear = detail::linearEncoded(info); // #112
-    std::vector<Sample> profile;
-    const auto samplesOf = [&](const ProfileLine& l) -> const Sample* {
-        samplesOfSpan({l.base, l.n, -l.half, 2 * l.half + 1 + l.extraIn}, values.data() + 3 * l.offset, info,
-                      linear, profile);
-        return profile.data();
-    };
 
     // ---- 4. analysis per item ----
-    for (size_t i = 0; i < items.size(); ++i) {
+    // U097: several items at the same time. An item's analysis reads the lines and the values, and writes its
+    // own item and its own stats.
+    const bool asBefore = g_refineAsBefore.load(std::memory_order_relaxed);
+    const auto analyseItem = [&](size_t i) {
+        std::vector<Sample> profile;
+        const auto samplesOf = [&](const ProfileLine& l) -> const Sample* {
+            samplesOfSpan({l.base, l.n, -l.half, 2 * l.half + 1 + l.extraIn}, values.data() + 3 * l.offset,
+                          info, linear, profile);
+            return profile.data();
+        };
+        const LinesOf& mine = linesOf[i];
+        // This item's lines of one kind, on side `s` or on every side (-1), in their order. `asBefore`
+        // (tests): found among all lines, as before U097.
+        const auto forLines = [&](Kind kind, int s, const auto& fn) {
+            if (asBefore) {
+                for (size_t k = 0; k < lines.size(); ++k)
+                    if (lines[k].item == i && lines[k].kind == kind && (s < 0 || lines[k].side == s)) fn(k);
+                return;
+            }
+            const std::array<size_t, 5>& at = kind == Kind::outer ? mine.outer : mine.inner;
+            const size_t to = at[s < 0 ? 4 : static_cast<size_t>(s) + 1];
+            for (size_t k = at[s < 0 ? 0 : static_cast<size_t>(s)]; k < to; ++k)
+                fn(k);
+        };
         DetectedItem& item = items[i];
         RefineStats& st = stats[i];
         const Shape start = expandShape(item.outer, proxyScale * 0.5);
@@ -554,19 +639,30 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
         int validTotal = 0, linesTotal = 0;
         std::vector<double> contrasts, residAll;
         const double rampMin = std::max(6.0, 0.2 * pxPerMm);
-        // the print's paper–background contrast from profiles that lie wholly inside the scan
+        // What the profile of each outer line says by itself (U097: kept for the sides below), and the
+        // print's paper–background contrast from the profiles that lie wholly inside the scan.
+        struct OuterEdge {
+            double tau = 0, C = 0, noise = 1;
+            bool atBorder = false, truncated = false;
+            std::array<double, 3> paper{};
+        };
+        const auto edgeOf = [&](const ProfileLine& l, double contrastHint) {
+            OuterEdge e;
+            e.tau = analyseOuter(samplesOf(l), 2 * l.half + 1 + l.extraIn, contrastHint, e.C, e.noise, 3,
+                                 rampMin, e.atBorder, e.truncated, e.paper);
+            return e;
+        };
+        std::vector<OuterEdge> alone(asBefore ? 0 : mine.outer[4] - mine.outer[0]);
         double itemC = 0;
+        uint64_t outerLines = 0, again = 0;
         {
             std::vector<double> cs;
-            for (const auto& l : lines) {
-                if (l.item != i || l.kind != Kind::outer) continue;
-                double C = 0, noise = 1;
-                bool atBorder = false, truncated = false;
-                std::array<double, 3> paper{};
-                analyseOuter(samplesOf(l), 2 * l.half + 1 + l.extraIn, 0, C, noise, 3, rampMin, atBorder,
-                             truncated, paper);
-                if (!truncated && !std::isnan(C)) cs.push_back(C);
-            }
+            forLines(Kind::outer, -1, [&](size_t k) {
+                const OuterEdge e = edgeOf(lines[k], 0);
+                if (!asBefore) alone[k - mine.outer[0]] = e;
+                if (!e.truncated && !std::isnan(e.C)) cs.push_back(e.C);
+                ++outerLines;
+            });
             if (!cs.empty()) itemC = cv::median(cs);
         }
         for (int s = 0; s < 4; ++s) {
@@ -594,15 +690,26 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 std::array<double, 3> paper;
             };
             std::vector<OuterHit> hits;
-            for (const auto& l : lines) {
-                if (l.item != i || l.kind != Kind::outer || l.side != s) continue;
+            forLines(Kind::outer, s, [&](size_t k) {
+                const ProfileLine& l = lines[k];
                 ++linesTotal;
-                OuterHit h{&l, 0, 0, 1, false, false, {}};
-                h.tau = analyseOuter(samplesOf(l), 2 * l.half + 1 + l.extraIn, itemC, h.C, h.noise, 3,
-                                     rampMin, h.atBorder, h.truncated, h.paper);
+                OuterEdge e;
+                if (asBefore) {
+                    e = edgeOf(l, itemC);
+                    ++again;
+                } else {
+                    // The print's contrast is read only by a profile that the scan's border cuts off, where
+                    // there is one: every other profile says with it what it said alone.
+                    e = alone[k - mine.outer[0]];
+                    if (e.truncated && itemC > 0) {
+                        e = edgeOf(l, itemC);
+                        ++again;
+                    }
+                }
+                OuterHit h{&l, e.tau, e.C, e.noise, e.atBorder, e.truncated, e.paper};
                 if (h.noise > 0 && !std::isnan(h.C)) contrasts.push_back(h.C / h.noise);
                 hits.push_back(h);
-            }
+            });
             std::array<double, 3> sidePaper{};
             double sideC = 0;
             {
@@ -697,6 +804,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             }
             st.sideMeasured[static_cast<size_t>(s)] = true;
         }
+        g_outerLines.fetch_add(outerLines, std::memory_order_relaxed);
+        g_outerLinesAgain.fetch_add(again, std::memory_order_relaxed);
         st.measured = linesTotal > 0;
         st.validFraction = linesTotal ? static_cast<double>(validTotal) / linesTotal : 0.0;
         st.contrast = contrasts.empty() ? 0.0 : cv::median(contrasts);
@@ -738,6 +847,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             item.refineOffsetPx[s] = -signedDistance(orig, mid);
         }
         item.outer = refined;
+        if (!picture) return;
 
         // ---- inner ----
         Shape& in = item.inner;
@@ -749,16 +859,16 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 const Vec2 a = in.quad.p[s], b = in.quad.p[(s + 1) % 4];
                 const Line startLine{a, normalized(b - a)};
                 std::vector<Vec2> pts;
-                for (const auto& l : lines) {
-                    if (l.item != i || l.kind != Kind::inner || l.side != s) continue;
+                forLines(Kind::inner, s, [&](size_t k) {
+                    const ProfileLine& l = lines[k];
                     ++innerTotal;
                     double C = 0, noise = 1;
                     // orientation: inner normal points into the image; frame is at τ < 0
                     const double tau = analyse(samplesOf(l), 2 * l.half + 1, C, noise, 2);
-                    if (std::isnan(tau)) continue;
+                    if (std::isnan(tau)) return;
                     ++innerValid;
                     pts.push_back(l.base + l.n * tau);
-                }
+                });
                 if (pts.size() < 6) {
                     il[s] = startLine;
                     continue;
@@ -792,15 +902,15 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             }
         } else {
             std::vector<Vec2> pts;
-            for (const auto& l : lines) {
-                if (l.item != i || l.kind != Kind::innerCircle) continue;
+            forLines(Kind::innerCircle, -1, [&](size_t k) {
+                const ProfileLine& l = lines[k];
                 ++innerTotal;
                 double C = 0, noise = 1;
                 const double tau = analyse(samplesOf(l), 2 * l.half + 1, C, noise, 2);
-                if (std::isnan(tau)) continue;
+                if (std::isnan(tau)) return;
                 ++innerValid;
                 pts.push_back(l.base + l.n * tau);
-            }
+            });
             if (pts.size() >= 40) {
                 auto circ = cv::fitCircleRobust(pts);
                 if (circ && std::abs(circ->r - in.ellipse.rx) < half && norm(circ->c - in.ellipse.c) < half)
@@ -813,7 +923,10 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             item.innerConfidence = std::min(item.innerConfidence, 0.55);
         else if (st.innerValidFraction > 0.8)
             item.innerConfidence = std::min(1.0, item.innerConfidence + 0.1);
-    }
+    };
+    parallelFor(
+        static_cast<int64_t>(items.size()), [&](int64_t i) { analyseItem(static_cast<size_t>(i)); },
+        static_cast<int64_t>(std::max(1, detail::detectThreads())));
     return {};
 }
 

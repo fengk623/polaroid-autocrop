@@ -314,10 +314,17 @@ Proxy smoothed(const Proxy& proxy);
 /// where it starts (no outward proxy step, no safety margin); snapping uses it, so repeated passes do not
 /// push such a side out (#119). `onTheEdge`: a side lies along its edge points instead of outside all of
 /// them: in a photo, a shadow beside the card or paper that does not lie flat would push it out (#150).
+/// `picture` false: the outline only. No line of the picture area is read; the area, its confidence and
+/// `innerValidFraction` stay as they are, and all else is what it is with them.
+/// U097: an outer line's profile is analysed once, and once more only where the scan's border cuts it off and
+/// the print's contrast is known, since no other profile reads that contrast; up to detectThreads() items
+/// are analysed at the same time. The result does not depend on either
+/// (Detection.AnOutlineIsRefinedTheSameWithEveryLineAnalysedTwice).
 Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
                    double safetyPx, std::vector<RefineStats>& stats, const CancelToken& cancel,
                    const ProgressFn& progress, const std::vector<std::array<bool, 4>>* locked = nullptr,
-                   bool keepUnmeasured = false, double reachMm = 0, bool onTheEdge = false);
+                   bool keepUnmeasured = false, double reachMm = 0, bool onTheEdge = false,
+                   bool picture = true);
 
 /// The same for items of different sizes in one photo (prints nearer to and further from a phone's camera):
 /// `dpiOfItem[i]` is the resolution of item i. One pass over the source, and each item's result is the one
@@ -326,7 +333,17 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                    int proxyScale, double safetyPx, std::vector<RefineStats>& stats,
                    const CancelToken& cancel, const ProgressFn& progress,
                    const std::vector<std::array<bool, 4>>* locked = nullptr, bool keepUnmeasured = false,
-                   double reachMm = 0, bool onTheEdge = false);
+                   double reachMm = 0, bool onTheEdge = false, bool picture = true);
+
+/// Tests: refineItems works as before U097. It finds the lines of an item's side by going through all lines,
+/// and analyses every outer line a second time. Off by default.
+void setRefineAsBefore(bool on);
+/// The outer lines that refineItems has analysed since the start of the process, and how many of them it
+/// analysed a second time (tests).
+struct RefineWork {
+    uint64_t outerLines = 0, again = 0;
+};
+RefineWork refineWork();
 
 /// refineItems for the prints of a photo taken at an angle, which differ in size: each group of similar size
 /// (within 1.3) with the resolution of its largest print, since a search as wide as the largest outline needs
