@@ -223,7 +223,11 @@ merged; it only decides the `count_mismatch` warning.
   (#170). So does one whose picture was not measured while its outline fits two types; a single print that fills its
   file, or whose resolution was replaced, is checked the same way (#127, #131: a Polaroid 600 cut by the scan). A
   file that is one print, whose resolution was not known, also gives 0.7 at most when its picture is more than 5 %
-  off its type's size (a Polaroid 600 in a white margin has the shape of an Instax Square). A
+  off its type's size (a Polaroid 600 in a white margin has the shape of an Instax Square). A file that is
+  one print at a tag used as it is gives 0.7 at most when its outline is larger than its type's card by more than
+  the size tolerance (U098: a crop inside a Polaroid 600 tagged 15 % too high is 2 and 5 mm larger than the Instax
+  Square whose shape it has; an outline outside its card is not confirmed by the tag, one inside it is a print
+  cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
 - **A scale a few % off** cuts a card in two or takes it for a neighbouring type (Instax Wide). When a print's picture was
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is

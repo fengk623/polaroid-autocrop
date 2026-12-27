@@ -142,6 +142,16 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- A file that is one print and larger than its card (U098): `Detection.AFileLargerThanItsCardIsNotConfirmedByItsTag`
+  writes a crop 1.5 % inside a Polaroid 600 with its true tag, and the whole card with a tag 4 % too high
+  (84.6 × 102.9 mm, smaller than the card): the type stays confirmed (0.8 or more, no `film_type_uncertain`).
+  The crop with tags 15 % too high and 7 % too low (74 × 90 mm, an Instax Square's shape, and 92 × 112 mm)
+  gives 0.7 at most with `film_type_uncertain`; both gave 0.9 before. Then a white Instax mini and a white
+  Instax Wide on a white lid: 2 mm of lid on every side stay confirmed, 4 or 5 mm more on the short side
+  alone or on the long side alone do not. 17 seeded errors turn it red (the rule returning at once, a
+  smaller file counted too, only a smaller file counted, one side enough, either side left out, twice or
+  half the tolerance, the size at 300 dpi, the confidence left at 0.8, no reason, the conditions inverted,
+  the sides of the card or of the outline not sorted, the width taken twice).
 - The refinement of the outlines (U097): `Detection.AnOutlineIsRefinedTheSameWithEveryLineAnalysedTwice`
   refines four scenes the earlier way, kept as a path of its own behind a switch for tests (each side's
   lines found by the earlier filter over all lines, every outer line analysed twice, one print after the

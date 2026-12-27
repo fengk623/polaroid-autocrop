@@ -1853,5 +1853,55 @@ this unit: in the tag check's call, sides that cannot be measured kept where the
 on the edge points instead of around them, pass the suite. The tag check has no test that shows which
 outlines it must get; noted for the Develop thread.
 
+### 3.33 A file that is one print and larger than its card (U098), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-27. Before = d020b52, after = this unit on it. A unit for
+right results, not for speed; the measurements say what it costs.
+
+A file that is one print, at a resolution tag used as it is, was "confirmed by its tag" (0.90, accepted
+automatically) whenever it lay within 8 mm below and 12 mm above a card. The 1440 tagged crops (five types,
+four crops of each fixture, twelve tags from 10 % too low to 15 % too high) hold 20 wrong film types at 0.90.
+Sorted by cause:
+
+| Cause | Files | What the file is at its tag |
+|---|---|---|
+| A crop inside a Polaroid 600 or Round, tag 15 % too high | 9 | 74.3 × 90.3 mm: an Instax Square's shape, 2.3 and 4.7 mm larger than one, no margin seen |
+| A dark margin of 5 % read as a black frame, the file smaller than a Polaroid 600 | 5 | 85.1 × 101.2 mm (tag 7 % too low) or 84.1 × 102.3 mm (15 % too high): 2.9 to 5.8 mm smaller |
+| The same, at a tag that makes the file a Polaroid 600's size | 6 | within 3.6 mm of 88 × 107 mm, with a picture where a Polaroid 600 has it |
+
+The rule: such a file gives 0.70 at most, with `film_type_uncertain`, when its outline is larger than its
+type's card by more than the size tolerance (2.5 mm + 1 % of the longer side: 3.4 to 3.6 mm) on either
+side. Two wider rules were measured and dropped:
+
+| Rule | Wrong types at 0.90 marked, of 20 | Right types at 0.90 marked, of 1077 |
+|---|---|---|
+| File larger or smaller than the card by more than the tolerance | 14 | 195 |
+| **File larger than the card by more than the tolerance (this unit)** | **9** | **57** |
+| Larger or smaller, and the picture's share of the outline more than 5 % off the type's | 4 | 6 |
+
+The picture does not tell the two groups apart: its share of the outline is 0.8 to 7.6 % off the type's in
+the 14 wrong files and 0 to 9 % in the 195 right ones. The direction does: a file smaller than its card is
+a print cropped inside its frame, as the real scans are, and its outline is all there is of the print; a
+file larger than its card has an outline outside the card.
+
+The 57 right results that lose their 0.90: 25 crops at a tag 7 % too low and 25 at a tag 5 % too low (the
+file reads 2.3 to 5.7 mm larger than its card), 5 at the true tag with a margin of 2 % that is not seen
+(black frames on dark ground, the outline 1.1 to 2.2 mm outside the card on every side), 2 Polaroid Round
+with a margin of 5 % at tags 4 and 5 % too high. No crop at its true tag without an added margin changes.
+
+| Set | Files | Results that differ |
+|---|---|---|
+| Tagged crops | 1440 | 66 (the 9 and the 57 above) |
+| Real scans (11 of them one print confirmed by a 1200 dpi tag, 1.3 to 2.3 mm smaller than the card) | 105 | 0 |
+| Fixture crops without a usable tag | 395 | 0 |
+| Margin sets, 72 dpi tag and true tag | 720 | 0 |
+
+Time and memory do not change: the rule compares four numbers of a finished result and starts no search
+(four tagged crops, best of 7, d020b52 → unit: 0.12 → 0.12 s, 0.15 → 0.15 s, 0.14 → 0.14 s,
+0.13 → 0.13 s; peaks within 1 MB).
+
+Checked by `Detection.AFileLargerThanItsCardIsNotConfirmedByItsTag`, which failed on d020b52 (0.9 for both
+wrongly tagged crops). 18 seeded errors: 17 turn it red; one, the rule not called at all, does not compile
+(an unused function) and is the state the test was first written against.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

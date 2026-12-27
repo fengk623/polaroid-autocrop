@@ -260,6 +260,16 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- Detection: a file that is one print and whose resolution tag is used as it is counts as confirmed by that
+  tag ("accepted automatically", 0.90) only when the file is not larger than that card by more than the
+  3.4 to 3.6 mm that detection allows a card. A larger file with no margin found in it holds something that
+  is not the card, so its outline lies outside the card: it is marked "check recommended" (0.70,
+  `film_type_uncertain`). A crop inside a Polaroid 600 with a tag 15 % too high is 74 × 90 mm, an Instax
+  Square's shape but 2 and 5 mm larger than one, and was a sure Instax Square. Of the 20 sure wrong film
+  types in the 1440 crops with tags from 10 % too low to 15 % too high, 9 are now marked; so are 57 crops
+  with the right type whose file is as much larger than its card (50 with a tag 5 or 7 % too low, 7 with a
+  margin that is not seen). A file smaller than its card, a print cropped inside its frame, stays as it
+  was, and so do the 105 real scans.
 - A scan of several prints is found a little faster (two scans of six prints: 0.77 s → 0.71 s and
   0.35 s → 0.31 s; four prints scanned at 1200 dpi: 1.31 s → 1.24 s): putting the outlines on the edges of
   the prints at full resolution takes a third of the time it took. An edge is looked at once instead of

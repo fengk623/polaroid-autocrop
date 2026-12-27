@@ -3274,6 +3274,34 @@ void doubtTheShapeOfTheFile(DetectionResult& r) {
     if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
 }
 
+/// U098: a file that is one print at its resolution tag was confirmed by that tag (0.9) whatever its size: it
+/// only had to lie within 8 mm below and 12 mm above a card (`scanIsOneCard`), which leaves room for a
+/// margin. With no margin found the outline is the file. A file smaller than its card is a print cropped
+/// inside its frame, and the outline is all there is of it. A file larger than its card by more than the size
+/// tolerance holds something that is not that card, so its outline lies outside the card and the tag confirms
+/// nothing: a crop inside a Polaroid 600 tagged 15 % too high (74 × 90 mm) is an Instax Square's shape but 2
+/// and 5 mm larger than one (9 of the 20 sure wrong types of the tagged set).
+void doubtAFileLargerThanItsCard(DetectionResult& r) {
+    if (r.items.size() != 1 || r.dpiUsed <= 0 ||
+        std::any_of(r.warnings.begin(), r.warnings.end(),
+                    [](const std::string& w) { return w.rfind("dpi_", 0) == 0; }))
+        return; // (a file whose resolution was not taken from its tag: `doubtTheShapeOfTheFile`)
+    DetectedItem& it = r.items[0];
+    const FilmType* type = findFilmType(it.filmTypeId);
+    if (!type || it.confidence <= 0.7 || !gives(it, "print_fills_scan") || it.outer.kind != ShapeKind::quad)
+        return;
+    const auto& q = it.outer.quad.p;
+    const double mm = 25.4 / r.dpiUsed;
+    const double w = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])) * mm,
+                 h = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1])) * mm;
+    const double off = SizeTol{}.of(*type);
+    const auto [a, b] = std::minmax(w, h);
+    const auto [ta, tb] = std::minmax(type->widthMm, type->heightMm);
+    if (a - ta < off && b - tb < off) return;
+    it.confidence = 0.7;
+    if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+}
+
 /// A print without one of its margins takes the reading `again` made as in the search at an angle, which
 /// looks for the picture inside the outline alone, when that one lies in the same place and has all margins
 /// and a picture of the type's size. The film type stays, except for a single print in a file without a
@@ -3333,6 +3361,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     doubtMisplacedPictures(r, src.info());
     doubtTypesOfOneSize(r);
     doubtTheShapeOfTheFile(r);
+    doubtAFileLargerThanItsCard(r);
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).

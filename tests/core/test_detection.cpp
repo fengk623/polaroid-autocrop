@@ -3321,6 +3321,108 @@ TEST(Detection, InstaxMiniScanIsThePrintThickBorderAtTheBottom) {
     }
 }
 
+// U098: the resolution tag confirms a file that is one print only when the file is not larger than the card.
+// A Polaroid 600 cropped inside its frame and tagged 15 % too high is 74 × 90 mm at its tag: an Instax
+// Square's shape, but 2 and 5 mm larger than that card with no ground in it. It was a sure Instax Square
+// (0.9).
+TEST(Detection, AFileLargerThanItsCardIsNotConfirmedByItsTag) {
+    TempDir dir;
+    Scene s;
+    s.dpi = 300;
+    Card a;
+    a.w = 88;
+    a.h = 107;
+    a.ix = 4.5;
+    a.iy = 6.0;
+    a.iw = 79;
+    a.ih = 79;
+    a.darkImage = true;
+    s.wMm = 0.97 * a.w; // the crop: 1.5 % inside the card on every side
+    s.hMm = 0.97 * a.h;
+    s.bg = 0.95;
+    a.cx = 0.5 * s.wMm * pxPerMm(s);
+    a.cy = 0.5 * s.hMm * pxPerMm(s);
+    s.cards = {a};
+    const auto says = [](const DetectedItem& it, const char* reason) {
+        return std::find(it.reasons.begin(), it.reasons.end(), reason) != it.reasons.end();
+    };
+    {
+        // at its true tag the file is the card: the tag confirms the type
+        const auto d = detect(writeScene(dir, s, "p600-inside.tif"), 1);
+        ASSERT_EQ(d.res.items.size(), 1u);
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        EXPECT_TRUE(says(it, "print_fills_scan"));
+        EXPECT_FALSE(says(it, "film_type_uncertain"));
+        EXPECT_GE(it.confidence, 0.8);
+    }
+    // a white Instax mini on a white lid, cropped with lid left in the file that cannot be told from the
+    // frame: 2 mm on every side is within the card's size; 4 mm more on one side only is not
+    // (an Instax Wide lies on its side: the card's longer side is its width)
+    struct Lid {
+        double wMm, hMm;
+        bool confirmed;
+        bool wide = false;
+    };
+    for (const Lid& l : {Lid{56.0, 88.0, true}, Lid{58.0, 86.0, false}, Lid{54.0, 91.0, false},
+                         Lid{110.0, 88.0, true, true}, Lid{108.0, 91.0, false, true}}) {
+        Scene m;
+        m.dpi = 300;
+        m.wMm = l.wMm;
+        m.hMm = l.hMm;
+        m.bg = 0.95;
+        Card b;
+        if (l.wide) {
+            b.w = 108;
+            b.h = 86;
+            b.ix = 4.5;
+            b.iy = 6.5;
+            b.iw = 99;
+            b.ih = 62;
+        }
+        b.darkImage = true;
+        b.frame = {0.95, 0.95, 0.95};
+        b.cx = 0.5 * m.wMm * pxPerMm(m);
+        b.cy = 0.5 * m.hMm * pxPerMm(m);
+        m.cards = {b};
+        const auto d = detect(writeScene(dir, m, "mini-on-lid.tif"), 1);
+        ASSERT_EQ(d.res.items.size(), 1u) << l.wMm;
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_EQ(it.filmTypeId, l.wide ? "instax_wide" : "instax_mini") << l.wMm;
+        EXPECT_TRUE(says(it, "print_fills_scan")) << l.wMm;
+        EXPECT_EQ(says(it, "film_type_uncertain"), !l.confirmed) << l.wMm << " × " << l.hMm;
+        if (l.confirmed)
+            EXPECT_GE(it.confidence, 0.8) << l.wMm << " × " << l.hMm;
+        else
+            EXPECT_LE(it.confidence, 0.7) << l.wMm << " × " << l.hMm;
+    }
+    {
+        // the whole card at a tag 4 % too high: 84.6 × 102.9 mm, smaller than its card. A file cropped inside
+        // its frame looks the same, and the outline is all there is of the print: the type stays confirmed
+        Scene whole = s;
+        whole.wMm = a.w;
+        whole.hMm = a.h;
+        whole.cards[0].cx = 0.5 * whole.wMm * pxPerMm(whole);
+        whole.cards[0].cy = 0.5 * whole.hMm * pxPerMm(whole);
+        const auto d = detect(writeScene(dir, whole, "p600-smaller.tif", 1.04 * s.dpi), 1);
+        ASSERT_EQ(d.res.items.size(), 1u);
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        EXPECT_TRUE(says(it, "print_fills_scan"));
+        EXPECT_FALSE(says(it, "film_type_uncertain"));
+        EXPECT_GE(it.confidence, 0.8);
+    }
+    for (const double factor : {1.15, 0.93}) {
+        // 74.2 × 90.3 mm: larger than an Instax Square; 91.8 × 111.6 mm: larger than the Polaroid 600 it is
+        const auto d = detect(writeScene(dir, s, "p600-tagged-off.tif", factor * s.dpi), 1);
+        ASSERT_EQ(d.res.items.size(), 1u) << factor;
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_TRUE(says(it, "print_fills_scan")) << factor;
+        EXPECT_LE(it.confidence, 0.7) << factor << " " << it.filmTypeId;
+        EXPECT_TRUE(says(it, "film_type_uncertain")) << factor << " " << it.filmTypeId;
+    }
+}
+
 TEST(Detection, ScaledOutputWithNominalDpiTag) {
     // The scanner software scaled the output to 103 % but tagged the nominal resolution.
     TempDir dir;
