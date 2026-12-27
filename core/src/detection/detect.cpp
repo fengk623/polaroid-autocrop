@@ -2902,9 +2902,11 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
                       r.items.end());
         r.items.push_back(std::move(t));
     }
-    if (!scaleKnown)
+    if (!scaleKnown) {
         for (auto& it : r.items)
             detail::typeByLayout(it, {info.width, info.height});
+        detail::oneTypeForOneSize(r.items, {info.width, info.height});
+    }
     dropFarTooSmall(r.items);
     dropUnsureParts(r.items);
     if (!scaleKnown) dropPartsOfCutCards(r.items, info);

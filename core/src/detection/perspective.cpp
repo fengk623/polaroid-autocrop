@@ -891,52 +891,101 @@ bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>&
     return in.size() >= 2 && sum > 0.3 * whole;
 }
 
-void typeByLayout(DetectedItem& it, SizeI photo, double within, double clearly) {
-    if (it.outer.kind != ShapeKind::quad || it.inner.kind != ShapeKind::quad) return;
+namespace {
+/// How far a print is from the layout of one film type, and by how many quarter turns it lies.
+struct LayoutFit {
+    const FilmType* type = nullptr;
+    double off = std::numeric_limits<double>::max();
+    int quarterTurns = 0;
+};
+/// One entry for each film type with a rectangular picture; none when the print cannot be measured.
+std::vector<LayoutFit> layoutFits(const DetectedItem& it, SizeI photo) {
+    std::vector<LayoutFit> fits;
+    if (it.outer.kind != ShapeKind::quad || it.inner.kind != ShapeKind::quad) return fits;
     const Quad &q = it.outer.quad, &picture = it.inner.quad;
     const auto shown = rectifiedAspect(q, photo);
     const auto unit = squareToQuad(q);
     const auto back = unit ? unit->inverse() : std::nullopt;
-    if (!shown || !back) return;
+    if (!shown || !back) return fits;
     std::array<Vec2, 4> p;
     for (size_t k = 0; k < 4; ++k)
         p[k] = back->apply(picture.p[k]);
     const std::array<double, 4> seen{0.5 * (p[0].x + p[3].x), 0.5 * (p[0].y + p[1].y),
                                      1 - 0.5 * (p[1].x + p[2].x), 1 - 0.5 * (p[2].y + p[3].y)};
-    const FilmType* type = nullptr;
-    int quarterTurns = 0;
-    double best = std::numeric_limits<double>::max(), next = best;
     for (const FilmType& t : builtinFilmTypes()) {
         if (t.innerShape != ShapeKind::quad) continue;
-        double fits = std::numeric_limits<double>::max();
-        int as = 0;
+        LayoutFit fit{&t};
         for (int turns = 0; turns < 4; ++turns) {
             const double shape = turns % 2 != 0 ? t.heightMm / t.widthMm : t.widthMm / t.heightMm;
             const double off = std::abs(std::log(*shown / shape));
             const double f = 10.0 * off + kMisplaced * misplacedPicture(t, turns, seen);
-            if (off <= std::log(1.2) && f < fits) {
-                fits = f;
-                as = turns;
+            if (off <= std::log(1.2) && f < fit.off) {
+                fit.off = f;
+                fit.quarterTurns = turns;
             }
         }
-        if (fits < best) {
+        fits.push_back(fit);
+    }
+    return fits;
+}
+void doubtType(DetectedItem& it) {
+    if (it.confidence <= 0.7) return;
+    it.confidence = 0.7;
+    if (std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") == it.reasons.end())
+        it.reasons.emplace_back("film_type_uncertain");
+}
+} // namespace
+
+void typeByLayout(DetectedItem& it, SizeI photo, double within, double clearly) {
+    const FilmType* type = nullptr;
+    int quarterTurns = 0;
+    double best = std::numeric_limits<double>::max(), next = best;
+    for (const LayoutFit& fit : layoutFits(it, photo)) {
+        if (fit.off < best) {
             next = best;
-            best = fits;
-            type = &t;
-            quarterTurns = as;
+            best = fit.off;
+            type = fit.type;
+            quarterTurns = fit.quarterTurns;
         } else {
-            next = std::min(next, fits);
+            next = std::min(next, fit.off);
         }
     }
     if (!type) return;
-    if (next < best + 0.5 && it.confidence > 0.7) {
-        it.confidence = 0.7;
-        if (std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") == it.reasons.end())
-            it.reasons.emplace_back("film_type_uncertain");
-    }
+    if (next < best + 0.5) doubtType(it);
     if (type->id == it.filmTypeId || best > within || next < best + (best > 2.0 ? 3.0 : clearly)) return;
     it.filmTypeId = type->id;
     it.upright = (4 - quarterTurns) % 4;
+}
+
+void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo) {
+    const std::vector<DetectedItem> before = items;
+    for (size_t i = 0; i < items.size(); ++i) {
+        std::vector<LayoutFit> sum;
+        std::vector<LayoutFit> own;
+        bool mixed = false;
+        for (size_t k = 0; k < before.size(); ++k) {
+            const double sides = std::sqrt(area(before[k].outer) / std::max(1.0, area(before[i].outer)));
+            if (std::abs(sides - 1.0) > 0.08) continue;
+            const auto fits = layoutFits(before[k], photo);
+            if (fits.empty()) continue;
+            mixed = mixed || before[k].filmTypeId != before[i].filmTypeId;
+            if (k == i) own = fits;
+            if (sum.empty()) {
+                sum = fits;
+                continue;
+            }
+            for (size_t t = 0; t < sum.size(); ++t)
+                sum[t].off += fits[t].off;
+        }
+        if (!mixed || own.empty()) continue;
+        const auto least = std::min_element(
+            sum.begin(), sum.end(), [](const LayoutFit& a, const LayoutFit& b) { return a.off < b.off; });
+        const LayoutFit& mine = own[static_cast<size_t>(least - sum.begin())];
+        if (mine.off > 5.0 || mine.type->id == before[i].filmTypeId) continue;
+        items[i].filmTypeId = mine.type->id;
+        items[i].upright = (4 - mine.quarterTurns) % 4;
+        doubtType(items[i]);
+    }
 }
 
 Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage& lab, const cv::ImageF& dist,

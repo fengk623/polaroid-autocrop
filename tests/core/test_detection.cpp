@@ -3315,3 +3315,40 @@ TEST(Detection, ShadeBetweenPrintAndScanBorderIsNotPaper) {
     ASSERT_EQ(it.inner.kind, ShapeKind::quad);
     EXPECT_LE(maxInnerCornerError(s, a, it.inner), 0.5 * pxPerMm(s)) << "frame inside the image area";
 }
+
+// Equally large cards of one photo: the one whose margins were read badly takes the type of the others.
+TEST(Detection, EquallyLargePrintsAgreeOnOneFilmType) {
+    // the picture's place on a card of 880 x 1070 px, `toSquare` of the way from Polaroid 600 to Instax
+    // Square
+    const auto card = [](double x0, double toSquare, double size, const char* type) {
+        const auto mix = [&](double polaroid, double square) {
+            return size * (polaroid + toSquare * (square - polaroid));
+        };
+        const auto box = [&](double x, double y, double w, double h) {
+            Quad q;
+            q.p = {Vec2{x0 + x, 100 + y}, Vec2{x0 + x + w, 100 + y}, Vec2{x0 + x + w, 100 + y + h},
+                   Vec2{x0 + x, 100 + y + h}};
+            return Shape::fromQuad(q);
+        };
+        DetectedItem it;
+        it.outer = box(0, 0, 880 * size, 1070 * size);
+        const double left = mix(45, 880 * 5.0 / 72), top = mix(60, 1070 * 6.5 / 86);
+        it.inner = box(left, top, 880 * size - 2 * left, mix(790, 1070 * 62.0 / 86));
+        it.filmTypeId = type;
+        it.confidence = 0.8;
+        return it;
+    };
+    const SizeI photo{4000, 1400};
+    std::vector<DetectedItem> items{card(50, 0, 1, "polaroid_600"), card(1000, 0, 1, "polaroid_600"),
+                                    card(2000, 0.6, 1, "instax_square")};
+    detail::oneTypeForOneSize(items, photo);
+    EXPECT_EQ(items[0].confidence, 0.8);
+    EXPECT_EQ(items[1].confidence, 0.8);
+    EXPECT_EQ(items[2].filmTypeId, "polaroid_600");
+    EXPECT_EQ(items[2].confidence, 0.7);
+    // a smaller card beside them keeps its own
+    items[2] = card(2000, 0.6, 0.82, "instax_square");
+    detail::oneTypeForOneSize(items, photo);
+    EXPECT_EQ(items[2].filmTypeId, "instax_square");
+    EXPECT_EQ(items[2].confidence, 0.8);
+}

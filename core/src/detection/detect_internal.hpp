@@ -209,6 +209,9 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
 /// `within`: how badly the type taken may fit (mm). `clearly`: how much better than the next type one that
 /// fits well (2 mm) must be; 3 mm for one that does not.
 void typeByLayout(DetectedItem& it, SizeI photo, double within = 3.0, double clearly = 1.0);
+/// Equally large prints of one photo (sides within 8 %) with different film types take the type whose layout
+/// fits all of them best; one that changes is unsure of its type (0.7).
+void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo);
 
 /// A row of pixels across an edge that the refinement reads: `count` positions, the k-th at
 /// `base + n * (first + k)`.

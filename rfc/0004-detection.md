@@ -148,6 +148,9 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    measured outline and picture: a layout that fits clearly better replaces the film type; two that fit almost
    equally well give 0.7 at most and `film_type_uncertain`. The margins are compared with the published ones and,
    for Polaroid 600 and Instax Square, with those measured on real prints (`docs/film-types.md`), whichever are nearer.
+   Equally large prints of one photo (sides within 8 %) with different types take the one that fits all of them
+   best; a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
+   an angle: 28 changed, all to the right type (#167).
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
    the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
