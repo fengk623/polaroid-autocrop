@@ -145,8 +145,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    exactly (a circle becomes the ellipse of its projected conic). The film type is the one whose margins are
    nearest to those around the picture found: the card's proportions alone (Polaroid 600 0.822, Instax Square
    0.837) depend on the focal length (#145). Without a resolution this is repeated for every print with the
-   measured outline and picture: a layout that fits clearly better replaces the film type; two that fit almost
-   equally well give 0.7 at most and `film_type_uncertain`. The margins are compared with the published ones and,
+   measured outline and picture: a layout that fits clearly better replaces the film type; one that fits
+   better but not clearly, or two that fit almost equally well, give 0.7 at most and `film_type_uncertain`. The margins are compared with the published ones and,
    for Polaroid 600 and Instax Square, with those measured on real prints (`docs/film-types.md`), whichever are nearer.
    One set of margins comes from phone photos and is compared only here, not on scans (#145).
    Equally large prints of one photo (sides within 8 %; 15 % between an unsure print and sure ones, for cards seen

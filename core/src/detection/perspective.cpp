@@ -960,7 +960,11 @@ void typeByLayout(DetectedItem& it, SizeI photo, double within, bool inPhoto) {
     }
     if (!type) return;
     if (next < best + 0.5) doubtType(it);
-    if (type->id == it.filmTypeId || best > within || next < best + (best > 2.0 ? 3.0 : clearly)) return;
+    if (type->id == it.filmTypeId || best > within) return;
+    if (next < best + (best > 2.0 ? 3.0 : clearly)) {
+        doubtType(it); // another type fits better, though not clearly
+        return;
+    }
     it.filmTypeId = type->id;
     it.upright = (4 - quarterTurns) % 4;
 }
