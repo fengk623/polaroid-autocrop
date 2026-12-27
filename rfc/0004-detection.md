@@ -148,6 +148,7 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    measured outline and picture: a layout that fits clearly better replaces the film type; two that fit almost
    equally well give 0.7 at most and `film_type_uncertain`. The margins are compared with the published ones and,
    for Polaroid 600 and Instax Square, with those measured on real prints (`docs/film-types.md`), whichever are nearer.
+   One set of margins comes from phone photos and is compared only here, not on scans (#145).
    Equally large prints of one photo (sides within 8 %) with different types take the one that fits all of them
    best; a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
    an angle: 28 changed, all to the right type (#167).
@@ -228,6 +229,10 @@ merged; it only decides the `count_mismatch` warning.
   stays and the outlines on the edges are used. Measured on 39 made-up scans saved as JPEG, 137 prints: tags corrected
   without need 19 → 0, prints right in type and corners 84 → 92 (uncompressed: 95) (#168). Only for files read at full
   size by the proxy: the outlines of larger ones are true to 1 %.
+- **A missing margin**: every film type leaves a margin on all four sides. A print with a side of its picture on the
+  card's own edge (less than 0.3 of the type's narrowest margin away; not at the border of the scan) has a wrong
+  outline or picture: 0.55 at most and `inner_asymmetric`. Measured on 360 copies of single prints at 320 to 800 px:
+  wrong types above 0.8 went from 8 to 1 (#167).
 - **Cards of one size**: a print whose picture was not found (`inner_prior_fallback`) gives 0.7 at most and
   `film_type_uncertain` when another type has a card of its size within 3 % (Polaroid 600 and Instax Wide), and always
   when it was photographed at an angle, where the card's own shape is only known to a few % (#168, #170).

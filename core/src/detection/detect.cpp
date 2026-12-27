@@ -2595,7 +2595,7 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
             continue;
         DetectedItem other = it;
         // a real Polaroid 600 misses its own layout by 4.2, an Instax Square's by 7.5
-        detail::typeByLayout(other, {info.width, info.height}, 5.0);
+        detail::typeByLayout(other, {info.width, info.height}, 5.0, false);
         if (other.filmTypeId == before) {
             // one print whose picture sits between two layouts is not sure of its type (#170)
             if (r.items.size() == 1) r.items[i] = std::move(other);
@@ -3100,6 +3100,42 @@ void doubtTypesOfOneSize(DetectionResult& r) {
     }
 }
 
+/// Whether a side of the picture found lies on the card's own edge: every film type leaves a margin there, so
+/// either the card's edge or the picture's was taken for the other one. (Not at the border of the scan, which
+/// may cut the card.)
+bool missesAMargin(const DetectedItem& it, const ImageInfo& info) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    if (!t || t->innerShape != ShapeKind::quad || it.outer.kind != ShapeKind::quad ||
+        it.inner.kind != ShapeKind::quad || gives(it, "frame_cut_off"))
+        return false;
+    const double least =
+        std::min({t->imageLeftMm, t->imageTopMm, t->widthMm - t->imageLeftMm - t->imageWidthMm,
+                  t->heightMm - t->imageTopMm - t->imageHeightMm}) /
+        std::max(t->widthMm, t->heightMm);
+    const auto& o = it.outer.quad.p;
+    const double longSide = std::max(norm(o[1] - o[0]), norm(o[2] - o[1]));
+    const double w = info.width, h = info.height, border = 0.01 * longSide;
+    for (size_t k = 0; k < 4; ++k) {
+        const Vec2 a = o[k], b = o[(k + 1) % 4];
+        const Vec2 mid = (a + b) * 0.5;
+        if (mid.x < border || mid.y < border || mid.x > w - border || mid.y > h - border) continue;
+        const auto& i = it.inner.quad.p;
+        const Vec2 side = b - a, in = (i[k] + i[(k + 1) % 4]) * 0.5 - a;
+        const double away = std::abs(side.x * in.y - side.y * in.x) / std::max(1.0, norm(side));
+        if (away < 0.3 * least * longSide) return true;
+    }
+    return false;
+}
+/// A print without one of its margins is unsure, whatever else was measured: its outline or its picture area
+/// is wrong, and with them often the film type (small files, #167).
+void doubtMissingMargins(DetectionResult& r, const ImageInfo& info) {
+    for (DetectedItem& it : r.items)
+        if (it.confidence > 0.55 && missesAMargin(it, info)) {
+            it.confidence = 0.55;
+            if (!gives(it, "inner_asymmetric")) it.reasons.emplace_back("inner_asymmetric");
+        }
+}
+
 /// The checks of what the search for upright rectangles found in `proxy`.
 Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                 const CancelToken& cancel, DetectionResult r) {
@@ -3110,6 +3146,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     auto c = recheckOneCard(src, proxy, params, cancel, r);
     if (!c) return c.error();
     if (*c) r = std::move(**c);
+    doubtMissingMargins(r, src.info());
     doubtTypesOfOneSize(r);
     return r;
 }

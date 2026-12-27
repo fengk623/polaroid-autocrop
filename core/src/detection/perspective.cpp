@@ -470,18 +470,23 @@ LabImage straightened(const LabImage& lab, const Mat3& rectToPhoto, int64_t w, i
 /// Margins measured on real prints (left, top, right, bottom of the upright card, as shares of its side)
 /// where they differ from the published picture sizes: a Polaroid 600 can show 75 x 77 mm of picture instead
 /// of 79 x 79 (img20260702_0001 and _0003, 8 prints), which by the published sizes alone is nearer to an
-/// Instax Square; an Instax Square's picture sits lower (DSCF7431, DSCF7435).
+/// Instax Square; the cards in phone photos lie between the two (#145). An Instax Square's picture sits lower
+/// (DSCF7431, DSCF7435).
 struct MeasuredLayout {
     std::string_view type;
     std::array<double, 4> margins;
+    bool inPhotos; ///< measured in phone photos, and only believed there
 };
-constexpr std::array<MeasuredLayout, 2> kMeasuredLayouts{
-    {{"polaroid_600", {0.074, 0.069, 0.074, 0.205}}, {"instax_square", {0.076, 0.096, 0.077, 0.186}}}};
+constexpr std::array<MeasuredLayout, 3> kMeasuredLayouts{
+    {{"polaroid_600", {0.074, 0.069, 0.074, 0.205}, false},
+     {"polaroid_600", {0.065, 0.061, 0.065, 0.201}, true},
+     {"instax_square", {0.076, 0.096, 0.077, 0.186}, false}}};
 
 /// How far the margins `seen` around a picture (left, top, right, bottom as the card lies, as shares of the
 /// card's side) are from those of a film type turned `turns` quarter turns clockwise, on average: from the
 /// published or the measured ones, whichever are nearer.
-double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4>& seen) {
+double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4>& seen,
+                        bool inPhoto = true) {
     const auto from = [&](const std::array<double, 4>& m) {
         double sum = 0;
         for (int k = 0; k < 4; ++k)
@@ -492,7 +497,7 @@ double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4
                        (t.widthMm - t.imageLeftMm - t.imageWidthMm) / t.widthMm,
                        (t.heightMm - t.imageTopMm - t.imageHeightMm) / t.heightMm});
     for (const MeasuredLayout& l : kMeasuredLayouts)
-        if (l.type == t.id) off = std::min(off, from(l.margins));
+        if (l.type == t.id && (inPhoto || !l.inPhotos)) off = std::min(off, from(l.margins));
     return off;
 }
 /// What that weighs against the score of the reading (mm).
@@ -899,7 +904,7 @@ struct LayoutFit {
     int quarterTurns = 0;
 };
 /// One entry for each film type with a rectangular picture; none when the print cannot be measured.
-std::vector<LayoutFit> layoutFits(const DetectedItem& it, SizeI photo) {
+std::vector<LayoutFit> layoutFits(const DetectedItem& it, SizeI photo, bool inPhoto = true) {
     std::vector<LayoutFit> fits;
     if (it.outer.kind != ShapeKind::quad || it.inner.kind != ShapeKind::quad) return fits;
     const Quad &q = it.outer.quad, &picture = it.inner.quad;
@@ -918,7 +923,7 @@ std::vector<LayoutFit> layoutFits(const DetectedItem& it, SizeI photo) {
         for (int turns = 0; turns < 4; ++turns) {
             const double shape = turns % 2 != 0 ? t.heightMm / t.widthMm : t.widthMm / t.heightMm;
             const double off = std::abs(std::log(*shown / shape));
-            const double f = 10.0 * off + kMisplaced * misplacedPicture(t, turns, seen);
+            const double f = 10.0 * off + kMisplaced * misplacedPicture(t, turns, seen, inPhoto);
             if (off <= std::log(1.2) && f < fit.off) {
                 fit.off = f;
                 fit.quarterTurns = turns;
@@ -936,11 +941,12 @@ void doubtType(DetectedItem& it) {
 }
 } // namespace
 
-void typeByLayout(DetectedItem& it, SizeI photo, double within, double clearly) {
+void typeByLayout(DetectedItem& it, SizeI photo, double within, bool inPhoto) {
+    constexpr double clearly = 1.0;
     const FilmType* type = nullptr;
     int quarterTurns = 0;
     double best = std::numeric_limits<double>::max(), next = best;
-    for (const LayoutFit& fit : layoutFits(it, photo)) {
+    for (const LayoutFit& fit : layoutFits(it, photo, inPhoto)) {
         if (fit.off < best) {
             next = best;
             best = fit.off;

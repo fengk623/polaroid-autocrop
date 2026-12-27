@@ -206,9 +206,9 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
 /// Without a resolution, card sizes of nearly the same shape are told apart by where the picture sits in the
 /// card, once both are measured: another film type whose layout fits clearly better replaces the one found
 /// first (#145). Where two fit almost equally well, the print says so and is less sure.
-/// `within`: how badly the type taken may fit (mm). `clearly`: how much better than the next type one that
-/// fits well (2 mm) must be; 3 mm for one that does not.
-void typeByLayout(DetectedItem& it, SizeI photo, double within = 3.0, double clearly = 1.0);
+/// `within`: how badly the type taken may fit (mm); it must be 1 mm better than the next, 3 mm when it does
+/// not fit well (2 mm). `inPhoto`: also compare with the margins measured on phone photos.
+void typeByLayout(DetectedItem& it, SizeI photo, double within = 3.0, bool inPhoto = true);
 /// Equally large prints of one photo (sides within 8 %) with different film types take the type whose layout
 /// fits all of them best; one that changes is unsure of its type (0.7).
 void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo);

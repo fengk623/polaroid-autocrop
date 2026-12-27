@@ -68,9 +68,12 @@
 # found, and no part of it is taken for a print at an angle (#142).
 # patterned-491-1400: the pattern's edge beside the card's is no bent side (#155; "straight" = with --perspective,
 # not at an angle).
+# synthetic-polaroid-600-white-320: a small file whose picture was measured as wide as the card, and typed Instax
+# Square at 1.00 ("unsure" = every print below 0.6; #167).
 # raf-7435-margin-grey-1000: such a re-photograph cut to the card and set into a grey margin: the card, not the file
 # (#131; branch testdata/issue-131).
 set(cases
+  "synthetic-polaroid-600-white-320.jpg|1|-|unsure"
   "raf-7435-margin-grey-1000.jpg|1|instax_square|nofill"
   "synthetic-instax-wide-black-dark-u.jpg|1|instax_wide|nofill"
   "synthetic-polaroid-600-black-dark-e5.jpg|1|polaroid_600"
@@ -197,12 +200,12 @@ foreach(c IN LISTS cases)
         endif()
       endforeach()
     endif()
-    if(check STREQUAL "allunsure")
+    if(check MATCHES "unsure$" AND NOT check STREQUAL "placedunsure")
       math(EXPR last "${n} - 1")
       foreach(k RANGE ${last})
         string(JSON confidence GET "${out}" items ${k} confidence)
         if(NOT confidence LESS 0.6)
-          message(FATAL_ERROR "${file}: a small print is sure (${confidence})")
+          message(FATAL_ERROR "${file}: a print is sure (${confidence})")
         endif()
       endforeach()
     endif()

@@ -17,6 +17,7 @@ right) and height (top, bottom), which the choice of the film type also accepts 
 | Type | Left | Top | Right | Bottom | Measured on |
 |---|---|---|---|---|---|
 | polaroid_600 | 0.074 | 0.069 | 0.074 | 0.205 | 8 prints of two scans (picture about 75 × 77 mm) |
+| polaroid_600 | 0.065 | 0.061 | 0.065 | 0.201 | cards in phone photos; compared only with `--perspective` (#145) |
 | instax_square | 0.076 | 0.096 | 0.077 | 0.186 | 2 prints photographed as camera raw |
 
 Vertical position of the image area (top margin) is not published; priors use top margin = side margin
