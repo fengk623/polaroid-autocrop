@@ -79,8 +79,22 @@ inline void surfacesAt(const std::array<std::array<double, 6>, 3>& poly, int64_t
 cv::ImageF distanceFromSurfaces(const LabImage& lab, const std::array<std::array<double, 6>, 3>& poly);
 
 /// U083: the pixels further from the background than `thr` (strong) and than `thrWeak` (weak), 1 or 0. They
-/// are the same for every resolution a file is tried at, so stage A makes them once.
+/// are the same for every resolution a file is tried at, so stage A makes them once: as bits, with
+/// cv::bitsAbove (U096; Detection.StageAsMasksAsBitsAreTheBitsOfTheThresholdMasks).
 void thresholdMasks(const cv::ImageF& dist, double thr, double thrWeak, cv::Mask& strong, cv::Mask& weak);
+
+/// U096: Otsu's threshold of stage A: of the values of `dist`, none above 100, at the pixels with x + y even,
+/// in 512 bins. The values are counted as they are read (Detection.StageAsOtsuIsTheOneOfTheCopiedValues).
+double otsuOfEveryOtherPixel(const cv::ImageF& dist);
+
+/// Tests: the background model of stage A (three surfaces over the image and the noise of the ground);
+/// `maxGate` as for the narrow reading of the ground (U096:
+/// Detection.TheBackgroundModelIsTheOneFittedFromLists).
+struct BackgroundModel {
+    std::array<std::array<double, 6>, 3> poly{};
+    double noise = 1.0;
+};
+BackgroundModel backgroundModel(const LabImage& lab, double maxGate);
 
 /// U083: the foreground of one pass from the two masks of stage A: the strong pixels opened by `rOpen`; the
 /// weak ones closed by `rClose` and opened by `rWide`, of which the components holding a strong pixel stay;

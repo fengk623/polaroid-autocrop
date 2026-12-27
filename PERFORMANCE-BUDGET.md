@@ -1631,5 +1631,104 @@ sample: a found card counted as none for the later calls with its stage A, for e
 the samples asks again after a card was found), and the passes taken last first (no two guesses of a
 sample tie).
 
+### 3.31 The parts of stage A that one thread does (U096), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-27. Before = 7c0181b, after = this unit on it.
+
+Stage A reads the ground of a proxy and says which pixels stand out from it; a search runs it once, a file
+searched a second time on smoothed pixels twice. Its Lab image and the distances from the ground are made
+on the detection threads (U083). The rest was one thread's work, the second of the serial parts the Develop
+thread named (§3.30):
+
+- The two masks, strong and weak, were made as a byte a pixel each and then packed into bits (U091), with
+  every distance turned into a double for the comparison. `cv::bitsAbove` makes both as bits in one pass
+  over the distances: a float is compared with the largest float that is not above the limit, which says
+  the same for every float, 64 pixels go into bytes and are packed a word at a time.
+- Otsu's threshold copied the distances at every other pixel into a list, two bytes a proxy pixel, and then
+  counted the list. `detail::otsuOfEveryOtherPixel` counts them as it reads them; the bin of a value and
+  the threshold of the counts are the earlier code's (`cv::otsuBin`, `cv::otsuThresholdOfCounts`).
+- The background model put every sample into three lists, one a channel, 72 bytes a sample, and fitted a
+  surface to each list; the three fits made the same 36 sums over the positions. `cv::Poly2Fit3` takes a
+  sample as it goes by, makes the sums once (the half above the diagonal; the other half holds the same
+  numbers), and solves for the three channels in one elimination. Every sum gets the same doubles in the
+  same order and every step of the elimination is the one `cv::fitPoly2` does for that channel, so the
+  surfaces are the earlier ones bit for bit.
+
+| callgrind, `corp11/scan_0003.tif` (1700 × 2339 proxy, two stage A), one thread, instructions | Before | After |
+| --- | --- | --- |
+| the two masks | 169 M | 58 M |
+| Otsu's threshold with its list | 191 M | 72 M |
+| the background model | 273 M | 231 M |
+| the whole run | 10.255 G | 9.967 G |
+
+| `fkcli detect`, whole run, best of 7, in turns in one run | Before | After | Peak resident memory |
+| --- | --- | --- | --- |
+| `polaroid_13.jpg` (4092 × 4972 JPEG, one print that fills the scan) | 0.97 s | 0.92 s | 280 → 281 MB |
+| `polaroid_24.jpg` (the same kind, 1.3 megapixels) | 0.25 s | 0.23 s | 69 → 67 MB |
+| a real scan of 5100 × 7000 without a print in it (`32840024.jpg`) | 1.56 s | 1.42 s | 326 → 323 MB |
+| `corp11/scan_0010.tif` (nothing sure at the tag: sixteen guesses a search) | 0.84 s | 0.76 s | 242 → 233 MB |
+| `corp11/scan_0003.tif` (six prints, searched a second time on smoothed pixels) | 0.74 s | 0.74 s | 207 → 208 MB |
+| `corp11/scan_0012.tif` (sure at the tag, one pass) | 0.26 s | 0.23 s | 150 → 148 MB |
+| `phone-hand-1p.jpg` (12 MP phone photo) | 1.78 s | 1.67 s | 221 → 226 MB |
+| `phone-glass-1p.jpg` (12 MP phone photo, no card) | 0.85 s | 0.81 s | 219 → 212 MB |
+| a print on a blurred copy of itself (4600 × 5000 JPEG) | 1.18 s | 1.14 s | 330 → 330 MB |
+| `raf-7431-2k.jpg` (a re-photographed print) | 0.62 s | 0.62 s | 140 → 140 MB |
+| the 9692 × 11680 scan of §3.28 | 1.17 s | 1.15 s | 359 → 359 MB |
+
+The 105 real scans, each run three times in turns: the sum of the best detection times goes 53.3 → 50.8 s.
+A whole run is 0 to 10 % shorter, more than the instructions say: the masks of bytes and the list were
+written once and read once, 4 bytes a proxy pixel that went through the cache for nothing. `fkcli` is
+4464 bytes larger.
+
+Memory. The unit asks for less: no masks of bytes (two bytes a proxy pixel), no list for Otsu (two more),
+no lists of samples (up to 19 MB in three pieces for a 2000 × 1300 proxy). The memory the program accounts
+for at its peak is the same number as before in every run looked at (69.4 MB for `32840025-2000.jpg`). The
+peak resident memory of the 105 real scans (largest of three runs) is lower by more than 1 MB for 14 files
+(by up to 16 MB), higher for 3 (`32820036.jpg` 137 → 140 MB, `32810014-2000.jpg` 167 → 174 MB,
+`32840025-2000.jpg` 163 → 169 MB), and 37 MB lower in sum. The three and `phone-hand-1p.jpg` were looked
+at, because the Develop thread's condition is no more memory at the peak. On one thread the difference is
+there in every run (`32810014-2000.jpg` 133.0 → 141.6 MB), and the system calls show where it comes from
+(`strace -k` of both binaries). The first search maps its large buffers one by one and gives them back.
+Once it has freed its 30 MB Lab image, glibc's malloc takes every buffer below that size from the heap,
+so the second search (the smoothed proxy of 30 MB, its Lab image, the distances, the label image of the
+first pass) grows the heap, and the heap is given back at the end only. Before the unit the lists of the
+first background model had grown the heap by 12.6 MB early, and that room stood free at its end: the
+smoothed proxy went partly into it and added 17.6 MB. Without the lists it adds 28.6 MB. The second stage
+A then adds 3 MB less than before (20.3 for 23.3 MB), and the heap ends at 96.9 MB where it ended at
+89.3 MB. So the buffers of the second search are the same; the earlier code had made room for one of them
+by accident. With malloc told to keep one limit for mappings (`MALLOC_MMAP_THRESHOLD_`, tried from 128 kB
+to 16 MB) both binaries peak at the same 155 to 157 MB for `32840025-2000.jpg`, lower than either does by
+default, but every run is 7 to 12 % longer, so that is not done. A build of the unit with the lists kept
+gave the same higher peaks on three threads for the three files (140, 175, 169 MB), so the fit from sums
+stays in. What is left is where glibc puts the buffers of the second search, lower for more files than
+higher; the allocators of Windows and macOS were not measured.
+
+Results: the detection JSON apart from the time and memory fields is byte for byte the earlier one, each
+file also run on one thread: 1064 files against 7c0181b (with `--perspective` 166 photos; without it 91
+photos, 234 copies of real scans and pale frames, 273 corpus scans, 300 made-up JPEG scans on 25 grounds)
+and, with the unit moved unchanged to 6e018e5, 526 files there (the 105 real scans without and with
+`--perspective`, and 316 more without it: the repository's samples, the scans of corp11, a third of the
+margin set, a fifth of the made-up PNG scans, half of the pale frames as JPEG). No file differs. `ctest`
+passes 444 of 444 on 7c0181b and 445 of 445 on 6e018e5.
+
+Seeded errors (50, one at a time): 48 turn a test red. In the masks (15): a value at the limit counted as
+above it, in either mask, in whole words or at a row's end; the limits of the two masks swapped; the float
+limit taken as the nearest float, or always a step lower; a limit that is no number, past the largest
+float or below the lowest one turned into another; the bytes of a word packed last first, or seven of the
+eight; the weak row given the strong word; the masks' earlier content left in at a row's end. In Otsu's
+threshold (12): the even columns of every row, every pixel, the other colour of the chessboard; 256 bins;
+values to 255; the bin a value too wide, computed in float, the last bin never used; the sum below a bin
+too high; the lower end of the bin; the last of equal splits; the total without the first bin. In the fit
+(11) and the background model (5): the sums of the diagonal left out or the ones below it left at 0; two
+channels swapped; x and y swapped; the points not counted; another ridge or none; a pivot row or the
+elimination leaving out a right-hand side; no pivoting; every channel given the first right-hand side; a
+fit from 5 or only from 5000 samples on; a and b swapped; a value changed on its way into the sums; a
+sample past the gate fitted. In stage A (5): the two masks swapped, either limit for both, Otsu's threshold
+replaced by 0 or by its upper limit of 20. The last one passed the whole suite before this unit: in most
+scans a bright frame puts Otsu's threshold above 20, so no test showed that it was used at all.
+`Detection.PaleCardsAreFoundAtTheScansOwnThreshold` does now (two prints that differ from the ground by
+less than 20: found whole at the scan's own threshold, one item 5 mm off at 20). 2 change no result: the
+last whole word of a row left to the loop for the row's end, which gives the same bits, and a term of the
+fit that nothing fixes not set to 0, which no input reaches behind the ridge (in `cv::fitPoly2` neither).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

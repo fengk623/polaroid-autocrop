@@ -987,6 +987,32 @@ TEST(Detection, AFaintPatchWithoutAStrongPixelIsNoPrint) {
     }
 }
 
+// U096: the strong threshold of stage A is Otsu's for the scan, and 20 at most. In most scans a bright frame
+// puts Otsu's above 20, so nothing showed whether it was used at all: with 20 for every scan the whole suite
+// passed. Here both prints differ from the ground by less than 20, frame and picture: they are found whole
+// only at the scan's own threshold (at 20: one item, 5 mm off).
+TEST(Detection, PaleCardsAreFoundAtTheScansOwnThreshold) {
+    TempDir dir;
+    for (const double frame : {0.18, 0.24})
+        for (const double picture : {0.11, 0.13}) {
+            Scene s = twoMinis();
+            for (Card& c : s.cards) {
+                c.frame = {frame, frame, frame};
+                c.flatImage = std::array<double, 3>{picture, picture, picture};
+            }
+            SCOPED_TRACE("frame " + std::to_string(frame) + ", picture " + std::to_string(picture));
+            const auto d = detect(writeScene(dir, s, "pale.tif"), 0);
+            ASSERT_EQ(d.res.items.size(), 2u);
+            for (const Card& c : s.cards) {
+                const DetectedItem* it = nearest(d.res, c);
+                ASSERT_NE(it, nullptr);
+                EXPECT_EQ(it->filmTypeId, "instax_mini");
+                EXPECT_LT(maxCornerError(s, c, it->outer), 3.0);
+                EXPECT_GE(it->confidence, 0.9);
+            }
+        }
+}
+
 // U083: the foreground of a pass is made from the two masks stage A thresholded once, and the weak
 // components are filtered by their runs. The earlier steps, word for word, are the oracle: thresholds in the
 // pass, every weak component numbered, the ones holding a strong pixel kept. The pictures hold what the steps

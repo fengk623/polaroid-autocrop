@@ -38,6 +38,13 @@ double quantile(std::vector<double> v, double q);
 
 /// Otsu threshold over values in [0, maxVal].
 double otsuThreshold(const std::vector<float>& values, double maxVal, int bins = 512);
+/// U096: the bin of a value in otsuThreshold's histogram, and the threshold from the counts of the bins:
+/// otsuThreshold(values, maxVal, counts.size()) for the values counted, without a copy of them.
+inline int otsuBin(float value, double maxVal, int bins) {
+    const int b = static_cast<int>(value / maxVal * (bins - 1));
+    return b < 0 ? 0 : b > bins - 1 ? bins - 1 : b;
+}
+double otsuThresholdOfCounts(const std::vector<uint64_t>& counts, double maxVal);
 
 /// Binary morphology with a (2r+1)² square structuring element (separable, O(N)). A pixel is set when it is
 /// not 0; the result holds 0 and 1. Outside the image: set for the erosion, clear for the dilation.
@@ -81,6 +88,9 @@ struct BitMask {
 };
 /// The set pixels of `m` (any value but 0) as bits.
 BitMask toBits(const Mask& m);
+/// U096: two masks of `im` at once, as bits: a bit of `a` is set where the value is above `limitA`, a bit of
+/// `b` where it is above `limitB`; a value at a limit, or one that is no number, sets none.
+void bitsAbove(const ImageF& im, double limitA, double limitB, BitMask& a, BitMask& b);
 /// 1 where the bit is set, 0 where not.
 Mask toMask(const BitMask& b);
 /// The operations of the same names on a Mask, on bits: toMask(op(toBits(m))) is op(m) for every mask
@@ -126,6 +136,28 @@ std::optional<Circle> fitCircleRobust(const std::vector<Vec2>& pts);
 
 /// Least squares z = c0 + c1 x + c2 y + c3 x² + c4 xy + c5 y².
 std::array<double, 6> fitPoly2(const std::vector<std::array<double, 3>>& xyz);
+/// U096: fitPoly2 for three values a point, fed point by point: `fit()[c]` is fitPoly2 of the points
+/// (x, y, z[c]) in the order they were added, bit for bit. The sums over x and y are the same for the three
+/// and are made once, and no list of the points is kept.
+class Poly2Fit3 {
+  public:
+    void add(double x, double y, const double z[3]) {
+        const double row[6] = {1, x, y, x * x, x * y, y * y};
+        for (int r = 0; r < 6; ++r) {
+            for (int k = r; k < 6; ++k) // the sums below the diagonal are the same ones: fit() copies them
+                a_[r][k] += row[r] * row[k];
+            for (int c = 0; c < 3; ++c)
+                a_[r][6 + c] += row[r] * z[c];
+        }
+        ++points_;
+    }
+    int64_t points() const { return points_; }
+    std::array<std::array<double, 6>, 3> fit() const;
+
+  private:
+    double a_[6][9] = {{0}};
+    int64_t points_ = 0;
+};
 inline double evalPoly2(const std::array<double, 6>& c, double x, double y) {
     return c[0] + c[1] * x + c[2] * y + c[3] * x * x + c[4] * x * y + c[5] * y * y;
 }

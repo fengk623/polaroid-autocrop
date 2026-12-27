@@ -159,6 +159,17 @@ void thresholdMasks(const cv::ImageF& dist, double thr, double thrWeak, cv::Mask
     }
 }
 
+double otsuOfEveryOtherPixel(const cv::ImageF& dist) {
+    constexpr int kBins = 512;
+    std::vector<uint64_t> counts(kBins, 0);
+    for (int64_t y = 0; y < dist.h; ++y) {
+        const float* d = dist.v.data() + static_cast<size_t>(y * dist.w);
+        for (int64_t x = y & 1; x < dist.w; x += 2) // (x ^ y) even: a chessboard's fields of one colour
+            ++counts[static_cast<size_t>(cv::otsuBin(std::min(d[x], 100.0f), 100.0, kBins))];
+    }
+    return cv::otsuThresholdOfCounts(counts, 100.0);
+}
+
 cv::Mask foregroundOfPass(const cv::BitMask& strongOfStageA, const cv::BitMask& weakOfStageA, int rOpen,
                           int rClose, int rWide) {
     cv::BitMask strong = strongOfStageA, mask = weakOfStageA;
@@ -231,9 +242,12 @@ Background modelBackground(const LabImage& lab, double maxGate = std::numeric_li
     // Two iterations: classify background against the current model, refit the quadratic surface.
     for (int iter = 0; iter < 2; ++iter) {
         const double gate = std::min(std::max(3.0 * sigma + 3.0, 6.0), maxGate);
-        std::array<std::vector<std::array<double, 3>>, 3> samples;
+        // U096: the three surfaces are fitted from sums made as the pixels go by (cv::Poly2Fit3), not from
+        // three lists of them
+        cv::Poly2Fit3 fit;
         std::vector<double> dists;
         const int64_t step = std::max<int64_t>(2, std::min(lab.w, lab.h) / 300);
+        dists.reserve(static_cast<size_t>(((lab.w + step - 1) / step) * ((lab.h + step - 1) / step)));
         for (int64_t y = 0; y < lab.h; y += step)
             for (int64_t x = 0; x < lab.w; x += step) {
                 float b[3];
@@ -242,18 +256,26 @@ Background modelBackground(const LabImage& lab, double maxGate = std::numeric_li
                 const double d = detail::deltaE(p, b);
                 if (d > gate) continue;
                 const double u = 2.0 * (x + 0.5) / lab.w - 1.0, v = 2.0 * (y + 0.5) / lab.h - 1.0;
-                for (int c = 0; c < 3; ++c)
-                    samples[c].push_back({u, v, static_cast<double>(p[c])});
+                const double z[3] = {p[0], p[1], p[2]};
+                fit.add(u, v, z);
                 dists.push_back(d);
             }
-        if (samples[0].size() < 50) break;
-        for (int c = 0; c < 3; ++c)
-            bg.poly[c] = cv::fitPoly2(samples[c]);
+        if (fit.points() < 50) break;
+        bg.poly = fit.fit();
         sigma = std::max(0.5, cv::madSigma(dists, cv::median(dists)));
     }
     bg.noise = sigma;
     return bg;
 }
+
+} // namespace
+namespace detail {
+BackgroundModel backgroundModel(const LabImage& lab, double maxGate) {
+    const Background bg = modelBackground(lab, maxGate);
+    return {bg.poly, bg.noise};
+}
+} // namespace detail
+namespace {
 
 /// Objects of at least this fraction of the smallest image area (Instax Mini, 46 × 62 mm) that are not
 /// prints are reported as possible missed prints (UX-01): dust, scratches and labels are much smaller.
@@ -3724,20 +3746,12 @@ StageA stageA(const Proxy& proxy, bool wideGround) {
                 a.ground = one == OneGround::yes ? Ground::narrow : Ground::narrowUnclear;
             }
     a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
-    std::vector<float> sample;
-    sample.reserve(static_cast<size_t>(lab.w * lab.h / 2 + 1));
-    for (int64_t y = 0; y < lab.h; ++y)
-        for (int64_t x = 0; x < lab.w; ++x)
-            if (((x ^ y) & 1) == 0) sample.push_back(std::min(a.dist.at(x, y), 100.0f));
-    const double otsu = cv::otsuThreshold(sample, 100.0);
+    const double otsu = detail::otsuOfEveryOtherPixel(a.dist); // U096: counted, not copied first
     a.thr = std::max(6.0 * a.bg.noise + 3.0, std::min(otsu, 20.0));
     // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
     // when their cleaned component touches a strong component.
     a.thrWeak = std::min(a.thr, std::max(3.5 * a.bg.noise + 1.5, 2.5));
-    cv::Mask strong{0, 0}, weak{0, 0};
-    detail::thresholdMasks(a.dist, a.thr, a.thrWeak, strong, weak);
-    a.strong = cv::toBits(strong);
-    a.weak = cv::toBits(weak);
+    cv::bitsAbove(a.dist, a.thr, a.thrWeak, a.strong, a.weak); // U096: as bits at once
     return a;
 }
 

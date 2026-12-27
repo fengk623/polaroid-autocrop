@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "color_internal.hpp"
+#include "detection/cv.hpp"
 #include "detection/detect_internal.hpp"
 #include "fk/color.hpp"
 #include "fk/detection.hpp"
@@ -17,14 +18,20 @@
 #include <tiffio.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
+#include <iterator>
+#include <limits>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace fk;
 using fk::test::TempDir;
@@ -356,6 +363,429 @@ TEST(Detection, ABlurIsTheOneMadeLineByLine) {
     cv::ImageF none;
     detail::blurApprox(none, 1.5); // nothing to blur
     EXPECT_TRUE(none.v.empty());
+}
+
+// U096: stage A makes its two masks as bits in one go over the distances. They are the bits of the two masks
+// of bytes it made before: a bit a pixel, set when the distance is above the threshold and not when it is at
+// it, and no bit set past the right edge.
+TEST(Detection, StageAsMasksAsBitsAreTheBitsOfTheThresholdMasks) {
+    std::mt19937 rng(96);
+    std::uniform_real_distribution<float> level(0.0f, 30.0f);
+    const double thr = 9.25, thrWeak = 2.5;
+    const double thirds[2] = {12.0 + 1.0 / 3.0, 4.0 + 2.0 / 3.0}; // no float holds these
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    int64_t strongSet = 0, weakOnly = 0, cases = 0;
+    for (const int64_t w : {1, 2, 63, 64, 65, 127, 128, 129, 200, 850})
+        for (const int64_t h : {1, 3, 70}) {
+            for (const int kind : {0, 1, 2}) {
+                const double t = kind == 2 ? thirds[0] : thr, tw = kind == 2 ? thirds[1] : thrWeak;
+                cv::ImageF dist(w, h);
+                for (size_t i = 0; i < dist.v.size(); ++i)
+                    dist.v[i] = kind == 1 ? (i % 5 == 0 ? 20.0f : i % 5 == 1 ? 5.0f : 0.0f) : level(rng);
+                // at a threshold, a step above and below it, and what is no number
+                const float special[] = {static_cast<float>(t),
+                                         std::nextafter(static_cast<float>(t), 100.0f),
+                                         std::nextafter(static_cast<float>(t), 0.0f),
+                                         static_cast<float>(tw),
+                                         std::nextafter(static_cast<float>(tw), 100.0f),
+                                         std::nextafter(static_cast<float>(tw), 0.0f),
+                                         inf,
+                                         -inf,
+                                         nan,
+                                         -0.0f};
+                for (size_t k = 0; k < std::size(special); ++k) {
+                    dist.v[(k * 7) % dist.v.size()] = special[k];
+                    dist.v[dist.v.size() - 1 - (k * 11) % dist.v.size()] = special[k]; // the right edge too
+                }
+                cv::Mask strong{0, 0}, weak{0, 0};
+                detail::thresholdMasks(dist, t, tw, strong, weak);
+                const cv::BitMask wantStrong = cv::toBits(strong), wantWeak = cv::toBits(weak);
+                cv::BitMask gotStrong, gotWeak;
+                gotStrong.v.assign(7, ~uint64_t{0}); // what was there before does not show
+                cv::bitsAbove(dist, t, tw, gotStrong, gotWeak);
+                SCOPED_TRACE(std::to_string(w) + " x " + std::to_string(h) + ", values " +
+                             std::to_string(kind));
+                for (const auto& [got, want] : {std::pair{&gotStrong, &wantStrong}, {&gotWeak, &wantWeak}}) {
+                    ASSERT_EQ(got->w, want->w);
+                    ASSERT_EQ(got->h, want->h);
+                    ASSERT_EQ(got->words, want->words);
+                    ASSERT_EQ(got->v, want->v);
+                }
+                // and pixel by pixel what the rule says, whatever the masks of bytes held
+                for (int64_t y = 0; y < h; ++y)
+                    for (int64_t x = 0; x < w; ++x) {
+                        const float v = dist.at(x, y);
+                        const bool s = (gotStrong.row(y)[x >> 6] >> (x & 63)) & 1;
+                        const bool k = (gotWeak.row(y)[x >> 6] >> (x & 63)) & 1;
+                        ASSERT_EQ(s, v > t) << x << ", " << y;
+                        ASSERT_EQ(k, v > tw) << x << ", " << y;
+                        strongSet += s ? 1 : 0;
+                        weakOnly += k && !s ? 1 : 0;
+                    }
+                if (w % 64 != 0) // nothing past the right edge
+                    for (int64_t y = 0; y < h; ++y) {
+                        ASSERT_EQ(gotStrong.row(y)[gotStrong.words - 1] >> (w % 64), 0u);
+                        ASSERT_EQ(gotWeak.row(y)[gotWeak.words - 1] >> (w % 64), 0u);
+                    }
+                ++cases;
+            }
+        }
+    EXPECT_EQ(cases, 90);
+    EXPECT_GT(strongSet, 100000);
+    EXPECT_GT(weakOnly, 30000);
+    // limits that no float holds, that lie past the floats, and that are no number: the rule holds for each
+    {
+        const float big = std::numeric_limits<float>::max(), tiny = std::numeric_limits<float>::denorm_min();
+        const std::vector<float> values = {0.0f,
+                                           -0.0f,
+                                           tiny,
+                                           -tiny,
+                                           1.0f,
+                                           std::nextafter(1.0f, 2.0f),
+                                           -1.0f,
+                                           big,
+                                           -big,
+                                           inf,
+                                           -inf,
+                                           nan,
+                                           0.1f,
+                                           std::nextafter(0.1f, 1.0f),
+                                           std::nextafter(0.1f, 0.0f),
+                                           16777216.0f,
+                                           3.0e38f,
+                                           -3.0e38f};
+        const std::vector<double> limits = {0.0,
+                                            -0.0,
+                                            0.1, // between two floats
+                                            static_cast<double>(0.1f),
+                                            std::nextafter(static_cast<double>(0.1f), 1.0),
+                                            std::nextafter(static_cast<double>(0.1f), 0.0),
+                                            1.0,
+                                            std::nextafter(1.0, 2.0),
+                                            std::nextafter(1.0, 0.0),
+                                            static_cast<double>(tiny) / 2,
+                                            -static_cast<double>(tiny) / 2,
+                                            static_cast<double>(big),
+                                            std::nextafter(static_cast<double>(big), 1e300),
+                                            std::nextafter(static_cast<double>(big), 0.0),
+                                            -static_cast<double>(big),
+                                            std::nextafter(-static_cast<double>(big), -1e300),
+                                            1.0e300,
+                                            -1.0e300,
+                                            static_cast<double>(inf),
+                                            -static_cast<double>(inf),
+                                            static_cast<double>(nan),
+                                            16777217.0};
+        int64_t setBits = 0, clearBits = 0;
+        for (const int64_t w : {static_cast<int64_t>(values.size()), int64_t{64}, int64_t{150}}) {
+            cv::ImageF im(w, 2);
+            for (size_t i = 0; i < im.v.size(); ++i)
+                im.v[i] =
+                    values[(i * 5) % values.size()]; // 5 and 18 share no factor: every value, at many places
+            for (size_t i = 0; i < limits.size(); ++i) {
+                const double la = limits[i], lb = limits[(i + 7) % limits.size()];
+                cv::BitMask a, b;
+                cv::bitsAbove(im, la, lb, a, b);
+                for (int64_t y = 0; y < im.h; ++y)
+                    for (int64_t x = 0; x < w; ++x) {
+                        const double v = im.at(x, y);
+                        ASSERT_EQ(a.at(x, y), v > la) << "value " << v << ", limit " << la << ", width " << w;
+                        ASSERT_EQ(b.at(x, y), v > lb) << "value " << v << ", limit " << lb << ", width " << w;
+                        (a.at(x, y) ? setBits : clearBits) += 1;
+                    }
+            }
+        }
+        EXPECT_GT(setBits, 2000);
+        EXPECT_GT(clearBits, 2000);
+    }
+    cv::ImageF none;
+    cv::BitMask a, b;
+    a.v.assign(3, 1);
+    cv::bitsAbove(none, thr, thrWeak, a, b); // nothing to look at
+    EXPECT_TRUE(a.v.empty());
+    EXPECT_TRUE(b.v.empty());
+    EXPECT_EQ(a.w, 0);
+}
+
+// U096: stage A's Otsu threshold counts the distances at every other pixel as it reads them. It is the one
+// of the earlier code, which copied those values to a list first: the code below, word for word.
+TEST(Detection, StageAsOtsuIsTheOneOfTheCopiedValues) {
+    const auto earlier = [](const cv::ImageF& dist) {
+        std::vector<float> sample;
+        sample.reserve(static_cast<size_t>(dist.w * dist.h / 2 + 1));
+        for (int64_t y = 0; y < dist.h; ++y)
+            for (int64_t x = 0; x < dist.w; ++x)
+                if (((x ^ y) & 1) == 0) sample.push_back(std::min(dist.at(x, y), 100.0f));
+        return cv::otsuThreshold(sample, 100.0);
+    };
+    std::mt19937 rng(196);
+    std::uniform_real_distribution<float> low(0.0f, 4.0f), high(15.0f, 160.0f), any(-5.0f, 250.0f);
+    std::set<double> seen;
+    int differsOnTheOtherPixels = 0;
+    for (const auto& [w, h] : std::initializer_list<std::pair<int64_t, int64_t>>{{1, 1},
+                                                                                 {2, 1},
+                                                                                 {1, 2},
+                                                                                 {2, 2},
+                                                                                 {3, 3},
+                                                                                 {7, 4},
+                                                                                 {4, 7},
+                                                                                 {64, 64},
+                                                                                 {65, 33},
+                                                                                 {301, 157},
+                                                                                 {850, 1169}})
+        for (const int kind : {0, 1, 2, 3, 4}) {
+            cv::ImageF dist(w, h);
+            for (int64_t y = 0; y < h; ++y)
+                for (int64_t x = 0; x < w; ++x) {
+                    float& v = dist.at(x, y);
+                    switch (kind) {
+                    case 0: // ground and cards
+                        v = (x / 40 + y / 40) % 3 == 0 ? high(rng) : low(rng);
+                        break;
+                    case 1: // anything, below 0 and above 100 too
+                        v = any(rng);
+                        break;
+                    case 2: // the values on the borders of bins, and the ends
+                        v = static_cast<float>((x * 31 + y * 17) % 513) * (100.0f / 511.0f);
+                        break;
+                    case 3: // one value everywhere
+                        v = 3.0f;
+                        break;
+                    default: // the pixels that are not counted say something else
+                        v = ((x ^ y) & 1) == 0 ? ((x / 8) % 2 ? 60.0f + low(rng) : low(rng)) : 30.0f;
+                        break;
+                    }
+                }
+            const double want = earlier(dist);
+            const double got = detail::otsuOfEveryOtherPixel(dist);
+            ASSERT_EQ(got, want) << w << " x " << h << ", values " << kind;
+            seen.insert(got);
+            if (kind == 4 && w * h > 1000) {
+                // the threshold of all pixels is another one: the uncounted ones are left out
+                std::vector<float> all(dist.v.begin(), dist.v.end());
+                differsOnTheOtherPixels += cv::otsuThreshold(all, 100.0) != got ? 1 : 0;
+            }
+        }
+    EXPECT_GT(seen.size(), 12u); // the pictures gave different thresholds
+    EXPECT_EQ(differsOnTheOtherPixels, 4);
+    // the threshold from counts is the one from the values, with other numbers of bins and ends too
+    for (const int bins : {2, 3, 64, 512, 1000})
+        for (const double maxVal : {1.0, 100.0, 255.0}) {
+            std::vector<float> values;
+            std::vector<uint64_t> counts(static_cast<size_t>(bins), 0);
+            std::uniform_real_distribution<float> v(static_cast<float>(-0.1 * maxVal),
+                                                    static_cast<float>(1.1 * maxVal));
+            for (int i = 0; i < 5000; ++i) {
+                values.push_back(i % 3 ? v(rng) * 0.3f : v(rng));
+                ++counts[static_cast<size_t>(cv::otsuBin(values.back(), maxVal, bins))];
+            }
+            ASSERT_EQ(cv::otsuThresholdOfCounts(counts, maxVal), cv::otsuThreshold(values, maxVal, bins))
+                << bins << " bins, to " << maxVal;
+        }
+    EXPECT_EQ(cv::otsuThresholdOfCounts(std::vector<uint64_t>(512, 0), 100.0),
+              cv::otsuThreshold(std::vector<float>{}, 100.0)); // nothing counted
+}
+
+namespace {
+/// The background model as it was before U096, word for word: a list of samples a channel, and a surface
+/// fitted to each list.
+detail::BackgroundModel backgroundFromLists(const detail::LabImage& lab,
+                                            double maxGate = std::numeric_limits<double>::max()) {
+    struct Background {
+        std::array<std::array<double, 6>, 3> poly{};
+        double noise = 1.0;
+        int64_t w = 1, h = 1;
+        void at(int64_t x, int64_t y, float out[3]) const { detail::surfacesAt(poly, w, h, x, y, out); }
+    };
+    Background bg;
+    bg.w = lab.w;
+    bg.h = lab.h;
+    const int64_t band = std::max<int64_t>(4, std::min(lab.w, lab.h) / 50);
+    std::vector<double> Ls, As, Bs;
+    for (int64_t y = 0; y < lab.h; y += 2)
+        for (int64_t x = 0; x < lab.w; x += 2) {
+            if (x >= band && y >= band && x < lab.w - band && y < lab.h - band) continue;
+            const float* p = lab.at(x, y);
+            Ls.push_back(p[0]);
+            As.push_back(p[1]);
+            Bs.push_back(p[2]);
+        }
+    const float med[3] = {static_cast<float>(cv::median(Ls)), static_cast<float>(cv::median(As)),
+                          static_cast<float>(cv::median(Bs))};
+    std::vector<double> d0;
+    d0.reserve(Ls.size());
+    for (size_t i = 0; i < Ls.size(); ++i) {
+        const float p[3] = {static_cast<float>(Ls[i]), static_cast<float>(As[i]), static_cast<float>(Bs[i])};
+        d0.push_back(detail::deltaE(p, med));
+    }
+    double sigma = std::max(0.5, cv::madSigma(d0, cv::median(d0)));
+    for (int c = 0; c < 3; ++c)
+        bg.poly[c] = {med[c], 0, 0, 0, 0, 0};
+    // Two iterations: classify background against the current model, refit the quadratic surface.
+    for (int iter = 0; iter < 2; ++iter) {
+        const double gate = std::min(std::max(3.0 * sigma + 3.0, 6.0), maxGate);
+        std::array<std::vector<std::array<double, 3>>, 3> samples;
+        std::vector<double> dists;
+        const int64_t step = std::max<int64_t>(2, std::min(lab.w, lab.h) / 300);
+        for (int64_t y = 0; y < lab.h; y += step)
+            for (int64_t x = 0; x < lab.w; x += step) {
+                float b[3];
+                bg.at(x, y, b);
+                const float* p = lab.at(x, y);
+                const double d = detail::deltaE(p, b);
+                if (d > gate) continue;
+                const double u = 2.0 * (x + 0.5) / lab.w - 1.0, v = 2.0 * (y + 0.5) / lab.h - 1.0;
+                for (int c = 0; c < 3; ++c)
+                    samples[c].push_back({u, v, static_cast<double>(p[c])});
+                dists.push_back(d);
+            }
+        if (samples[0].size() < 50) break;
+        for (int c = 0; c < 3; ++c)
+            bg.poly[c] = cv::fitPoly2(samples[c]);
+        sigma = std::max(0.5, cv::madSigma(dists, cv::median(dists)));
+    }
+    bg.noise = sigma;
+    return {bg.poly, bg.noise};
+}
+
+bool sameBits(double a, double b) {
+    return std::memcmp(&a, &b, sizeof a) == 0;
+}
+} // namespace
+
+// U096: three surfaces fitted at once from sums are, bit for bit, the three fitted one after the other from
+// three lists of the same points: on ordinary points, on few, and on points that leave the fit open.
+TEST(CvFit, ThreeSurfacesAtOnceAreTheThreeFittedAlone) {
+    std::mt19937 rng(296);
+    std::uniform_real_distribution<double> pos(-1.0, 1.0), val(-128.0, 128.0);
+    int open = 0, cases = 0;
+    for (const int kind : {0, 1, 2, 3, 4, 5, 6, 7})
+        for (const int n : {0, 1, 5, 6, 7, 50, 3000}) {
+            std::array<std::vector<std::array<double, 3>>, 3> lists;
+            cv::Poly2Fit3 fit;
+            for (int i = 0; i < n; ++i) {
+                double x = pos(rng), y = pos(rng);
+                if (kind == 1) y = 0.25;                             // one line: nothing fixes the terms in y
+                if (kind == 2) x = 0.5, y = -0.5;                    // one point
+                if (kind == 3) y = x;                                // the diagonal
+                if (kind == 4) x *= 1.0e-7, y *= 1.0e-7;             // all in one spot, nearly
+                if (kind == 5) x = std::round(x), y = std::round(y); // nine places only
+                if (kind == 7)
+                    x = y = std::round(4000.0 * x); // the diagonal far out: sums that swallow the ridge
+                double z[3] = {40.0 + 5.0 * x - 3.0 * y + 2.0 * x * y + 0.01 * val(rng), val(rng),
+                               kind == 6 ? 0.0 : 7.0};
+                for (size_t c = 0; c < 3; ++c)
+                    lists[c].push_back({x, y, z[c]});
+                fit.add(x, y, z);
+            }
+            ASSERT_EQ(fit.points(), n);
+            const std::array<std::array<double, 6>, 3> got = fit.fit();
+            for (size_t c = 0; c < 3; ++c) {
+                const std::array<double, 6> want = cv::fitPoly2(lists[c]);
+                for (size_t k = 0; k < 6; ++k) {
+                    ASSERT_TRUE(sameBits(got[c][k], want[k]))
+                        << "points " << kind << ", " << n << " of them, surface " << c << ", term " << k
+                        << ": " << got[c][k] << " for " << want[k];
+                }
+            }
+            open += kind >= 1 && kind <= 3 && n >= 50 ? 1 : 0;
+            ++cases;
+        }
+    EXPECT_EQ(cases, 56);
+    EXPECT_EQ(open, 6);
+    // and a fit of ordinary points is the surface they lie on
+    cv::Poly2Fit3 fit;
+    for (int i = 0; i < 400; ++i) {
+        const double x = pos(rng), y = pos(rng);
+        const double z[3] = {1.0 + 2.0 * x + 3.0 * y + 4.0 * x * x + 5.0 * x * y + 6.0 * y * y, -x, 9.0};
+        fit.add(x, y, z);
+    }
+    const auto c = fit.fit();
+    for (int k = 0; k < 6; ++k)
+        EXPECT_NEAR(c[0][static_cast<size_t>(k)], k + 1.0, 1e-6);
+    EXPECT_NEAR(c[1][1], -1.0, 1e-6);
+    EXPECT_NEAR(c[2][0], 9.0, 1e-6);
+    EXPECT_NEAR(c[2][3], 0.0, 1e-6);
+}
+
+// U096: the background model of stage A (three surfaces over the image, and the noise of the ground) is, bit
+// for bit, the one the earlier code made from three lists of samples: on calm, uneven and noisy grounds, with
+// cards on them, with the narrow gate of the second reading, and on images too small for a fit.
+TEST(Detection, TheBackgroundModelIsTheOneFittedFromLists) {
+    std::mt19937 rng(396);
+    std::normal_distribution<float> grain(0.0f, 1.0f);
+    int fitted = 0, unfitted = 0, gateMatters = 0, cases = 0;
+    for (const auto& [w, h] : std::initializer_list<std::pair<int64_t, int64_t>>{
+             {1, 1}, {9, 7}, {12, 10}, {20, 14}, {61, 47}, {300, 200}, {640, 901}, {850, 1169}, {1700, 1200}})
+        for (const int ground : {0, 1, 2, 3}) {
+            detail::LabImage lab;
+            lab.w = w;
+            lab.h = h;
+            lab.v.resize(static_cast<size_t>(w * h) * 3);
+            const float noise = ground == 2 ? 2.5f : ground == 3 ? 0.0f : 0.4f;
+            for (int64_t y = 0; y < h; ++y)
+                for (int64_t x = 0; x < w; ++x) {
+                    float* p = lab.v.data() + static_cast<size_t>(y * w + x) * 3;
+                    const float u = static_cast<float>(x) / static_cast<float>(w),
+                                v = static_cast<float>(y) / static_cast<float>(h);
+                    // a ground that gets darker to one side and to the corners, or a level one
+                    const float shade = ground == 1 ? 9.0f * u + 14.0f * (u - 0.5f) * (v - 0.5f) : 0.0f;
+                    p[0] = 92.0f - shade + noise * grain(rng);
+                    p[1] = 1.0f + 0.3f * shade + noise * grain(rng);
+                    p[2] = -3.0f + noise * grain(rng);
+                    // cards: a bright frame with a dark picture, some near the border
+                    const int64_t cx = x % 400, cy = y % 380;
+                    if (cx > 60 && cx < 330 && cy > 30 && cy < 350 && w > 100) {
+                        const bool picture = cx > 80 && cx < 310 && cy > 50 && cy < 270;
+                        p[0] = picture ? 30.0f + 20.0f * u : 97.0f;
+                        p[1] = picture ? 12.0f : 0.0f;
+                        p[2] = picture ? -20.0f * v : 2.0f;
+                    }
+                }
+            for (const double maxGate : {std::numeric_limits<double>::max(), 6.0, 2.0}) {
+                const detail::BackgroundModel want = backgroundFromLists(lab, maxGate);
+                const detail::BackgroundModel got = detail::backgroundModel(lab, maxGate);
+                SCOPED_TRACE(std::to_string(w) + " x " + std::to_string(h) + ", ground " +
+                             std::to_string(ground) + ", gate " + std::to_string(maxGate));
+                ASSERT_TRUE(sameBits(got.noise, want.noise)) << got.noise << " for " << want.noise;
+                for (size_t c = 0; c < 3; ++c)
+                    for (size_t k = 0; k < 6; ++k)
+                        ASSERT_TRUE(sameBits(got.poly[c][k], want.poly[c][k]))
+                            << "surface " << c << ", term " << k << ": " << got.poly[c][k] << " for "
+                            << want.poly[c][k];
+                const bool flat = got.poly[0][1] == 0 && got.poly[0][2] == 0 && got.poly[0][3] == 0;
+                (flat ? unfitted : fitted) += 1;
+                ++cases;
+            }
+            const auto wide = detail::backgroundModel(lab, std::numeric_limits<double>::max());
+            const auto narrow = detail::backgroundModel(lab, 2.0);
+            gateMatters += wide.poly != narrow.poly ? 1 : 0;
+        }
+    EXPECT_EQ(cases, 108);
+    EXPECT_GE(fitted, 60);   // surfaces were fitted
+    EXPECT_GE(unfitted, 24); // and on the small images none was: fewer than 50 samples
+    EXPECT_GE(gateMatters, 8);
+    // a fitted surface follows the ground: the darker side of the uneven ground is darker in the model
+    detail::LabImage lab;
+    lab.w = 600;
+    lab.h = 400;
+    lab.v.resize(static_cast<size_t>(lab.w * lab.h) * 3);
+    for (int64_t y = 0; y < lab.h; ++y)
+        for (int64_t x = 0; x < lab.w; ++x) {
+            float* p = lab.v.data() + static_cast<size_t>(y * lab.w + x) * 3;
+            p[0] = 90.0f - 10.0f * static_cast<float>(x) / 600.0f;
+            p[1] = 2.0f;
+            p[2] = -1.0f;
+        }
+    const auto model = detail::backgroundModel(lab, std::numeric_limits<double>::max());
+    float left[3], right[3];
+    detail::surfacesAt(model.poly, lab.w, lab.h, 10, 200, left);
+    detail::surfacesAt(model.poly, lab.w, lab.h, 590, 200, right);
+    EXPECT_NEAR(left[0], 90.0f - 10.0f * 10.0f / 600.0f, 0.05f);
+    EXPECT_NEAR(right[0], 90.0f - 10.0f * 590.0f / 600.0f, 0.05f);
+    EXPECT_NEAR(left[1], 2.0f, 0.05f);
+    EXPECT_NEAR(right[2], -1.0f, 0.05f);
+    EXPECT_DOUBLE_EQ(model.noise, 0.5); // a ground without noise has the least noise the model gives
 }
 
 TEST(Proxy, BoxSumsAreTheOnesAddedSampleBySample) {

@@ -67,6 +67,34 @@ double otsuThreshold(const std::vector<float>& values, double maxVal, int bins) 
     return (bestT + 0.5) / (bins - 1) * maxVal;
 }
 
+double otsuThresholdOfCounts(const std::vector<uint64_t>& counts, double maxVal) {
+    // the loop of otsuThreshold; its histogram held the same whole numbers as doubles
+    const int bins = static_cast<int>(counts.size());
+    double total = 0;
+    for (uint64_t n : counts)
+        total += static_cast<double>(n);
+    double sum = 0;
+    for (int i = 0; i < bins; ++i)
+        sum += i * static_cast<double>(counts[static_cast<size_t>(i)]);
+    double sumB = 0, wB = 0, best = -1;
+    int bestT = 0;
+    for (int t = 0; t < bins; ++t) {
+        const double n = static_cast<double>(counts[static_cast<size_t>(t)]);
+        wB += n;
+        if (wB == 0) continue;
+        const double wF = total - wB;
+        if (wF == 0) break;
+        sumB += t * n;
+        const double mB = sumB / wB, mF = (sum - sumB) / wF;
+        const double between = wB * wF * (mB - mF) * (mB - mF);
+        if (between > best) {
+            best = between;
+            bestT = t;
+        }
+    }
+    return (bestT + 0.5) / (bins - 1) * maxVal;
+}
+
 namespace {
 // U079: erosion and dilation on bits, 64 pixels to a word (U072 counted set pixels per row and column, a
 // byte a pixel). A pixel outside the image counts as set for the erosion and as clear for the dilation. The
@@ -118,6 +146,57 @@ BitRows pack(const Mask& m, bool inverted) {
     return b;
 }
 
+/// The float f with (v > limit) == (v > f) for every float v: the largest one that is not above `limit`.
+float limitAsFloat(double limit) {
+    constexpr float kMax = std::numeric_limits<float>::max(), kInf = std::numeric_limits<float>::infinity();
+    if (std::isnan(limit)) return std::numeric_limits<float>::quiet_NaN(); // nothing is above it
+    if (limit >= static_cast<double>(kMax)) return std::isinf(limit) ? kInf : kMax;
+    if (limit < -static_cast<double>(kMax)) return -kInf;
+    float f = static_cast<float>(limit);
+    if (static_cast<double>(f) > limit) f = std::nextafter(f, -kInf);
+    return f;
+}
+} // namespace
+
+void bitsAbove(const ImageF& im, double limitA, double limitB, BitMask& a, BitMask& b) {
+    const int64_t w = im.w, h = im.h;
+    for (BitMask* m : {&a, &b}) {
+        m->w = w;
+        m->h = h;
+        m->words = (w + 63) / 64;
+        m->v.assign(static_cast<size_t>(m->words * h), 0);
+    }
+    // a float compared with a float: eight to a step of the processor, where the double took a conversion
+    // a pixel
+    const float fa = limitAsFloat(limitA), fb = limitAsFloat(limitB);
+    for (int64_t y = 0; y < h; ++y) {
+        const float* d = im.v.data() + static_cast<size_t>(y * w);
+        uint64_t* rowA = a.row(y);
+        uint64_t* rowB = b.row(y);
+        int64_t x = 0;
+        if (kLittleEndian)
+            for (; x + 64 <= w; x += 64) {
+                uint8_t aboveA[64], aboveB[64];
+                for (int i = 0; i < 64; ++i) {
+                    aboveA[i] = d[x + i] > fa ? 1 : 0;
+                    aboveB[i] = d[x + i] > fb ? 1 : 0;
+                }
+                uint64_t bitsA = 0, bitsB = 0;
+                for (int k = 0; k < 8; ++k) {
+                    bitsA |= bitsOfBytes(aboveA + 8 * k) << (8 * k);
+                    bitsB |= bitsOfBytes(aboveB + 8 * k) << (8 * k);
+                }
+                rowA[x >> 6] = bitsA;
+                rowB[x >> 6] = bitsB;
+            }
+        for (; x < w; ++x) {
+            if (d[x] > fa) rowA[x >> 6] |= uint64_t{1} << (x & 63);
+            if (d[x] > fb) rowB[x >> 6] |= uint64_t{1} << (x & 63);
+        }
+    }
+}
+
+namespace {
 /// `m` (of the size of `b`) = 1 where the bit is set, 0 where not; `inverted`: the other way round.
 void unpack(const BitRows& b, bool inverted, Mask& m) {
     const uint64_t flip = inverted ? ~uint64_t{0} : 0;
@@ -982,6 +1061,37 @@ std::array<double, 6> fitPoly2(const std::vector<std::array<double, 3>>& xyz) {
     std::array<double, 6> c{};
     for (int i = 0; i < 6; ++i)
         c[i] = std::abs(a[i][i]) > 1e-15 ? a[i][6] / a[i][i] : 0.0;
+    return c;
+}
+
+std::array<std::array<double, 6>, 3> Poly2Fit3::fit() const {
+    // fitPoly2's elimination with three right-hand sides: the pivots and factors come from the left part,
+    // which is the same for the three, and every right-hand column goes through the steps of the one there
+    double a[6][9];
+    for (int r = 0; r < 6; ++r)
+        for (int k = 0; k < 9; ++k)
+            a[r][k] = k < r ? a_[k][r] : a_[r][k];
+    for (int r = 0; r < 6; ++r)
+        a[r][r] += 1e-9; // ridge for degenerate samples
+    for (int col = 0; col < 6; ++col) {
+        int piv = col;
+        for (int r = col + 1; r < 6; ++r)
+            if (std::abs(a[r][col]) > std::abs(a[piv][col])) piv = r;
+        for (int k = 0; k < 9; ++k)
+            std::swap(a[col][k], a[piv][k]);
+        if (std::abs(a[col][col]) < 1e-15) continue;
+        for (int r = 0; r < 6; ++r) {
+            if (r == col) continue;
+            const double f = a[r][col] / a[col][col];
+            for (int k = col; k < 9; ++k)
+                a[r][k] -= f * a[col][k];
+        }
+    }
+    std::array<std::array<double, 6>, 3> c{};
+    for (int ch = 0; ch < 3; ++ch)
+        for (int i = 0; i < 6; ++i)
+            c[static_cast<size_t>(ch)][static_cast<size_t>(i)] =
+                std::abs(a[i][i]) > 1e-15 ? a[i][6 + ch] / a[i][i] : 0.0;
     return c;
 }
 
