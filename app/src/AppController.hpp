@@ -530,6 +530,7 @@ class AppController : public QObject {
         QString error;
         fk::MetadataSet meta; ///< descriptive metadata of the scan (privacy panel, FK-004)
         bool metaKnown = false;
+        bool profileFitsPng = true; ///< #175: false when a PNG file cannot carry the scan's profile
         quint64 rev = 0;
         std::shared_ptr<std::mutex> sourceMutex = std::make_shared<std::mutex>();
         std::shared_ptr<fk::TiffSource> source; ///< for full-resolution view tiles
@@ -559,10 +560,14 @@ class AppController : public QObject {
     };
     KeptScan keepScan(const fk::ScanRecord& scan) const;
     /// What startDetect was asked for, while that detection is waiting or running.
+    /// How Undo takes a detection back: print by print, or with the scan's step made when it was asked for:
+    /// a detection by command (#176) or a new photo source (#171)
+    enum class DetectStep { prints, scan, source };
     struct DetectRun {
         quint64 number = 0; ///< only the latest run of a scan is applied
         std::shared_ptr<fk::Template> tmpl;
-        bool replaceManual = false, perspective = false, sourceChanged = false;
+        bool replaceManual = false, perspective = false;
+        DetectStep step = DetectStep::prints;
     };
     std::map<std::string, DetectRun> detectRuns_;
     quint64 detectRunCount_ = 0;
@@ -614,10 +619,11 @@ class AppController : public QObject {
     /// ST-U047-1: a library's cached print thumbnails follow an upright turn (or its undo) while the scan's
     /// preview is not in memory: the file's picture is turned, or dropped when it shows other boundaries.
     void followDiskItemThumbs(const fk::ScanRecord& s);
-    /// `sourceChanged`: the file's photo source was just chosen; prints that carry nothing of the user's then
-    /// make way without a question.
+    /// `DetectStep::source`: the file's photo source was just chosen; prints that carry nothing of the user's
+    /// then make way without a question.
     void startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
-                     bool replaceManual = false, bool perspective = false, bool sourceChanged = false);
+                     bool replaceManual = false, bool perspective = false,
+                     DetectStep step = DetectStep::prints);
     /// F17 M6: every entry point that changes the project asks first; false (and a notice) when read-only.
     bool canEdit();
     // ---- F17 H2: identity-preserving re-detection ----
@@ -629,13 +635,13 @@ class AppController : public QObject {
         std::vector<std::string> removedIds; ///< what the user is asked about
         fk::ItemDataSummary removedData;
         int found = 0;
-        bool sourceChanged = false;
+        DetectStep step = DetectStep::prints;
     };
     std::map<std::string, PendingRedetect> pendingRedetect_;
     /// Applies a finished detection to the scan's prints (mergeRedetection) and updates scan and runtime.
-    /// `sourceChanged`: it belongs to the undo step of the new photo source, so the prints get none.
+    /// Not `DetectStep::prints`: it belongs to an undo step of the scan, so the prints get none.
     void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o,
-                        bool sourceChanged = false);
+                        DetectStep step = DetectStep::prints);
     QString dataLossText(const fk::ItemDataSummary& d) const;
     /// F17 M12: names the prints of `itemIds` whose scan file is missing (an error notice); returns how many.
     /// What an export found out only while writing, told once for all its prints.
@@ -736,6 +742,8 @@ class AppController : public QObject {
     void applyLibraryStep(const LibraryStep& step, bool forward);
     void afterScanRotation(const std::string& scanId);
     ScanStep stepOf(const fk::ScanRecord& scan, bool withPrints) const;
+    /// #176: the step of a detection by command that changed nothing is no step.
+    void dropDetectStep(const std::string& scanId);
     void pushScanUndo(const fk::ScanRecord& scan, bool withPrints = false);
     void putPrintsBack(fk::ScanRecord& scan, const ScanStep& step);
     void restoreScan(fk::ScanRecord& scan, const ScanStep& step);

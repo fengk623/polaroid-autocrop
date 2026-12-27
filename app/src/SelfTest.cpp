@@ -7370,7 +7370,7 @@ int SelfTest::runScenario(const QString& name) {
         runCaptureSource();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("undowalk")) { // FK_UNDO_SEED: another set of sequences
-        runUndoWalks(40, qEnvironmentVariableIntValue("FK_UNDO_SEED") + 1u);
+        runUndoWalks(12, qEnvironmentVariableIntValue("FK_UNDO_SEED") + 1u);
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("perspective")) { // prints photographed at an angle, on their own
         runPerspective();

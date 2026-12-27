@@ -113,6 +113,7 @@ ColumnLayout {
             objectName: "glareStrength"
             Layout.fillWidth: true
             from: 0; to: 100; stepSize: 5
+            focusPolicy: Qt.StrongFocus // #172: after a click the keys move the slider, not the filmstrip
             value: Math.round((App.currentScan.glareStrength ?? 1) * 100)
             onSettled: (v) => App.setGlareStrength(App.currentScanId, v / 100)
             Accessible.name: qsTr("Glare reduction strength")

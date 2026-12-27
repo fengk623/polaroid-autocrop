@@ -2539,6 +2539,11 @@ void AppController::indexDiskThumbs() {
         },
         0, 1);
 }
+namespace {
+bool profileFitsPng(const fk::ImageInfo& info) {
+    return info.icc.empty() || fk::pngKeepsProfile(info.icc, info.channels);
+}
+} // namespace
 
 QVariantMap AppController::libraryInfo(const QString& id) {
     const std::string sid = toStd(id);
@@ -2556,6 +2561,7 @@ QVariantMap AppController::libraryInfo(const QString& id) {
         if (auto src = fk::openScan(toPath(toQ(s->path)))) {
             r.meta = (*src)->metadata();
             r.metaKnown = true;
+            r.profileFitsPng = profileFitsPng((*src)->info());
             if (isLibrary() && s->library.capturedAt.empty() && !r.meta.dateTimeOriginal.empty())
                 s->library.capturedAt = exifToIso(r.meta.dateTimeOriginal);
         }
@@ -2925,12 +2931,12 @@ struct AppController::DetectResult {
 };
 
 void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
-                                bool replaceManual, bool perspective, bool sourceChanged) {
+                                bool replaceManual, bool perspective, DetectStep step) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     if (pendingRedetect_.erase(scanId)) Q_EMIT redetectReviewChanged(); // a newer detection replaces it
     const quint64 run = ++detectRunCount_;
-    detectRuns_[scanId] = {run, tmpl, replaceManual, perspective, sourceChanged};
+    detectRuns_[scanId] = {run, tmpl, replaceManual, perspective, step};
     if (const auto older = detectJobs_.find(scanId); older != detectJobs_.end()) jobs_->cancel(older->second);
     rt_[scanId].state = QStringLiteral("detecting");
     rebuildModels();
@@ -3050,7 +3056,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             res->det = std::move(*det);
             res->ok = true;
         },
-        [this, res, scanId, snap, run, replaceManual, sourceChanged](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, run, replaceManual, step](const JobOutcome& o) -> JobDone {
             fk::ScanRecord* s = findScan(scanId);
             if (!s || !sameProject(snap)) return JobApply::outdated; // scan removed or project replaced
             const auto latest = detectRuns_.find(scanId);
@@ -3058,6 +3064,8 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             detectRuns_.erase(latest);
             detectJobs_.erase(scanId);
             ScanRuntime& r = rt_[scanId];
+            if (step == DetectStep::scan && (o.cancelled || !res->ok || !sameScan(snap) || readOnly_))
+                dropDetectStep(scanId); // nothing is applied
             if (o.cancelled) {
                 r.state = s->items.empty() ? QStringLiteral("error") : QStringLiteral("ready");
                 r.error = tr("Canceled");
@@ -3102,8 +3110,8 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             // RFC-0019: choosing the source of a file, perhaps of many at once, replaces what was only
             // detected
             const fk::ItemDataSummary& lost = plan.removedData;
-            const bool nothingLost = sourceChanged && !res->det.items.empty() && !lost.hasUserData() &&
-                                     lost.reviewed == 0 && lost.excluded == 0;
+            const bool nothingLost = step == DetectStep::source && !res->det.items.empty() &&
+                                     !lost.hasUserData() && lost.reviewed == 0 && lost.excluded == 0;
             if (!plan.removedIds.empty() && !nothingLost) {
                 pendingRedetect_[scanId] = {res,
                                             opt,
@@ -3111,20 +3119,20 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                                             plan.removedIds,
                                             plan.removedData,
                                             static_cast<int>(res->det.items.size()),
-                                            sourceChanged};
+                                            step};
                 r.state = QStringLiteral("ready");
                 rebuildModels();
                 Q_EMIT redetectReviewChanged();
                 return JobApply::applied;
             }
-            applyDetection(scanId, *res, opt, sourceChanged);
+            applyDetection(scanId, *res, opt, step);
             return JobApply::applied;
         },
         scanWorkBytes(*s), priority);
 }
 
 void AppController::applyDetection(const std::string& scanId, const DetectResult& res,
-                                   const fk::RedetectOptions& o, bool sourceChanged) {
+                                   const fk::RedetectOptions& o, DetectStep detectStep) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     ScanRuntime& r = rt_[scanId];
@@ -3154,7 +3162,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         detected_[was.itemId] = {d.outer, d.inner};
         if (!changed.count(was.itemId)) continue;
         invalidateItem(was.itemId);
-        if (sourceChanged) continue; // #171: the step of the new source holds the prints of before
+        if (detectStep != DetectStep::prints) continue; // #171: the scan's step holds the prints of before
         addStep(*s, was.itemId, snap(was));
     }
     // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise), in mm when
@@ -3184,6 +3192,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
     r.display = staleDisplay ? QImage() : res.display;
     r.meta = res.meta;
     r.metaKnown = true;
+    r.profileFitsPng = profileFitsPng(res.info);
     r.proxyScale = res.proxyScale;
     if (!staleDisplay) r.thumb = boxDownscale(res.display, kThumbLong);
     r.state = QStringLiteral("ready");
@@ -3216,13 +3225,15 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
                 it.perspective = false;
                 invalidateItem(it.itemId);
             }
+    bool flipped = false;
     if (res.perspective) {
         // prints whose boundaries were set by hand keep them: those at an angle are corrected as well
         int corrected = 0;
         for (auto& it : s->items) {
             if (!it.perspective && it.outerSource == fk::BoundarySource::manual &&
                 fk::perspectiveAngle(it.outer.quad) >= fk::kTiltedPrintAngle) {
-                if (!sourceChanged) pushUndo(it);
+                if (detectStep == DetectStep::prints) pushUndo(it);
+                flipped = true;
                 it.perspective = true;
                 invalidateItem(it.itemId);
             }
@@ -3236,6 +3247,9 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         else if (!s->items.empty())
             notify(tr("%1: no print here was photographed at an angle.").arg(name));
     }
+    if (detectStep == DetectStep::scan && !flipped && changed.empty() && added.empty() &&
+        m.removedIds.empty())
+        dropDetectStep(scanId);
     for (const auto& w : s->warnings) {
         const QString q = toQ(w);
         if (q.startsWith(QLatin1String("count_mismatch")))
@@ -3332,6 +3346,7 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
     const QString name = QFileInfo(toQ(s->path)).fileName();
     if (choice != QLatin1String("remove") && choice != QLatin1String("keep")) {
         notify(tr("%1: the new detection was not applied; the prints are unchanged.").arg(name));
+        if (pr.step == DetectStep::scan) dropDetectStep(id);
         return;
     }
     if (!canEdit()) return;
@@ -3346,7 +3361,7 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
                QStringLiteral("warning"));
         return;
     }
-    applyDetection(id, *pr.result, o, pr.sourceChanged);
+    applyDetection(id, *pr.result, o, pr.step);
 }
 
 void AppController::loadPreview(const std::string& scanId, int priority, bool forDisplay) {
@@ -3450,6 +3465,7 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
             r.display = res->display;
             r.meta = res->meta;
             r.metaKnown = true;
+            r.profileFitsPng = profileFitsPng(res->info);
             // U020: the photo's capture time when the scan file has one (never its scan date)
             if (fk::ScanRecord* sr = findScan(scanId);
                 sr && isLibrary() && sr->library.capturedAt.empty() && !res->meta.dateTimeOriginal.empty())
@@ -3480,14 +3496,22 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
         }
         tmpl = std::make_shared<fk::Template>(*t);
     }
-    startDetect(toStd(scanId), tmpl, replaceManual, false);
+    fk::ScanRecord* s = findScan(toStd(scanId));
+    if (!s) return;
+    const bool step = !s->items.empty(); // #176: one undo step, there at once
+    if (step) pushScanUndo(*s, true);
+    startDetect(s->scanId, tmpl, replaceManual, false, step ? DetectStep::scan : DetectStep::prints);
+    Q_EMIT currentChanged();
 }
 
 void AppController::correctPerspective(const QString& scanId) {
     fk::ScanRecord* s = findScan(toStd(scanId));
     if (!canEdit() || !s) return;
+    const bool step = !s->items.empty(); // #176: one undo step, there at once
+    if (step) pushScanUndo(*s, true);
     s->correctPerspective = true;
-    startDetect(toStd(scanId), nullptr, false, true);
+    startDetect(s->scanId, nullptr, false, true, step ? DetectStep::scan : DetectStep::prints);
+    Q_EMIT currentChanged();
 }
 
 void AppController::setScanCount(const QString& scanId, bool autoCount, int expectedCount) {
@@ -3872,6 +3896,17 @@ void AppController::pushScanUndo(const fk::ScanRecord& scan, bool withPrints) {
     u.redo.clear();
 }
 
+void AppController::dropDetectStep(const std::string& scanId) {
+    const fk::ScanRecord* s = findScan(scanId);
+    const auto f = scanUndo_.find(scanId);
+    if (!s || f == scanUndo_.end() || f->second.undo.empty()) return;
+    const ScanStep& last = f->second.undo.back();
+    if (!last.prints || last.captureSource != s->captureSource) return; // another step came after it
+    findScan(scanId)->correctPerspective = last.correctPerspective;
+    f->second.undo.pop_back();
+    Q_EMIT currentChanged();
+}
+
 void AppController::restoreScan(fk::ScanRecord& scan, const ScanStep& step) {
     const std::string id = scan.scanId;
     if (scan.glareMarks != step.glareMarks) setGlareMarks(scan, step.glareMarks);
@@ -3955,8 +3990,7 @@ void AppController::putPrintsBack(fk::ScanRecord& scan, const ScanStep& step) {
     }
     refreshItemThumbs(id);
     if (step.run && !scan.missing && !scan.changed)
-        startDetect(id, step.run->tmpl, step.run->replaceManual, step.run->perspective,
-                    step.run->sourceChanged);
+        startDetect(id, step.run->tmpl, step.run->replaceManual, step.run->perspective, step.run->step);
     rebuildModels();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
@@ -4336,7 +4370,7 @@ void AppController::setCaptureSource(const QStringList& scanIds, const QString& 
     for (const QString& id : scanIds)
         refreshGlare(toStd(id));
     for (const auto& id : detect)
-        startDetect(id, nullptr, false, source == QLatin1String("phone"), true);
+        startDetect(id, nullptr, false, source == QLatin1String("phone"), DetectStep::source);
 }
 
 void AppController::setPhonePerspective(const QStringList& scanIds, bool corrected) {
@@ -5598,12 +5632,21 @@ QVariantMap AppController::outputPlan(const fk::ItemRecord& it, bool fullPrint) 
     auto p = fk::planExport(s->info, baseExportRequest(it, fullPrint, true));
     if (!p) return {{"error", errText(p.error())}};
     QStringList reasons, notes;
+    const fk::ExportRequest req = baseExportRequest(it, fullPrint, true);
     for (const auto& r : p->notExactReasons)
-        reasons << reasonText(r);
+        reasons << (req.perspectiveAspect && r == "resampled: straightened" // #174: one name for it
+                        ? tr("perspective corrected and resampled")
+                        : reasonText(r));
     for (const auto& n : p->notes)
         notes << noteText(n);
+    QString icc = toQ(p->iccDescription);
+    if (const auto r = rt_.find(s->scanId); r != rt_.end() && !r->second.profileFitsPng &&
+                                            req.color.kind == fk::ColorPolicy::keep &&
+                                            req.write.format == fk::FileFormat::png) {
+        icc.clear(); // #175
+        notes << tr("the scan's color profile is damaged: the PNG file gets none");
+    }
     // F12 (U066): the two warnings of a conversion
-    const fk::ExportRequest req = baseExportRequest(it, fullPrint, true);
     if (req.color.kind == fk::ColorPolicy::convert) {
         const QString target = convertTargetOf(settings_.value("colorPolicy").toString(), settings_);
         const QString from =
@@ -5620,7 +5663,7 @@ QVariantMap AppController::outputPlan(const fk::ItemRecord& it, bool fullPrint) 
             {"height", static_cast<qlonglong>(p->geometry.outSize.h)},
             {"bits", p->outBits},
             {"channels", p->outChannels},
-            {"icc", toQ(p->iccDescription)},
+            {"icc", icc},
             {"resampled", p->geometry.resampled},
             {"interpolation", toQ(p->interpolation)},
             {"geometry", req.perspectiveAspect

@@ -1006,6 +1006,8 @@
   "orientation unclear: choose it": "方向不确定：需选择",
   "outdated, not applied": "已过期，未应用",
   "perspective corrected (resampled with %1)": "已校正透视（用 %1 重采样）",
+  "the scan's color profile is damaged: the PNG file gets none": "扫描文件的颜色配置文件已损坏，PNG 文件将不带配置文件",
+  "perspective corrected and resampled": "已校正透视并重采样",
   "photographed at an angle": "斜着拍的",
   "pick or reject flags of %n print(s)": "%n 张相片的留用或排除标记",
   "picture %1 %": "画面 %1%",

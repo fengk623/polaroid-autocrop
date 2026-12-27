@@ -1006,6 +1006,8 @@
   "orientation unclear: choose it": "向きが不明：選択してください",
   "outdated, not applied": "古いため適用していません",
   "perspective corrected (resampled with %1)": "遠近を補正（%1 で再サンプル）",
+  "the scan's color profile is damaged: the PNG file gets none": "スキャンのカラープロファイルが壊れているため、PNG ファイルには含まれません",
+  "perspective corrected and resampled": "遠近を補正してリサンプリング",
   "photographed at an angle": "斜めから撮影",
   "pick or reject flags of %n print(s)": "%n 枚のプリントの採用/除外フラグ",
   "picture %1 %": "画像 %1 %",

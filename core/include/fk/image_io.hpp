@@ -112,6 +112,10 @@ class ImageSink {
 Result<std::unique_ptr<ImageSink>> createSink(const std::filesystem::path& finalPath,
                                               const WriteOptions& opt);
 
+/// Whether a PNG file can carry this ICC profile with `channels` samples per pixel (#160: a damaged one is
+/// left out of the file).
+bool pngKeepsProfile(const std::vector<uint8_t>& icc, int channels);
+
 /// Estimated output bytes (uncompressed upper bound + headers).
 uint64_t estimateOutputBytes(SizeI size, int channels, int bits, const WriteOptions& opt);
 

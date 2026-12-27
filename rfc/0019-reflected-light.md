@@ -21,6 +21,8 @@ are asked about, as with "Detect again", when they carry anything of the user's 
 on and off (one undo step); its prints are looked for at any angle either way.
 
 A new source, Reduce glare and the perspective switch are one undo step each, for all files they were set for (#171).
+Correct Perspective and Detect Again on a file are one undo step too, there from the moment they are asked for: Undo while
+they run cancels them (#176). A run that changes nothing leaves no step.
 The step of a source that detects again keeps the file's prints with their own undo history and detected boundaries:
 Undo puts them back and stops a detection that is still running or asking, Redo brings the new ones again. What is no
 undo step of a print (ratings, labels, exports, relinks) stays as it is now on the prints that both have.

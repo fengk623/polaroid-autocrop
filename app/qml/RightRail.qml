@@ -129,7 +129,9 @@ Rectangle {
             ScrollBar.vertical: ScrollBar {}
             StackLayout {
                 id: stack
+                objectName: "rightTabPages"
                 width: rail.width
+                height: tabScroll.contentHeight // #173: as tall as the tallest tab, it pulled the rows of the others apart
                 currentIndex: App.settings.rightTab
                 onCurrentIndexChanged: tabScroll.contentY = 0
                 // ---------------- Boundaries ----------------

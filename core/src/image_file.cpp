@@ -134,6 +134,10 @@ bool readsProfileBack(PngBytes& file, const std::vector<uint8_t>& icc) {
 }
 } // namespace
 
+bool pngKeepsProfile(const std::vector<uint8_t>& icc, int channels) {
+    return !detail::profileForPng(icc, channels).empty();
+}
+
 namespace detail {
 std::vector<uint8_t> profileForPng(std::vector<uint8_t> icc, int channels) {
     if (icc.size() < 132) return {};

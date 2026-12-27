@@ -183,6 +183,43 @@ void SelfTest::runPerspective() {
           items().size() == count && corrected() == 0,
           QStringLiteral("%1 -> %2 prints, %3 corrected").arg(count).arg(items().size()).arg(corrected()));
 
+    // #176: the correction of the whole file is an undo step of its own from the moment it is asked for
+    {
+        const QString id = toQ(items().front().itemId);
+        app_->selectItem(id);
+        const int upright = items().front().upright;
+        app_->rotateUpright(id, 1);
+        const int turned = items().front().upright;
+        app_->correctPerspective(scanId);
+        app_->undo(); // while it runs
+        app_->waitIdle(300000);
+        const bool kept = items().front().upright == turned && corrected() == 0;
+        app_->correctPerspective(scanId); // changes nothing: no step
+        app_->waitIdle(300000);
+        app_->undo();
+        const bool noStep = items().front().upright == upright;
+        const fk::Quad was = items().front().outer.quad;
+        app_->setOuterNumeric(id, 0, was.p[0].x + 0.06 * fk::norm(was.p[1] - was.p[0]), was.p[0].y);
+        const fk::Quad edited = items().front().outer.quad;
+        app_->correctPerspective(scanId);
+        app_->waitIdle(300000);
+        const auto done = corrected();
+        app_->undo();
+        const bool back = corrected() == 0 && items().front().outer.quad.p[0].x == edited.p[0].x;
+        app_->redo();
+        const auto again = corrected();
+        app_->undo();
+        app_->undo();
+        check(QStringLiteral("#176 Correct Perspective is one undo step, also while it runs"),
+              kept && noStep && done == 1 && back && again == 1 && corrected() == 0,
+              QStringLiteral("earlier step kept %1, no empty step %2, corrected %3, undone %4, redone %5")
+                  .arg(kept)
+                  .arg(noStep)
+                  .arg(done)
+                  .arg(back)
+                  .arg(again));
+    }
+
     // #148: an action on several prints is one undo step
     const auto excluded = [&] {
         return std::count_if(items().begin(), items().end(),
@@ -331,6 +368,7 @@ void SelfTest::runCaptureSource() {
     settle();
     const double weaker = strength();
     double end = 0;
+    bool keys = false;    // #172: after a click the keys belong to the slider
     bool follows = false; // the slider shows the strength again that Undo brought back
     if (QQuickItem* slider =
             findItem(QStringLiteral("editSource"))->findChild<QQuickItem*>("glareStrength")) {
@@ -339,6 +377,13 @@ void SelfTest::runCaptureSource() {
         key(Qt::Key_End, Qt::NoModifier, false, QString());
         settle();
         end = strength();
+        slider->setFocus(false);
+        mouse(slider, {slider->width() / 2, slider->height() / 2}, QEvent::MouseButtonPress);
+        mouse(slider, {slider->width() / 2, slider->height() / 2}, QEvent::MouseButtonRelease);
+        settle();
+        keys = slider->hasActiveFocus();
+        while (strength() != end)
+            app_->undo();
         app_->undo();
         settle();
         follows = std::abs(slider->property("value").toDouble() - 95) < 1e-9;
@@ -347,7 +392,7 @@ void SelfTest::runCaptureSource() {
     app_->undo();
     settle();
     check(QStringLiteral("SOURCE the strength at marked places is set with the slider and undone"),
-          sliderShown && std::abs(weaker - 0.95) < 1e-9 && end == 1 && follows && strength() == 1 &&
+          sliderShown && std::abs(weaker - 0.95) < 1e-9 && end == 1 && follows && keys && strength() == 1 &&
               marks() == 1,
           QStringLiteral("shown %1, %2 after a step, %3 after End, %4 undone")
               .arg(sliderShown)
@@ -422,6 +467,26 @@ void SelfTest::runCaptureSource() {
     check(QStringLiteral("#153 a corrected print is shown straightened, at its export's proportions"),
           std::abs(sides - expected) < 0.01 && preview && preview->isVisible(),
           QStringLiteral("%1 x %2").arg(straight.width()).arg(straight.height()));
+    const QVariant tab = app_->settings().value(QStringLiteral("rightTab"));
+    app_->setSetting(QStringLiteral("rightTab"), 1);
+    settle();
+    const QQuickItem* tabs = findItem(QStringLiteral("rightTabPages"));
+    const QQuickItem* page = tabs && tabs->childItems().size() > 1 ? tabs->childItems().at(1) : nullptr;
+    check(QStringLiteral("#173 the rows of the Export tab are not pulled apart by a taller tab"),
+          page && page->isVisible() && page->height() > 0 && page->height() <= page->implicitHeight() + 1,
+          page ? QStringLiteral("height %1, needed %2").arg(page->height()).arg(page->implicitHeight())
+               : QStringLiteral("no tab"));
+    app_->setSetting(QStringLiteral("rightTab"), tab);
+    const QString plan = app_->currentItem()
+                             .value(QStringLiteral("exportPlan"))
+                             .toMap()
+                             .value(QStringLiteral("geometry"))
+                             .toString();
+    check(QStringLiteral("#174 the export of a corrected print has one name for the correction"),
+          plan.contains(QStringLiteral("perspective corrected")) &&
+              reasons().contains(QStringLiteral("perspective corrected")) &&
+              !reasons().contains(QStringLiteral("straightened")),
+          plan + QStringLiteral(" | ") + reasons());
     app_->undo();
     check(
         QStringLiteral("SOURCE the perspective switch of a phone photo acts on its prints and can be undone"),
@@ -550,6 +615,33 @@ void SelfTest::runCaptureSource() {
                   .arg(cut)
                   .arg(found.join(QStringLiteral(", "))));
     }
+    // #175: a scan with a profile that PNG cannot carry
+    {
+        fk::ImageInfo damaged = info;
+        if (damaged.icc.size() < 200) damaged.icc.assign(200, uint8_t{7});
+        damaged.icc[0] = damaged.icc[1] = 0xff; // longer than the file says
+        const QString bad = QDir(dir_).filePath(QStringLiteral("bad-profile.tif"));
+        app_->newProject();
+        app_->waitIdle(300000);
+        const bool made = whole && writeAs(*whole, damaged, bad, fk::FileFormat::tiff);
+        if (made) app_->importScans({QUrl::fromLocalFile(bad)});
+        app_->waitIdle(300000);
+        const QVariant format = app_->settings().value(QStringLiteral("exportFormat"));
+        const auto planned = [&] { return app_->currentItem().value(QStringLiteral("exportPlan")).toMap(); };
+        app_->setSetting(QStringLiteral("exportFormat"), QStringLiteral("png"));
+        const QVariantMap png = planned();
+        app_->setSetting(QStringLiteral("exportFormat"), QStringLiteral("tif"));
+        const QVariantMap tif = planned();
+        app_->setSetting(QStringLiteral("exportFormat"), format);
+        const QString said = QStringLiteral("profile is damaged");
+        const auto notes = [](const QVariantMap& p) {
+            return p.value(QStringLiteral("notes")).toStringList().join(QLatin1Char(';'));
+        };
+        check(QStringLiteral("#175 the plan of a PNG export says when the scan's profile is left out"),
+              made && notes(png).contains(said) && png.value(QStringLiteral("icc")).toString().isEmpty() &&
+                  !notes(tif).contains(said),
+              QStringLiteral("made %1; PNG: %2; TIFF: %3").arg(made).arg(notes(png), notes(tif)));
+    }
     app_->newProject();
     app_->waitIdle(300000);
 }
@@ -607,8 +699,8 @@ void SelfTest::runUndoWalks(int walks, unsigned seed) {
         const int n = 4 + pick(8);
         for (int i = 0; i < n; ++i) {
             const QString id = first();
-            const int op = pick(9);
-            done += QString::number(op);
+            const int op = pick(11);
+            done += QString::number(op, 16);
             static const char* const sources[] = {"", "scan", "copy", "phone"};
             switch (op) {
             case 0:
@@ -635,6 +727,12 @@ void SelfTest::runUndoWalks(int walks, unsigned seed) {
                 break;
             case 7:
                 app_->setExcluded(id, !scan().items.empty() && !scan().items.front().excluded);
+                break;
+            case 8:
+                app_->correctPerspective(file.front());
+                break;
+            case 9:
+                app_->detectScan(file.front(), QString(), pick(2) == 0);
                 break;
             default:
                 app_->undo();
