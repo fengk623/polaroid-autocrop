@@ -55,8 +55,8 @@
 # mosaic-0001-1200-q50: the same without a resolution: real Polaroid 600 cards, whose picture is smaller than the
 # published 79 x 79 mm, are not taken for Instax Square (#167).
 # synthetic-two-level-ground-150dpi: fixture prints on a sheet that ends inside the scan (#138).
-# synthetic-150dpi-q85: a print whose picture was not found is no sure Polaroid 600 or Instax Wide ("placedunsure" =
-# every such print at 0.7 or less; #168).
+# synthetic-150dpi-q85, -tag-right: a print whose picture was not found is no sure Polaroid 600 or Instax Wide ("placedunsure" =
+# every such print at 0.7 or less), and its right resolution tag stays (#168).
 # synthetic-page-of-text-1400: a sheet with lines of text on a dark ground is no sure print (#166).
 # photo-small-cards-1800: prints of 285 px on wood (a person pixelated): one outline comes out 7 % too large, and is
 # no surer of its film type than the others ("allunsure" = with --perspective, every print below 0.6; #142).
@@ -74,6 +74,7 @@ set(cases
   "mosaic-0001-1200-q50.jpg|4|polaroid_600"
   "synthetic-two-level-ground-150dpi.jpg|4|polaroid_600"
   "synthetic-150dpi-q85.jpg|4|polaroid_600|placedunsure"
+  "synthetic-150dpi-tag-right.jpg|4|polaroid_600|placedunsure"
   "mosaic-0001-1800-q80.jpg|4|polaroid_600"
   "mosaic-0003-500-tag800.jpg|4|polaroid_600"
   "synthetic-page-of-text-1400.jpg|1|-|allunsure"
@@ -173,6 +174,10 @@ foreach(c IN LISTS cases)
       endif()
     endif()
     if(check STREQUAL "placedunsure")
+      string(JSON warnings GET "${out}" warnings)
+      if(warnings MATCHES "dpi_rescaled")
+        message(FATAL_ERROR "${file}: a right resolution tag was changed")
+      endif()
       math(EXPR last "${n} - 1")
       foreach(k RANGE ${last})
         string(JSON confidence GET "${out}" items ${k} confidence)

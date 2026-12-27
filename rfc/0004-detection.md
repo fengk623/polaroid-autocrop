@@ -214,9 +214,10 @@ merged; it only decides the `count_mismatch` warning.
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
   implies. A reading is kept when all its prints are of that type and more pictures are found, or as many and surer.
 - **A tag that was right after all**: in a JPEG of 150 dpi the first outlines take in the soft shadow around the cards
-  and are 4 to 5 % too large, so the tag was "corrected". When the refined outlines have their cards' size at the tag
-  within 1.2 %, the scan is read once more at the tag, and that reading is kept unless its summed confidence is lower
-  (#168).
+  and are 4 to 5 % too large, so the tag was "corrected". Before the pictures are looked for, the outlines are put on
+  the paper's edges (stage B); when the cards then have their types' size at the tag within 1.2 % (median), the tag
+  stays and the outlines on the edges are used. Measured on 39 made-up scans saved as JPEG, 137 prints: tags corrected
+  without need 19 → 0, prints right in type and corners 84 → 92 (uncompressed: 95) (#168).
 - **Cards of one size**: a print whose picture was not found (`inner_prior_fallback`) gives 0.7 at most and
   `film_type_uncertain` when another type has a card of its size within 3 % (Polaroid 600 and Instax Wide) (#168).
 - **Grain**: when a print is unsure (below 0.8, or filling the file with its picture out of place) or none is found,

@@ -218,7 +218,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   count as ground (#138).
 - JPEG copies of a scan of Polaroid 600 prints are no longer typed Instax Square: the choice also knows the margins
   measured on real prints (#167).
-- 150 dpi JPEG scans keep their right resolution tag more often, and a print whose picture was not found is no longer a
+- 150 dpi JPEG scans keep their right resolution tag, and a print whose picture was not found is no longer a
   sure Polaroid 600 or Instax Wide, whose cards have the same size (#168).
 - macOS: the FrameKeeper menu (About, Settings, Services, Hide, Quit) follows the language of the app (#169).
 - The arrow keys move a focused slider instead of stepping to the next print; Home and End go to its ends.

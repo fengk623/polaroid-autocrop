@@ -2354,25 +2354,6 @@ InsideCard cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
                : InsideCard::no;
 }
 
-/// #168: whether the scale measured from the first outlines (`dpi_rescaled`) is refuted by the refined ones:
-/// at the tagged resolution these have their cards' size within 1.2 %. In a JPEG of 150 dpi the first
-/// outlines take in the soft shadow around the cards and are 4 to 5 % too large.
-bool tagFitsThePrints(const DetectionResult& r, double dpiTag) {
-    if (std::none_of(r.warnings.begin(), r.warnings.end(),
-                     [](const std::string& w) { return w.rfind("dpi_rescaled", 0) == 0; }))
-        return false;
-    std::vector<double> ratios;
-    for (const DetectedItem& it : r.items) {
-        const FilmType* t = findFilmType(it.filmTypeId);
-        if (!t || it.confidence < 0.5 || it.outer.kind != ShapeKind::quad) continue;
-        const auto& q = it.outer.quad.p;
-        const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
-                     b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
-        ratios.push_back(std::sqrt(a * b / (t->widthMm * t->heightMm)) * 25.4 / dpiTag);
-    }
-    return !ratios.empty() && std::abs(cv::median(ratios) - 1.0) <= 0.012;
-}
-
 Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                         const CancelToken& cancel, const ProgressFn& progress) {
     const ImageInfo& info = src.info();
@@ -2386,11 +2367,6 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
-    if (dpiTagTrusted(info) && params.refine && tagFitsThePrints(*r, info.dpiX)) {
-        auto kept = detectWithDpi(src, proxy, params, cancel, {}, &pre, false, true);
-        if (!kept && kept.error().code == Errc::cancelled) return kept;
-        if (kept && probeScore(*kept) >= probeScore(*r) - 1e-9) r = std::move(kept);
-    }
     // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
     // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
     // a card's size at the old tag), the measured scale is tried as for an untrusted tag.
@@ -3426,6 +3402,55 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
 } // namespace
 
 namespace {
+/// #168: whether a scale measured from the first outlines (`dpi_rescaled`) is refuted by the paper's edges:
+/// at the tagged resolution the cards then have their types' size within 1.2 %. In a JPEG of 150 dpi the
+/// first outlines take in the soft shadow around the cards and are 4 to 5 % too large. When it is, the
+/// outlines of these cards are put on the edges.
+Result<bool> tagFitsTheEdges(ImageSource& src, int proxyScale, std::vector<Candidate>& cands, double dpiTag,
+                             const CancelToken& cancel) {
+    std::vector<size_t> of;
+    std::vector<DetectedItem> items;
+    for (size_t i = 0; i < cands.size(); ++i) {
+        const Candidate& c = cands[i];
+        if (c.fillsScan || c.imageOnly || c.touchesEdge) continue;
+        Candidate card = c;
+        const double in = 0.05 * std::min(c.rect.w, c.rect.h);
+        const double x1 = c.rect.w - in, y1 = c.rect.h - in;
+        card.innerLocal = Shape::fromQuad(Quad{{Vec2{in, in}, Vec2{x1, in}, Vec2{x1, y1}, Vec2{in, y1}}});
+        items.push_back(toItem(card, proxyScale, proxyScale * 25.4 / dpiTag));
+        of.push_back(i);
+    }
+    if (items.empty()) return false;
+    std::vector<detail::RefineStats> stats(items.size());
+    FK_TRY(detail::refineItems(src, items, dpiTag, proxyScale, 0, stats, cancel, {}));
+    std::vector<double> ratios;
+    std::vector<std::pair<size_t, cv::RotRect>> onEdges;
+    for (size_t k = 0; k < items.size(); ++k) {
+        if (items[k].outer.kind != ShapeKind::quad || stats[k].sidesKept > 0) continue;
+        std::vector<Vec2> corners;
+        for (const Vec2& p : items[k].outer.quad.p)
+            corners.push_back(p / static_cast<double>(proxyScale));
+        const cv::RotRect r = cv::minAreaRect(corners);
+        const double mmpp = proxyScale * 25.4 / dpiTag;
+        const double a = std::min(r.w, r.h) * mmpp, b = std::max(r.w, r.h) * mmpp;
+        double best = 0;
+        for (const FilmType& t : builtinFilmTypes()) {
+            const auto [ta, tb] = std::minmax(t.widthMm, t.heightMm);
+            const double ratio = std::sqrt(a * b / (ta * tb));
+            if (std::abs((b / a) / (tb / ta) - 1.0) < 0.02 && std::abs(ratio - 1.0) < 0.06 &&
+                (best == 0 || std::abs(ratio - 1.0) < std::abs(best - 1.0)))
+                best = ratio;
+        }
+        if (best == 0) continue;
+        ratios.push_back(best);
+        if (std::abs(best - 1.0) <= 0.012) onEdges.emplace_back(of[k], r);
+    }
+    if (ratios.empty() || std::abs(cv::median(ratios) - 1.0) > 0.012) return false;
+    for (const auto& [i, r] : onEdges)
+        cands[i].rect = r;
+    return true;
+}
+
 /// Whether the narrow model of the ground leaves out no ground of its own: a sheet under the prints that ends
 /// inside the scan is a second level, which reaches the scan's border; prints hardly do.
 bool isTheWholeGround(const LabImage& lab, const Background& narrow) {
@@ -3559,6 +3584,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         // smaller one (the picture's dark part, #98) may not
         const double scanShortMm = static_cast<double>(std::min(lab.w, lab.h)) * mmpp,
                      scanLongMm = static_cast<double>(std::max(lab.w, lab.h)) * mmpp;
+        bool rescaled = false;
         if (tol.mm < 4.0 && !keepScale) {
             std::vector<double> ratios;
             for (const auto& comp : comps) {
@@ -3585,6 +3611,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                     std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", dpi, dpi * k);
                     res.warnings.push_back(buf);
                     dpi *= k;
+                    rescaled = params.dpiOverride <= 0 && dpiTagTrusted(info);
                     res.dpiUsed = dpi;
                     mmpp = proxy.scale * 25.4 / dpi;
                 }
@@ -3743,6 +3770,16 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 ++missed;
         }
         if (missed > 0) res.warnings.push_back("possible_missed: " + std::to_string(missed));
+        if (rescaled && !scaleProbe && params.refine) {
+            auto fits = tagFitsTheEdges(src, proxy.scale, cands, info.dpiX, cancel);
+            if (!fits) return fits.error();
+            if (*fits) {
+                dpi = res.dpiUsed = info.dpiX;
+                mmpp = proxy.scale * 25.4 / dpi;
+                std::erase_if(res.warnings,
+                              [](const std::string& w) { return w.rfind("dpi_rescaled", 0) == 0; });
+            }
+        }
         // Inner detection, film type and orientation per candidate.
         for (auto& c : cands) {
             if (c.touchesEdge && !c.fillsScan && !c.imageOnly && !c.split) trimBorderBand(lab, c, mmpp, tol);
