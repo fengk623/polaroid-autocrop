@@ -3116,15 +3116,14 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         // Grain speckles the masks: cards that stand out clearly grow together with it or are missed. When a
         // grainy file leaves a print unsure or gives none, a smoothed proxy is tried; it must show clearly
         // more. (Not for a photo taken at an angle: what the search for rectangles finds there is replaced.)
-        const bool allSure =
-            !r->items.empty() && std::all_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
-                return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
-            });
-        // A small file is searched again even without grain, unless it is one print whose picture sits where
-        // it belongs (several prints read as one do not have that).
-        const bool onePrint = r->items.size() == 1 && gives(r->items[0], "print_fills_scan") &&
-                              r->items[0].confidence >= 0.8 && !gives(r->items[0], "inner_asymmetric");
-        const bool small = !onePrint && proxy.scale == 1 && std::max(proxy.width, proxy.height) <= 1000;
+        // One print that fills the file is sure when its picture sits where it belongs: several prints read
+        // as one do not have that.
+        const auto sure = [&](const DetectedItem& it) {
+            return !it.filmTypeId.empty() && it.confidence >= 0.8 &&
+                   !(gives(it, "print_fills_scan") && gives(it, "inner_asymmetric"));
+        };
+        const bool allSure = !r->items.empty() && std::all_of(r->items.begin(), r->items.end(), sure);
+        const bool small = proxy.scale == 1 && std::max(proxy.width, proxy.height) <= 1000;
         const bool atAnAngle = std::any_of(tilted.begin(), tilted.end(), [](const DetectedItem& t) {
             return t.confidence >= 0.5 && gives(t, "perspective");
         });
