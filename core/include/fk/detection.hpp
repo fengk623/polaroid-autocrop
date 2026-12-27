@@ -80,6 +80,9 @@ struct DetectParams {
     bool narrowGround = false;
     /// Set by detectPrints itself (#180): factor of the limit above which a pixel may belong to a pale frame.
     double weakLimit = 1.0;
+    /// Set by detectPrints itself (#181): the limit above which a pixel is no ground for sure is the lowest
+    /// the noise allows, not the scan's own (Otsu's).
+    bool strongAtFloor = false;
 };
 
 struct DetectedItem {

@@ -2014,7 +2014,7 @@ double elapsed(std::chrono::steady_clock::time_point t0) {
 namespace {
 /// How the ground was read: only one way, or the narrower of two ways, which may be the wrong one, or the
 /// wider one because much of the file's border stands out from the narrower (`wideForTheBorder`).
-enum class Ground { plain, narrow, narrowUnclear, wideForTheBorder };
+enum class Ground { plain, narrow, narrowUnclear, wideForTheBorder, wideWithReserve };
 /// The part of stage A that does not depend on the resolution (#95: computed once for every guess).
 struct StageA {
     LabImage lab;
@@ -3390,24 +3390,30 @@ Result<DetectionResult> detectUpright(ImageSource& src, const Proxy& proxy, cons
     if (r && params.dpiOverride <= 0 && !params.tmpl) typeAllByLayout(*r, src.info());
     return r;
 }
+bool leavesThingsOut(const DetectionResult& r) {
+    return std::any_of(r.warnings.begin(), r.warnings.end(),
+                       [](const std::string& w) { return w.rfind("possible_missed", 0) == 0; });
+}
 /// detectUpright with the reading of the ground that shows more; `params.wideGround` says which one it was.
 /// A ground of two levels (a sheet under the prints that ends inside the scan) looks to the narrow reading
 /// like one ground and a large thing on it, and prints are lost: when a print is unsure there or the ground
 /// looks like two levels, the wide reading is tried as well.
-Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, DetectParams& params,
-                                          const CancelToken& cancel, const ProgressFn& progress) {
+Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, DetectParams& params,
+                                      const CancelToken& cancel, const ProgressFn& progress) {
     Ground ground = Ground::plain;
     auto r = detectUpright(src, proxy, params, cancel, progress, &ground);
     if (!r || params.tmpl || ground == Ground::plain) return r;
-    if (ground == Ground::wideForTheBorder) {
+    if (ground == Ground::wideForTheBorder || ground == Ground::wideWithReserve) {
         // #177: what stands out along the border may be prints that the file cuts off, not a second ground:
         // tried when the wide reading shows none, an unsure one, leaves things out, or gives the whole file
         // as one print
         const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
-        const bool missed = std::any_of(r->warnings.begin(), r->warnings.end(), [](const std::string& w) {
-            return w.rfind("possible_missed", 0) == 0;
-        });
-        if (!wholeFile && !missed && !r->items.empty() &&
+        // the reserve is for pale frames taken for ground: nothing found, things left out, or pictures alone
+        if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) &&
+            std::none_of(r->items.begin(), r->items.end(),
+                         [](const DetectedItem& it) { return gives(it, "frame_not_visible"); }))
+            return r;
+        if (!wholeFile && !leavesThingsOut(*r) && !r->items.empty() &&
             std::all_of(r->items.begin(), r->items.end(),
                         [](const DetectedItem& it) { return it.confidence >= 0.6; }))
             return r;
@@ -3447,6 +3453,22 @@ Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, 
     const double gain = probeScore(*other) - probeScore(*r);
     if (gain < 0.5 && (gain < 0 || unsure(*other) >= unsure(*r))) return r;
     params.wideGround = true;
+    return other;
+}
+/// #181: one dark frame in a scan puts the strong limit at its cap, far above a pale card with a bright
+/// picture beside it: that card has no strong pixel and is only counted as possibly missed. A second reading
+/// takes the limit a scan of pale prints alone has.
+Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, DetectParams& params,
+                                          const CancelToken& cancel, const ProgressFn& progress) {
+    auto r = readTheGround(src, proxy, params, cancel, progress);
+    if (!r || params.tmpl || !leavesThingsOut(*r)) return r;
+    DetectParams low = params;
+    low.strongAtFloor = true;
+    Ground ground = Ground::plain;
+    auto other = detectUpright(src, proxy, low, cancel, {}, &ground);
+    if (!other && other.error().code == Errc::cancelled) return other;
+    if (!other || probeScore(*other) < probeScore(*r) + 0.5) return r;
+    params = low;
     return other;
 }
 } // namespace
@@ -3895,12 +3917,12 @@ StageA stageA(const Proxy& proxy, const DetectParams& params) {
         } else if (a.bg.noise < 3.0 && strict.noise < a.bg.noise) {
             // #180: no calm ground in either reading, but the narrow one leaves something out
             if (params.narrowGround) a.bg = strict;
-            a.ground = Ground::wideForTheBorder;
+            a.ground = Ground::wideWithReserve;
         }
     }
     a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
     const double otsu = detail::otsuOfEveryOtherPixel(a.dist); // U096: counted, not copied first
-    a.thr = std::max(6.0 * a.bg.noise + 3.0, std::min(otsu, 20.0));
+    a.thr = std::max(6.0 * a.bg.noise + 3.0, params.strongAtFloor ? 0.0 : std::min(otsu, 20.0));
     // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
     // when their cleaned component touches a strong component.
     a.thrWeak = std::min(a.thr, params.weakLimit * std::max(3.5 * a.bg.noise + 1.5, 2.5));

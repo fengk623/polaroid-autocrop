@@ -142,6 +142,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- Pale prints beside a dark frame (#181): `Detection.PalePrintsBesideADarkFrameAreFound` writes a black-framed and
+  three cream Instax Squares with bright pictures on white ground: four prints at 0.7 or more (before: one).
 - Whole prints beside cut-off ones (#180): the samples `mosaic-0001-right-1000-q88`, `-bottom-1200-q88` and
   `-lower-1000-q96` (the scan of `mosaic-0001-*` cut along three sides) give 2, 4 and 2 Polaroid 600; before: no
   print with a type, one Instax Square of the file's size, and no print with a type.

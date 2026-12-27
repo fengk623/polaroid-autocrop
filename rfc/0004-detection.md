@@ -230,10 +230,14 @@ merged; it only decides the `count_mismatch` warning.
   cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
 - **Pale prints cut off along the border** (#177, #180): when the narrow fit is not a calm ground, but less noisy
-  than the wide one (noise below 3), it is kept in reserve like the fit of #177. When the wide fit shows no print,
-  an unsure one or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its
+  than the wide one (noise below 3), it is kept in reserve. When the wide fit shows no print, a picture without
+  its frame or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its
   value (a shade between two prints joins them at the lowest) and the reading with the highest summed confidence
   counts, if that is 0.5 above the wide one's.
+- **Pale prints beside a dark frame** (#181): one dark frame puts Otsu's threshold above its cap, so the strong
+  limit is 20 and a pale card with a bright picture has no strong pixel. When the result leaves things out
+  (`possible_missed`), a second reading takes 6σ_bg + 3 as the strong limit; it counts when its summed confidence
+  is at least 0.5 higher.
 - **Single pixels of a noisy ground** (#179): the ground's noise reaches the weak limit now and then. When more
   than 0.2 % of the proxy are weak pixels without a weak neighbour, the closing (0.6 mm, 7 px at 300 dpi) joins
   them to one area and that area joins the prints, so stage A drops them. Not on a ground with a noise of 2.2 ΔE

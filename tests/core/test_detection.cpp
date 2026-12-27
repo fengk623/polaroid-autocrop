@@ -3601,6 +3601,42 @@ TEST(Detection, NoisyPixelsOfADarkGroundDoNotJoinThePrints) {
     }
 }
 
+// #181: a print with a black frame put the strong limit of a white ground at its cap (20), and the pale
+// prints with bright pictures beside it had no pixel above it: they were only counted as possibly missed.
+TEST(Detection, PalePrintsBesideADarkFrameAreFound) {
+    TempDir dir;
+    Scene s;
+    s.dpi = 150;
+    s.wMm = 200;
+    s.hMm = 200;
+    s.bg = 0.92;
+    const std::array<double, 3> cream{0.93, 0.89, 0.80}, black{0.06, 0.06, 0.06}, bright{0.85, 0.80, 0.72};
+    for (const auto& [cx, cy, angle] : {std::array{52.0, 50.0, 0.5}, std::array{148.0, 50.0, -1.0},
+                                        std::array{52.0, 150.0, 1.5}, std::array{148.0, 150.0, -2.0}}) {
+        Card c;
+        c.w = 72;
+        c.h = 85.6;
+        c.ix = 5;
+        c.iy = 7;
+        c.iw = 62;
+        c.ih = 62;
+        c.frame = s.cards.empty() ? black : cream;
+        c.flatImage = bright;
+        c.angleDeg = angle;
+        c.cx = cx * pxPerMm(s);
+        c.cy = cy * pxPerMm(s);
+        s.cards.push_back(c);
+    }
+    const auto d = detect(writeScene(dir, s, "pale-beside-black.tif"), 0);
+    ASSERT_EQ(d.res.items.size(), 4u);
+    for (const DetectedItem& it : d.res.items) {
+        EXPECT_EQ(it.filmTypeId, "instax_square");
+        EXPECT_GE(it.confidence, 0.7);
+    }
+    EXPECT_TRUE(std::none_of(d.res.warnings.begin(), d.res.warnings.end(),
+                             [](const std::string& w) { return w.rfind("possible_missed", 0) == 0; }));
+}
+
 TEST(Detection, ScaledOutputWithNominalDpiTag) {
     // The scanner software scaled the output to 103 % but tagged the nominal resolution.
     TempDir dir;
