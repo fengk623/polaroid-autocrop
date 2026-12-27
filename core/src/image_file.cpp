@@ -842,6 +842,9 @@ class DecodedScanSource final : public TiffSource {
     }
     uint64_t decodeCount() const override { return 1; }
     uint64_t restartCount() const override { return 0; }
+    /// U094: another reader of the same pixels, for a pass that reads on several threads. Nothing is decoded
+    /// or copied; the pixels are never written through a source.
+    std::unique_ptr<ImageSource> sibling() const { return std::make_unique<DecodedScanSource>(d_); }
 
   private:
     std::shared_ptr<const detail::DecodedScan> d_;
@@ -862,6 +865,13 @@ Result<std::unique_ptr<TiffSource>> openDecoded(const std::filesystem::path& pat
 }
 
 } // namespace
+
+namespace detail {
+std::unique_ptr<ImageSource> siblingOfDecoded(ImageSource& src) {
+    const auto* d = dynamic_cast<const DecodedScanSource*>(&src);
+    return d ? d->sibling() : nullptr;
+}
+} // namespace detail
 
 Result<std::unique_ptr<TiffSource>> openScan(const std::filesystem::path& path, const TiffOpenOptions& opt) {
     std::error_code ec;

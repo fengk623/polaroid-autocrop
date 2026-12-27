@@ -34,10 +34,15 @@ int decodeThreadsFor(uint64_t bytes, const ImageSource& src);
 /// Further readers opened by runPartsInParallel so far in this process (diagnostics, tests).
 uint64_t siblingReadersOpened();
 
-/// Up to `extra` additional readers of the TIFF behind `src`. Empty when `src` is not a TIFF read through
-/// strips or tiles (the scanline cursor of huge strips cannot be split, T10), when it is uncompressed (I/O
-/// bound: parallel reads would only seek), or when the file at its path no longer matches `src`.
+/// Up to `extra` additional readers of the picture behind `src`. For a TIFF read through strips or tiles each
+/// one opens the file again; none when the scanline cursor of huge strips is in use (it cannot be split,
+/// T10), when the file is uncompressed (I/O bound: parallel reads would only seek), or when the file at its
+/// path no longer matches `src`. For a scan that openScan decoded whole (U094) each one reads the pixels
+/// `src` holds: `extra` readers, whatever has become of the file. Empty for any other source.
 std::vector<std::unique_ptr<ImageSource>> openSiblingReaders(ImageSource& src, int extra);
+/// A further reader of a scan that openScan decoded whole (PNG, JPEG, WebP, HEIC, camera raw): it reads the
+/// pixels `src` holds, without a decode or a copy. Null for any other source (image_file.cpp).
+std::unique_ptr<ImageSource> siblingOfDecoded(ImageSource& src);
 
 /// Runs `fn(reader, part, parts, stopped)` for every part on its own thread (part 0 on the calling thread
 /// with `src`). `parts` is 1 + the readers that could be opened, at most `wanted`. `stopped()` turns true

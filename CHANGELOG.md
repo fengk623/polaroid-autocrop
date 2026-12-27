@@ -257,6 +257,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   where it went over it four times, twice down the columns. The results are the same.
 - Opening a large scan or photo is a little faster (a 9692 × 11680 scan: 1.48 s → 1.40 s; a 20-megapixel JPEG: 0.98 s → 0.94 s): the small copy of the picture that the search
   works on is summed in whole numbers, without a division for every pixel. The results are the same.
+- Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
+  picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
+  results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

@@ -622,7 +622,13 @@ Result<std::unique_ptr<TiffSource>> openTiff(const std::filesystem::path& path, 
 namespace detail {
 std::vector<std::unique_ptr<ImageSource>> openSiblingReaders(ImageSource& src, int extra) {
     if (auto* t = dynamic_cast<TiffSourceImpl*>(&src)) return t->openSiblings(extra);
-    return {};
+    std::vector<std::unique_ptr<ImageSource>> readers;
+    for (int i = 0; i < extra; ++i) {
+        auto r = siblingOfDecoded(src);
+        if (!r) break;
+        readers.push_back(std::move(r));
+    }
+    return readers;
 }
 } // namespace detail
 

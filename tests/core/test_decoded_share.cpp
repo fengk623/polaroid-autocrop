@@ -3,13 +3,17 @@
 #include <gtest/gtest.h>
 
 #include "decoded_share.hpp"
+#include "fk/detection.hpp"
 #include "fk/image_io.hpp"
 #include "fk/memory.hpp"
 #include "fk/util.hpp"
+#include "parallel_read.hpp"
+#include "pixel_ops.hpp"
 #include "support/test_support.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <stdexcept>
 #include <thread>
@@ -59,6 +63,11 @@ Result<DecodedScan> fakeScan(uint8_t value) {
     s.info.bitsPerSample = 8;
     return s;
 }
+
+/// Puts the automatic count of decode workers back when a test ends.
+struct AutomaticWorkers {
+    ~AutomaticWorkers() { detail::setDecodeThreads(0); }
+};
 
 struct Delta {
     detail::DecodedShareStats at = decodedShareStats();
@@ -308,4 +317,109 @@ TEST(DecodedShare, AFailedOrThrowingDecodeIsNotSharedAndNobodyWaitsForIt) {
     auto ok = openScan(bad);
     ASSERT_TRUE(ok.ok());
     EXPECT_EQ(allRows(**ok).size(), img.byteSize());
+}
+
+// U094: a pass over a scan that was decoded whole gets further readers of the same pixels, so the proxy of
+// a JPEG, PNG or camera raw file is built on several threads, as that of a compressed TIFF is.
+TEST(DecodedShare, AFurtherReaderOfADecodedScanReadsItsPixelsWithoutADecodeOrACopy) {
+    TempDir dir;
+    for (const char* name : {"scan.png", "スキャン.jpg"}) {
+        const auto p = dir.path() / pathFromUtf8(name);
+        const bool png = p.extension() == ".png";
+        const auto img = fk::test::makePatternImage(301, 157, 3, png ? 16 : 8, 7);
+        ASSERT_TRUE(writeImage(p, img, png ? FileFormat::png : FileFormat::jpeg).ok()) << name;
+        const uint64_t held0 = BufferAccounting::instance().current(MemCategory::image);
+        auto a = openScan(p);
+        ASSERT_TRUE(a.ok()) << name;
+        const std::vector<uint8_t> rows = allRows(**a);
+        const uint64_t held1 = BufferAccounting::instance().current(MemCategory::image);
+        Delta d;
+        auto readers = detail::openSiblingReaders(**a, 3);
+        ASSERT_EQ(readers.size(), 3u) << name;
+        EXPECT_EQ(d.decodes(), 0u) << name;
+        EXPECT_EQ(d.shared(), 0u) << "a further reader is not another open of the file";
+        EXPECT_EQ(BufferAccounting::instance().current(MemCategory::image), held1)
+            << "the pixels were copied";
+        for (auto& r : readers) {
+            EXPECT_EQ(r->info().width, 301);
+            EXPECT_EQ(r->info().height, 157);
+            EXPECT_EQ(r->info().bitsPerSample, (*a)->info().bitsPerSample);
+            EXPECT_TRUE(allRows(*r) == rows) << name;
+        }
+        // a part of the picture, into a buffer with a wider stride
+        const size_t bpp = (*a)->info().bytesPerPixel();
+        const size_t stride = 40 * bpp + 5;
+        std::vector<uint8_t> part(stride * 30, 0xAB), want(stride * 30, 0xAB);
+        ASSERT_TRUE(readers[1]->readRows(100, 30, 250, 40, part.data(), stride).ok());
+        for (int y = 0; y < 30; ++y)
+            std::memcpy(want.data() + static_cast<size_t>(y) * stride,
+                        rows.data() + static_cast<size_t>(100 + y) * (*a)->info().rowBytes() + 250 * bpp,
+                        40 * bpp);
+        EXPECT_TRUE(part == want) << name;
+        EXPECT_FALSE(readers[1]->readRows(150, 8, 0, 301, part.data(), stride).ok()) << "rows beyond the end";
+        // the readers keep the pixels after the source they came from has gone, and free them at the end
+        a->reset();
+        EXPECT_EQ(BufferAccounting::instance().current(MemCategory::image), held1);
+        EXPECT_TRUE(allRows(*readers[2]) == rows) << name;
+        readers.clear();
+        EXPECT_EQ(BufferAccounting::instance().current(MemCategory::image), held0) << name;
+    }
+    // a TIFF source is not such a scan
+    fk::test::TestTiffOptions plain;
+    const auto t = dir / "plain.tif";
+    fk::test::writeTestTiff(t, fk::test::makePatternImage(64, 48, 3, 8, 1), plain);
+    auto tif = openTiff(t);
+    ASSERT_TRUE(tif.ok());
+    EXPECT_EQ(detail::siblingOfDecoded(**tif), nullptr);
+}
+
+TEST(DecodedShare, TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral) {
+    AutomaticWorkers reset;
+    TempDir dir;
+    CancelToken cancel;
+    for (const char* name : {"scan.png", "scan.jpg", "grey.png"}) {
+        const auto p = dir.path() / pathFromUtf8(name);
+        const bool png = p.extension() == ".png";
+        const bool grey = std::string(name) == "grey.png";
+        const auto img = fk::test::makePatternImage(733, 517, grey ? 1 : 3, png ? 16 : 8, 11);
+        ASSERT_TRUE(writeImage(p, img, png ? FileFormat::png : FileFormat::jpeg).ok()) << name;
+        auto src = openScan(p);
+        ASSERT_TRUE(src.ok()) << name;
+        for (int longSide : {64, 300, 517, 3000}) {
+            detail::setDecodeThreads(1);
+            const uint64_t before = detail::siblingReadersOpened();
+            auto one = buildProxy(**src, longSide, cancel, {});
+            ASSERT_TRUE(one.ok());
+            EXPECT_EQ(detail::siblingReadersOpened(), before) << "one worker opens no further reader";
+            for (int workers : {2, 3, 4}) {
+                detail::setDecodeThreads(workers);
+                const uint64_t at = detail::siblingReadersOpened();
+                Delta d;
+                auto several = buildProxy(**src, longSide, cancel, {});
+                ASSERT_TRUE(several.ok());
+                EXPECT_EQ(detail::siblingReadersOpened() - at, static_cast<uint64_t>(workers - 1))
+                    << name << ": the proxy of a decoded scan was built by one reader";
+                EXPECT_EQ(d.decodes(), 0u);
+                ASSERT_EQ(several->rgb.size(), one->rgb.size());
+                EXPECT_EQ(several->width, one->width);
+                EXPECT_EQ(several->height, one->height);
+                EXPECT_EQ(several->scale, one->scale);
+                EXPECT_EQ(std::memcmp(several->rgb.data(), one->rgb.data(), one->rgb.size() * sizeof(float)),
+                          0)
+                    << name << " long side " << longSide << " workers " << workers;
+            }
+        }
+        // a region read for an export or the editor: bands of 128 rows, one reader each
+        const RectI r{37, 5, 650, 500};
+        AccountedBuffer oneBuf, severalBuf;
+        detail::setDecodeThreads(1);
+        ASSERT_TRUE(detail::loadRegion(**src, r, oneBuf, cancel, {}, 0.0, 1.0).ok());
+        detail::setDecodeThreads(3);
+        const uint64_t at = detail::siblingReadersOpened();
+        ASSERT_TRUE(detail::loadRegion(**src, r, severalBuf, cancel, {}, 0.0, 1.0).ok());
+        EXPECT_EQ(detail::siblingReadersOpened() - at, 2u) << name;
+        const size_t bytes =
+            static_cast<size_t>(r.w) * (*src)->info().bytesPerPixel() * static_cast<size_t>(r.h);
+        EXPECT_EQ(std::memcmp(oneBuf.data(), severalBuf.data(), bytes), 0) << name;
+    }
 }

@@ -1510,5 +1510,50 @@ list, 273 corpus scans, 105 real scans, 1440 tagged copies, 360 of the margin se
 Seeded errors (26, one at a time, in `addRowToBoxSums` and its use): 24 turn a test red, one does not
 compile, one (the quotient as a product with the inverse) changes no value of the test images.
 
+### 3.29 The proxy of a scan decoded whole, on several threads (U094), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-27. Before = 6312d1d, after = this unit on it.
+
+`buildProxy` and `loadRegion` split their rows between up to four readers, one a thread
+(parallel_read.cpp, perf audit #4). Further readers existed only for a compressed TIFF, each with the file
+open again. A JPEG, PNG, WebP, HEIC or camera raw file is decoded whole by `openScan` and then served from
+memory, and for it the pass stayed on the calling thread: reading every row out of the decoded picture and
+summing it was one thread's work, 5.7 % of the instructions of `polaroid_13.jpg` (4092 × 4972, a real
+scan) and all of them one after the other.
+
+`detail::openSiblingReaders` now gives such a source further readers of the same pixels
+(`detail::siblingOfDecoded`, image_file.cpp): a reader holds the shared decoded picture, nothing is decoded
+and nothing copied, and the pixels are never written through a source. The parts are the ones a compressed
+TIFF's readers work on, so the proxy and the region are the earlier ones bit for bit. Passes below 32 MB
+keep one reader, as before (`decodeThreadsFor`); the refinement keeps one reader for a source that holds its
+whole picture (U086).
+
+| whole run, best of 7, in turns in one run | Before | After |
+| --- | --- | --- |
+| `fkcli bench proxy --repeat 9` (open, decode, proxy): `polaroid_13.jpg` (4092 × 4972 JPEG) | 0.215 s | 0.192 s |
+| the same: a 3734 × 4500 PNG of four prints | 0.234 s | 0.215 s |
+| the same: `phone-wood-3p-a.jpg` (3072 × 4096 JPEG) | 0.106 s | 0.096 s |
+| `fkcli detect`: `polaroid_13.jpg` | 0.97 s | 0.96 s |
+| `fkcli detect`: the 3734 × 4500 PNG | 0.77 s | 0.74 s |
+| `fkcli detect`: `phone-wood-3p-a.jpg`, `phone-hand-1p.jpg` | 1.11 s, 1.80 s | 1.10 s, 1.78 s |
+| `fkcli detect --perspective`: `phone-wood-3p-a.jpg`, `phone-bed-2p-close.jpg` | 1.45 s, 1.58 s | 1.42 s, 1.55 s |
+| `fkcli detect`: `polaroid_24.jpg` (below 32 MB decoded: one reader as before) | 0.24 s | 0.24 s |
+
+The step that opens the file and makes the proxy is 0.01 to 0.02 s shorter, a tenth of it; the decode
+itself (one thread, libjpeg-turbo or libpng) is the rest of that step and is not this unit. A whole
+detection gains 1 to 3 %. The peak resident memory is the same within 1 MB (a part's band is two source
+rows here), and so is the size of `fkcli` (288 bytes more).
+
+Results: the detection JSON apart from the time and memory fields is byte for byte the earlier one, each
+file also run on one thread: 1878 files against 6312d1d (without the option: 105 real scans, 165 photos, 70
+copies of a real scan, the 395 files of the format list, 600 made-up scans on 25 grounds, 273 corpus scans
+and their PNG and JPEG copies; with `--perspective`: the 105 and the 165). 154 of them are decoded whole and
+are 32 MB or larger, so their proxy came from several readers. No file differs. Moved to 43d9144, the unit
+gives the same for 333 more (104 scans and photos, 109 with `--perspective`, 120 of the format list and
+the corpus copies); `ctest` passes 437 of 437 there.
+
+Seeded errors (7, one at a time: no further reader, one too few, one too many, never or always none from
+`siblingOfDecoded`, a reader that reads a column off, rows beyond the end let through): each turns a test
+red.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

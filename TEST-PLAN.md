@@ -135,6 +135,13 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Proxy.AProxyIsTheOneAddedSampleBySample` (`buildProxy` on a source in memory, bit for bit: the same
   formats, six sizes with scales 1 to 33, one and three readers).
   `ParallelDecode.ProxyMatchesThePreChangeGoldenHash` holds the 16-bit proxy of ce7c157 as before.
+- Further readers of a scan decoded whole (U094): `DecodedShare.AFurtherReaderOfADecodedScanReadsItsPixelsWithoutADecodeOrACopy`
+  (a 16-bit PNG and a JPEG with a Japanese name: three readers, no decode, no open counted as shared, the
+  accounted image memory unchanged; all rows and a part with a wider stride equal the source's; rows beyond
+  the end refused; the readers keep the pixels after the source has gone and free them at the end; none for
+  a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
+  of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
+  with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.
