@@ -7,11 +7,13 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    float RGB in [0,1] of the encoded values (grey replicated).
 2. Background model: median of a 2 % border band, then a 2nd-order polynomial surface (L, a, b) fitted to
    background-classified pixels (two iterations) absorbs uneven lighting; σ_bg = MAD of ΔE on background. ΔE up to
-   max(3σ + 3, 6) counts as background; when σ comes out above 1.3, the fit is repeated with 6 at most, and kept when
+   max(3σ + 3, 6) counts as background; when σ comes out above 0.9, the fit is repeated with 6 at most, and kept when
    that shows a calm ground (σ < 1 and < 0.75 of the first): a JPEG's coarse colours otherwise let pale frames on
    white (ΔE 7 to 9) into the model (#138). Grounds with a real texture stay above 1.1 there. The narrow fit must
-   also be the whole ground: at most 5 % of the scan's border may lie outside it. A sheet under the prints that ends
-   inside the scan is a second level of the ground, not an object.
+   also be the whole ground: along the scan's border, at most 5 % of the pixels may lie outside it, and at most 15 % of
+   the stretches of 16 pixels more than ΔE 2 beside it on average. A sheet under the prints that ends inside the scan
+   is a second level of the ground, not an object. When the narrow fit was taken and a print is below 0.6, the search
+   runs once more with the wide fit, whose result counts when its summed confidence is at least 0.5 higher (#170).
 3. Distance: CIE76 ΔE in approximate Lab (sRGB assumption only for detection) to the local background.
 4. Hysteresis mask. Strong: ΔE > max(6σ_bg + 3, min(Otsu, 20)), opened (≈ 0.3 mm). Weak:
    ΔE > max(3.5σ_bg + 1.5, 2.5), closed (≈ 0.6 mm) then opened with ≈ 1 mm (frames are ≥ 4 mm wide; dust and
@@ -208,9 +210,10 @@ merged; it only decides the `count_mismatch` warning.
 
 - **Types of nearly the same shape** (Instax Square, Polaroid 600): all prints of a file share one resolution. When all
   were taken for one type and more than half show another type's layout, with an outline of its shape (within 3 %), all
-  get that type, and the resolution is the one their outlines then give (#131, #145). Of several prints each needs to
-  fit the other layout better by 1 mm only (2 mm for a single print, 3 mm where the layout fits by more than 2 mm):
-  JPEG copies of a real scan show 1.2 to 1.8 (#167).
+  get that type, and the resolution is the one their outlines then give (#131, #145). Each print has to
+  fit the other layout better by 1 mm, or by 3 mm where it fits that by more than 2 mm: JPEG copies of a real scan show
+  1.2 to 1.8 (#167). A single print between two layouts (within 0.5 mm) gives 0.7 at most and `film_type_uncertain`
+  (#170).
 - **A scale a few % off** cuts a card in two or takes it for a neighbouring type (Instax Wide). When a print's picture was
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
@@ -219,9 +222,11 @@ merged; it only decides the `count_mismatch` warning.
   and are 4 to 5 % too large, so the tag was "corrected". Before the pictures are looked for, the outlines are put on
   the paper's edges (stage B); when the cards then have their types' size at the tag within 1.2 % (median), the tag
   stays and the outlines on the edges are used. Measured on 39 made-up scans saved as JPEG, 137 prints: tags corrected
-  without need 19 → 0, prints right in type and corners 84 → 92 (uncompressed: 95) (#168).
+  without need 19 → 0, prints right in type and corners 84 → 92 (uncompressed: 95) (#168). Only for files read at full
+  size by the proxy: the outlines of larger ones are true to 1 %.
 - **Cards of one size**: a print whose picture was not found (`inner_prior_fallback`) gives 0.7 at most and
-  `film_type_uncertain` when another type has a card of its size within 3 % (Polaroid 600 and Instax Wide) (#168).
+  `film_type_uncertain` when another type has a card of its size within 3 % (Polaroid 600 and Instax Wide), and always
+  when it was photographed at an angle, where the card's own shape is only known to a few % (#168, #170).
 - **Grain**: when a print is unsure (below 0.8, or filling the file with its picture out of place) or none is found,
   and half of the neighbouring proxy pixels differ by more than 1 of 255 or the file is at most 1000 px long (JPEG
   blocks do the same, #167), the search runs again on a proxy averaged twice over 3 × 3 pixels (not when the search at

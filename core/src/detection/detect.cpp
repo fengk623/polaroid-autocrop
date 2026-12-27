@@ -1907,6 +1907,7 @@ namespace {
 struct StageA {
     LabImage lab;
     Background bg;
+    bool narrowGround = false; ///< `bg` is the narrower of two readings of the ground
     cv::ImageF dist{0, 0};
     double thr = 0, thrWeak = 0;
     /// U083: dist > thr and dist > thrWeak per pixel, the masks every pass starts from (U091: as bits)
@@ -1914,7 +1915,7 @@ struct StageA {
     /// #97: foreground found by sharpness instead of by difference from the background (composed shots)
     std::optional<cv::Mask> sharpMask;
 };
-StageA stageA(const Proxy& proxy);
+StageA stageA(const Proxy& proxy, bool wideGround);
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
                                       const StageA* pre = nullptr, bool scaleProbe = false,
@@ -2355,15 +2356,17 @@ InsideCard cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
 }
 
 Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                        const CancelToken& cancel, const ProgressFn& progress) {
+                                        const CancelToken& cancel, const ProgressFn& progress,
+                                        bool* narrowGround) {
     const ImageInfo& info = src.info();
     if (params.dpiOverride > 0 || params.tmpl) return detectWithDpi(src, proxy, params, cancel, progress);
     // too small for any pass: the one pass says so
     if (proxy.width < 16 || proxy.height < 16) return detectWithDpi(src, proxy, params, cancel, progress);
     // U072: stage A does not depend on the resolution; it is computed once for the pass at the tag, the
     // measured search, the shrunk-scan check and the sharp-print fallback (it was computed for each of them)
-    StageA pre = stageA(proxy);
+    StageA pre = stageA(proxy, params.wideGround);
     if (cancel.cancelled()) return cancelledError();
+    if (narrowGround) *narrowGround = pre.narrowGround;
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
@@ -2590,10 +2593,12 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
             continue;
         DetectedItem other = it;
         // a real Polaroid 600 misses its own layout by 4.2, an Instax Square's by 7.5
-        // several prints that agree need less of a difference each: 1.2 to 1.8 on copies of img20260702_0001
-        // (#167)
-        detail::typeByLayout(other, {info.width, info.height}, 5.0, r.items.size() > 1 ? 1.0 : 2.0);
-        if (other.filmTypeId == before) continue;
+        detail::typeByLayout(other, {info.width, info.height}, 5.0);
+        if (other.filmTypeId == before) {
+            // one print whose picture sits between two layouts is not sure of its type (#170)
+            if (r.items.size() == 1) r.items[i] = std::move(other);
+            continue;
+        }
         if (after.empty()) after = other.filmTypeId;
         if (other.filmTypeId != after) return;
         const auto type = std::find_if(builtinFilmTypes().begin(), builtinFilmTypes().end(),
@@ -3076,7 +3081,10 @@ void doubtTypesOfOneSize(DetectionResult& r) {
             std::find(it.reasons.begin(), it.reasons.end(), "inner_prior_fallback") == it.reasons.end())
             continue;
         const auto [w, h] = sidesOf(*type);
-        if (std::none_of(builtinFilmTypes().begin(), builtinFilmTypes().end(), [&](const FilmType& t) {
+        // (photographed at an angle, the card's own shape is only known to a few %: any type may be another;
+        // #170)
+        if (!gives(it, "perspective") &&
+            std::none_of(builtinFilmTypes().begin(), builtinFilmTypes().end(), [&](const FilmType& t) {
                 const auto [tw, th] = sidesOf(t);
                 return t.id != type->id && t.innerShape == ShapeKind::quad && std::abs(tw / w - 1.0) < 0.03 &&
                        std::abs(th / h - 1.0) < 0.03;
@@ -3102,22 +3110,41 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).
+/// `narrowGround`: whether the ground could be read in two ways and the narrower one was taken.
 Result<DetectionResult> detectUpright(ImageSource& src, const Proxy& proxy, const DetectParams& params,
-                                      const CancelToken& cancel, const ProgressFn& progress) {
-    auto r = detectEveryPass(src, proxy, params, cancel, progress);
+                                      const CancelToken& cancel, const ProgressFn& progress,
+                                      bool* narrowGround = nullptr) {
+    auto r = detectEveryPass(src, proxy, params, cancel, progress, narrowGround);
     if (r && params.dpiOverride <= 0 && !params.tmpl) typeAllByLayout(*r, src.info());
     return r;
 }
 } // namespace
 
-Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& params,
+Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
                                      const CancelToken& cancel, const ProgressFn& progress) {
     const auto t0 = std::chrono::steady_clock::now();
-    auto r = detectUpright(src, proxy, params, cancel, progress);
+    DetectParams params = asked;
+    bool narrowGround = false;
+    auto r = detectUpright(src, proxy, params, cancel, progress, &narrowGround);
+    // A ground of two levels (a sheet under the prints that ends inside the scan) looks to the narrow reading
+    // like one ground and a large thing on it, and prints are lost: when a print is unsure there, the wide
+    // one is tried.
+    if (r && narrowGround && !params.tmpl &&
+        std::any_of(r->items.begin(), r->items.end(),
+                    [](const DetectedItem& it) { return it.confidence < 0.6; })) {
+        DetectParams wide = params;
+        wide.wideGround = true;
+        auto other = detectUpright(src, proxy, wide, cancel, {});
+        if (!other && other.error().code == Errc::cancelled) return other;
+        if (other && probeScore(*other) >= probeScore(*r) + 0.5) {
+            r = std::move(other);
+            params = wide;
+        }
+    }
     if (r && !params.tmpl) {
         std::vector<DetectedItem> tilted;
         if (params.perspective && proxy.width >= 16 && proxy.height >= 16) {
-            const StageA sa = stageA(proxy);
+            const StageA sa = stageA(proxy, params.wideGround);
             const int unit = static_cast<int>(std::max<int64_t>(1, std::min(sa.lab.w, sa.lab.h) / 400));
             const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
             auto found = detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, proxy.scale, params, cancel);
@@ -3152,7 +3179,10 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         }
         r = checked(src, soft ? *soft : proxy, params, cancel, std::move(*r));
         if (!r) return r;
-        if (params.perspective) replaceByTilted(*r, std::move(tilted), params, src.info());
+        if (params.perspective) {
+            replaceByTilted(*r, std::move(tilted), params, src.info());
+            doubtTypesOfOneSize(*r);
+        }
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
@@ -3440,30 +3470,49 @@ Result<bool> tagFitsTheEdges(ImageSource& src, int proxyScale, std::vector<Candi
 }
 
 /// Whether the narrow model of the ground leaves out no ground of its own: a sheet under the prints that ends
-/// inside the scan is a second level, which reaches the scan's border; prints hardly do.
+/// inside the scan is a second level, which reaches the scan's border; prints hardly do. Along the border, at
+/// most 5 % of the pixels may stand out from the model, and at most 15 % of the stretches of 16 pixels may
+/// lie more than 2 beside it on average (a faint step, which single pixels do not show; copies of real scans:
+/// up to 11 %, steps of 16 levels that cost prints: 20 % and more).
 bool isTheWholeGround(const LabImage& lab, const Background& narrow) {
-    int64_t n = 0, left = 0;
+    int64_t n = 0, left = 0, stretches = 0, beside = 0;
     const double weak = 3.5 * narrow.noise + 1.5;
+    std::array<double, 3> sum{};
+    int inStretch = 0;
     const auto look = [&](int64_t x, int64_t y) {
         float a[3];
         narrow.at(x, y, a);
         const float* p = lab.at(x, y);
         ++n;
         if (detail::deltaE(p, a) > weak) ++left;
+        for (size_t c = 0; c < 3; ++c)
+            sum[c] += static_cast<double>(p[c]) - static_cast<double>(a[c]);
+        if (++inStretch < 16) return;
+        ++stretches;
+        if (std::hypot(sum[0], sum[1], sum[2]) > 2.0 * 16) ++beside;
+        sum = {};
+        inStretch = 0;
+    };
+    const auto startSide = [&] {
+        sum = {};
+        inStretch = 0;
     };
     const int64_t in = std::max<int64_t>(2, std::min(lab.w, lab.h) / 200);
-    for (int64_t x = in; x < lab.w - in; x += 2) {
-        look(x, in);
-        look(x, lab.h - 1 - in);
+    for (const int64_t y : {in, lab.h - 1 - in}) {
+        startSide();
+        for (int64_t x = in; x < lab.w - in; ++x)
+            look(x, y);
     }
-    for (int64_t y = in; y < lab.h - in; y += 2) {
-        look(in, y);
-        look(lab.w - 1 - in, y);
+    for (const int64_t x : {in, lab.w - 1 - in}) {
+        startSide();
+        for (int64_t y = in; y < lab.h - in; ++y)
+            look(x, y);
     }
-    return static_cast<double>(left) <= 0.05 * static_cast<double>(n);
+    return static_cast<double>(left) <= 0.05 * static_cast<double>(n) &&
+           static_cast<double>(beside) <= 0.15 * static_cast<double>(stretches);
 }
 
-StageA stageA(const Proxy& proxy) {
+StageA stageA(const Proxy& proxy, bool wideGround) {
     StageA a;
     a.lab = detail::toLab(proxy);
     const LabImage& lab = a.lab;
@@ -3472,10 +3521,12 @@ StageA stageA(const Proxy& proxy) {
     // taken in and raise the noise further: a JPEG's coarse colours start that (#138). When a narrow range
     // shows a calm ground, that is the ground. A ground with a real texture (wood, cloth, a pattern) stays
     // above 1.1 there.
-    if (a.bg.noise > 1.3)
+    if (!wideGround && a.bg.noise > 0.9)
         if (const Background strict = modelBackground(lab, 6.0);
-            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise && isTheWholeGround(lab, strict))
+            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise && isTheWholeGround(lab, strict)) {
             a.bg = strict;
+            a.narrowGround = true;
+        }
     a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
     std::vector<float> sample;
     sample.reserve(static_cast<size_t>(lab.w * lab.h / 2 + 1));
@@ -3530,7 +3581,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
     } else {
         std::optional<StageA> own;
         if (!pre) {
-            own = stageA(proxy);
+            own = stageA(proxy, params.wideGround);
             if (cancel.cancelled()) return cancelledError();
         }
         const StageA& sa = pre ? *pre : *own;
@@ -3758,7 +3809,9 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 ++missed;
         }
         if (missed > 0) res.warnings.push_back("possible_missed: " + std::to_string(missed));
-        if (rescaled && !scaleProbe && params.refine) {
+        // (a larger file's first outlines are true to 1 %, and reading it once more would take a quarter
+        // longer)
+        if (rescaled && proxy.scale == 1 && !scaleProbe && params.refine) {
             auto fits = tagFitsTheEdges(src, proxy.scale, cands, info.dpiX, cancel);
             if (!fits) return fits.error();
             if (*fits) {

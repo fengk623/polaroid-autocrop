@@ -215,7 +215,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Small files with grain or sensor noise: when a print is unsure or none is found, the search runs again on smoothed
   pixels. Clearly visible prints were missed or boxed wrongly.
 - Prints with a pale frame on white were lost in some JPEG copies of a scan: the JPEG's coarse colours made the frames
-  count as ground (#138).
+  count as ground (#138). Where the ground can be read in two ways and a print is unsure, both are tried (#170).
 - JPEG copies of a scan of Polaroid 600 prints are no longer typed Instax Square: the choice also knows the margins
   measured on real prints (#167).
 - 150 dpi JPEG scans keep their right resolution tag, and a print whose picture was not found is no longer a

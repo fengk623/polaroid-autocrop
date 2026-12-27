@@ -72,6 +72,9 @@ struct DetectParams {
     /// found as without it.
     bool perspective = false;
     const Template* tmpl = nullptr; ///< apply a jig template instead of free detection
+    /// Set by detectPrints itself, for a second search where the ground can be read in two ways: everything
+    /// near the ground's colour belongs to it, also what a narrower reading takes for pale frames.
+    bool wideGround = false;
 };
 
 struct DetectedItem {
