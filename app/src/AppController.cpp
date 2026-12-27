@@ -3900,14 +3900,14 @@ void AppController::putPrintsBack(fk::ScanRecord& scan, const ScanStep& step) {
     }
     if (pendingRedetect_.erase(id)) Q_EMIT redetectReviewChanged();
 
-    std::vector<fk::ItemRecord> now = std::move(scan.items);
+    const std::vector<fk::ItemRecord> now = std::move(scan.items);
     scan.items = kept.scan.items;
     for (auto& it : scan.items) {
         const auto was = std::find_if(now.begin(), now.end(),
                                       [&](const fk::ItemRecord& n) { return n.itemId == it.itemId; });
         if (was == now.end()) continue;
         // what is no undo step of the print stays as it is now: rating, labels, exports, relinks
-        fk::ItemRecord back = std::move(*was);
+        fk::ItemRecord back = *was;
         back.cornerRadiusPx = it.cornerRadiusPx;
         back.detectedOuter = it.detectedOuter;
         back.detectedInner = it.detectedInner;
@@ -3919,11 +3919,19 @@ void AppController::putPrintsBack(fk::ScanRecord& scan, const ScanStep& step) {
         restore(back, snap(it));
         it = std::move(back);
     }
+    int gone = 0; // prints that go although the user worked on them: said, for Redo brings them back
     for (const auto& n : now) {
         invalidateItem(n.itemId);
         undo_.erase(n.itemId);
         detected_.erase(n.itemId);
+        if (!item(n.itemId) && fk::summarizeItemData(n).hasUserData()) ++gone;
     }
+    if (gone > 0)
+        notify(tr("%1: %n print(s) you had worked on went away with this step; the opposite "
+                  "step (Undo or Redo) brings them back.",
+                  nullptr, gone)
+                   .arg(QFileInfo(toQ(scan.path)).fileName()),
+               QStringLiteral("warning"));
     for (const auto& it : scan.items)
         invalidateItem(it.itemId);
     for (const auto& [itemId, u] : kept.undo)

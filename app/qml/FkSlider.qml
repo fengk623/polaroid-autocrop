@@ -17,7 +17,12 @@ Slider {
         e.accepted = true
         const to = e.key === Qt.Key_Home ? from : s.to
         if (value === to) return
-        value = to
+        // in steps: `value = to` would end the binding, and the slider no longer follow an Undo
+        for (let before = NaN; value !== to && value !== before;) {
+            before = value
+            if (to === from) decrease()
+            else increase()
+        }
         moved()
     }
     onMoved: if (!pressed) settled(value)

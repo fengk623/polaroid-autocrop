@@ -37,6 +37,7 @@
   "%1: %2": "%1：%2",
   "%1: %n print(s) not found again were kept as they were.": "%1：%n 张未再次识别到的相片已按原样保留。",
   "%1: %n print(s) not found again were removed.": "%1：已移除 %n 张未再次识别到的相片。",
+  "%1: %n print(s) you had worked on went away with this step; the opposite step (Undo or Redo) brings them back.": "%1：%n 张处理过的相片随这一步消失了，用相反的操作（撤销/重做）即可找回。",
   "%1: detection finished, but the project is now open read-only; nothing was changed.": "%1：识别已完成，但项目现在以只读方式打开，未做任何更改。",
   "%1: found %2 prints, expected %3. Review the scan.": "%1：识别到 %2 张相片，预期 %3 张，需要复核。",
   "%1: found %2 prints. %3 more objects might be prints. Review the scan.": "%1：识别到 %2 张相片，另有 %3 个物体可能也是相片，需要复核。",

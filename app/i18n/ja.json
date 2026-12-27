@@ -37,6 +37,7 @@
   "%1: %2": "%1：%2",
   "%1: %n print(s) not found again were kept as they were.": "%1：再検出されなかった %n 枚のプリントはそのまま残しました。",
   "%1: %n print(s) not found again were removed.": "%1：再検出されなかった %n 枚のプリントを削除しました。",
+  "%1: %n print(s) you had worked on went away with this step; the opposite step (Undo or Redo) brings them back.": "%1：編集済みのプリント %n 枚がこの操作で消えました。「元に戻す」または「やり直す」で逆に進むと戻ります。",
   "%1: detection finished, but the project is now open read-only; nothing was changed.": "%1：検出は完了しましたが、プロジェクトが読み取り専用で開かれているため、何も変更していません。",
   "%1: found %2 prints, expected %3. Review the scan.": "%1：%2 枚のプリントを検出しました（想定は %3 枚）。スキャン画像を確認してください。",
   "%1: found %2 prints. %3 more objects might be prints. Review the scan.": "%1：%2 枚のプリントを検出しました。ほかに %3 個の物体がプリントの可能性があります。スキャン画像を確認してください。",

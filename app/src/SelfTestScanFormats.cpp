@@ -330,6 +330,7 @@ void SelfTest::runCaptureSource() {
     settle();
     const double weaker = strength();
     double end = 0;
+    bool follows = false; // the slider shows the strength again that Undo brought back
     if (QQuickItem* slider =
             findItem(QStringLiteral("editSource"))->findChild<QQuickItem*>("glareStrength")) {
         slider->forceActiveFocus();
@@ -339,12 +340,14 @@ void SelfTest::runCaptureSource() {
         end = strength();
         app_->undo();
         settle();
+        follows = std::abs(slider->property("value").toDouble() - 95) < 1e-9;
     }
     snapshot(QStringLiteral("SOURCE-strength"));
     app_->undo();
     settle();
     check(QStringLiteral("SOURCE the strength at marked places is set with the slider and undone"),
-          sliderShown && std::abs(weaker - 0.95) < 1e-9 && end == 1 && strength() == 1 && marks() == 1,
+          sliderShown && std::abs(weaker - 0.95) < 1e-9 && end == 1 && follows && strength() == 1 &&
+              marks() == 1,
           QStringLiteral("shown %1, %2 after a step, %3 after End, %4 undone")
               .arg(sliderShown)
               .arg(weaker)
@@ -474,7 +477,12 @@ void SelfTest::runCaptureSource() {
         app_->setCaptureSource(file, QStringLiteral("phone"));
         settle();
         const auto found = boundaries();
+        const_cast<fk::ItemRecord&>(scan().items.front()).library.rating = 2;
+        QStringList told;
+        const auto listen = connect(app_, &AppController::notification, this,
+                                    [&](const QString& text, const QString&) { told << text; });
         app_->undo();
+        disconnect(listen);
         settle();
         const bool back = scan().captureSource.empty() && boundaries() == kept && still();
         app_->redo();
@@ -487,7 +495,8 @@ void SelfTest::runCaptureSource() {
         app_->undo(); // while the new detection waits
         settle();
         check(QStringLiteral("#171 one Undo takes a new photo source back with the prints it replaced"),
-              back && again && scan().captureSource.empty() && boundaries() == kept && still(),
+              back && again && scan().captureSource.empty() && boundaries() == kept && still() &&
+                  told.filter(QStringLiteral("went away")).size() == 1,
               QStringLiteral("back %1, again %2, source '%3', %4 prints")
                   .arg(back)
                   .arg(again)
