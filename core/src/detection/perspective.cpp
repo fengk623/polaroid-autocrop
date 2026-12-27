@@ -501,7 +501,6 @@ double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4
     return off;
 }
 /// How far a picture's sides may be from the published ones: real Polaroid 600 cards show 75 mm of 79 (5 %).
-constexpr double kPictureSizeOff = 0.08;
 /// What that weighs against the score of the reading (mm).
 constexpr double kMisplaced = 400;
 
@@ -1003,7 +1002,7 @@ void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo) {
     }
 }
 
-bool pictureOfItsTypesSize(const DetectedItem& it) {
+bool pictureOfItsTypesSize(const DetectedItem& it, double off) {
     const FilmType* t = findFilmType(it.filmTypeId);
     if (!t || t->innerShape != ShapeKind::quad || it.outer.kind != ShapeKind::quad ||
         it.inner.kind != ShapeKind::quad)
@@ -1017,8 +1016,8 @@ bool pictureOfItsTypesSize(const DetectedItem& it) {
     double w = 0.5 * (norm(p[1] - p[0]) + norm(p[2] - p[3])),
            h = 0.5 * (norm(p[2] - p[1]) + norm(p[3] - p[0]));
     if (it.upright % 2 != 0) std::swap(w, h);
-    return std::abs(w * t->widthMm / t->imageWidthMm - 1.0) < kPictureSizeOff &&
-           std::abs(h * t->heightMm / t->imageHeightMm - 1.0) < kPictureSizeOff;
+    return std::abs(w * t->widthMm / t->imageWidthMm - 1.0) < off &&
+           std::abs(h * t->heightMm / t->imageHeightMm - 1.0) < off;
 }
 
 Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, const DetectParams& params,

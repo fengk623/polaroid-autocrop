@@ -3766,6 +3766,8 @@ TEST(Detection, APictureOfTheWrongSizeIsNoticed) {
     };
     EXPECT_TRUE(detail::pictureOfItsTypesSize(item("instax_mini", 0, 54, 86, 4, 6, 46, 62)));
     EXPECT_FALSE(detail::pictureOfItsTypesSize(item("instax_mini", 0, 54, 86, 4, 6, 46, 68)));
+    EXPECT_TRUE(detail::pictureOfItsTypesSize(item("instax_mini", 0, 54, 86, 4, 6, 46, 59), 0.05));
+    EXPECT_FALSE(detail::pictureOfItsTypesSize(item("instax_mini", 0, 54, 86, 4, 6, 46, 58), 0.05));
     EXPECT_TRUE(detail::pictureOfItsTypesSize(item("instax_mini", 1, 86, 54, 18, 4, 62, 46)));
     EXPECT_FALSE(detail::pictureOfItsTypesSize(item("instax_mini", 1, 86, 54, 12, 4, 68, 46)));
     EXPECT_TRUE(detail::pictureOfItsTypesSize(item("polaroid_600", 0, 88, 107, 6.5, 7.4, 75, 77)));

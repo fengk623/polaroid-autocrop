@@ -3260,6 +3260,19 @@ void doubtMisplacedPictures(DetectionResult& r, const ImageInfo& info) {
             if (!gives(it, "inner_asymmetric")) it.reasons.emplace_back("inner_asymmetric");
         }
 }
+/// #131: a file that is one print has its type from its shape when its resolution is not known. A white
+/// margin that cannot be told from the paper (1 or 2 levels) makes a Polaroid 600 the shape of an Instax
+/// Square; its picture is then a little small for that type.
+void doubtTheShapeOfTheFile(DetectionResult& r) {
+    if (r.items.size() != 1 || std::none_of(r.warnings.begin(), r.warnings.end(),
+                                            [](const std::string& w) { return w.rfind("dpi_", 0) == 0; }))
+        return;
+    DetectedItem& it = r.items[0];
+    if (it.confidence <= 0.7 || !gives(it, "print_fills_scan") || detail::pictureOfItsTypesSize(it, 0.05))
+        return;
+    it.confidence = 0.7;
+    if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+}
 
 /// A print without one of its margins takes the reading `again` made as in the search at an angle, which
 /// looks for the picture inside the outline alone, when that one lies in the same place and has all margins
@@ -3319,6 +3332,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     if (*c) r = std::move(**c);
     doubtMisplacedPictures(r, src.info());
     doubtTypesOfOneSize(r);
+    doubtTheShapeOfTheFile(r);
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).

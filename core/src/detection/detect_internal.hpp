@@ -221,8 +221,9 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
 /// cannot be read is left out.
 Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, const DetectParams& params,
                          std::vector<DetectedItem>& items, const CancelToken& cancel);
-/// Whether both sides of the picture found are within 8 % of the film type's (true when there is none).
-bool pictureOfItsTypesSize(const DetectedItem& it);
+constexpr double kPictureSizeOff = 0.08;
+/// Whether both sides of the picture found are within `off` of the film type's (true when there is none).
+bool pictureOfItsTypesSize(const DetectedItem& it, double off = kPictureSizeOff);
 
 /// Without a resolution, card sizes of nearly the same shape are told apart by where the picture sits in the
 /// card, once both are measured: another film type whose layout fits clearly better replaces the one found
