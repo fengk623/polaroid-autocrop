@@ -149,8 +149,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    equally well give 0.7 at most and `film_type_uncertain`. The margins are compared with the published ones and,
    for Polaroid 600 and Instax Square, with those measured on real prints (`docs/film-types.md`), whichever are nearer.
    One set of margins comes from phone photos and is compared only here, not on scans (#145).
-   Equally large prints of one photo (sides within 8 %) with different types take the one that fits all of them
-   best; a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
+   Equally large prints of one photo (sides within 8 %; 15 % between an unsure print and sure ones, for cards seen
+   at a steep angle, #145) with different types take the one that fits all of them best; a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
    an angle: 28 changed, all to the right type (#167).
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
    the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known

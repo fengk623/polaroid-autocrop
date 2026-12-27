@@ -216,8 +216,8 @@ bool pictureOfItsTypesSize(const DetectedItem& it);
 /// `within`: how badly the type taken may fit (mm); it must be 1 mm better than the next, 3 mm when it does
 /// not fit well (2 mm). `inPhoto`: also compare with the margins measured on phone photos.
 void typeByLayout(DetectedItem& it, SizeI photo, double within = 3.0, bool inPhoto = true);
-/// Equally large prints of one photo (sides within 8 %) with different film types take the type whose layout
-/// fits all of them best; one that changes is unsure of its type (0.7).
+/// Equally large prints of one photo (sides within 8 %, 15 % from an unsure one to a sure one) with different
+/// film types take the type whose layout fits all of them best; one that changes is unsure of its type (0.7).
 void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo);
 
 /// A row of pixels across an edge that the refinement reads: `count` positions, the k-th at

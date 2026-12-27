@@ -973,7 +973,10 @@ void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo) {
         bool mixed = false;
         for (size_t k = 0; k < before.size(); ++k) {
             const double sides = std::sqrt(area(before[k].outer) / std::max(1.0, area(before[i].outer)));
-            if (std::abs(sides - 1.0) > 0.08) continue;
+            // (seen at a steep angle, equal cards look less equal: enough for an unsure print to follow sure
+            // ones)
+            const bool follows = before[i].confidence < 0.6 && before[k].confidence >= 0.8;
+            if (std::abs(sides - 1.0) > (follows ? 0.15 : 0.08)) continue;
             const auto fits = layoutFits(before[k], photo);
             if (fits.empty()) continue;
             mixed = mixed || before[k].filmTypeId != before[i].filmTypeId;

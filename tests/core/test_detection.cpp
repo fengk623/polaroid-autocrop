@@ -3431,6 +3431,13 @@ TEST(Detection, EquallyLargePrintsAgreeOnOneFilmType) {
     detail::oneTypeForOneSize(items, photo);
     EXPECT_EQ(items[2].filmTypeId, "instax_square");
     EXPECT_EQ(items[2].confidence, 0.8);
+    // seen at a steep angle it looks 12 % smaller; an unsure one still follows the sure ones, and stays
+    // unsure
+    items[2] = card(2000, 0.6, 0.88, "instax_square");
+    items[2].confidence = 0.45;
+    detail::oneTypeForOneSize(items, photo);
+    EXPECT_EQ(items[2].filmTypeId, "polaroid_600");
+    EXPECT_EQ(items[2].confidence, 0.45);
 }
 
 // A picture 6 mm longer than its film type's is not that type's picture; one 4 mm smaller (real Polaroid 600)
