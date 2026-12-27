@@ -6814,7 +6814,13 @@ int SelfTest::runTextLayout() {
         return true;
     };
     const auto waitForRails = [&] {
-        if (waitFor(railsLaidOut, 3000)) return;
+        // layouts are done when a frame is drawn: ask for one, a window without a screen may not draw by
+        // itself
+        const auto drawnAndLaidOut = [&] {
+            window_->update();
+            return railsLaidOut();
+        };
+        if (waitFor(drawnAndLaidOut, 3000)) return;
         const QQuickItem* content = window_->contentItem();
         observe(QStringLiteral("FK-009 rails not laid out after 3 s"),
                 {{"window", QStringLiteral("%1×%2").arg(window_->width()).arg(window_->height())},

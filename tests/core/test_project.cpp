@@ -66,6 +66,8 @@ TEST(Project, SaveLoadRoundTripIsLossless) {
     auto q = loadProject(file, &mode);
     ASSERT_TRUE(q.ok()) << q.error().message;
     EXPECT_EQ(mode, OpenMode::read_write);
+    EXPECT_GE(q->modifiedAt, p.modifiedAt);
+    q->modifiedAt = p.modifiedAt; // set by the save, which may fall into the next second
     EXPECT_EQ(projectToJson(*q), projectToJson(p));
     ASSERT_EQ(q->scans.size(), 1u);
     ASSERT_EQ(q->scans[0].items.size(), 2u);
