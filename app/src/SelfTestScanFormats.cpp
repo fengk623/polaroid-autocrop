@@ -651,7 +651,7 @@ void SelfTest::runCaptureSource() {
 void SelfTest::runUndoWalks(int walks, unsigned seed) {
     std::mt19937 rng(seed);
     const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
-    int wrong = 0, steps = 0;
+    int wrong = 0, steps = 0, lost = 0;
     QStringList what;
     for (int walk = 0; walk < walks; ++walk) {
         app_->newProject();
@@ -679,6 +679,10 @@ void SelfTest::runUndoWalks(int walks, unsigned seed) {
                               .arg(scan().glareMarks.places.size())
                               .arg(scan().glareMarks.strength);
             for (const auto& it : scan().items) {
+                out += QStringLiteral(" m%1%2%3 ")
+                           .arg(static_cast<int>(it.composite.maskSet))
+                           .arg(static_cast<int>(it.innerSource))
+                           .arg(static_cast<int>(it.reviewed));
                 out += QStringLiteral(" %1 %2 %3 %4%5%6 %7")
                            .arg(toQ(it.itemId))
                            .arg(toQ(it.filmType))
@@ -751,6 +755,8 @@ void SelfTest::runUndoWalks(int walks, unsigned seed) {
         if (!app_->redetectReview().isEmpty())
             app_->resolveRedetection(file.front(), QStringLiteral("cancel"));
         const QString end = state();
+        const QString file2 = QDir(dir_).filePath(QStringLiteral("walk.fkproj"));
+        const bool saved = app_->saveProjectAs(file2);
         int back = 0;
         for (first(); app_->canUndo() && back < 60; first(), ++back)
             app_->undo();
@@ -761,7 +767,18 @@ void SelfTest::runUndoWalks(int walks, unsigned seed) {
             app_->redo();
         settle();
         steps += n;
-        if (toStart && state() == end) continue;
+        const bool toEnd = state() == end;
+        // what was saved in the middle of the history opens as it was
+        const bool opened = saved && app_->openProject(file2);
+        settle();
+        const bool same = opened && !app_->project().scans.empty() && state() == end;
+        if (!same) {
+            ++lost;
+            qInfo().noquote() << "walk" << walk << done << "saved" << saved << "opened" << opened << "\n end "
+                              << end << "\n file"
+                              << (app_->project().scans.empty() ? QStringLiteral("no scan") : state());
+        }
+        if (toStart && toEnd) continue;
         ++wrong;
         what << QStringLiteral("walk %1 (%2): %3")
                     .arg(walk)
@@ -777,6 +794,9 @@ void SelfTest::runUndoWalks(int walks, unsigned seed) {
               .arg(steps)
               .arg(wrong)
               .arg(what.join(QStringLiteral("; "))));
+    check(QStringLiteral(
+              "SAVE a project saved after any order of steps opens with the same prints and settings"),
+          lost == 0 && steps > 0, QStringLiteral("%1 walks, %2 opened differently").arg(walks).arg(lost));
     app_->newProject();
     app_->waitIdle(300000);
 }
