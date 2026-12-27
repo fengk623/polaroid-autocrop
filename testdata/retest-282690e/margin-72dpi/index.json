@@ -1,0 +1,66 @@
+{
+ "instax_square_white_white_e5.jpg": {
+  "type": "instax_square",
+  "frame": "white",
+  "bg": "white",
+  "margin": "e5",
+  "box": [
+   64.13930632145906,
+   63.8778559989583,
+   1134.8399406286655,
+   1336.749322605201
+  ],
+  "size": [
+   1198,
+   1400
+  ]
+ },
+ "instax_square_white_white_e8.jpg": {
+  "type": "instax_square",
+  "frame": "white",
+  "bg": "white",
+  "margin": "e8",
+  "box": [
+   97.16737802309272,
+   96.95837670148478,
+   1111.7605538761109,
+   1303.636186476542
+  ],
+  "size": [
+   1208,
+   1400
+  ]
+ },
+ "instax_square_white_white_e18.jpg": {
+  "type": "instax_square",
+  "frame": "white",
+  "bg": "white",
+  "margin": "e18",
+  "box": [
+   185.8219753565824,
+   185.55067336061208,
+   1051.9701909794853,
+   1214.9565430814425
+  ],
+  "size": [
+   1237,
+   1400
+  ]
+ },
+ "instax_square_white_white_u.jpg": {
+  "type": "instax_square",
+  "frame": "white",
+  "bg": "white",
+  "margin": "u",
+  "box": [
+   125.40796580294219,
+   75.11676313678589,
+   1176.7093433547807,
+   1325.4993345733071
+  ],
+  "size": [
+   1214,
+   1400
+  ]
+ }
+}
