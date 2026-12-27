@@ -3701,7 +3701,9 @@ Result<bool> tagFitsTheEdges(ImageSource& src, int proxyScale, std::vector<Candi
     }
     if (items.empty()) return false;
     std::vector<detail::RefineStats> stats(items.size());
-    FK_TRY(detail::refineItems(src, items, dpiTag, proxyScale, 0, stats, cancel, {}));
+    // the outlines only (U097): the picture areas above are stand-ins that nothing reads
+    FK_TRY(detail::refineItems(src, items, dpiTag, proxyScale, 0, stats, cancel, {}, nullptr, false, 0, false,
+                               false));
     std::vector<double> ratios;
     std::vector<std::pair<size_t, cv::RotRect>> onEdges;
     for (size_t k = 0; k < items.size(); ++k) {

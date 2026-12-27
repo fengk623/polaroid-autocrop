@@ -1730,5 +1730,128 @@ less than 20: found whole at the scan's own threshold, one item 5 mm off at 20).
 last whole word of a row left to the loop for the row's end, which gives the same bits, and a term of the
 fit that nothing fixes not set to 0, which no input reaches behind the ridge (in `cv::fitPoly2` neither).
 
+### 3.32 The refinement of the outlines and the check of a resolution tag (U097), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-27. Before = 4c58fad, after = this unit on it.
+
+Once the prints of a scan are found on the proxy, `refineItems` reads profiles across every side of every
+card and of every picture area from the source at full resolution and puts the outlines on the edges. A
+detection calls it once at the end, and `tagFitsTheEdges`, the check of a scan's resolution tag before a
+trusted tag is changed, calls it once more for the cards alone. The profiles were read on the detection
+threads (U091); the rest was one thread's work, the third of the serial parts the Develop thread named
+(§3.30):
+
+- Reading. A span of a profile was looked at pixel by pixel in every band of 64 rows that it crosses, with
+  the position of each pixel computed anew each time to see whether it lies in the band. The rows of a
+  span rise or fall along it, so the part of a span inside a band is found by a binary search of its two
+  ends (`firstPast`) and only those pixels are computed. The position itself is the earlier expression
+  (`pixelAt`), so the same pixels are read.
+- The outer edge. Every outer profile was analysed twice: once to learn the print's contrast (the median
+  over its profiles), and once more with that contrast. The analysis reads the contrast only when the
+  scan's border cuts the profile off, so for every other profile the second analysis said what the first
+  had said. A profile is now analysed once and its answer kept; only one that the border cuts off is
+  analysed again, when the print has a contrast to give it.
+- The lines of an item. Each side of each item went through the lines of all items to find its own. The
+  lines of an item lie one after the other, so the place of each side's lines is noted as they are made.
+- The items are analysed at the same time on the detection threads. An item's result depends on its own
+  lines only, and the order of the items in the result is the earlier one.
+- The tag check looked at the cards' sizes only but had the picture areas refined too. It now asks for
+  the outlines alone (`picture = false`): no lines are made, read or analysed for the picture areas.
+- Small: the medians of an analysis are computed once where they were computed twice, and the lists for
+  them are asked for at their final size.
+
+| callgrind, `corp11/scan_0003.tif` (six prints; the tag check runs), one thread, instructions | Before | After |
+| --- | --- | --- |
+| `refineItems`, both calls | 924 M | 383 M |
+| of that for the tag check | 316 M | 105 M |
+| the analysis of the outer edges | 417 M | 125 M |
+| reading the spans | 204 M | 107 M |
+| the whole run | 9.967 G | 9.426 G |
+
+| `fkcli detect`, whole run, best of 7, in turns in one run | Before | After | Peak resident memory |
+| --- | --- | --- | --- |
+| `corp11/scan_0003.tif` (six prints, the tag check runs) | 0.77 s | 0.71 s | 208 → 208 MB |
+| `corp11/scan_0031.tif` (six prints) | 0.35 s | 0.31 s | 116 → 116 MB |
+| `corp11/scan_0012.tif` (three prints, sure at the tag, one pass) | 0.25 s | 0.24 s | 148 → 148 MB |
+| `corp11/scan_0010.tif` (nothing sure at the tag: sixteen guesses a search) | 0.86 s | 0.84 s | 240 → 240 MB |
+| `polaroid_13.jpg` (4092 × 4972 JPEG, one print that fills the scan) | 1.01 s | 1.00 s | 281 → 281 MB |
+| `polaroid_24.jpg` (the same kind, 1.3 megapixels) | 0.23 s | 0.23 s | 67 → 66 MB |
+| a real scan of 5100 × 7000 without a print in it (`32840024.jpg`) | 1.50 s | 1.49 s | 323 → 323 MB |
+| `phone-hand-1p.jpg` (12 MP phone photo) | 1.71 s | 1.74 s | 226 → 226 MB |
+| `phone-glass-1p.jpg` (12 MP phone photo, no card) | 0.86 s | 0.84 s | 212 → 212 MB |
+| `patterned-491-2k.jpg` (a print on a blurred copy of itself) | 0.72 s | 0.71 s | 182 → 182 MB |
+| `raf-7431-2k.jpg` (a re-photographed print) | 0.66 s | 0.66 s | 140 → 140 MB |
+| the 9692 × 11680 scan of §3.28 (four prints at 1200 dpi) | 1.31 s | 1.24 s | 359 → 359 MB |
+
+| The refinement at the end of a detection alone (`secondsRefine`), best of 7 | Before | After | After, one thread |
+| --- | --- | --- | --- |
+| `corp11/scan_0003.tif` | 30.3 ms | 10.6 ms | 16.5 ms |
+| `corp11/scan_0031.tif` | 50.3 ms | 20.8 ms | 30.9 ms |
+| `polaroid_13.jpg` | 12.3 ms | 10.7 ms | |
+| the 9692 × 11680 scan (most of it is reading the profiles from the strips of the file) | 374 ms | 333 ms | |
+
+The 40 scans of corp11, each run three times in turns: the sum of the best whole runs goes 23.15 → 22.53 s,
+for the 26 scans with three prints or more 15.82 → 15.36 s. The 105 real scans (92 with one print, 13 with
+none): 55.76 → 55.08 s. What the unit can give is bounded by what the refinement was: a tenth of a
+detection for a scan of several prints where the tag check runs, one or two hundredths for one print. `fkcli` is
+2168 bytes larger.
+
+Memory. The unit keeps one small record a profile of an item while that item is analysed and asks for
+nothing else; the tag check no longer reads the pixels of the picture areas' profiles. The memory the
+program accounts for at its peak is the same number as before in every run looked at. In the timing runs
+the peak resident memory of the unit's binary was 0.3 to 0.8 MB higher for every file, also on one thread
+and for a scan with one print, where the unit runs nothing at the same time. Both binaries make the same
+calls to the system for memory (`strace`, same number and sizes of `brk` and `mmap`), and with both
+binaries copied afresh in the same way the difference is gone (`polaroid_24.jpg` on one thread, five runs
+each, twice: 52.3 to 52.7 MB for both). So it came from how each program file lay in the system's cache,
+not from the code. In these runs (both binaries copied
+afresh) the largest peak of seven runs is the same number for 11 of the 12 files above and 1 MB lower for
+one; over the 105 real scans it is the same for 81, 1 MB lower for 14, 1 MB higher for 8 and 7 to 8 MB
+lower for 2; over the 40 scans of corp11 the same for 36, 1 MB lower for 3 and 8 MB higher for one
+(`scan_0010.tif`, 232 against 240 MB as the largest of three runs; 240 for both as the largest of seven
+in the table above: the sixteen guesses of its search run at the same time and the heap they leave differs
+from run to run).
+
+Results: the detection JSON apart from the time and memory fields is byte for byte the earlier one, each
+file also run on one thread: 1722 files against 4c58fad (without `--perspective`: 273 corpus scans,
+600 made-up scans on 25 grounds as PNG and JPEG, 270 repository samples, copies of real scans and pale
+frames, the 105 real scans; with it: the 105 real scans, 165 photos, 204 cut pictures) and, with the unit
+moved unchanged to deebf0f, 1213 files there without `--perspective` (the 40 scans of corp11, the 58
+samples of the repository, the 720 files of the margin set with their true tag and with one of 72 dpi,
+the 395 files of the format list). No file differs. `ctest` passes 447 of 447 on 4c58fad and 448 of 448
+on deebf0f.
+The five tests of the refinement were also run under ThreadSanitizer: no report. The sanitizer step of CI
+picks its tests by name and does not pick the new one; that is for the Develop thread, whose file it is.
+
+Seeded errors (50, one at a time): 45 turn a test red. In the reading (13): a span's part of a band that
+starts or ends a position off, rising or falling; every span taken as rising, or as falling; only a span
+that starts above the band, or ends below it, given its part; the numbers written from the span's start;
+the search stopped a step early; a row cut off toward 0, a position below the scan, the rows counted from
+the next position. In the outer edge (13): no line analysed again; the lines inside the scan analysed
+again and the cut ones not; the second analysis without the contrast, the first one with one; a side given
+the answers of another side's lines; each kept part of an answer lost (position, noise, paper colour,
+contrast, that the paper reaches the border, that the line is cut off); the answers kept from the second
+line on. In the lines of an item (9): a side that starts one or twelve lines late, the outer lines ending
+one early, the end of the picture's lines not set, a side that takes every line after its first or the
+lines from the first side on, a picture's side that takes the outer lines. In the outlines alone (2 of
+3): the picture analysed all the same, the outline not put in the item. In the items (2 of 3) and the
+counters (3): every turn analyses the first item, the last item left out, a counter not counted, the
+switch of the test not read. In the analysis (3): a noise from the wrong median.
+
+The first run of the seeds showed that the test as first written could not see errors that its two ways
+shared: it compared the unit switched on with the unit switched off, and 15 of 42 seeds passed. The
+earlier way is now a path of its own (the lines found by the earlier filter over all lines, every outer
+line analysed twice), and the test has scenes that it lacked: prints cut by the border on three sides and
+at an angle, a print that fills the scan, and a print with 1.2 mm of ground around it, where every profile
+is cut off and none is analysed again; a label on an edge shows in two of them that lines are judged
+against the side's paper. The last scene was added for two seeds that the others let pass (the first
+analysis with a contrast; a cut line no longer marked as cut where nothing is analysed again).
+
+5 seeds stay green. 3 change no result and cannot: the items analysed on one thread, and the picture's
+lines made and read for the outlines alone, in `refineItems` or by the tag check asking for them; the
+last two undo a gain, which the instruction counts above show and no test does. 2 are a gap older than
+this unit: in the tag check's call, sides that cannot be measured kept where they are, and outlines put
+on the edge points instead of around them, pass the suite. The tag check has no test that shows which
+outlines it must get; noted for the Develop thread.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

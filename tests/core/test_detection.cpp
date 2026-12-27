@@ -1991,6 +1991,251 @@ TEST(Detection, RefinementWithAResolutionPerPrintIsTheOneOfEachPrintAlone) {
     EXPECT_EQ(bad.error().code, Errc::invalid_argument);
 }
 
+// U097: the refinement analysed every outer line twice, once to learn the print's contrast and once with it.
+// Only a profile that the scan's border cuts off reads that contrast, so every other line keeps what it said
+// alone; and several prints are analysed at the same time. The outlines must be the ones of the earlier way,
+// every line twice and one print after the other, also where prints lie over the scan's border.
+TEST(Detection, AnOutlineIsRefinedTheSameWithEveryLineAnalysedTwice) {
+    TempDir dir;
+    struct Reset {
+        ~Reset() {
+            detail::setRefineAsBefore(false);
+            detail::setDetectThreads(0);
+        }
+    } reset;
+    CancelToken cancel;
+
+    struct Made {
+        Scene s;
+        std::filesystem::path path;
+        std::vector<DetectedItem> start;
+        std::vector<double> dpi;
+        enum { inside, cut, fills, margin } kind = inside; ///< where the prints lie in the scan
+    };
+    std::vector<Made> scenes;
+    {
+        const ThreeSizes sizes = threeSizes(dir, true);
+        scenes.push_back({sizes.s, sizes.path, sizes.start, sizes.dpi, Made::inside});
+    }
+    const auto startOf = [](const Scene& s, const Card& c) {
+        const auto quad = [&](double x, double y, double w, double h, double grow, Vec2 shift) {
+            std::array<Vec2, 4> q{toScan(s, c, x, y), toScan(s, c, x + w, y), toScan(s, c, x + w, y + h),
+                                  toScan(s, c, x, y + h)};
+            const Vec2 mid = (q[0] + q[2]) * 0.5;
+            for (Vec2& v : q)
+                v = mid + (v - mid) * grow + shift;
+            return Shape::fromQuad(normalizeQuad(q));
+        };
+        DetectedItem it;
+        it.outer = quad(0, 0, c.w, c.h, 1.012, {1.5, -1.0});
+        it.inner = quad(c.ix, c.iy, c.iw, c.ih, 0.99, {-1.0, 1.5});
+        it.innerConfidence = 0.7;
+        it.cornerRadiusPx = 1.5 * pxPerMm(s);
+        return it;
+    };
+    {
+        // a print with a sliver of ground between it and the left border, one over the top border at an
+        // angle, one whose paper goes on beyond the right border, and one that is whole, with a dark label
+        // on its right edge: the profiles that end on it do not end on this side's paper
+        Made made;
+        made.kind = Made::cut;
+        Scene& s = made.s;
+        s.wMm = 260;
+        s.hMm = 130;
+        const double mm = pxPerMm(s);
+        const std::array<std::array<double, 3>, 4> at{
+            {{27.0 + 0.45, 70, 0.0}, {95, 38, 4.0}, {260.0 - 22.0, 75, 0.0}, {160, 68, -3.0}}};
+        for (const auto& a : at) {
+            Card c;
+            c.cx = a[0] * mm;
+            c.cy = a[1] * mm;
+            c.angleDeg = a[2];
+            s.cards.push_back(c);
+        }
+        s.cards[3].patches.push_back({{s.cards[3].w - 7.0, 30.0, 7.0, 12.0}, {0.30, 0.30, 0.33}});
+        made.path = writeScene(dir, s, "cut.tif");
+        for (const Card& c : s.cards) {
+            made.start.push_back(startOf(s, c));
+            made.dpi.push_back(s.dpi);
+        }
+        scenes.push_back(std::move(made));
+    }
+    {
+        // a print that fills the scan: the border cuts every profile off, so no contrast is known
+        Made made;
+        made.kind = Made::fills;
+        Scene& s = made.s;
+        s.wMm = 54;
+        s.hMm = 86;
+        Card c;
+        c.cx = 27 * pxPerMm(s);
+        c.cy = 43 * pxPerMm(s);
+        s.cards.push_back(c);
+        made.path = writeScene(dir, s, "fills.tif");
+        made.start.push_back(startOf(s, c));
+        made.dpi.push_back(s.dpi);
+        scenes.push_back(std::move(made));
+    }
+    {
+        // a print with 1.2 mm of ground around it: the border cuts every profile off, but each one sees the
+        // edge, and the print has no contrast from whole profiles to give them: every line keeps what it
+        // said alone. A pale label on its right edge differs from the paper by less than a quarter of
+        // the contrast: the lines that end on it are not taken, because no contrast of the side is known.
+        Made made;
+        made.kind = Made::margin;
+        Scene& s = made.s;
+        s.wMm = 54 + 2.4;
+        s.hMm = 86 + 2.4;
+        Card c;
+        c.cx = 0.5 * s.wMm * pxPerMm(s);
+        c.cy = 0.5 * s.hMm * pxPerMm(s);
+        c.patches.push_back({{c.w - 7.0, 30.0, 7.0, 12.0}, {0.87, 0.87, 0.85}});
+        s.cards.push_back(c);
+        made.path = writeScene(dir, s, "margin.tif");
+        made.start.push_back(startOf(s, c));
+        made.dpi.push_back(s.dpi);
+        scenes.push_back(std::move(made));
+    }
+
+    struct Variant {
+        int proxyScale;
+        double reachMm;
+        bool keepUnmeasured, lockASide, onTheEdge;
+    };
+    uint64_t againWhereCut = 0;
+    for (const Made& made : scenes) {
+        auto src = openTiff(made.path);
+        ASSERT_TRUE(src.ok());
+        for (const Variant& v : {Variant{4, 0.0, false, false, false}, Variant{2, 3.0, false, false, false},
+                                 Variant{4, 3.0, true, false, false}, Variant{4, 0.0, false, true, false},
+                                 Variant{4, 3.0, false, false, true}}) {
+            const std::string what = std::string(made.kind == Made::inside  ? "inside"
+                                                 : made.kind == Made::cut   ? "over the border"
+                                                 : made.kind == Made::fills ? "fills the scan"
+                                                                            : "in a narrow margin") +
+                                     ", scale " + std::to_string(v.proxyScale) + ", reach " +
+                                     std::to_string(v.reachMm) + (v.keepUnmeasured ? ", kept" : "") +
+                                     (v.lockASide ? ", locked" : "") + (v.onTheEdge ? ", on the edge" : "");
+            std::vector<std::array<bool, 4>> locked(made.start.size(), std::array<bool, 4>{});
+            locked.back()[2] = true;
+            const auto* lock = v.lockASide ? &locked : nullptr;
+            const auto refined = [&](bool asBefore, int threads, std::vector<detail::RefineStats>& stats,
+                                     detail::RefineWork& work) {
+                detail::setRefineAsBefore(asBefore);
+                detail::setDetectThreads(threads);
+                std::vector<DetectedItem> items = made.start;
+                const detail::RefineWork before = detail::refineWork();
+                EXPECT_TRUE(detail::refineItems(**src, items, made.dpi, v.proxyScale, 1.0, stats, cancel, {},
+                                                lock, v.keepUnmeasured, v.reachMm, v.onTheEdge)
+                                .ok());
+                const detail::RefineWork after = detail::refineWork();
+                work = {after.outerLines - before.outerLines, after.again - before.again};
+                return items;
+            };
+            std::vector<detail::RefineStats> stEarlier, stNow, stOneThread;
+            detail::RefineWork wEarlier, wNow, wOneThread;
+            const auto earlier = refined(true, 1, stEarlier, wEarlier);
+            const auto now = refined(false, 3, stNow, wNow);
+            const auto oneThread = refined(false, 1, stOneThread, wOneThread);
+            ASSERT_EQ(now.size(), made.start.size());
+            ASSERT_EQ(stNow.size(), made.start.size());
+            for (size_t k = 0; k < now.size(); ++k) {
+                const std::string print = what + ", print " + std::to_string(k);
+                expectSameRefinement(now[k], stNow[k], earlier[k], stEarlier[k], print);
+                expectSameRefinement(oneThread[k], stOneThread[k], earlier[k], stEarlier[k], print);
+                EXPECT_TRUE(stNow[k].measured) << print;
+            }
+            // the work: as many lines, and a second analysis for the ones that the border cuts off only
+            EXPECT_GT(wNow.outerLines, 0u) << what;
+            EXPECT_EQ(wNow.outerLines, wEarlier.outerLines) << what;
+            EXPECT_EQ(wOneThread.again, wNow.again) << what;
+            if (!v.lockASide)
+                EXPECT_EQ(wEarlier.again, wEarlier.outerLines) << what;
+            else
+                EXPECT_LT(wEarlier.again, wEarlier.outerLines) << what;
+            if (made.kind == Made::cut) {
+                EXPECT_GT(wNow.again, 0u) << what;
+                EXPECT_LT(4 * wNow.again, wNow.outerLines) << what;
+                againWhereCut += wNow.again;
+            } else {
+                EXPECT_EQ(wNow.again, 0u) << what;
+            }
+            // the label is seen: some lines of the whole print's right side are not taken
+            if (made.kind == Made::cut) {
+                EXPECT_LT(stNow[3].validFraction, 0.97) << what;
+                EXPECT_GT(stNow[3].validFraction, 0.80) << what;
+            }
+            // and so is the pale label of the print in the narrow margin, where no line is analysed again
+            if (made.kind == Made::margin) {
+                EXPECT_LT(stNow[0].validFraction, 0.97) << what;
+                EXPECT_GT(stNow[0].validFraction, 0.90) << what;
+            }
+            // and the outlines are the cards': both ways are not wrong together
+            if (made.kind != Made::fills && !v.keepUnmeasured && !v.lockASide && !v.onTheEdge) {
+                for (size_t k = 0; k < now.size(); ++k) {
+                    if (made.kind == Made::cut && k < 3) continue; // a side lies at or beyond the border
+                    EXPECT_GE(worstContainment(made.s, made.s.cards[k], now[k].outer), -0.5) << what << k;
+                    EXPECT_LE(maxCornerError(made.s, made.s.cards[k], now[k].outer), 6.0) << what << k;
+                }
+            }
+        }
+    }
+    EXPECT_GT(againWhereCut, 0u);
+}
+
+// U097: the check of a scan's resolution tag refines outlines only. Without the lines of the picture areas
+// an outline must be the one refined together with them, and the picture area stays as it was.
+TEST(Detection, AnOutlineRefinedAloneIsTheOneRefinedWithItsPicture) {
+    TempDir dir;
+    const ThreeSizes made = threeSizes(dir, true);
+    auto src = openTiff(made.path);
+    ASSERT_TRUE(src.ok());
+    CancelToken cancel;
+    std::vector<DetectedItem> start = made.start;
+    {
+        // one round picture area among them
+        const Card& c = made.s.cards[2];
+        const Vec2 mid = toScan(made.s, c, c.ix + c.iw / 2, c.iy + c.ih / 2);
+        const double r = 0.5 * c.iw * made.dpi[2] / 25.4 / 0.75 * 0.75;
+        start[2].inner = Shape::fromEllipse({mid, r, r, 0});
+    }
+    for (const bool onTheEdge : {false, true}) {
+        std::vector<DetectedItem> with = start, alone = start;
+        std::vector<detail::RefineStats> stWith, stAlone;
+        ASSERT_TRUE(detail::refineItems(**src, with, made.dpi, 4, 1.0, stWith, cancel, {}, nullptr, false,
+                                        3.0, onTheEdge)
+                        .ok());
+        ASSERT_TRUE(detail::refineItems(**src, alone, made.dpi, 4, 1.0, stAlone, cancel, {}, nullptr, false,
+                                        3.0, onTheEdge, false)
+                        .ok());
+        size_t picturesMoved = 0;
+        for (size_t k = 0; k < start.size(); ++k) {
+            const std::string what =
+                std::string(onTheEdge ? "on the edge, " : "") + "print " + std::to_string(k);
+            EXPECT_TRUE(alone[k].outer == with[k].outer) << what;
+            EXPECT_FALSE(alone[k].outer == start[k].outer) << what;
+            EXPECT_EQ(alone[k].refineOffsetPx, with[k].refineOffsetPx) << what;
+            EXPECT_EQ(stAlone[k].validFraction, stWith[k].validFraction) << what;
+            EXPECT_EQ(stAlone[k].contrast, stWith[k].contrast) << what;
+            EXPECT_EQ(stAlone[k].residualSigma, stWith[k].residualSigma) << what;
+            EXPECT_EQ(stAlone[k].sidesLocked, stWith[k].sidesLocked) << what;
+            EXPECT_EQ(stAlone[k].measured, stWith[k].measured) << what;
+            EXPECT_EQ(stAlone[k].sidesKept, stWith[k].sidesKept) << what;
+            EXPECT_EQ(stAlone[k].sideMeasured, stWith[k].sideMeasured) << what;
+            EXPECT_TRUE(stAlone[k].outside == stWith[k].outside) << what;
+            EXPECT_TRUE(stAlone[k].measured) << what;
+            EXPECT_EQ(stAlone[k].sidesKept, 0) << what;
+            // the picture area: untouched and unread
+            EXPECT_TRUE(alone[k].inner == start[k].inner) << what;
+            EXPECT_EQ(alone[k].innerConfidence, start[k].innerConfidence) << what;
+            EXPECT_EQ(stAlone[k].innerValidFraction, 0.0) << what;
+            EXPECT_GT(stWith[k].innerValidFraction, 0.0) << what;
+            picturesMoved += !(with[k].inner == start[k].inner);
+        }
+        EXPECT_GE(picturesMoved, 3u); // with its lines, a picture area is put on its edges
+    }
+}
+
 // U086: once the proxy is built, a scan that fits the source's cache is held decoded. The refinement pass
 // then reads from that cache alone. Before, a pass of 32 MB or more opened further readers, which decoded
 // the file again: 0.36 s instead of 0.006 s for a 51 MB scan.

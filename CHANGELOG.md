@@ -260,6 +260,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- A scan of several prints is found a little faster (two scans of six prints: 0.77 s → 0.71 s and
+  0.35 s → 0.31 s; four prints scanned at 1200 dpi: 1.31 s → 1.24 s): putting the outlines on the edges of
+  the prints at full resolution takes a third of the time it took. An edge is looked at once instead of
+  twice, the prints are done at the same time, and the check of a scan's resolution tag no longer refines
+  the picture areas it does not look at. The results are the same.
 - Detection is a little faster again (a scan without a print in it: 1.56 s → 1.42 s; a scan whose
   resolution has to be measured: 0.84 s → 0.76 s; a 12-megapixel phone photo: 1.78 s → 1.67 s): the first
   step, which tells the ground from what lies on it, no longer writes its two masks and a list of values
