@@ -260,6 +260,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- Detection needs less memory at its peak (a 20-megapixel scan of one print: 310 MB → 280 MB; a 12-megapixel phone photo: 239 MB → 221 MB): a pass of the search no longer keeps a table of
+  its areas that nothing read. A file that is one print on a ground of its own is found a little faster
+  (a print photographed with a camera: 0.70 s → 0.65 s; a print in a dark margin: 0.84 s → 0.74 s): the search for a single card smooths its copy of the picture in the order of the image's
+  memory, does not repeat a look that found nothing, and tries the possible sizes of the card at the same
+  time. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

@@ -142,6 +142,14 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- The search for one card (U095): `Detection.ABlurIsTheOneMadeLineByLine` keeps the earlier blur loop and
+  compares the new one bit for bit (sizes from 1 × 1 to 850 × 1169, six widths from below one pixel to wider
+  than the image, three kinds of values, an empty image). `Detection.TheSearchForOneCardLooksOnceAndFindsTheSame`
+  runs eight real samples (one print that fills the file, a tag that finds nothing, a page of text, a dark
+  margin, a re-photographed print, two prints on a blurred copy of themselves, a phone photo) once with
+  every finder looking every time on one thread and once as shipped on three: the results are equal field
+  for field, no pass is left out, finders are (the sharp one in two files or more, the bright one in
+  three), and the files hold cards of both kinds and cards with several guesses.
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

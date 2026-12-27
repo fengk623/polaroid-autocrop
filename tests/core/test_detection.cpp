@@ -1660,6 +1660,86 @@ TEST(Detection, GuessesOnSeveralThreadsGiveTheSameResult) {
     }
 }
 
+// U095: the search for one card (a sharp print on a blurred ground, a bright card on a dark one) is asked up
+// to four times for a reading of a file. A finder that found no card does not look again, and the passes at
+// a found card's guesses run at the same time. The result is the one of looking every time with the passes
+// one after the other.
+TEST(Detection, TheSearchForOneCardLooksOnceAndFindsTheSame) {
+    struct Reset {
+        ~Reset() {
+            fk::detail::setCardSearchReuse(true);
+            fk::detail::setDetectThreads(0);
+        }
+    } reset;
+    CancelToken cancel;
+    int fewerSharp = 0, fewerBright = 0, severalPasses = 0;
+    uint64_t sharpCards = 0, brightCards = 0;
+    // one print that fills the file (no card: the bright one is asked for twice); a tag that finds nothing
+    // and a page of text (no card, asked by both parts of the search); a dark margin; a re-photographed
+    // print and prints on a blurred copy of themselves (a card with two guesses)
+    for (const char* name :
+         {"polaroid_13-2k.jpg", "synthetic-instax-mini-tag115.jpg", "synthetic-page-of-text-1400.jpg",
+          "synthetic-polaroid-600-black-dark-e5.jpg", "raf-7431-2k.jpg", "patterned-491-1400.jpg",
+          "patterned-494-2k.jpg", "phone-bed-1p-2k.jpg"}) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        ASSERT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        ASSERT_TRUE(proxy.ok()) << name;
+        const auto run = [&](bool reuse, int threads, detail::CardSearchWork& work) {
+            fk::detail::setCardSearchReuse(reuse);
+            fk::detail::setDetectThreads(threads);
+            const detail::CardSearchWork before = detail::cardSearchWork();
+            auto r = detectPrints(**src, *proxy, DetectParams{}, cancel, {});
+            const detail::CardSearchWork after = detail::cardSearchWork();
+            work = {after.sharp - before.sharp, after.bright - before.bright, after.passes - before.passes,
+                    after.sharpFound - before.sharpFound, after.brightFound - before.brightFound};
+            return r;
+        };
+        detail::CardSearchWork a{}, b{};
+        const auto one = run(false, 1, a);
+        const auto many = run(true, 3, b);
+        ASSERT_TRUE(one.ok()) << name;
+        ASSERT_TRUE(many.ok()) << name;
+        EXPECT_EQ(one->warnings, many->warnings) << name;
+        EXPECT_EQ(one->dpiUsed, many->dpiUsed) << name;
+        EXPECT_EQ(one->proxyScale, many->proxyScale) << name;
+        ASSERT_EQ(one->items.size(), many->items.size()) << name;
+        for (size_t i = 0; i < one->items.size(); ++i) {
+            const DetectedItem &x = one->items[i], &y = many->items[i];
+            EXPECT_TRUE(x.outer == y.outer) << name;
+            EXPECT_TRUE(x.inner == y.inner) << name;
+            EXPECT_EQ(x.cornerRadiusPx, y.cornerRadiusPx) << name;
+            EXPECT_EQ(x.filmTypeId, y.filmTypeId) << name;
+            EXPECT_EQ(x.upright, y.upright) << name;
+            EXPECT_EQ(x.confidence, y.confidence) << name;
+            EXPECT_EQ(x.outerConfidence, y.outerConfidence) << name;
+            EXPECT_EQ(x.innerConfidence, y.innerConfidence) << name;
+            EXPECT_EQ(x.reasons, y.reasons) << name;
+            EXPECT_EQ(x.refineOffsetPx, y.refineOffsetPx) << name;
+            EXPECT_EQ(x.contrast, y.contrast) << name;
+        }
+        // the search was asked (the files are the ones meant); what is left out is a finder, never a pass
+        EXPECT_GT(a.sharp + a.bright, 0u) << name;
+        EXPECT_LE(b.sharp, a.sharp) << name;
+        EXPECT_LE(b.bright, a.bright) << name;
+        EXPECT_EQ(b.passes, a.passes) << name;
+        EXPECT_EQ(b.sharpFound, a.sharpFound) << name;
+        EXPECT_EQ(b.brightFound, a.brightFound) << name;
+        sharpCards += b.sharpFound;
+        brightCards += b.brightFound;
+        fewerSharp += b.sharp < a.sharp;
+        fewerBright += b.bright < a.bright;
+        severalPasses += a.passes >= 2;
+    }
+    EXPECT_GE(fewerSharp, 2);
+    EXPECT_GE(fewerBright, 3);
+    EXPECT_GE(severalPasses, 2);
+    // both kinds of card are among the files: the two prints on a blurred copy of themselves and the one in
+    // a dark margin are found by their sharpness, the re-photographed print as a bright card
+    EXPECT_GE(sharpCards, 3u);
+    EXPECT_GE(brightCards, 1u);
+}
+
 // U086: prints of different sizes in one photo (nearer to and further from a phone's camera) are refined in
 // one pass over the file, each with its own resolution. What every print gets is what a call for that print
 // alone gives, whatever else is in the call.

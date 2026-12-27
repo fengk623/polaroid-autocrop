@@ -263,6 +263,20 @@ struct RefineStats {
     Shape outside{}; ///< with `onTheEdge`: the outline outside all its edge points
 };
 
+/// Tests: whether the search for one card (a sharp print on a blurred ground, a bright card on a dark one)
+/// remembers for a stage A that a finder found no card, and does not look again (U095; on by default).
+void setCardSearchReuse(bool on);
+/// Runs of that search's two finders and of its passes, and the cards each finder found, since the start of
+/// the process (tests).
+struct CardSearchWork {
+    uint64_t sharp = 0, bright = 0, passes = 0, sharpFound = 0, brightFound = 0;
+};
+CardSearchWork cardSearchWork();
+
+/// Gaussian blur approximated by three passes of a box mean along x and along y, edges clamped; the box is
+/// 2r + 1 wide with r = max(1, round((sqrt(4 sigma² + 1) - 1) / 2)).
+void blurApprox(cv::ImageF& im, double sigma);
+
 /// Whether the pixels of the proxy differ from their neighbours nearly everywhere: grain or sensor noise that
 /// no reduction has averaged out (a small file). Of the pairs of neighbours looked at (every second pair of
 /// every third row), more than half differ by more than 1 of 255 then, taken as the mean over the channels.

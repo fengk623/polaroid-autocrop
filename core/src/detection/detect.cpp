@@ -71,6 +71,68 @@ LabImage toLab(const Proxy& p) {
     return lab;
 }
 
+namespace {
+std::atomic<bool> g_cardSearchReuse{true};
+struct {
+    std::atomic<uint64_t> sharp{0}, bright{0}, passes{0}, sharpFound{0}, brightFound{0};
+} g_cardSearchWork;
+} // namespace
+void setCardSearchReuse(bool on) {
+    g_cardSearchReuse.store(on, std::memory_order_relaxed);
+}
+CardSearchWork cardSearchWork() {
+    const auto count = [](const std::atomic<uint64_t>& n) { return n.load(std::memory_order_relaxed); };
+    return {count(g_cardSearchWork.sharp), count(g_cardSearchWork.bright), count(g_cardSearchWork.passes),
+            count(g_cardSearchWork.sharpFound), count(g_cardSearchWork.brightFound)};
+}
+
+void blurApprox(cv::ImageF& im, double sigma) {
+    const int r =
+        std::max(1, static_cast<int>(std::lround((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0)));
+    const int64_t w = im.w, h = im.h;
+    if (w <= 0 || h <= 0) return;
+    const int window = 2 * r + 1;
+    // U095: a line's running sum is the one of the earlier loop, value for value. Along x a row is copied
+    // and written back in place. Along y every column has its sum and the rows go by one after the other
+    // (the earlier loop went down each column, 4 x width bytes from one value to the next), with the last
+    // r + 1 rows as they were before the pass kept in a ring: a row is still needed after it is written.
+    std::vector<float> line(static_cast<size_t>(w));
+    std::vector<double> sums(static_cast<size_t>(w));
+    std::vector<float> ring(static_cast<size_t>(w) * static_cast<size_t>(r + 1));
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int64_t y = 0; y < h; ++y) {
+            float* row = im.v.data() + static_cast<size_t>(y * w);
+            std::copy(row, row + w, line.begin());
+            double sum = 0;
+            for (int64_t k = -r; k <= r; ++k)
+                sum += line[static_cast<size_t>(std::clamp<int64_t>(k, 0, w - 1))];
+            for (int64_t i = 0; i < w; ++i) {
+                row[i] = static_cast<float>(sum / window);
+                sum += line[static_cast<size_t>(std::min<int64_t>(i + r + 1, w - 1))] -
+                       line[static_cast<size_t>(std::max<int64_t>(i - r, 0))];
+            }
+        }
+        std::fill(sums.begin(), sums.end(), 0.0);
+        for (int64_t k = -r; k <= r; ++k) {
+            const float* at = im.v.data() + static_cast<size_t>(std::clamp<int64_t>(k, 0, h - 1) * w);
+            for (int64_t x = 0; x < w; ++x)
+                sums[static_cast<size_t>(x)] += at[x];
+        }
+        for (int64_t i = 0; i < h; ++i) {
+            float* row = im.v.data() + static_cast<size_t>(i * w);
+            std::copy(row, row + w, ring.begin() + static_cast<std::ptrdiff_t>((i % (r + 1)) * w));
+            for (int64_t x = 0; x < w; ++x)
+                row[x] = static_cast<float>(sums[static_cast<size_t>(x)] / window);
+            if (i == h - 1) break; // the sums are not read again
+            const float* ahead = im.v.data() + static_cast<size_t>(std::min<int64_t>(i + r + 1, h - 1) * w);
+            const float* behind =
+                ring.data() + static_cast<size_t>((std::max<int64_t>(i - r, 0) % (r + 1)) * w);
+            for (int64_t x = 0; x < w; ++x)
+                sums[static_cast<size_t>(x)] += ahead[x] - behind[x];
+        }
+    }
+}
+
 cv::ImageF distanceFromSurfaces(const LabImage& lab, const std::array<std::array<double, 6>, 3>& poly) {
     cv::ImageF dist(lab.w, lab.h);
     // U083: a pixel's distance depends on that pixel only; the rows run on the detection threads, which are
@@ -686,7 +748,6 @@ std::optional<cv::Circle> refineCircleProxy(const LabImage& lab, const cv::RotRe
     return cv::fitCircleRobust(pts);
 }
 
-void blurApprox(cv::ImageF& im, double sigma);
 /// Mean colour step (ΔE across ±1.5 mm, blurred) around a round picture area in a patterned frame, above the
 /// step 3 mm inside and outside it (friend's round prints: 23–25; whole-image guesses on photos: ≤ 8.5).
 constexpr double kRoundStepDeltaE = 14.0;
@@ -721,7 +782,7 @@ std::optional<StepGrid> stepGridOf(const LabImage& lab, const cv::RotRect& r, do
                 g[static_cast<size_t>(k)].at(x, y) = static_cast<float>(acc[k] / 9);
         }
     for (auto& ch : g)
-        blurApprox(ch, 1.5 / cell);
+        detail::blurApprox(ch, 1.5 / cell);
     return grid;
 }
 
@@ -1916,6 +1977,12 @@ struct StageA {
     cv::BitMask strong, weak;
     /// #97: foreground found by sharpness instead of by difference from the background (composed shots)
     std::optional<cv::Mask> sharpMask;
+    /// U095: which finder of the search for one card (sharpCardFallback) found no card in `lab`. A finder
+    /// reads `lab` alone, so a later call with this stage A would find none again and does not look.
+    struct CardSearch {
+        bool noSharpCard = false, noBrightCard = false; ///< findSharpCard, findBrightCard
+    };
+    CardSearch cards;
 };
 StageA stageA(const Proxy& proxy, bool wideGround);
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
@@ -2000,33 +2067,6 @@ void dropUnsizedThings(DetectionResult& r) {
 } // namespace
 
 namespace {
-/// Gaussian blur approximated by three box passes (edges clamped).
-void blurApprox(cv::ImageF& im, double sigma) {
-    const int r =
-        std::max(1, static_cast<int>(std::lround((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0)));
-    std::vector<float> line, out;
-    for (int pass = 0; pass < 3; ++pass)
-        for (int axis = 0; axis < 2; ++axis) {
-            const int64_t n = axis == 0 ? im.w : im.h, lines = axis == 0 ? im.h : im.w;
-            line.resize(static_cast<size_t>(n));
-            out.resize(static_cast<size_t>(n));
-            for (int64_t l = 0; l < lines; ++l) {
-                for (int64_t i = 0; i < n; ++i)
-                    line[static_cast<size_t>(i)] = axis == 0 ? im.at(i, l) : im.at(l, i);
-                double sum = 0;
-                for (int64_t k = -r; k <= r; ++k)
-                    sum += line[static_cast<size_t>(std::clamp<int64_t>(k, 0, n - 1))];
-                for (int64_t i = 0; i < n; ++i) {
-                    out[static_cast<size_t>(i)] = static_cast<float>(sum / (2 * r + 1));
-                    sum += line[static_cast<size_t>(std::min<int64_t>(i + r + 1, n - 1))] -
-                           line[static_cast<size_t>(std::max<int64_t>(i - r, 0))];
-                }
-                for (int64_t i = 0; i < n; ++i)
-                    (axis == 0 ? im.at(i, l) : im.at(l, i)) = out[static_cast<size_t>(i)];
-            }
-        }
-}
-
 /// #97: the print's outline from the steepest step of lightness across each side of a first guess. The
 /// guess comes from blurred detail, which spills over the print's edge into drop shadows; the print's own
 /// edge is the sharpest step near it. `brightInside`: only steps up into the guess count (#131: a bright card
@@ -2108,9 +2148,7 @@ cv::ImageF reducedLightness(const LabImage& lab, int64_t& f) {
 /// area. Lightness above Otsu's threshold, thin bridges to other bright things (a laptop edge, key labels)
 /// opened away, the frame's inside filled; the largest part clear of the image edges that is a rectangle
 /// of a card's shape (perspective: aspect within 4 %).
-std::optional<SharpCard> findBrightCard(const LabImage& lab, int proxyScale) {
-    int64_t f = 1;
-    const cv::ImageF L = reducedLightness(lab, f);
+std::optional<SharpCard> findBrightCard(const LabImage& lab, const cv::ImageF& L, int64_t f, int proxyScale) {
     const int64_t w = L.w, h = L.h;
     if (w < 64 || h < 64) return std::nullopt;
     // the frame against a dark background: Otsu's threshold; against a light one (a cloth, a table): Otsu's
@@ -2183,26 +2221,16 @@ std::optional<SharpCard> findBrightCard(const LabImage& lab, int proxyScale) {
     return best;
 }
 
-std::optional<SharpCard> findSharpCard(const LabImage& lab, int proxyScale) {
-    const int64_t f = std::max<int64_t>(1, (std::max(lab.w, lab.h) + 1199) / 1200);
-    const int64_t w = lab.w / f, h = lab.h / f;
+std::optional<SharpCard> findSharpCard(const LabImage& lab, const cv::ImageF& L, int64_t f, int proxyScale) {
+    const int64_t w = L.w, h = L.h;
     if (w < 64 || h < 64) return std::nullopt;
-    cv::ImageF L(w, h);
-    for (int64_t y = 0; y < h; ++y)
-        for (int64_t x = 0; x < w; ++x) {
-            double sum = 0;
-            for (int64_t j = 0; j < f; ++j)
-                for (int64_t i = 0; i < f; ++i)
-                    sum += lab.at(x * f + i, y * f + j)[0];
-            L.at(x, y) = static_cast<float>(sum / static_cast<double>(f * f));
-        }
     const double unit = 1200.0 / static_cast<double>(std::max(w, h)); // sigmas below are for 1200 px
     cv::ImageF fine = L;
-    blurApprox(fine, 1.5 / unit);
+    detail::blurApprox(fine, 1.5 / unit);
     for (size_t i = 0; i < fine.v.size(); ++i)
         fine.v[i] = std::abs(L.v[i] - fine.v[i]);
     cv::ImageF detail = fine;
-    blurApprox(detail, 6.0 / unit);
+    detail::blurApprox(detail, 6.0 / unit);
     const int64_t band = std::max<int64_t>(2, std::min(w, h) / 20);
     std::vector<double> edge;
     for (int64_t y = 0; y < h; ++y)
@@ -2288,20 +2316,65 @@ std::optional<Result<DetectionResult>>
 sharpCardFallback(ImageSource& src, const Proxy& proxy, const DetectParams& params, const CancelToken& cancel,
                   StageA& sa, const std::string& type = {}, bool brightOnly = false) {
     if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
-    auto card = brightOnly ? std::nullopt : findSharpCard(sa.lab, proxy.scale);
-    if (!card) card = findBrightCard(sa.lab, proxy.scale); // #115: a re-photographed print
+    // U095: the lightness both finders work on is reduced once, and a finder that found no card for this
+    // stage A does not look again (a file that is one print asks up to four times)
+    StageA::CardSearch none;
+    StageA::CardSearch& known = detail::g_cardSearchReuse.load(std::memory_order_relaxed) ? sa.cards : none;
+    int64_t f = 1;
+    std::optional<cv::ImageF> L;
+    const auto lightness = [&]() -> const cv::ImageF& {
+        if (!L) L = reducedLightness(sa.lab, f);
+        return *L;
+    };
+    std::optional<SharpCard> card;
+    if (!brightOnly && !known.noSharpCard) {
+        detail::g_cardSearchWork.sharp.fetch_add(1, std::memory_order_relaxed);
+        const cv::ImageF& reduced = lightness(); // first: it sets `f`
+        card = findSharpCard(sa.lab, reduced, f, proxy.scale);
+        known.noSharpCard = !card;
+        if (card) detail::g_cardSearchWork.sharpFound.fetch_add(1, std::memory_order_relaxed);
+    }
+    // #115: a re-photographed print
+    if (!card && !known.noBrightCard) {
+        detail::g_cardSearchWork.bright.fetch_add(1, std::memory_order_relaxed);
+        const cv::ImageF& reduced = lightness();
+        card = findBrightCard(sa.lab, reduced, f, proxy.scale);
+        known.noBrightCard = !card;
+        if (card) detail::g_cardSearchWork.brightFound.fetch_add(1, std::memory_order_relaxed);
+    }
+    L.reset();
     if (!card) return std::nullopt;
     sa.sharpMask = std::move(card->mask);
+    std::vector<double> guesses = std::move(card->dpiGuesses);
     const ImageInfo& info = src.info();
     const bool trusted = dpiTagTrusted(info);
-    if (trusted) card->dpiGuesses = {info.dpiX}; // a scanner's resolution: the outline only finds the print
+    if (trusted) guesses = {info.dpiX}; // a scanner's resolution: the outline only finds the print
+    // a pass without refinement reads the proxy and stage A and writes nothing shared (as the guesses of the
+    // measured search, U075), so the guesses run at the same time and are taken in their order
+    std::vector<Result<DetectionResult>> passes;
+    std::optional<Error> stopped;
+    const StageA& fixed = sa;
+    detail::inOrderAtOnce(
+        guesses.size(), static_cast<size_t>(std::max(1, detail::detectThreads())),
+        [&](size_t i) {
+            DetectParams p = params;
+            p.dpiOverride = guesses[i];
+            // the full-resolution edge search follows drop shadows; the found outline is exact
+            p.refine = false;
+            detail::g_cardSearchWork.passes.fetch_add(1, std::memory_order_relaxed);
+            return detectWithDpi(src, proxy, p, cancel, {}, &fixed);
+        },
+        [&](size_t, Result<DetectionResult>&& r) {
+            if (!r && r.error().code == Errc::cancelled) {
+                stopped = r.error();
+                return true;
+            }
+            passes.push_back(std::move(r));
+            return false;
+        });
+    if (stopped) return Result<DetectionResult>(*stopped);
     std::optional<Result<DetectionResult>> best;
-    for (double dpi : card->dpiGuesses) {
-        DetectParams p = params;
-        p.dpiOverride = dpi;
-        p.refine = false; // the full-resolution edge search follows drop shadows; the found outline is exact
-        auto r = detectWithDpi(src, proxy, p, cancel, {}, &sa);
-        if (!r && r.error().code == Errc::cancelled) return Result<DetectionResult>(r.error());
+    for (Result<DetectionResult>& r : passes) {
         if (!r || !hasTypedPrint(*r)) continue;
         // #115: two film types of one card shape (Instax Square and Polaroid 600 are both 1 : 1.2) differ in
         // where the picture sits: the guess whose picture area was found, not placed by the prior, wins a tie
@@ -3651,9 +3724,14 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         const int rWide = std::max(rOpen, static_cast<int>(std::lround(1.0 / mmpp)));
         cv::Mask mask =
             sa.sharpMask ? *sa.sharpMask : detail::foregroundOfPass(sa.strong, sa.weak, rOpen, rClose, rWide);
-        finalMask = mask;
-        std::vector<int32_t> labels;
-        auto comps = cv::connectedComponents(mask, labels);
+        // U095: the label image (four bytes a pixel) is needed for the components alone, and the mask only
+        // once more at the end: neither is kept beside a copy for the rest of the pass
+        std::vector<cv::Component> comps;
+        {
+            std::vector<int32_t> labels;
+            comps = cv::connectedComponents(mask, labels);
+        }
+        finalMask = std::move(mask);
         double minCard = std::numeric_limits<double>::max();
         for (const auto& t : builtinFilmTypes())
             minCard = std::min(minCard, t.imageWidthMm * t.imageHeightMm);

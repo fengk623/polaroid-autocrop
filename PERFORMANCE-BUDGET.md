@@ -1555,5 +1555,81 @@ Seeded errors (7, one at a time: no further reader, one too few, one too many, n
 `siblingOfDecoded`, a reader that reads a column off, rows beyond the end let through): each turns a test
 red.
 
+### 3.30 The search for one card, and what a pass keeps in memory (U095), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-27. Before = 0fae70b, after = this unit on it.
+
+Of a detection on three threads, 65 to 80 % of the time is one thread's (§3.29, docs/PROGRESS.md). One of
+those parts is the search for one card (`sharpCardFallback`, detect.cpp): when a file gives one weak print,
+or one print that fills it, two finders look for a single card in a copy of the lightness reduced to 1200
+pixels, a sharp print on a blurred ground (#97) and a bright card on a dark one (#115), and a pass is run at
+each resolution the found card's shape allows. A reading of a file asks up to four times.
+
+- The blur both the sharp finder and the grid of a print's steps use (`detail::blurApprox`, three box means
+  along x and along y) went down every column value by value, 4 × width bytes from one value to the next.
+  Along y it now keeps one running sum a column and goes through the rows in the order of memory, with the
+  last r + 1 rows as they were before the pass in a ring. The sums are the same doubles added in the same
+  order, so the result is the earlier one bit for bit.
+- The reduced lightness is made once a call for both finders (each made its own).
+- A finder that found no card for a stage A does not look again in the later calls with it: it reads the
+  Lab image alone, so it would find none again. In 177 files (every third of the margin set and the samples
+  of `tests/data/real`) this is the only repeat inside one stage A: the bright finder in 20 runs, the sharp
+  one in 8. A card that was found is looked for again, as before.
+- The passes at the found card's guesses run at the same time, taken in their order (`inOrderAtOnce`, as
+  the guesses of the measured search, U075).
+- Every pass (`detectWithDpi`) kept the label image of its mask's components, four bytes a proxy pixel that
+  nothing read, and a second copy of the mask, for as long as it ran. Both are now given back as soon as
+  the components are made. With three passes at a time this is the peak of most files.
+
+| alone, best of 5 | Before | After |
+| --- | --- | --- |
+| the blur of an 850 × 1169 image (the reduced lightness of a 20-megapixel scan), over 1.5 and over 6 px | 12.6 ms, 12.6 ms | 6.5 ms, 6.9 ms |
+| the same for 1200 × 900 (a 12-megapixel phone photo) | 13.7 ms, 13.8 ms | 7.2 ms, 7.4 ms |
+
+| `fkcli detect`, whole run, best of 7, in turns in one run | Before | After | Peak resident memory |
+| --- | --- | --- | --- |
+| `polaroid_13.jpg` (4092 × 4972 JPEG, one print that fills the scan: no card, the bright finder asked twice) | 1.04 s | 1.00 s | 310 → 280 MB |
+| `polaroid_24.jpg` (the same kind, 1.3 megapixels) | 0.27 s | 0.25 s | 73 → 69 MB |
+| `phone-hand-1p.jpg` (12 MP phone photo: a bright card with two guesses in both readings of the ground) | 1.97 s | 1.92 s | 239 → 221 MB |
+| `phone-glass-1p.jpg` (12 MP phone photo, no card) | 0.98 s | 0.90 s | 231 → 219 MB |
+| a print on a blurred copy of itself (4600 × 5000 JPEG: a sharp card, two guesses) | 1.33 s | 1.26 s | 347 → 329 MB |
+| `raf-7431-2k.jpg` (a re-photographed print: a bright card, two guesses) | 0.70 s | 0.65 s | 147 → 140 MB |
+| `synthetic-polaroid-600-black-dark-e5.jpg` (a print in a dark margin) | 0.84 s | 0.74 s | 73 → 70 MB |
+| `instax_wide_colour_dark_e2.jpg` of the margin set | 0.26 s | 0.25 s | 86 → 80 MB |
+| `corp11/scan_0010.tif` (nothing sure at the tag: sixteen guesses a search, three at a time) | 0.92 s | 0.87 s | 260 → 242 MB |
+| `phone-wood-3p-b.jpg` (12 MP phone photo of three prints) | 1.23 s | 1.22 s | 232 → 217 MB |
+| `corp11/scan_0003.tif` (six prints, searched a second time on smoothed pixels) | 0.76 s | 0.79 s | 212 → 207 MB |
+| `corp11/scan_0012.tif`, `corp11/scan_0001.tif` (sure at the tag, one pass; best of 9) | 0.28 s, 0.29 s | 0.28 s, 0.29 s | 154 → 150 MB, 162 → 157 MB |
+| the 9692 × 11680 scan of §3.28 | 1.19 s | 1.16 s | 361 → 359 MB |
+
+A file where one card is looked for is 4 to 12 % shorter when a card is found or the file is small, and 0
+to 5 % otherwise. The peak resident memory is lower for every file measured, by 2 to 30 MB: with the passes
+at a card's guesses at the same time but the labels kept, `phone-hand-1p.jpg` was at 247 MB in three runs
+of eight (239 before), which is why the labels were looked at; it is at 221 to 222 MB now in eight runs of
+eight. `corp11/scan_0003.tif` runs none of the changed paths and executes the same instructions (10.256 G
+before and after on one thread, callgrind); its 0.03 s were there again in a second run of nine (0.78 s,
+0.81 s) and not in four single runs (0.83 s each), so they are within what the placement of the code
+moves. `fkcli` is 2456 bytes larger.
+
+Results: the detection JSON apart from the time and memory fields is byte for byte the earlier one, each
+file also run on one thread: 3880 files against 43d9144 (without the option: 720 files of one print in a
+margin with a 72 dpi and with the true tag and 1080 more without a tag, at half size and tagged 300 dpi, 105
+real scans, the 59 samples of the repository, the 395 files of the format list, 148 files without prints,
+91 photos, 234 copies of real scans and pale frames, 273 corpus scans, 300 made-up JPEG scans on 25
+grounds; with `--perspective`: the 105 real scans, 166 photos, 204 cut pictures). No file differs.
+The unit was made on 43d9144 and moved to 0fae70b unchanged: 282 more files there (105 real scans without
+and with `--perspective`, the phone and table photos with it, half of the margin set, the repository's
+samples) give the same; `ctest` passes 439 of 439 on both.
+
+Seeded errors (29, one at a time): 26 turn a test red (all 14 in the blur: a pass or a value of the window
+too few, a value or a row ahead or behind taken one off, sums in float, the ring a row short or read after
+it is written, the two values added one after the other; in the search: the reduction factor read before
+it is set, a finder skipped because the other found none, the sharp finder run in a call for the bright
+card alone, what was found kept for all files, the switch for tests without effect in either direction,
+every pass at the first guess, only the first guess tried, the passes refining, the card's mask not handed
+on; in the pass: the mask given away or cleared before its components are made). 3 change no result in any
+sample: a found card counted as none for the later calls with its stage A, for either finder (no file of
+the samples asks again after a card was found), and the passes taken last first (no two guesses of a
+sample tie).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -300,6 +300,64 @@ std::vector<float> proxyBySamples(const ImageBuffer& img, int longSide) {
 
 } // namespace
 
+namespace {
+/// The blur as it was before U095, word for word: every line copied out, summed and written back.
+void blurLineByLine(cv::ImageF& im, double sigma) {
+    const int r =
+        std::max(1, static_cast<int>(std::lround((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0)));
+    std::vector<float> line, out;
+    for (int pass = 0; pass < 3; ++pass)
+        for (int axis = 0; axis < 2; ++axis) {
+            const int64_t n = axis == 0 ? im.w : im.h, lines = axis == 0 ? im.h : im.w;
+            line.resize(static_cast<size_t>(n));
+            out.resize(static_cast<size_t>(n));
+            for (int64_t l = 0; l < lines; ++l) {
+                for (int64_t i = 0; i < n; ++i)
+                    line[static_cast<size_t>(i)] = axis == 0 ? im.at(i, l) : im.at(l, i);
+                double sum = 0;
+                for (int64_t k = -r; k <= r; ++k)
+                    sum += line[static_cast<size_t>(std::clamp<int64_t>(k, 0, n - 1))];
+                for (int64_t i = 0; i < n; ++i) {
+                    out[static_cast<size_t>(i)] = static_cast<float>(sum / (2 * r + 1));
+                    sum += line[static_cast<size_t>(std::min<int64_t>(i + r + 1, n - 1))] -
+                           line[static_cast<size_t>(std::max<int64_t>(i - r, 0))];
+                }
+                for (int64_t i = 0; i < n; ++i)
+                    (axis == 0 ? im.at(i, l) : im.at(l, i)) = out[static_cast<size_t>(i)];
+            }
+        }
+}
+} // namespace
+
+TEST(Detection, ABlurIsTheOneMadeLineByLine) {
+    std::mt19937 rng(95);
+    std::uniform_real_distribution<float> level(0.0f, 100.0f), wide(-1.0e6f, 1.0e6f);
+    const std::pair<int64_t, int64_t> sizes[] = {{1, 1},  {1, 9},   {9, 1},     {2, 2},     {5, 3},
+                                                 {17, 4}, {64, 64}, {301, 157}, {157, 301}, {850, 1169}};
+    // radii 1, 1, 2, 6, 9 and 40: the last is wider than most of the images
+    const double sigmas[] = {0.1, 1.5, 2.4, 6.0, 9.3, 40.0};
+    for (const auto& [w, h] : sizes)
+        for (const double sigma : sigmas) {
+            if (w * h > 100000 && sigma != 1.5 && sigma != 6.0) continue; // the two that detection uses
+            for (const int kind : {0, 1, 2}) {
+                cv::ImageF a(w, h);
+                for (size_t i = 0; i < a.v.size(); ++i)
+                    a.v[i] = kind == 0   ? level(rng)
+                             : kind == 1 ? wide(rng)
+                                         : (i % 7 == 0 ? 1.0e-30f : static_cast<float>(i % 3) * 33.3f);
+                cv::ImageF b = a;
+                blurLineByLine(a, sigma);
+                detail::blurApprox(b, sigma);
+                ASSERT_EQ(a.v.size(), b.v.size());
+                ASSERT_EQ(std::memcmp(a.v.data(), b.v.data(), a.v.size() * sizeof(float)), 0)
+                    << w << " x " << h << ", sigma " << sigma << ", values " << kind;
+            }
+        }
+    cv::ImageF none;
+    detail::blurApprox(none, 1.5); // nothing to blur
+    EXPECT_TRUE(none.v.empty());
+}
+
 TEST(Proxy, BoxSumsAreTheOnesAddedSampleBySample) {
     for (const int bits : {8, 16})
         for (int ch = 1; ch <= 4; ++ch)
