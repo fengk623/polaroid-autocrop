@@ -3135,7 +3135,14 @@ Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, 
     wide.wideGround = true;
     auto other = detectUpright(src, proxy, wide, cancel, {}, &ground);
     if (!other && other.error().code == Errc::cancelled) return other;
-    if (!other || probeScore(*other) < probeScore(*r) + 0.5) return r;
+    if (!other) return r;
+    // clearly more, or as much with fewer unsure prints (a card that the narrow reading cuts in two)
+    const auto unsure = [](const DetectionResult& d) {
+        return std::count_if(d.items.begin(), d.items.end(),
+                             [](const DetectedItem& it) { return it.confidence < 0.6; });
+    };
+    const double gain = probeScore(*other) - probeScore(*r);
+    if (gain < 0.5 && (gain < 0 || unsure(*other) >= unsure(*r))) return r;
     params.wideGround = true;
     return other;
 }

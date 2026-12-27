@@ -14,7 +14,7 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    inside the scan is a second level of the ground, not an object. When the narrow fit was taken and a print is below
    0.6, or more than 15 % of the stretches of 16 border pixels lie more than ΔE 2 beside it on average (a faint step,
    or a JPEG of quality 30), the search runs once more with the wide fit, whose result counts when its summed
-   confidence is at least 0.5 higher (#170).
+   confidence is at least 0.5 higher, or not lower with fewer prints below 0.6 (#170).
 3. Distance: CIE76 ΔE in approximate Lab (sRGB assumption only for detection) to the local background.
 4. Hysteresis mask. Strong: ΔE > max(6σ_bg + 3, min(Otsu, 20)), opened (≈ 0.3 mm). Weak:
    ΔE > max(3.5σ_bg + 1.5, 2.5), closed (≈ 0.6 mm) then opened with ≈ 1 mm (frames are ≥ 4 mm wide; dust and
