@@ -20,6 +20,11 @@ are asked about, as with "Detect again", when they carry anything of the user's 
 …) or when nothing is found; prints that were only detected make way without a question. The perspective switch of a phone photo only turns the correction of its prints
 on and off (one undo step); its prints are looked for at any angle either way.
 
+A new source, Reduce glare and the perspective switch are one undo step each, for all files they were set for (#171).
+The step of a source that detects again keeps the file's prints with their own undo history and detected boundaries:
+Undo puts them back and stops a detection that is still running or asking, Redo brings the new ones again. What is no
+undo step of a print (ratings, labels, exports, relinks) stays as it is now on the prints that both have.
+
 ## Reflected light
 A glossy print photographed under a lamp or a window reflects light into the camera. The reflection adds to the picture
 in linear light: `seen = picture + light`. `GlareMap` (`fk/glare.hpp`) estimates `light` for one picture area, assuming

@@ -922,6 +922,7 @@ void AppController::resetProjectRuntime() {
     recoveryWritten_.clear(); // the previous document's snapshot stays for the next session (a crash)
     openJobs_.clear();
     detectJobs_.clear();
+    detectRuns_.clear();
     detailJobs_.clear();
     compositeInputs_.clear();
     diskThumbs_.clear();
@@ -2787,12 +2788,9 @@ bool AppController::removeScan(const QString& scanId) {
         std::find_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; });
     if (pos == v.end()) return false;
     // F17 H4: kept so that Undo can put it back with its prints, history and detected boundaries
-    RemovedScan gone{*pos, static_cast<size_t>(pos - v.begin()), projectGen_, {}, {}};
-    for (const auto& it : pos->items) {
-        if (auto u = undo_.find(it.itemId); u != undo_.end()) gone.undo[it.itemId] = u->second;
-        if (auto dd = detected_.find(it.itemId); dd != detected_.end()) gone.detected[it.itemId] = dd->second;
+    RemovedScan gone{keepScan(*pos), static_cast<size_t>(pos - v.begin()), projectGen_};
+    for (const auto& it : pos->items)
         invalidateItem(it.itemId);
-    }
     const QString name = QFileInfo(toQ(pos->path)).fileName();
     ++scanGen_[id];
     forgetScanCaches(id);
@@ -2821,6 +2819,15 @@ bool AppController::removeScan(const QString& scanId) {
     return true;
 }
 
+AppController::KeptScan AppController::keepScan(const fk::ScanRecord& scan) const {
+    KeptScan kept{scan, {}, {}};
+    for (const auto& it : scan.items) {
+        if (auto u = undo_.find(it.itemId); u != undo_.end()) kept.undo[it.itemId] = u->second;
+        if (auto dd = detected_.find(it.itemId); dd != detected_.end()) kept.detected[it.itemId] = dd->second;
+    }
+    return kept;
+}
+
 bool AppController::canUndoRemoveScan() const {
     return !readOnly_ && std::any_of(removedScans_.begin(), removedScans_.end(),
                                      [&](const RemovedScan& r) { return r.project == projectGen_; });
@@ -2835,24 +2842,24 @@ bool AppController::undoRemoveScan() {
     if (removedScans_.empty()) return false;
     RemovedScan r = std::move(removedScans_.back());
     removedScans_.pop_back();
-    const std::string id = r.scan.scanId;
-    const QString name = QFileInfo(toQ(r.scan.path)).fileName();
+    const std::string id = r.kept.scan.scanId;
+    const QString name = QFileInfo(toQ(r.kept.scan.path)).fileName();
     if (findScan(id) || std::any_of(project_.scans.begin(), project_.scans.end(),
-                                    [&](const fk::ScanRecord& s) { return s.path == r.scan.path; })) {
+                                    [&](const fk::ScanRecord& s) { return s.path == r.kept.scan.path; })) {
         notify(tr("%1 is in the project again already.").arg(name), QStringLiteral("warning"));
         return false;
     }
     auto& v = project_.scans;
-    v.insert(v.begin() + static_cast<std::ptrdiff_t>(std::min(r.position, v.size())), r.scan);
-    for (auto& [itemId, u] : r.undo)
+    v.insert(v.begin() + static_cast<std::ptrdiff_t>(std::min(r.position, v.size())), r.kept.scan);
+    for (auto& [itemId, u] : r.kept.undo)
         undo_[itemId] = std::move(u);
-    for (auto& [itemId, dd] : r.detected)
+    for (auto& [itemId, dd] : r.kept.detected)
         detected_[itemId] = std::move(dd);
     ++scanGen_[id];
-    rt_[id].state = r.scan.missing   ? QStringLiteral("missing")
-                    : r.scan.changed ? QStringLiteral("changed")
-                                     : QStringLiteral("pending");
-    if (r.scan.changed) rt_[id].error = scanChangeText(r.scan.changeReason);
+    rt_[id].state = r.kept.scan.missing   ? QStringLiteral("missing")
+                    : r.kept.scan.changed ? QStringLiteral("changed")
+                                          : QStringLiteral("pending");
+    if (r.kept.scan.changed) rt_[id].error = scanChangeText(r.kept.scan.changeReason);
     dirty_ = true;
     if (recoveryTimer_) recoveryTimer_->start();
     rebuildModels();
@@ -2922,6 +2929,9 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     if (pendingRedetect_.erase(scanId)) Q_EMIT redetectReviewChanged(); // a newer detection replaces it
+    const quint64 run = ++detectRunCount_;
+    detectRuns_[scanId] = {run, tmpl, replaceManual, perspective, sourceChanged};
+    if (const auto older = detectJobs_.find(scanId); older != detectJobs_.end()) jobs_->cancel(older->second);
     rt_[scanId].state = QStringLiteral("detecting");
     rebuildModels();
     const std::string path = s->path;
@@ -3040,9 +3050,12 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             res->det = std::move(*det);
             res->ok = true;
         },
-        [this, res, scanId, snap, replaceManual, sourceChanged](const JobOutcome& o) -> JobDone {
+        [this, res, scanId, snap, run, replaceManual, sourceChanged](const JobOutcome& o) -> JobDone {
             fk::ScanRecord* s = findScan(scanId);
             if (!s || !sameProject(snap)) return JobApply::outdated; // scan removed or project replaced
+            const auto latest = detectRuns_.find(scanId);
+            if (latest == detectRuns_.end() || latest->second.number != run) return JobApply::outdated;
+            detectRuns_.erase(latest);
             detectJobs_.erase(scanId);
             ScanRuntime& r = rt_[scanId];
             if (o.cancelled) {
@@ -3097,20 +3110,21 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                                             projectGen_,
                                             plan.removedIds,
                                             plan.removedData,
-                                            static_cast<int>(res->det.items.size())};
+                                            static_cast<int>(res->det.items.size()),
+                                            sourceChanged};
                 r.state = QStringLiteral("ready");
                 rebuildModels();
                 Q_EMIT redetectReviewChanged();
                 return JobApply::applied;
             }
-            applyDetection(scanId, *res, opt);
+            applyDetection(scanId, *res, opt, sourceChanged);
             return JobApply::applied;
         },
         scanWorkBytes(*s), priority);
 }
 
 void AppController::applyDetection(const std::string& scanId, const DetectResult& res,
-                                   const fk::RedetectOptions& o) {
+                                   const fk::RedetectOptions& o, bool sourceChanged) {
     fk::ScanRecord* s = findScan(scanId);
     if (!s) return;
     ScanRuntime& r = rt_[scanId];
@@ -3139,12 +3153,13 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         const fk::DetectedItem& d = res.det.items[pair.foundIndex];
         detected_[was.itemId] = {d.outer, d.inner};
         if (!changed.count(was.itemId)) continue;
+        invalidateItem(was.itemId);
+        if (sourceChanged) continue; // #171: the step of the new source holds the prints of before
         auto& u = undo_[was.itemId];
         u.undo.push_back(snap(was));
         u.undo.back().seq = undoGroup_;
         if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
         u.redo.clear();
-        invalidateItem(was.itemId);
     }
     // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise), in mm when
     // the DPI is reliable
@@ -3211,7 +3226,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         for (auto& it : s->items) {
             if (!it.perspective && it.outerSource == fk::BoundarySource::manual &&
                 fk::perspectiveAngle(it.outer.quad) >= fk::kTiltedPrintAngle) {
-                pushUndo(it);
+                if (!sourceChanged) pushUndo(it);
                 it.perspective = true;
                 invalidateItem(it.itemId);
             }
@@ -3335,7 +3350,7 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
                QStringLiteral("warning"));
         return;
     }
-    applyDetection(id, *pr.result, o);
+    applyDetection(id, *pr.result, o, pr.sourceChanged);
 }
 
 void AppController::loadPreview(const std::string& scanId, int priority, bool forDisplay) {
@@ -3525,6 +3540,41 @@ void AppController::selectScan(const QString& scanId) {
     Q_EMIT scanImageChanged(scanId);
 }
 
+void AppController::selectScanInList(const QString& scanId, bool extend, bool toggle) {
+    const std::string id = toStd(scanId);
+    if (!findScan(id)) return;
+    std::vector<std::string> chosen;
+    QString current = scanId;
+    if (extend && !curScan_.empty()) {
+        bool inside = false;
+        for (const auto& s : project_.scans) {
+            const bool end = s.scanId == id || s.scanId == curScan_;
+            if (inside || end) chosen.push_back(s.scanId);
+            if (end) inside = !inside && id != curScan_;
+        }
+    } else if (toggle) {
+        for (const QString& s : selectedScanIds())
+            chosen.push_back(toStd(s));
+        const auto at = std::find(chosen.begin(), chosen.end(), id);
+        if (at == chosen.end())
+            chosen.push_back(id);
+        else if (chosen.size() > 1) {
+            chosen.erase(at);
+            current = id == curScan_ ? toQ(chosen.back()) : toQ(curScan_);
+        }
+    }
+    selectScan(current); // one alone
+    if (chosen.size() < 2) return;
+    scanSelection_ = std::move(chosen);
+    selection_.clear();
+    for (const auto& s : project_.scans)
+        if (std::find(scanSelection_.begin(), scanSelection_.end(), s.scanId) != scanSelection_.end())
+            for (const auto& it : s.items)
+                selection_.push_back(it.itemId);
+    rebuildModels();
+    Q_EMIT selectionChanged();
+}
+
 void AppController::reprioritiseOnScreen(const std::string& before) {
     if (before == curScan_) return;
     // audit-perf #3: the scan left behind no longer goes first; an opening only the canvas wanted stops
@@ -3595,6 +3645,7 @@ void AppController::selectAllItems() {
         return;
     }
     selection_.clear();
+    scanSelection_.clear();
     for (const auto& s : project_.scans)
         for (const auto& it : s.items)
             selection_.push_back(it.itemId);
@@ -3683,11 +3734,28 @@ void AppController::stepItems(quint64 seq, bool forward) {
             scans.insert(s.scanId);
             ids.push_back(it.itemId);
         }
+    if (ids.empty()) return;
     for (const auto& id : scans)
         refreshItemThumbs(id);
     touch(false);
     for (const auto& id : ids)
         Q_EMIT geometryChanged(toQ(id));
+}
+
+void AppController::stepAll(quint64 seq, bool forward) {
+    for (auto& s : project_.scans) {
+        const auto f = scanUndo_.find(s.scanId);
+        if (f == scanUndo_.end()) continue;
+        auto& from = forward ? f->second.redo : f->second.undo;
+        auto& to = forward ? f->second.undo : f->second.redo;
+        if (from.empty() || from.back().seq != seq) continue; // changed since: that step comes first
+        const ScanStep step = std::move(from.back());
+        from.pop_back();
+        to.push_back(stepOf(s, step.prints != nullptr));
+        to.back().seq = seq;
+        restoreScan(s, step);
+    }
+    stepItems(seq, forward);
 }
 
 bool AppController::canUndo() const {
@@ -3759,16 +3827,7 @@ void AppController::undo() {
         libraryRedo_.push_back(std::move(step));
         return;
     }
-    if (ss > si) {
-        auto& u = us->second;
-        u.redo.push_back({sc->rotation, sc->glareMarks, ss});
-        const ScanStep step = std::move(u.undo.back());
-        u.undo.pop_back();
-        restoreScan(*sc, step);
-        return;
-    }
-    if (si == 0) return;
-    stepItems(si, false);
+    if (const quint64 newest = std::max(si, ss)) stepAll(newest, false);
 }
 
 void AppController::redo() {
@@ -3789,30 +3848,107 @@ void AppController::redo() {
         libraryUndo_.push_back(std::move(step));
         return;
     }
-    if (ss < si) {
-        auto& u = us->second;
-        u.undo.push_back({sc->rotation, sc->glareMarks, ss});
-        const ScanStep step = std::move(u.redo.back());
-        u.redo.pop_back();
-        restoreScan(*sc, step);
-        return;
-    }
-    if (si == none) return;
-    stepItems(si, true);
+    if (const quint64 oldest = std::min(si, ss); oldest != none) stepAll(oldest, true);
 }
 
-void AppController::pushScanUndo(const fk::ScanRecord& scan) {
+AppController::ScanStep AppController::stepOf(const fk::ScanRecord& scan, bool withPrints) const {
+    ScanStep step{scan.rotation,    scan.glareMarks,         0,       scan.captureSource,
+                  scan.reduceGlare, scan.correctPerspective, nullptr, std::nullopt};
+    if (!withPrints) return step;
+    step.prints = std::make_shared<const KeptScan>(keepScan(scan));
+    if (const auto run = detectRuns_.find(scan.scanId); run != detectRuns_.end()) step.run = run->second;
+    return step;
+}
+
+void AppController::pushScanUndo(const fk::ScanRecord& scan, bool withPrints) {
     auto& u = scanUndo_[scan.scanId];
-    u.undo.push_back({scan.rotation, scan.glareMarks, ++undoSeq_});
+    u.undo.push_back(stepOf(scan, withPrints));
+    u.undo.back().seq = undoGroup_ ? undoGroup_ : ++undoSeq_;
     if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
     u.redo.clear();
 }
 
 void AppController::restoreScan(fk::ScanRecord& scan, const ScanStep& step) {
+    const std::string id = scan.scanId;
     if (scan.glareMarks != step.glareMarks) setGlareMarks(scan, step.glareMarks);
+    const bool sourceStep = scan.captureSource != step.captureSource ||
+                            scan.reduceGlare != step.reduceGlare ||
+                            scan.correctPerspective != step.correctPerspective;
+    scan.captureSource = step.captureSource;
+    scan.reduceGlare = step.reduceGlare;
+    scan.correctPerspective = step.correctPerspective;
+    if (step.prints) putPrintsBack(scan, step);
+    if (sourceStep || step.prints) {
+        touch(false);
+        refreshGlare(id);
+    }
     if (scan.rotation == step.rotation) return;
     scan.rotation = step.rotation;
-    afterScanRotation(scan.scanId);
+    afterScanRotation(id);
+}
+
+void AppController::putPrintsBack(fk::ScanRecord& scan, const ScanStep& step) {
+    const std::string id = scan.scanId;
+    const KeptScan& kept = *step.prints;
+    // a detection of the source taken back must not arrive any more, nor be asked about
+    detectRuns_.erase(id);
+    if (const auto job = detectJobs_.find(id); job != detectJobs_.end()) {
+        const int running = job->second;
+        detectJobs_.erase(job);
+        jobs_->cancel(running);
+        if (rt_[id].state == QLatin1String("detecting")) rt_[id].state = QStringLiteral("ready");
+    }
+    if (pendingRedetect_.erase(id)) Q_EMIT redetectReviewChanged();
+
+    std::vector<fk::ItemRecord> now = std::move(scan.items);
+    scan.items = kept.scan.items;
+    for (auto& it : scan.items) {
+        const auto was = std::find_if(now.begin(), now.end(),
+                                      [&](const fk::ItemRecord& n) { return n.itemId == it.itemId; });
+        if (was == now.end()) continue;
+        // what is no undo step of the print stays as it is now: rating, labels, exports, relinks
+        fk::ItemRecord back = std::move(*was);
+        back.cornerRadiusPx = it.cornerRadiusPx;
+        back.detectedOuter = it.detectedOuter;
+        back.detectedInner = it.detectedInner;
+        back.filmType = it.filmType;
+        back.confidence = it.confidence;
+        back.outerConfidence = it.outerConfidence;
+        back.innerConfidence = it.innerConfidence;
+        back.reasons = it.reasons;
+        restore(back, snap(it));
+        it = std::move(back);
+    }
+    for (const auto& n : now) {
+        invalidateItem(n.itemId);
+        undo_.erase(n.itemId);
+        detected_.erase(n.itemId);
+    }
+    for (const auto& it : scan.items)
+        invalidateItem(it.itemId);
+    for (const auto& [itemId, u] : kept.undo)
+        undo_[itemId] = u;
+    for (const auto& [itemId, dd] : kept.detected)
+        detected_[itemId] = dd;
+    scan.dpiUsed = kept.scan.dpiUsed;
+    scan.warnings = kept.scan.warnings;
+    fk::updateCountWarning(scan); // the count setting may have changed since
+    ++scanGen_[id];
+    selection_.erase(std::remove_if(selection_.begin(), selection_.end(),
+                                    [&](const std::string& i) { return item(i) == nullptr; }),
+                     selection_.end());
+    if (curScan_ == id && item(curItem_) == nullptr) {
+        curItem_ = scan.items.empty() ? std::string() : scan.items.front().itemId;
+        if (selection_.empty() && !curItem_.empty()) selection_.push_back(curItem_);
+    }
+    refreshItemThumbs(id);
+    if (step.run && !scan.missing && !scan.changed)
+        startDetect(id, step.run->tmpl, step.run->replaceManual, step.run->perspective,
+                    step.run->sourceChanged);
+    rebuildModels();
+    Q_EMIT selectionChanged();
+    Q_EMIT currentChanged();
+    Q_EMIT scanImageChanged(toQ(id));
 }
 
 void AppController::rotateScan(const QString& scanId, int delta) {
@@ -4175,11 +4311,14 @@ void AppController::setCaptureSource(const QStringList& scanIds, const QString& 
     if (!known.contains(source)) return;
     std::vector<std::string> detect;
     bool changed = false;
+    const OneUndoStep step(*this);
     for (const QString& id : scanIds) {
         fk::ScanRecord* s = findScan(toStd(id));
         if (!s || toQ(s->captureSource) == source) continue;
         const bool phone = source == QLatin1String("phone");
-        if ((phone || s->captureSource == "phone") && !s->missing && !s->changed) detect.push_back(s->scanId);
+        const bool again = (phone || s->captureSource == "phone") && !s->missing && !s->changed;
+        if (again) detect.push_back(s->scanId);
+        pushScanUndo(*s, again);
         s->captureSource = toStd(source);
         if (phone) s->correctPerspective = true;
         changed = true;
@@ -4199,8 +4338,11 @@ void AppController::setPhonePerspective(const QStringList& scanIds, bool correct
     for (const QString& id : scanIds) {
         fk::ScanRecord* s = findScan(toStd(id));
         if (!s || s->captureSource != "phone") continue;
-        changed = changed || s->correctPerspective != corrected;
-        s->correctPerspective = corrected;
+        if (s->correctPerspective != corrected) {
+            pushScanUndo(*s);
+            s->correctPerspective = corrected;
+            changed = true;
+        }
         for (auto& it : s->items) {
             const bool want = corrected && fk::perspectiveAngle(it.outer.quad) >= fk::kTiltedPrintAngle;
             if (it.perspective == want) continue;
@@ -4216,10 +4358,12 @@ void AppController::setPhonePerspective(const QStringList& scanIds, bool correct
 void AppController::setReduceGlare(const QStringList& scanIds, bool on) {
     if (!canEdit()) return;
     bool changed = false;
+    const OneUndoStep step(*this);
     for (const QString& id : scanIds) {
         fk::ScanRecord* s = findScan(toStd(id));
         if (!s || s->reduceGlare == on || (s->captureSource != "copy" && s->captureSource != "phone"))
             continue;
+        pushScanUndo(*s);
         s->reduceGlare = on;
         changed = true;
     }
@@ -4280,6 +4424,13 @@ QStringList AppController::libraryScanIds(const QString& scope) const {
 }
 
 QStringList AppController::selectedScanIds() const {
+    if (std::find(scanSelection_.begin(), scanSelection_.end(), curScan_) != scanSelection_.end()) {
+        QStringList chosen; // whole files were chosen, perhaps without prints
+        for (const auto& s : project_.scans)
+            if (std::find(scanSelection_.begin(), scanSelection_.end(), s.scanId) != scanSelection_.end())
+                chosen << toQ(s.scanId);
+        return chosen;
+    }
     QStringList out = scansOf(selectedItemIds());
     if (!curScan_.empty() && !out.contains(toQ(curScan_))) out = QStringList{toQ(curScan_)};
     return out;
@@ -4362,6 +4513,7 @@ void AppController::rebuildModels() {
     std::vector<ScanRow> srows;
     std::vector<ItemRow> irows;
     srows.reserve(project_.scans.size());
+    const QStringList chosenScans = selectedScanIds();
     const std::unordered_set<std::string> selected(selection_.begin(), selection_.end());
     for (const auto& s : project_.scans) {
         const ScanRuntime* r = nullptr;
@@ -4384,6 +4536,7 @@ void AppController::rebuildModels() {
         for (const auto& it : s.items)
             if (needsReview(it) && !it.excluded) ++row.needReview;
         row.current = s.scanId == curScan_;
+        row.selected = row.current || chosenScans.contains(row.scanId);
         for (const auto& it : s.items) {
             ItemRow ir;
             ir.itemId = toQ(it.itemId);

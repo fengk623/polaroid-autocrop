@@ -115,6 +115,7 @@ Rectangle {
                             required property int itemCount
                             required property int needReview
                             required property bool current
+                            required property bool selected
                             // audit-perf #3: a project opens its scans when shown; the row asks for its thumbnail
                             // only while it is on screen: the edit workspace's views stay alive behind the library (U020)
                             Component.onCompleted: if (visible) App.libraryRequestThumb(scanId)
@@ -123,9 +124,17 @@ Rectangle {
                             height: 52
                             hoverEnabled: true
                             Accessible.name: name
-                            onClicked: App.selectScan(scanId)
+                            onClicked: App.selectScan(scanId) // the keyboard; the mouse: below, with its modifiers (#161)
+                            MouseArea {
+                                objectName: "scanRowMouse"
+                                anchors.fill: parent
+                                anchors.rightMargin: row.hovered && !App.readOnly ? 28 : 0 // the remove button
+                                z: 1
+                                onClicked: (m) => App.selectScanInList(row.scanId, (m.modifiers & Qt.ShiftModifier) !== 0,
+                                                                       (m.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0)
+                            }
                             background: Rectangle {
-                                color: row.current ? Theme.selectionFill : (row.hovered ? Theme.hoverOverlay : "transparent")
+                                color: row.selected ? Theme.selectionFill : (row.hovered ? Theme.hoverOverlay : "transparent")
                                 Rectangle { visible: row.current; width: 3; height: parent.height; color: Theme.accent }
                             }
                             contentItem: RowLayout {

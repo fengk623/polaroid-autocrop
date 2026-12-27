@@ -268,6 +268,9 @@ class AppController : public QObject {
 
     // ---- selection ----
     Q_INVOKABLE void selectScan(const QString& scanId);
+    /// #161: a click in the Edit workspace's list of scans. `extend`: the scans from the current one to this;
+    /// `toggle`: this one more or less. All prints of the chosen scans are selected.
+    Q_INVOKABLE void selectScanInList(const QString& scanId, bool extend, bool toggle);
     Q_INVOKABLE void selectItem(const QString& itemId, bool extend = false, bool toggle = false);
     Q_INVOKABLE void selectAllItems();
     Q_INVOKABLE void stepItem(int delta);
@@ -548,12 +551,32 @@ class AppController : public QObject {
     struct UndoState {
         std::vector<Snapshot> undo, redo;
     };
-    /// Whole-scan steps (UX-04 the view rotation, the marked reflections), ordered with the prints' steps by
-    /// `seq`.
+    /// A scan with its prints, their undo history and their detected boundaries, kept to be put back.
+    struct KeptScan {
+        fk::ScanRecord scan;
+        std::map<std::string, UndoState> undo;
+        std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected;
+    };
+    KeptScan keepScan(const fk::ScanRecord& scan) const;
+    /// What startDetect was asked for, while that detection is waiting or running.
+    struct DetectRun {
+        quint64 number = 0; ///< only the latest run of a scan is applied
+        std::shared_ptr<fk::Template> tmpl;
+        bool replaceManual = false, perspective = false, sourceChanged = false;
+    };
+    std::map<std::string, DetectRun> detectRuns_;
+    quint64 detectRunCount_ = 0;
+    /// Whole-scan steps (UX-04 the view rotation, the marked reflections, RFC-0019 the photo source and its
+    /// switches), ordered with the prints' steps by `seq`.
     struct ScanStep {
         int rotation = 0;
         fk::GlareMarks glareMarks;
         quint64 seq = 0;
+        std::string captureSource;
+        bool reduceGlare = false, correctPerspective = true;
+        /// #171: a new source has the prints detected again; Undo puts those of before back
+        std::shared_ptr<const KeptScan> prints;
+        std::optional<DetectRun> run; ///< with `prints`: the detection that was still to be done
     };
     struct ScanUndo {
         std::vector<ScanStep> undo, redo;
@@ -581,6 +604,8 @@ class AppController : public QObject {
     };
     /// Undo or redo of the item steps numbered `seq`: every print whose latest step has that number.
     void stepItems(quint64 seq, bool forward);
+    /// Undo or redo of everything numbered `seq`: scans and prints.
+    void stepAll(quint64 seq, bool forward);
     Snapshot snap(const fk::ItemRecord& it) const;
     void restore(fk::ItemRecord& it, const Snapshot& s);
     void rebuildModels();
@@ -603,10 +628,13 @@ class AppController : public QObject {
         std::vector<std::string> removedIds; ///< what the user is asked about
         fk::ItemDataSummary removedData;
         int found = 0;
+        bool sourceChanged = false;
     };
     std::map<std::string, PendingRedetect> pendingRedetect_;
     /// Applies a finished detection to the scan's prints (mergeRedetection) and updates scan and runtime.
-    void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o);
+    /// `sourceChanged`: it belongs to the undo step of the new photo source, so the prints get none.
+    void applyDetection(const std::string& scanId, const DetectResult& res, const fk::RedetectOptions& o,
+                        bool sourceChanged = false);
     QString dataLossText(const fk::ItemDataSummary& d) const;
     /// F17 M12: names the prints of `itemIds` whose scan file is missing (an error notice); returns how many.
     /// What an export found out only while writing, told once for all its prints.
@@ -614,11 +642,9 @@ class AppController : public QObject {
     int reportMissingScans(const std::vector<std::string>& itemIds);
     // ---- F17 H4: undo of a removed scan ----
     struct RemovedScan {
-        fk::ScanRecord scan;
+        KeptScan kept;
         size_t position = 0;
         quint64 project = 0;
-        std::map<std::string, UndoState> undo;
-        std::map<std::string, std::pair<fk::Shape, fk::Shape>> detected;
     };
     std::vector<RemovedScan> removedScans_;
     QElapsedTimer readOnlyNotice_;
@@ -674,7 +700,7 @@ class AppController : public QObject {
     bool dirty_ = false, readOnly_ = false;
     std::string curScan_, curItem_;
     std::vector<std::string> selection_;
-    /// #161: several scans selected in the library's scans view; counts only while curScan_ is among them.
+    /// #161: several scans selected in a list of scans; counts only while curScan_ is among them.
     std::vector<std::string> scanSelection_;
     std::map<std::string, ScanRuntime> rt_;
     std::map<std::string, UndoState> undo_;
@@ -708,7 +734,9 @@ class AppController : public QObject {
     /// (manual order, edit time and count) is left as it is now.
     void applyLibraryStep(const LibraryStep& step, bool forward);
     void afterScanRotation(const std::string& scanId);
-    void pushScanUndo(const fk::ScanRecord& scan);
+    ScanStep stepOf(const fk::ScanRecord& scan, bool withPrints) const;
+    void pushScanUndo(const fk::ScanRecord& scan, bool withPrints = false);
+    void putPrintsBack(fk::ScanRecord& scan, const ScanStep& step);
     void restoreScan(fk::ScanRecord& scan, const ScanStep& step);
     void setGlareMarks(fk::ScanRecord& scan, fk::GlareMarks marks);
     void refreshScanColors(const std::string& onlyScan); ///< F12: untagged scans read again ("" = all)

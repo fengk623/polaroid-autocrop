@@ -32,17 +32,19 @@ QVariant ScanListModel::data(const QModelIndex& index, int role) const {
         return r.needReview;
     case CurrentRole:
         return r.current;
+    case SelectedRole:
+        return r.selected;
     default:
         return {};
     }
 }
 
 QHash<int, QByteArray> ScanListModel::roleNames() const {
-    return {{ScanIdRole, "scanId"},  {NameRole, "name"},           {PathRole, "path"},
-            {SizeRole, "sizeText"},  {DepthRole, "depthText"},     {IccRole, "iccText"},
-            {DpiRole, "dpiText"},    {StateRole, "state"},         {ErrorRole, "error"},
-            {ThumbRole, "thumb"},    {ItemCountRole, "itemCount"}, {NeedReviewRole, "needReview"},
-            {CurrentRole, "current"}};
+    return {{ScanIdRole, "scanId"},   {NameRole, "name"},           {PathRole, "path"},
+            {SizeRole, "sizeText"},   {DepthRole, "depthText"},     {IccRole, "iccText"},
+            {DpiRole, "dpiText"},     {StateRole, "state"},         {ErrorRole, "error"},
+            {ThumbRole, "thumb"},     {ItemCountRole, "itemCount"}, {NeedReviewRole, "needReview"},
+            {CurrentRole, "current"}, {SelectedRole, "selected"}};
 }
 
 void ScanListModel::setRows(std::vector<ScanRow> rows) {

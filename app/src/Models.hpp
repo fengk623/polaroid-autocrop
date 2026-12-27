@@ -14,7 +14,7 @@ struct ScanRow {
     QString scanId, name, path, sizeText, depthText, iccText, dpiText, state, error, thumb;
     int itemCount = 0;
     int needReview = 0;
-    bool current = false;
+    bool current = false, selected = false;
     friend bool operator==(const ScanRow&, const ScanRow&) = default;
 };
 
@@ -46,7 +46,8 @@ class ScanListModel : public QAbstractListModel {
         ThumbRole,
         ItemCountRole,
         NeedReviewRole,
-        CurrentRole
+        CurrentRole,
+        SelectedRole
     };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(rows_.size()); }

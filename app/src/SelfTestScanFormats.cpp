@@ -421,7 +421,7 @@ void SelfTest::runCaptureSource() {
     app_->undo();
     check(
         QStringLiteral("SOURCE the perspective switch of a phone photo acts on its prints and can be undone"),
-        off && on && !scan().items.front().perspective);
+        off && on && !scan().items.front().perspective && !scan().correctPerspective);
 
     // #147: the same scan, cut off between the outline and the picture of its leftmost print: the outline
     // the film type gives such a card can be edited with the Outer tool only
@@ -470,6 +470,29 @@ void SelfTest::runCaptureSource() {
             return std::any_of(scan().items.begin(), scan().items.end(),
                                [&](const fk::ItemRecord& it) { return it.itemId == wrong; });
         };
+        const auto kept = boundaries();
+        app_->setCaptureSource(file, QStringLiteral("phone"));
+        settle();
+        const auto found = boundaries();
+        app_->undo();
+        settle();
+        const bool back = scan().captureSource.empty() && boundaries() == kept && still();
+        app_->redo();
+        settle();
+        const bool again = scan().captureSource == "phone" && boundaries() == found && !still();
+        app_->undo();
+        app_->redo(); // and before anything else could run
+        app_->undo();
+        app_->setCaptureSource(file, QStringLiteral("phone"));
+        app_->undo(); // while the new detection waits
+        settle();
+        check(QStringLiteral("#171 one Undo takes a new photo source back with the prints it replaced"),
+              back && again && scan().captureSource.empty() && boundaries() == kept && still(),
+              QStringLiteral("back %1, again %2, source '%3', %4 prints")
+                  .arg(back)
+                  .arg(again)
+                  .arg(toQ(scan().captureSource))
+                  .arg(scan().items.size()));
         app_->setCaptureSource(file, QStringLiteral("phone"));
         settle();
         const bool replaced = app_->redetectReview().isEmpty() && !still() && !scan().items.empty();

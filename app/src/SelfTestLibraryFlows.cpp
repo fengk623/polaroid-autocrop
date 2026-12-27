@@ -19,6 +19,10 @@
 #include <QQuickWindow>
 #include <QUrl>
 
+#include <algorithm>
+#include <functional>
+#include <vector>
+
 namespace fkapp {
 
 namespace {
@@ -398,6 +402,20 @@ void SelfTest::runLibraryFlows() {
         settle();
         const bool together = sourceOf(f.at(0)) == QLatin1String("copy") && sourceOf(f.at(1)).isEmpty() &&
                               sourceOf(f.at(2)) == QLatin1String("copy");
+        const auto glareOf = [&](const QString& id) {
+            return app_->libraryInfo(id).value(QStringLiteral("reduceGlare")).toBool();
+        };
+        app_->setReduceGlare({f.at(0), f.at(2)}, true);
+        const bool both = glareOf(f.at(0)) && glareOf(f.at(2)) && app_->canUndo();
+        app_->undo();
+        const bool glareBack = !glareOf(f.at(0)) && !glareOf(f.at(2)) && sourceOf(f.at(0)) == "copy";
+        app_->undo();
+        const bool sourceBack = sourceOf(f.at(0)).isEmpty() && sourceOf(f.at(2)).isEmpty();
+        app_->redo();
+        check(
+            QStringLiteral("#171 one Undo takes back a source or Reduce glare of several files"),
+            both && glareBack && sourceBack && sourceOf(f.at(0)) == "copy" && sourceOf(f.at(2)) == "copy",
+            QStringLiteral("set %1, glare back %2, source back %3").arg(both).arg(glareBack).arg(sourceBack));
         app_->setReduceGlare({f.at(0)}, true);
         app_->selectAllItems();
         settle();
@@ -429,6 +447,45 @@ void SelfTest::runLibraryFlows() {
         const QQuickItem* rail = findItem(QStringLiteral("editSource"));
         check(QStringLiteral("#162 the Edit panel's source controls act on the files of all selected prints"),
               rail && rail->property("scanIds").toStringList().size() == f.size());
+        // #161: clicks with Shift and Ctrl / Cmd in the Edit workspace's list of scans
+        const auto rows = [&] {
+            std::vector<QQuickItem*> out;
+            const std::function<void(QQuickItem*)> look = [&](QQuickItem* at) {
+                if (at->objectName() == QLatin1String("scanRowMouse") && at->isVisible()) out.push_back(at);
+                for (QQuickItem* c : at->childItems())
+                    look(c);
+            };
+            look(window_->contentItem());
+            std::sort(out.begin(), out.end(), [](const QQuickItem* x, const QQuickItem* y) {
+                return x->mapToScene({}).y() < y->mapToScene({}).y();
+            });
+            return out;
+        };
+        const auto click = [&](size_t n, Qt::KeyboardModifiers mods) {
+            const auto r = rows();
+            if (n >= r.size()) return;
+            mouse(r[n], {60, 10}, QEvent::MouseButtonPress, mods);
+            mouse(r[n], {60, 10}, QEvent::MouseButtonRelease, mods);
+            settle();
+        };
+        const auto files = [&] { return rail ? rail->property("scanIds").toStringList().size() : -1; };
+        click(0, Qt::NoModifier);
+        const auto first = files();
+        click(2, Qt::ShiftModifier);
+        const auto upTo = files();
+        click(1, Qt::ControlModifier);
+        const auto less = files();
+        const auto prints = app_->selectedItemIds().size();
+        click(1, Qt::NoModifier);
+        check(QStringLiteral("#161 Shift and Ctrl clicks select several files in the list of scans"),
+              first == 1 && upTo == 3 && less == 2 && prints >= 2 && files() == 1,
+              QStringLiteral("%1 rows; files %2, %3, %4, %5; %6 prints")
+                  .arg(rows().size())
+                  .arg(first)
+                  .arg(upTo)
+                  .arg(less)
+                  .arg(files())
+                  .arg(prints));
         app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
         app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
         settle();
