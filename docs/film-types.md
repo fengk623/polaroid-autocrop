@@ -11,6 +11,14 @@ detection measures every print; a mismatch is reported, never forced.
 | instax_square | Instax Square | 72 × 85.6 | 62 × 62 | quad | ~3 mm | same |
 | instax_wide | Instax Wide (landscape card) | 108 × 86 | 99 × 62 | quad | ~3 mm | same |
 
+Real prints differ from the published picture sizes. Margins measured on scans, as shares of the card's width (left,
+right) and height (top, bottom), which the choice of the film type also accepts (`kMeasuredLayouts`):
+
+| Type | Left | Top | Right | Bottom | Measured on |
+|---|---|---|---|---|---|
+| polaroid_600 | 0.074 | 0.069 | 0.074 | 0.205 | 8 prints of two scans (picture about 75 × 77 mm) |
+| instax_square | 0.076 | 0.096 | 0.077 | 0.186 | 2 prints photographed as camera raw |
+
 Vertical position of the image area (top margin) is not published; priors use top margin = side margin
 + 1.5 mm for Polaroid and = side margin + 2 mm for Instax, with ±45 % search windows. These are assumptions
 marked `"approximate": true` in the JSON and are superseded by measurement.

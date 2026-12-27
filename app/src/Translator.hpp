@@ -12,6 +12,9 @@ namespace fkapp {
 class JsonTranslator : public QTranslator {
   public:
     bool loadJson(const QString& resourcePath);
+    /// #169: the one text of the English interface that differs from Qt's: since macOS 13 the application
+    /// menu says Settings…, Qt says Preferences...
+    void useMacSettingsWord();
     QString translate(const char* context, const char* sourceText, const char* disambiguation = nullptr,
                       int n = -1) const override;
     bool isEmpty() const override { return table_.isEmpty(); }

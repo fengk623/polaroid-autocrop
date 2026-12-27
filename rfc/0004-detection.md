@@ -7,9 +7,11 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    float RGB in [0,1] of the encoded values (grey replicated).
 2. Background model: median of a 2 % border band, then a 2nd-order polynomial surface (L, a, b) fitted to
    background-classified pixels (two iterations) absorbs uneven lighting; σ_bg = MAD of ΔE on background. ΔE up to
-   max(3σ + 3, 6) counts as background; when σ comes out above 0.9, the fit is repeated with 6 at most, and kept when
+   max(3σ + 3, 6) counts as background; when σ comes out above 1.3, the fit is repeated with 6 at most, and kept when
    that shows a calm ground (σ < 1 and < 0.75 of the first): a JPEG's coarse colours otherwise let pale frames on
-   white (ΔE 7 to 9) into the model (#138). Grounds with a real texture stay above 1.1 there.
+   white (ΔE 7 to 9) into the model (#138). Grounds with a real texture stay above 1.1 there. The narrow fit must
+   also be the whole ground: at most 5 % of the scan's border may lie outside it. A sheet under the prints that ends
+   inside the scan is a second level of the ground, not an object.
 3. Distance: CIE76 ΔE in approximate Lab (sRGB assumption only for detection) to the local background.
 4. Hysteresis mask. Strong: ΔE > max(6σ_bg + 3, min(Otsu, 20)), opened (≈ 0.3 mm). Weak:
    ΔE > max(3.5σ_bg + 1.5, 2.5), closed (≈ 0.6 mm) then opened with ≈ 1 mm (frames are ≥ 4 mm wide; dust and
@@ -141,7 +143,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    nearest to those around the picture found: the card's proportions alone (Polaroid 600 0.822, Instax Square
    0.837) depend on the focal length (#145). Without a resolution this is repeated for every print with the
    measured outline and picture: a layout that fits clearly better replaces the film type; two that fit almost
-   equally well give 0.7 at most and `film_type_uncertain`.
+   equally well give 0.7 at most and `film_type_uncertain`. The margins are compared with the published ones and,
+   for Polaroid 600 and Instax Square, with those measured on real prints (`docs/film-types.md`), whichever are nearer.
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
    the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
@@ -210,6 +213,12 @@ merged; it only decides the `count_mismatch` warning.
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
   implies. A reading is kept when all its prints are of that type and more pictures are found, or as many and surer.
+- **A tag that was right after all**: in a JPEG of 150 dpi the first outlines take in the soft shadow around the cards
+  and are 4 to 5 % too large, so the tag was "corrected". When the refined outlines have their cards' size at the tag
+  within 1.2 %, the scan is read once more at the tag, and that reading is kept unless its summed confidence is lower
+  (#168).
+- **Cards of one size**: a print whose picture was not found (`inner_prior_fallback`) gives 0.7 at most and
+  `film_type_uncertain` when another type has a card of its size within 3 % (Polaroid 600 and Instax Wide) (#168).
 - **Grain**: when a print is unsure (below 0.8, or filling the file with its picture out of place) or none is found,
   and half of the neighbouring proxy pixels differ by more than 1 of 255 or the file is at most 1000 px long (JPEG
   blocks do the same, #167), the search runs again on a proxy averaged twice over 3 × 3 pixels (not when the search at

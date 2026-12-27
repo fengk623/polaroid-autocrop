@@ -1069,6 +1069,15 @@
  "LibraryRail": {
   "%1 scans · %2 prints": "スキャン画像 %1 件 · プリント %2 枚"
  },
+ "MAC_APPLICATION_MENU": {
+  "About %1": "%1 について",
+  "Hide %1": "%1 を非表示",
+  "Hide Others": "ほかを非表示",
+  "Preferences...": "設定…",
+  "Quit %1": "%1 を終了",
+  "Services": "サービス",
+  "Show All": "すべてを表示"
+ },
  "QShortcut": {
   "Enter": "Enter",
   "Return": "Return"

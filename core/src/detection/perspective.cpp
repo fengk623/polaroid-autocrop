@@ -467,16 +467,33 @@ LabImage straightened(const LabImage& lab, const Mat3& rectToPhoto, int64_t w, i
     return out;
 }
 
+/// Margins measured on real prints (left, top, right, bottom of the upright card, as shares of its side)
+/// where they differ from the published picture sizes: a Polaroid 600 can show 75 x 77 mm of picture instead
+/// of 79 x 79 (img20260702_0001 and _0003, 8 prints), which by the published sizes alone is nearer to an
+/// Instax Square; an Instax Square's picture sits lower (DSCF7431, DSCF7435).
+struct MeasuredLayout {
+    std::string_view type;
+    std::array<double, 4> margins;
+};
+constexpr std::array<MeasuredLayout, 2> kMeasuredLayouts{
+    {{"polaroid_600", {0.074, 0.069, 0.074, 0.205}}, {"instax_square", {0.076, 0.096, 0.077, 0.186}}}};
+
 /// How far the margins `seen` around a picture (left, top, right, bottom as the card lies, as shares of the
-/// card's side) are from those of a film type turned `turns` quarter turns clockwise, on average.
+/// card's side) are from those of a film type turned `turns` quarter turns clockwise, on average: from the
+/// published or the measured ones, whichever are nearer.
 double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4>& seen) {
-    const std::array<double, 4> m{t.imageLeftMm / t.widthMm, t.imageTopMm / t.heightMm,
-                                  (t.widthMm - t.imageLeftMm - t.imageWidthMm) / t.widthMm,
-                                  (t.heightMm - t.imageTopMm - t.imageHeightMm) / t.heightMm};
-    double sum = 0;
-    for (int k = 0; k < 4; ++k)
-        sum += std::abs(seen[static_cast<size_t>(k)] - m[static_cast<size_t>((k + 4 - turns) % 4)]);
-    return sum / 4;
+    const auto from = [&](const std::array<double, 4>& m) {
+        double sum = 0;
+        for (int k = 0; k < 4; ++k)
+            sum += std::abs(seen[static_cast<size_t>(k)] - m[static_cast<size_t>((k + 4 - turns) % 4)]);
+        return sum / 4;
+    };
+    double off = from({t.imageLeftMm / t.widthMm, t.imageTopMm / t.heightMm,
+                       (t.widthMm - t.imageLeftMm - t.imageWidthMm) / t.widthMm,
+                       (t.heightMm - t.imageTopMm - t.imageHeightMm) / t.heightMm});
+    for (const MeasuredLayout& l : kMeasuredLayouts)
+        if (l.type == t.id) off = std::min(off, from(l.margins));
+    return off;
 }
 /// What that weighs against the score of the reading (mm).
 constexpr double kMisplaced = 400;
@@ -916,7 +933,7 @@ void typeByLayout(DetectedItem& it, SizeI photo, double within) {
         it.confidence = 0.7;
         it.reasons.emplace_back("film_type_uncertain");
     }
-    if (type->id == it.filmTypeId || best > within || next < best + 3.0) return;
+    if (type->id == it.filmTypeId || best > within || next < best + (best > 2.0 ? 3.0 : 2.0)) return;
     it.filmTypeId = type->id;
     it.upright = (4 - quarterTurns) % 4;
 }

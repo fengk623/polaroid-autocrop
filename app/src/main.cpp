@@ -7,6 +7,8 @@
 
 #include "fk/version.hpp"
 
+#include <algorithm>
+
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
@@ -132,7 +134,17 @@ int main(int argc, char* argv[]) {
     parser.addOption(scenarioOpt);
     parser.addPositionalArgument(QStringLiteral("files"),
                                  QStringLiteral("Scans (.tif) or a project (.fkproj) to open."));
-    parser.process(app);
+    QStringList arguments = QCoreApplication::arguments();
+#ifdef Q_OS_MACOS
+    // #169: macOS reads "-AppleLanguages '(ja)'" and the like itself (NSUserDefaults); they are no files
+    for (qsizetype i = 1; i < arguments.size();) {
+        if (arguments[i].startsWith(QLatin1String("-Apple")))
+            arguments.remove(i, std::min<qsizetype>(2, arguments.size() - i));
+        else
+            ++i;
+    }
+#endif
+    parser.process(arguments);
     // #125: only now, past --version, --help and a bad option (each exits inside process()), does a session
     // start whose end is tracked
     fkapp::Diagnostics::instance()->beginSession();
@@ -154,6 +166,12 @@ int main(int argc, char* argv[]) {
         QCoreApplication::installTranslator(&translator);
         controller.newProject(); // the empty project was named before the translator existed
     }
+#ifdef Q_OS_MACOS
+    else {
+        translator.useMacSettingsWord();
+        QCoreApplication::installTranslator(&translator);
+    }
+#endif
     // CJK glyph forms of the UI language (骨 / 直 differ between ja, zh_TW and zh_CN). Number and date
     // formats keep following the system. The offscreen self-test on Windows sets its own families above.
     if (!(selfTest && !live)) {

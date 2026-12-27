@@ -120,6 +120,12 @@ void SelfTest::runLanguageTables() {
                        .arg(lang, t.translate("SettingsDialog", "Settings"));
         if (lang != QLatin1String("zh_CN") && t.translate("QShortcut", "Return") != QLatin1String("Return"))
             bad << QStringLiteral("%1: Return → \"%2\"").arg(lang, t.translate("QShortcut", "Return"));
+        // #169: Qt's own items of the application menu on macOS
+        for (const char* item :
+             {"About %1", "Preferences...", "Services", "Hide %1", "Hide Others", "Show All", "Quit %1"})
+            if (const QString own = t.translate("MAC_APPLICATION_MENU", item);
+                own.isEmpty() || own == QLatin1String(item))
+                bad << QStringLiteral("%1: no text for \"%2\"").arg(lang, QLatin1String(item));
     }
     if (!JsonTranslator::tablePath(QStringLiteral("en")).isEmpty()) bad << QStringLiteral("en has a table");
     check(QStringLiteral("F18 A1 the zh_CN, zh_TW and ja tables load and translate; English uses the source"),

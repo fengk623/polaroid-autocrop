@@ -25,6 +25,11 @@ bool JsonTranslator::loadJson(const QString& resourcePath) {
     return !table_.isEmpty();
 }
 
+void JsonTranslator::useMacSettingsWord() {
+    table_.insert(QStringLiteral("MAC_APPLICATION_MENU") + QChar(0x1f) + QStringLiteral("Preferences..."),
+                  QStringLiteral("Settings…"));
+}
+
 QString JsonTranslator::translate(const char* context, const char* sourceText, const char*, int n) const {
     if (!sourceText) return {};
     const QString src = QString::fromUtf8(sourceText);

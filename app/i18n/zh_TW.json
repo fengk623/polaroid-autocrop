@@ -1069,6 +1069,15 @@
  "LibraryRail": {
   "%1 scans · %2 prints": "%1 個掃描檔 · %2 張相片"
  },
+ "MAC_APPLICATION_MENU": {
+  "About %1": "關於 %1",
+  "Hide %1": "隱藏 %1",
+  "Hide Others": "隱藏其他",
+  "Preferences...": "設定…",
+  "Quit %1": "結束 %1",
+  "Services": "服務",
+  "Show All": "顯示全部"
+ },
  "QShortcut": {
   "Enter": "Enter",
   "Return": "Return"

@@ -2354,6 +2354,25 @@ InsideCard cardInsideTheFile(const DetectionResult& d, const ImageInfo& info) {
                : InsideCard::no;
 }
 
+/// #168: whether the scale measured from the first outlines (`dpi_rescaled`) is refuted by the refined ones:
+/// at the tagged resolution these have their cards' size within 1.2 %. In a JPEG of 150 dpi the first
+/// outlines take in the soft shadow around the cards and are 4 to 5 % too large.
+bool tagFitsThePrints(const DetectionResult& r, double dpiTag) {
+    if (std::none_of(r.warnings.begin(), r.warnings.end(),
+                     [](const std::string& w) { return w.rfind("dpi_rescaled", 0) == 0; }))
+        return false;
+    std::vector<double> ratios;
+    for (const DetectedItem& it : r.items) {
+        const FilmType* t = findFilmType(it.filmTypeId);
+        if (!t || it.confidence < 0.5 || it.outer.kind != ShapeKind::quad) continue;
+        const auto& q = it.outer.quad.p;
+        const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                     b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+        ratios.push_back(std::sqrt(a * b / (t->widthMm * t->heightMm)) * 25.4 / dpiTag);
+    }
+    return !ratios.empty() && std::abs(cv::median(ratios) - 1.0) <= 0.012;
+}
+
 Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                         const CancelToken& cancel, const ProgressFn& progress) {
     const ImageInfo& info = src.info();
@@ -2367,6 +2386,11 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
+    if (dpiTagTrusted(info) && params.refine && tagFitsThePrints(*r, info.dpiX)) {
+        auto kept = detectWithDpi(src, proxy, params, cancel, {}, &pre, false, true);
+        if (!kept && kept.error().code == Errc::cancelled) return kept;
+        if (kept && probeScore(*kept) >= probeScore(*r) - 1e-9) r = std::move(kept);
+    }
     // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
     // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
     // a card's size at the old tag), the measured scale is tried as for an untrusted tag.
@@ -3075,7 +3099,29 @@ Result<std::optional<DetectionResult>> atTheOutlinesScale(ImageSource& src, cons
     else
         std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", best->dpiUsed);
     best->warnings.emplace_back(buf);
+    typeAllByLayout(*best, src.info());
     return best;
+}
+
+/// #168: a print whose picture was not found cannot be told from another film type with a card of the same
+/// size (Polaroid 600 88 x 107 mm, Instax Wide 108 x 86 mm): it is not sure of its type.
+void doubtTypesOfOneSize(DetectionResult& r) {
+    const auto sidesOf = [](const FilmType& t) { return std::minmax(t.widthMm, t.heightMm); };
+    for (DetectedItem& it : r.items) {
+        const FilmType* type = findFilmType(it.filmTypeId);
+        if (!type || it.confidence <= 0.7 ||
+            std::find(it.reasons.begin(), it.reasons.end(), "inner_prior_fallback") == it.reasons.end())
+            continue;
+        const auto [w, h] = sidesOf(*type);
+        if (std::none_of(builtinFilmTypes().begin(), builtinFilmTypes().end(), [&](const FilmType& t) {
+                const auto [tw, th] = sidesOf(t);
+                return t.id != type->id && t.innerShape == ShapeKind::quad && std::abs(tw / w - 1.0) < 0.03 &&
+                       std::abs(th / h - 1.0) < 0.03;
+            }))
+            continue;
+        it.confidence = 0.7;
+        it.reasons.emplace_back("film_type_uncertain");
+    }
 }
 
 /// The checks of what the search for upright rectangles found in `proxy`.
@@ -3088,6 +3134,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     auto c = recheckOneCard(src, proxy, params, cancel, r);
     if (!c) return c.error();
     if (*c) r = std::move(**c);
+    doubtTypesOfOneSize(r);
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).
@@ -3379,6 +3426,30 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
 } // namespace
 
 namespace {
+/// Whether the narrow model of the ground leaves out no ground of its own: a sheet under the prints that ends
+/// inside the scan is a second level, which reaches the scan's border; prints hardly do.
+bool isTheWholeGround(const LabImage& lab, const Background& narrow) {
+    int64_t n = 0, left = 0;
+    const double weak = 3.5 * narrow.noise + 1.5;
+    const auto look = [&](int64_t x, int64_t y) {
+        float a[3];
+        narrow.at(x, y, a);
+        const float* p = lab.at(x, y);
+        ++n;
+        if (detail::deltaE(p, a) > weak) ++left;
+    };
+    const int64_t in = std::max<int64_t>(2, std::min(lab.w, lab.h) / 200);
+    for (int64_t x = in; x < lab.w - in; x += 2) {
+        look(x, in);
+        look(x, lab.h - 1 - in);
+    }
+    for (int64_t y = in; y < lab.h - in; y += 2) {
+        look(in, y);
+        look(lab.w - 1 - in, y);
+    }
+    return static_cast<double>(left) <= 0.05 * static_cast<double>(n);
+}
+
 StageA stageA(const Proxy& proxy) {
     StageA a;
     a.lab = detail::toLab(proxy);
@@ -3388,9 +3459,9 @@ StageA stageA(const Proxy& proxy) {
     // taken in and raise the noise further: a JPEG's coarse colours start that (#138). When a narrow range
     // shows a calm ground, that is the ground. A ground with a real texture (wood, cloth, a pattern) stays
     // above 1.1 there.
-    if (a.bg.noise > 0.9)
+    if (a.bg.noise > 1.3)
         if (const Background strict = modelBackground(lab, 6.0);
-            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise)
+            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise && isTheWholeGround(lab, strict))
             a.bg = strict;
     a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
     std::vector<float> sample;
