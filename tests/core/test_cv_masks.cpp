@@ -610,6 +610,40 @@ TEST(CvMasks, ComponentsHoldingASeedAreKeptOnBitsAsBefore) {
     EXPECT_EQ(std::count(m.v.begin(), m.v.end(), uint64_t{0}), static_cast<std::ptrdiff_t>(m.v.size()));
 }
 
+// #179
+TEST(CvMasks, LonePixelsHaveNoSetNeighbour) {
+    std::mt19937 rng(179);
+    int64_t lonely = 0, others = 0;
+    for (const Size& s : kBitSizes)
+        for (int density : {2, 6, 20, 100}) {
+            cv::Mask src(s.w, s.h);
+            for (uint8_t& v : src.v)
+                v = rng() % static_cast<uint32_t>(density) == 0 ? 1 : 0;
+            const auto set = [&](int64_t x, int64_t y) {
+                return x >= 0 && y >= 0 && x < s.w && y < s.h && src.at(x, y) != 0;
+            };
+            const cv::BitMask bits = cv::toBits(src), lone = cv::lonePixels(bits);
+            ASSERT_TRUE(tailsClear(lone));
+            int64_t all = 0;
+            for (int64_t y = 0; y < s.h; ++y)
+                for (int64_t x = 0; x < s.w; ++x) {
+                    int around = 0;
+                    for (int64_t dy = -1; dy <= 1; ++dy)
+                        for (int64_t dx = -1; dx <= 1; ++dx)
+                            around += (dx != 0 || dy != 0) && set(x + dx, y + dy) ? 1 : 0;
+                    ASSERT_EQ(lone.at(x, y), set(x, y) && around == 0)
+                        << s.w << "x" << s.h << " at " << x << "," << y;
+                    all += set(x, y) ? 1 : 0;
+                    (lone.at(x, y) ? lonely : others) += set(x, y) ? 1 : 0;
+                }
+            ASSERT_EQ(cv::countSet(bits), all);
+        }
+    EXPECT_GT(lonely, 1000);
+    EXPECT_GT(others, 1000);
+    const cv::BitMask none = cv::toBits(cv::Mask(0, 0));
+    EXPECT_EQ(cv::countSet(cv::lonePixels(none)), 0);
+}
+
 TEST(CvMasks, TheStepsOfAPassOnBitsAreTheEarlierOnes) {
     // the order of a pass on a mask the size of a proxy: the strong mask opened; the weak one closed, opened
     // wide, its components with a strong pixel kept, closed again, holes filled

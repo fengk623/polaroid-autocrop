@@ -617,6 +617,35 @@ void fillHoles(BitMask& m) {
                 setBits(m.row(y), runs[k].x0, runs[k].x1);
 }
 
+BitMask lonePixels(const BitMask& m) {
+    BitMask lone = m;
+    if (m.words == 0) return lone;
+    const std::vector<uint64_t> empty(static_cast<size_t>(m.words), 0);
+    // the pixels of a row with a set pixel to their left, right or, `own` given, at their own place
+    const auto spread = [&](const uint64_t* row, int64_t i, bool own) {
+        const uint64_t before = i > 0 ? row[i - 1] >> 63 : 0;
+        const uint64_t after = i + 1 < m.words ? row[i + 1] << 63 : 0;
+        return (row[i] << 1) | before | (row[i] >> 1) | after | (own ? row[i] : 0);
+    };
+    for (int64_t y = 0; y < m.h; ++y) {
+        const uint64_t* above = y > 0 ? m.row(y - 1) : empty.data();
+        const uint64_t* below = y + 1 < m.h ? m.row(y + 1) : empty.data();
+        const uint64_t* row = m.row(y);
+        uint64_t* out = lone.row(y);
+        for (int64_t i = 0; i < m.words; ++i)
+            if (row[i])
+                out[i] = row[i] & ~(spread(above, i, true) | spread(row, i, false) | spread(below, i, true));
+    }
+    return lone;
+}
+
+int64_t countSet(const BitMask& m) {
+    int64_t n = 0;
+    for (const uint64_t word : m.v)
+        n += std::popcount(word);
+    return n;
+}
+
 // The runs of set pixels and their joins are the ones of keepComponentsWith(Mask&, const Mask&).
 void keepComponentsWith(BitMask& m, const BitMask& seed) {
     if (seed.w != m.w || seed.h != m.h) { // a seed of another size holds nothing

@@ -260,6 +260,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- Detection (#179): on a dark, slightly noisy ground a scan without a resolution tag lost most of its prints:
+  single noisy pixels joined them to one area, and no resolution gave a card. Of 30 made-up scans of four
+  prints on such a ground (noise 1.5 to 4.3 levels of 255) all prints are found in 28 instead of 16.
 - Detection (#178): in a scan without a usable resolution tag, a resolution that makes some prints sure no
   longer ends the measurement at once when a clean rectangle with a card's shape fits no card at it: a
   resolution that fits that rectangle too, with every print sure, is looked for and taken. A scan 245 mm

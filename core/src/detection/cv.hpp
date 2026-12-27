@@ -99,6 +99,10 @@ void closeMask(BitMask& m, int r);
 void openMask(BitMask& m, int r);
 void fillHoles(BitMask& m);
 void keepComponentsWith(BitMask& m, const BitMask& seed);
+/// #179: the set pixels of `m` without a set pixel among their eight neighbours.
+BitMask lonePixels(const BitMask& m);
+/// The number of set pixels.
+int64_t countSet(const BitMask& m);
 
 /// U092: an image of `w` x `h` pixels with `channels` float values each, averaged over 3 x 3 pixels, twice.
 /// One averaging takes each value with its two neighbours along the row, then the result with its two

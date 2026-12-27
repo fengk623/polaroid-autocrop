@@ -61,6 +61,7 @@ struct Scene {
     /// to the background over `rightShadeMm` (0 = none).
     double rightShadeMm = 0, rightShadeLevel = 0;
     double grain = 0.006; ///< noise of every pixel and channel, from lowest to highest
+    double bellNoise = 0; ///< σ of noise with a normal distribution, as a sensor's, on top of the grain
 };
 
 double pxPerMm(const Scene& s) {
@@ -88,6 +89,12 @@ ImageBuffer render(const Scene& s) {
     auto noise = [&]() {
         rng = rng * 1664525u + 1013904223u;
         return ((rng >> 8) & 0xffff) / 65535.0 - 0.5;
+    };
+    const auto bell = [&]() { // the sum of twelve values from -0.5 to 0.5 has σ 1
+        double sum = 0;
+        for (int i = 0; i < 12; ++i)
+            sum += noise();
+        return sum;
     };
     const double around = std::max({s.bandMm, s.lineMm + s.rampMm, s.rightShadeMm});
     for (int64_t y = 0; y < H; ++y)
@@ -146,9 +153,10 @@ ImageBuffer render(const Scene& s) {
                         acc[i] += col[i] / 16;
                 }
             uint8_t* o = img.row(y) + x * 3;
-            for (int i = 0; i < 3; ++i)
-                o[i] = static_cast<uint8_t>(
-                    std::clamp(std::lround((acc[i] + s.grain * noise()) * 255), 0L, 255L));
+            for (int i = 0; i < 3; ++i) {
+                const double v = acc[i] + s.grain * noise() + (s.bellNoise > 0 ? s.bellNoise * bell() : 0);
+                o[i] = static_cast<uint8_t>(std::clamp(std::lround(v * 255), 0L, 255L));
+            }
         }
     return img;
 }
@@ -3544,6 +3552,52 @@ TEST(Detection, ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen) {
         a.patches = {{{0, 0, 43.2, 68.8}, pale}};
         b.patches = a.patches;
         onlyTheSquare(a, b, "a-square-and-two-blank-small-cards.tif");
+    }
+}
+
+// #179: on a dark ground with a little noise, single pixels above the weak limit lay so close that the
+// closing joined them, and with them all prints, to one area. The quick passes that measure the resolution of
+// a scan without a tag find no card in that area: one print of four was left.
+TEST(Detection, NoisyPixelsOfADarkGroundDoNotJoinThePrints) {
+    TempDir dir;
+    for (const double noise : {0.0063, 0.010}) {
+        Scene s;
+        s.dpi = 300;
+        s.wMm = 216;
+        s.hMm = 245;
+        s.bg = 0.08;
+        s.bellNoise = noise;
+        for (const auto& [cx, cy, angle] : {std::array{56.0, 68.0, 0.5}, std::array{155.0, 68.0, -1.0},
+                                            std::array{52.0, 176.0, 1.5}, std::array{150.0, 176.0, -2.0}}) {
+            Card c;
+            c.w = 72;
+            c.h = 85.6;
+            c.ix = 5;
+            c.iy = 7;
+            c.iw = 62;
+            c.ih = 62;
+            c.angleDeg = angle;
+            c.cx = cx * pxPerMm(s);
+            c.cy = cy * pxPerMm(s);
+            s.cards.push_back(c);
+        }
+        // an Instax Mini among them: only one resolution fits both
+        Card& mini = s.cards[1];
+        mini.w = 54;
+        mini.h = 86;
+        mini.ix = 4;
+        mini.iw = 46;
+        const auto d = detect(writeScene(dir, s, "noisy-ground.tif", -1), 0);
+        EXPECT_NEAR(d.res.dpiUsed, 300, 10) << noise;
+        ASSERT_EQ(d.res.items.size(), 4u) << noise;
+        int squares = 0, minis = 0;
+        for (const DetectedItem& it : d.res.items) {
+            squares += it.filmTypeId == "instax_square" ? 1 : 0;
+            minis += it.filmTypeId == "instax_mini" ? 1 : 0;
+            EXPECT_GE(it.confidence, 0.8) << noise;
+        }
+        EXPECT_EQ(squares, 3) << noise;
+        EXPECT_EQ(minis, 1) << noise;
     }
 }
 

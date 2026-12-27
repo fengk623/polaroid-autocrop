@@ -3885,6 +3885,14 @@ StageA stageA(const Proxy& proxy, const DetectParams& params) {
     // when their cleaned component touches a strong component.
     a.thrWeak = std::min(a.thr, std::max(3.5 * a.bg.noise + 1.5, 2.5));
     cv::bitsAbove(a.dist, a.thr, a.thrWeak, a.strong, a.weak); // U096: as bits at once
+    // #179: on a calm ground whose noise reaches the weak limit now and then, single pixels lie so close that
+    // the closing (0.6 mm, 7 px at 300 dpi) joins them to one area, and that area joins the prints. A single
+    // pixel shows nothing there. A ground that is no even surface (a picture, cloth) keeps its pixels.
+    if (a.bg.noise < 2.2)
+        if (const cv::BitMask lone = cv::lonePixels(a.weak);
+            static_cast<double>(cv::countSet(lone)) > 0.002 * static_cast<double>(lab.w * lab.h))
+            for (size_t i = 0; i < lone.v.size(); ++i)
+                a.weak.v[i] &= ~lone.v[i];
     return a;
 }
 

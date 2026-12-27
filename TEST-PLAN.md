@@ -142,6 +142,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- Single noisy pixels of the ground (#179): `CvMasks.LonePixelsHaveNoSetNeighbour` compares `cv::lonePixels`
+  and `cv::countSet` with a count of the eight neighbours, for all sizes of the bit tests at four densities.
+  `Detection.NoisyPixelsOfADarkGroundDoNotJoinThePrints` writes three Instax Squares and an Instax Mini on dark
+  ground with normally distributed noise (σ 1.6 and 2.6 levels), 300 dpi without a tag: four prints with their
+  types at 0.8 or more (before: one print, or a resolution 13 dpi off).
 - A resolution that leaves a card-shaped rectangle unexplained (U099, #178):
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` writes two Instax Squares and an
   Instax Wide on dark ground, 216 × 245 mm at 300 dpi without a tag: the resolution is 300 to 6 dpi and the
