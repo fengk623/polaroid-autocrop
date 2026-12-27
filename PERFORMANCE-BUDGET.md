@@ -1463,5 +1463,52 @@ gives the same table.
 Seeded errors (39, one at a time, in `average3x3Twice`, `grainy`, `smoothed` and their two calls): 38 turn
 a test red, one does not compile.
 
+### 3.28 The proxy's box sums in whole numbers, without a division a pixel (U093), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-27. Before = f9902c0, after = this unit on it.
+
+`buildProxy` reads the source once and gives every proxy pixel the mean of the `scale` × `scale` source
+pixels it covers. Its loop turned every sample into a double, divided the column by the scale (a 64-bit
+division by a number known only at run time) to find the proxy pixel, and added the sample to that pixel's
+sum. A profile of `img20260702_0001-mosaic.tif` (9692 × 11680, deflate, one thread, 26.15 G instructions)
+has 3.33 G there, 12.7 %; the file's three decodes are 55.7 % (`inflate_fast` 31.8 %, zlib's `adler32`
+10.8 %, libtiff's `horAcc8` 13.1 %) and are not this unit.
+
+`detail::addRowToBoxSums` walks a row proxy pixel by proxy pixel and adds its samples as whole numbers; the
+sums of a proxy row are `uint64_t`. A double held the same whole numbers exactly (a sum is at most
+scale² × 65535), so the quotient and the float made of it are the earlier ones bit for bit.
+
+| alone (`-O3`, best of 5), per source pixel | Before | After |
+| --- | --- | --- |
+| 8-bit RGB, 9692 px wide, scale 5 | 2.64 ns | 0.63 ns |
+| 16-bit RGB, 9692 px wide, scale 5 | 2.63 ns | 0.63 ns |
+| 8-bit RGB, 4032 px wide, scale 2 | 2.62 ns | 0.92 ns |
+| 8-bit RGB, 2550 px wide, scale 1 | 2.63 ns | 1.40 ns |
+| 8-bit grey, 5100 px wide, scale 3 | 2.62 ns | 0.52 ns |
+
+| whole run, best of 7, in turns in one run | Before | After |
+| --- | --- | --- |
+| `img20260702_0001-mosaic.tif` (9692 × 11680, 8-bit, deflate) | 1.48 s | 1.40 s |
+| `corp29/scan_0027.tif` (10205 × 14031, LZW tiles) | 3.33 s | 3.29 s |
+| `polaroid_13.jpg` (4092 × 4972) | 0.98 s | 0.94 s |
+| `phone-hand-1p.jpg`, `phone-wood-3p-a.jpg` (3072 × 4096) | 1.80 s, 1.06 s | 1.74 s, 1.04 s |
+| `corp11/scan_0010.tif` (1701 × 2339), `corp11/scan_0005.tif` (2551 × 3508) | 0.85 s, 0.59 s | 0.83 s, 0.59 s |
+| a 3000 px JPEG of four prints | 0.51 s | 0.50 s |
+
+The detection time is the same in every pair (the proxy is made before it) and so is the peak resident
+memory, within 1 MB. `fkcli` is 64 bytes larger.
+
+Instructions, one thread (callgrind), `img20260702_0001-mosaic.tif`: 26.15 G → 24.58 G; the box sums
+3.33 G → 1.76 G.
+
+Results: the detection JSON apart from the time and memory fields is byte for byte the earlier one, each
+file also run on one thread: 3353 files against f9902c0 (without the option: the 395 files of the format
+list, 273 corpus scans, 105 real scans, 1440 tagged copies, 360 of the margin set, 70 copies of a real scan,
+150 made-up scans on 25 grounds as PNG and JPEG; with `--perspective`: the 395 and 165 photos) and
+714 (the 395, the 70 copies, 100 made-up scans, 72 of the margin set; with
+`--perspective` 77 photos and corpus scans) against 538af80, to which the unit was moved. No file differs.
+
+Seeded errors (26, one at a time, in `addRowToBoxSums` and its use): 24 turn a test red, one does not
+compile, one (the quotient as a product with the inverse) changes no value of the test images.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

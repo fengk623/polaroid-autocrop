@@ -12,6 +12,47 @@
 
 namespace fk {
 
+namespace detail {
+
+namespace {
+template <typename Sample, int Used>
+void addRowOf(const uint8_t* row, int64_t width, int channels, int64_t scale, uint64_t* sums) {
+    const size_t pixelBytes = static_cast<size_t>(channels) * sizeof(Sample);
+    for (int64_t x0 = 0; x0 < width; x0 += scale, sums += 3) {
+        const uint8_t* at = row + static_cast<size_t>(x0) * pixelBytes;
+        uint64_t sum[3] = {0, 0, 0};
+        for (int64_t k = std::min(scale, width - x0); k > 0; --k, at += pixelBytes)
+            for (int c = 0; c < Used; ++c) {
+                Sample v;
+                std::memcpy(&v, at + static_cast<size_t>(c) * sizeof(Sample), sizeof(Sample));
+                sum[c] += v;
+            }
+        sums[0] += sum[0];
+        sums[1] += sum[Used == 1 ? 0 : 1];
+        sums[2] += sum[Used == 1 ? 0 : 2];
+    }
+}
+} // namespace
+
+void addRowToBoxSums(const uint8_t* row, int64_t width, int channels, int bytesPerSample, int64_t scale,
+                     uint64_t* sums) {
+    if (width <= 0 || channels <= 0 || scale <= 0) return;
+    const bool gray = channels <= 2;
+    if (bytesPerSample == 1) {
+        if (gray)
+            addRowOf<uint8_t, 1>(row, width, channels, scale, sums);
+        else
+            addRowOf<uint8_t, 3>(row, width, channels, scale, sums);
+    } else {
+        if (gray)
+            addRowOf<uint16_t, 1>(row, width, channels, scale, sums);
+        else
+            addRowOf<uint16_t, 3>(row, width, channels, scale, sums);
+    }
+}
+
+} // namespace detail
+
 Result<Proxy> buildProxy(ImageSource& src, int longSide, const CancelToken& cancel,
                          const ProgressFn& progress) {
     const ImageInfo& in = src.info();
@@ -30,7 +71,6 @@ Result<Proxy> buildProxy(ImageSource& src, int longSide, const CancelToken& canc
     p.ticket = accountBytes(MemCategory::proxy, n * sizeof(float));
 
     const int ch = in.channels;
-    const bool gray = ch <= 2;
     const int bps = in.bytesPerSample();
     const double norm = in.bitsPerSample == 16 ? 65535.0 : 255.0;
     // Proxy rows are independent (exact integer box sums), so row ranges decode in parallel with one reader
@@ -52,42 +92,28 @@ Result<Proxy> buildProxy(ImageSource& src, int longSide, const CancelToken& canc
             auto band =
                 AccountedBuffer::allocate(MemCategory::band, in.rowBytes() * static_cast<size_t>(chunk));
             if (!band) return band.error();
-            std::vector<double> acc(static_cast<size_t>(p.width) * 3);
+            // U093: whole-number sums (a double held the same numbers exactly, with a conversion and a
+            // division by the scale for every sample)
+            std::vector<uint64_t> acc(static_cast<size_t>(p.width) * 3);
             for (int64_t py = bounds[part]; py < bounds[part + 1]; ++py) {
                 if (cancel.cancelled()) return cancelledError();
                 if (stopped()) return {};
                 const int64_t y0 = py * s;
                 const int64_t rows = std::min<int64_t>(s, in.height - y0);
-                std::fill(acc.begin(), acc.end(), 0.0);
+                std::fill(acc.begin(), acc.end(), uint64_t{0});
                 for (int64_t r = 0; r < rows; ++r) {
                     if (r % chunk == 0)
                         FK_TRY(reader.readRows(y0 + r, std::min<int64_t>(chunk, rows - r), 0, in.width,
                                                band->data(), in.rowBytes()));
                     const uint8_t* row = band->data() + static_cast<size_t>(r % chunk) * in.rowBytes();
-                    for (int64_t x = 0; x < in.width; ++x) {
-                        double v[3];
-                        for (int c = 0; c < (gray ? 1 : 3); ++c) {
-                            if (bps == 1)
-                                v[c] = row[x * ch + c];
-                            else {
-                                uint16_t t;
-                                std::memcpy(&t, row + (x * ch + c) * 2, 2);
-                                v[c] = t;
-                            }
-                        }
-                        if (gray) v[1] = v[2] = v[0];
-                        double* a = &acc[static_cast<size_t>(x / s) * 3];
-                        a[0] += v[0];
-                        a[1] += v[1];
-                        a[2] += v[2];
-                    }
+                    detail::addRowToBoxSums(row, in.width, ch, bps, s, acc.data());
                 }
                 float* out = p.rgb.data() + static_cast<size_t>(py * p.width) * 3;
                 for (int64_t px = 0; px < p.width; ++px) {
                     const int64_t cols = std::min<int64_t>(s, in.width - px * s);
                     const double cnt = static_cast<double>(cols * rows) * norm;
                     for (int c = 0; c < 3; ++c)
-                        out[px * 3 + c] = static_cast<float>(acc[px * 3 + c] / cnt);
+                        out[px * 3 + c] = static_cast<float>(static_cast<double>(acc[px * 3 + c]) / cnt);
                 }
                 if (((py - bounds[part]) & 15) == 15) {
                     std::lock_guard<std::mutex> lk(progressMutex);

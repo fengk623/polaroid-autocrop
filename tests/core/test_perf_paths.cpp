@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "color_internal.hpp"
+#include "detection/detect_internal.hpp"
 #include "fk/color.hpp"
 #include "fk/detection.hpp"
 #include "fk/hash.hpp"
@@ -15,8 +16,11 @@
 
 #include <tiffio.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <random>
 #include <stdexcept>
@@ -242,6 +246,138 @@ TEST(ParallelDecode, ProxyMatchesThePreChangeGoldenHash) {
     EXPECT_EQ(sha256Hex(px->rgb.data(), px->rgb.size() * sizeof(float)), golden);
     for (int t : {2, 4})
         EXPECT_EQ(proxyDigest(p, t), proxyDigest(p, 1));
+}
+
+namespace {
+
+// U093. The proxy as buildProxy made it before: every sample of the source as a double, added to the sum of
+// the proxy pixel that its column divided by the scale names.
+std::vector<float> proxyBySamples(const ImageBuffer& img, int longSide) {
+    const int64_t width = img.width(), height = img.height();
+    const int ch = img.channels(), bps = img.bytesPerSample();
+    const bool gray = ch <= 2;
+    const double norm = img.bits() == 16 ? 65535.0 : 255.0;
+    longSide = std::max(64, longSide);
+    const int s = std::max<int>(
+        1, static_cast<int>(std::ceil(static_cast<double>(std::max(width, height)) / longSide)));
+    const int64_t pw = (width + s - 1) / s, ph = (height + s - 1) / s;
+    std::vector<float> rgb(static_cast<size_t>(pw * ph * 3), 0.0f);
+    std::vector<double> acc(static_cast<size_t>(pw) * 3);
+    for (int64_t py = 0; py < ph; ++py) {
+        const int64_t y0 = py * s;
+        const int64_t rows = std::min<int64_t>(s, height - y0);
+        std::fill(acc.begin(), acc.end(), 0.0);
+        for (int64_t r = 0; r < rows; ++r) {
+            const uint8_t* row = img.row(y0 + r);
+            for (int64_t x = 0; x < width; ++x) {
+                double v[3];
+                for (int c = 0; c < (gray ? 1 : 3); ++c) {
+                    if (bps == 1)
+                        v[c] = row[x * ch + c];
+                    else {
+                        uint16_t t;
+                        std::memcpy(&t, row + (x * ch + c) * 2, 2);
+                        v[c] = t;
+                    }
+                }
+                if (gray) v[1] = v[2] = v[0];
+                double* a = &acc[static_cast<size_t>(x / s) * 3];
+                a[0] += v[0];
+                a[1] += v[1];
+                a[2] += v[2];
+            }
+        }
+        float* out = rgb.data() + static_cast<size_t>(py * pw) * 3;
+        for (int64_t px = 0; px < pw; ++px) {
+            const int64_t cols = std::min<int64_t>(s, width - px * s);
+            const double cnt = static_cast<double>(cols * rows) * norm;
+            for (int c = 0; c < 3; ++c)
+                out[px * 3 + c] = static_cast<float>(acc[px * 3 + c] / cnt);
+        }
+    }
+    return rgb;
+}
+
+} // namespace
+
+TEST(Proxy, BoxSumsAreTheOnesAddedSampleBySample) {
+    for (const int bits : {8, 16})
+        for (int ch = 1; ch <= 4; ++ch)
+            for (const int64_t width : {1, 2, 5, 64, 733})
+                for (const int64_t scale : {1, 2, 3, 7, 64, 1000}) {
+                    SCOPED_TRACE(std::to_string(bits) + " bits, " + std::to_string(ch) + " channels, width " +
+                                 std::to_string(width) + ", scale " + std::to_string(scale));
+                    const ImageBuffer img = fk::test::makePatternImage(width, 2, ch, bits, 7);
+                    const int bps = bits / 8;
+                    const size_t n = static_cast<size_t>((width + scale - 1) / scale) * 3;
+                    // sample by sample, as doubles, two rows on top of each other
+                    std::vector<double> want(n, 0.0);
+                    for (int64_t y = 0; y < 2; ++y)
+                        for (int64_t x = 0; x < width; ++x)
+                            for (int c = 0; c < 3; ++c) {
+                                const int from = ch <= 2 ? 0 : c;
+                                double v;
+                                if (bps == 1)
+                                    v = img.row(y)[x * ch + from];
+                                else {
+                                    uint16_t t;
+                                    std::memcpy(&t, img.row(y) + (x * ch + from) * 2, 2);
+                                    v = t;
+                                }
+                                want[static_cast<size_t>(x / scale) * 3 + static_cast<size_t>(c)] += v;
+                            }
+                    // the sums keep what they held, and nothing is written behind them
+                    std::vector<uint64_t> got(n + 3, 0);
+                    got[n] = got[n + 1] = got[n + 2] = 12345;
+                    for (int64_t y = 0; y < 2; ++y)
+                        detail::addRowToBoxSums(img.row(y), width, ch, bps, scale, got.data());
+                    for (size_t i = 0; i < n; ++i)
+                        ASSERT_EQ(static_cast<double>(got[i]), want[i]) << "sum " << i;
+                    EXPECT_EQ(got[n], 12345u);
+                    EXPECT_EQ(got[n + 1], 12345u);
+                    EXPECT_EQ(got[n + 2], 12345u);
+                }
+    // the largest samples do not run over: a whole 16-bit row of them in one proxy pixel
+    std::vector<uint8_t> white(2 * 3 * 70000, 0xFF);
+    std::vector<uint64_t> sums(3, 0);
+    detail::addRowToBoxSums(white.data(), 70000, 3, 2, 70000, sums.data());
+    EXPECT_EQ(sums[0], 70000ull * 65535ull);
+    EXPECT_EQ(sums[1], 70000ull * 65535ull);
+    EXPECT_EQ(sums[2], 70000ull * 65535ull);
+}
+
+TEST(Proxy, AProxyIsTheOneAddedSampleBySample) {
+    ResetKnobs reset;
+    struct Size {
+        int64_t w, h;
+    };
+    for (const int bits : {8, 16})
+        for (int ch = 1; ch <= 4; ++ch)
+            // 2100 x 70 at long side 64: 33 x 33 samples a proxy pixel, 16-bit sums beyond what a float holds
+            for (const Size size :
+                 {Size{733, 517}, Size{64, 64}, Size{65, 129}, Size{1, 300}, Size{300, 1}, Size{2100, 70}})
+                for (const int longSide : {64, 100, 517, 3000}) {
+                    SCOPED_TRACE(std::to_string(bits) + " bits, " + std::to_string(ch) + " channels, " +
+                                 std::to_string(size.w) + " x " + std::to_string(size.h) + ", long side " +
+                                 std::to_string(longSide));
+                    const ImageBuffer img = fk::test::makePatternImage(size.w, size.h, ch, bits, 3);
+                    ImageInfo info;
+                    info.width = size.w;
+                    info.height = size.h;
+                    info.channels = ch;
+                    info.bitsPerSample = bits;
+                    const std::vector<float> want = proxyBySamples(img, longSide);
+                    for (const int threads : {1, 3}) {
+                        detail::setDecodeThreads(threads);
+                        const auto src = makeBufferSource(img, info);
+                        CancelToken c;
+                        auto px = buildProxy(*src, longSide, c, {});
+                        ASSERT_TRUE(px.ok());
+                        ASSERT_EQ(px->rgb.size(), want.size());
+                        EXPECT_EQ(std::memcmp(px->rgb.data(), want.data(), want.size() * sizeof(float)), 0)
+                            << "threads " << threads;
+                    }
+                }
 }
 
 TEST(ParallelDecode, RegionIsBitIdenticalWhateverTheSplit) {

@@ -56,6 +56,15 @@ inline float deltaE(const float* a, const float* b) {
     return std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
 }
 
+/// U093: one row of a source (`width` pixels of `channels` samples, each `bytesPerSample` bytes in the
+/// machine's order) added to the box sums of a proxy row: `sums` holds red, green and blue for every proxy
+/// pixel, which covers `scale` source columns (the last one what is left). A grey source (one or two
+/// channels) gives its value to all three; a fourth channel is not read. The sums are whole numbers, so they
+/// are the numbers that buildProxy once added up as doubles, one sample at a time
+/// (Proxy.BoxSumsAreTheOnesAddedSampleBySample).
+void addRowToBoxSums(const uint8_t* row, int64_t width, int channels, int bytesPerSample, int64_t scale,
+                     uint64_t* sums);
+
 /// A background model's colour at proxy pixel (x, y) of a w × h proxy: one quadratic surface per Lab channel
 /// (cv::evalPoly2) over the pixel centre's coordinates scaled to [−1, 1].
 inline void surfacesAt(const std::array<std::array<double, 6>, 3>& poly, int64_t w, int64_t h, int64_t x,
