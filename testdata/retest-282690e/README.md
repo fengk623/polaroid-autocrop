@@ -31,3 +31,28 @@ Polaroid 600.
 | --- | --- | --- |
 | `l92_s14__vignette2.png` | Polaroid 600 0.75, Instax Wide 1.00, Polaroid 600 0.30 (all three in place) | one item without a type 0.17, Polaroid 600 0.60 (7 mm off); `dpi_rescaled: tagged 150, measured 146` |
 | `l92_s14__vignette8.png` | Polaroid 600 0.75, Instax Wide 1.00, Polaroid 600 0.30 (all three in place) | two items without a type, 0.17 and 0.06 |
+
+## scan-0001-copies (lost on 538af80, back on 6312d1d)
+
+Three of the 70 copies of `testdata/real-scans-0001/img20260702_0001-mosaic.tif` (four Polaroid 600 prints,
+1200 dpi): the scan made smaller to a long side of 1800 or 3000 px and saved as a JPEG of quality 30. `tag`
+copies carry the right density (185 and 308 dpi), `none` copies carry no density. All ten quality-30 copies
+(long sides 1200, 1800, 2400, 3000, 4500 px, with and without the tag) behaved like these three.
+
+| File | da2e775 | 538af80 | 6312d1d |
+| --- | --- | --- | --- |
+| `m1800_tag_q30.jpg` | four Polaroid 600 (1.00, 1.00, 0.80, 0.80) | four items without a type, 0.16 to 0.18 | as da2e775 |
+| `m3000_tag_q30.jpg` | four Polaroid 600 (1.00, 1.00, 0.70, 0.80) | four items without a type, 0.06 to 0.18 | as da2e775 |
+| `m3000_none_q30.jpg` | four Polaroid 600 (1.00, 1.00, 1.00, 0.80), measured 314 dpi | one Polaroid 600 0.80 over the whole scan (`print_fills_scan`), measured 712 dpi | as da2e775 |
+
+## two-tone-ground (one print split, from 538af80 on; one back on 6312d1d)
+
+`fkfixture --dpi 150 --bits 8 --seed 11 --count 4 --frames all --types all --background 0.92 --bg-gradient 0
+--noise 0.004 --tilt-max 4`, then the ground changed; tagged 150 dpi. Four prints: Instax Square, Instax
+Square, Instax Square, Polaroid 600. `twotone8`: a sheet under the prints that ends at 62 % of the width, a step of 16 levels of 255 (PNG).
+`ramp8`: light falling off across the scan, 80 levels from one corner to the opposite one (JPEG, quality 85).
+
+| File | da2e775 | 538af80 | 6312d1d |
+| --- | --- | --- | --- |
+| `l92_s11__twotone8.png` | Instax Square 1.00 three times, Polaroid 600 0.75 | Instax Square 1.00, Instax Square 0.24 (`touching_split`, `inner_prior_fallback`), Instax Square 1.00 | as da2e775 |
+| `l92_s11__ramp8.jpg` | Instax Square 1.00 three times, Polaroid 600 0.75 | Instax Square 1.00 three times; the Polaroid 600 comes as two Instax mini of 0.30 (`touching_split`, `inner_prior_fallback`) | as 538af80 |
