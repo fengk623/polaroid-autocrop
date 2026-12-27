@@ -218,7 +218,9 @@ merged; it only decides the `count_mismatch` warning.
   get that type, and the resolution is the one their outlines then give (#131, #145). Each print has to
   fit the other layout better by 1 mm, or by 3 mm where it fits that by more than 2 mm: JPEG copies of a real scan show
   1.2 to 1.8 (#167). A single print between two layouts (within 0.5 mm) gives 0.7 at most and `film_type_uncertain`
-  (#170).
+  (#170). So does one whose picture was not measured while its outline fits two types; a single print that fills its
+  file, or whose resolution was replaced, is checked the same way (#127, #131: a Polaroid 600 cut by the scan). A
+  print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
 - **A scale a few % off** cuts a card in two or takes it for a neighbouring type (Instax Wide). When a print's picture was
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type

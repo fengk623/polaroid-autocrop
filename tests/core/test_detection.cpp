@@ -1338,6 +1338,42 @@ TEST(Detection, WhitePolaroidInAWhiteMarginIsFoundInsideIt) {
     }
 }
 
+// #127, #131 (Mac: Scott's Polaroid 600 cards whose edges the scan has cut, 0046 alone and 0018 in a white
+// margin): with the wrong resolution their outline is an Instax Square's, and with the margin taken as part
+// of the card a circle seems to fit. Where the picture sits says Polaroid 600; it is never a sure other type.
+TEST(Detection, ACutPolaroidIsNoSureInstaxSquareOrRound) {
+    struct Case {
+        double margin, dpi, tag;
+        int reduced;
+    };
+    for (const Case& c :
+         {Case{0, 1200 / 3.0, 72, 1}, Case{0, 122, 122, 1}, Case{0, 78, 78, 1}, Case{5, 340, 323, 0},
+          Case{5, 340, 340, 0}, Case{5, 340, 357, 0}, Case{5, 243, 231, 0}, Case{5, 243, 255, 0}}) {
+        TempDir dir;
+        Scene s;
+        Card a;
+        a.w = c.reduced ? 86.7 : 79.2;
+        a.h = c.reduced ? 104 : 95.5;
+        a.ix = c.reduced ? 5.1 : 4.5;
+        a.iy = c.reduced ? 4.3 : 4.4;
+        a.iw = c.reduced ? 77 : 70.2;
+        a.ih = c.reduced ? 79 : 71.8;
+        a.frame = {0.955, 0.955, 0.955};
+        s.bg = 0.996;
+        s.wMm = a.w + 2 * c.margin;
+        s.hMm = a.h + 2 * c.margin;
+        s.dpi = c.dpi;
+        a.cx = s.wMm / 2 * pxPerMm(s);
+        a.cy = s.hMm / 2 * pxPerMm(s);
+        s.cards = {a};
+        const auto d = detect(writeScene(dir, s, "one.tif", c.tag), 0);
+        ASSERT_EQ(d.res.items.size(), 1u) << c.margin << " mm, tag " << c.tag;
+        const DetectedItem& it = d.res.items[0];
+        EXPECT_TRUE(it.filmTypeId == "polaroid_600" || it.confidence <= 0.7)
+            << c.margin << " mm, tag " << c.tag << ": " << it.filmTypeId << " " << it.confidence;
+    }
+}
+
 // #131: a cropped photo of a card with strips of dark ground beside it, set into an even white margin,
 // untagged. It is not "the whole file is one print": the card inside is found, also as a tilted one, and a
 // Polaroid 600 is told from an Instax Square, which has nearly its shape, by where the picture sits. A black

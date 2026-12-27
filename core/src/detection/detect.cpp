@@ -743,9 +743,11 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
     return best;
 }
 
-/// Radial refinement of a round image area on the proxy.
+/// Radial refinement of a round image area on the proxy. `doubt`: none when the edges are not on a circle; a
+/// square picture has one that fits it best as well (#131).
 std::optional<cv::Circle> refineCircleProxy(const LabImage& lab, const cv::RotRect& r, Vec2 centerLocal,
-                                            double radiusPx, const std::array<float, 3>& F, float tau) {
+                                            double radiusPx, const std::array<float, 3>& F, float tau,
+                                            bool doubt) {
     std::vector<Vec2> pts;
     const RectToProxy toProxy(r);
     for (int k = 0; k < 180; ++k) {
@@ -767,7 +769,13 @@ std::optional<cv::Circle> refineCircleProxy(const LabImage& lab, const cv::RotRe
         }
     }
     if (pts.size() < 40) return std::nullopt;
-    return cv::fitCircleRobust(pts);
+    const auto circle = cv::fitCircleRobust(pts);
+    if (!circle || !doubt) return circle;
+    const auto on = std::count_if(pts.begin(), pts.end(), [&](const Vec2& p) {
+        return std::abs(norm(p - circle->c) - circle->r) < std::max(1.5, 0.03 * circle->r);
+    });
+    if (static_cast<double>(on) < 0.35 * static_cast<double>(pts.size())) return std::nullopt;
+    return circle;
 }
 
 /// Mean colour step (ΔE across ±1.5 mm, blurred) around a round picture area in a patterned frame, above the
@@ -1003,7 +1011,7 @@ void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp) {
         for (int k = 0; k < 3; ++k)
             Fall[k] = (F[0][k] + F[1][k] + F[2][k] + F[3][k]) / 4;
         const float t = std::max({tau[0], tau[1], tau[2], tau[3]});
-        auto circ = refineCircleProxy(lab, cand.rect, c, rad, Fall, t);
+        auto circ = refineCircleProxy(lab, cand.rect, c, rad, Fall, t, cand.fillsScan);
         Ellipse e{c, rad, rad, 0};
         if (circ && std::abs(circ->r - rad) < 0.12 * rad && norm(circ->c - c) < 3.0 / mmpp) {
             e = Ellipse{circ->c, circ->r, circ->r, 0};
@@ -2662,6 +2670,17 @@ Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Pr
     }
     return std::optional<DetectionResult>{std::move(*t)};
 }
+/// Whether a card of another film type has the sides' ratio of the print's own type, within 3 %.
+bool anotherTypeOfItsShape(const DetectedItem& it) {
+    const auto ratio = [](const FilmType& t) {
+        return std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
+    };
+    const FilmType* own = findFilmType(it.filmTypeId);
+    return own && std::any_of(builtinFilmTypes().begin(), builtinFilmTypes().end(), [&](const FilmType& t) {
+               return t.innerShape == own->innerShape && std::abs(t.widthMm - own->widthMm) > 1.0 &&
+                      std::abs(ratio(t) / ratio(*own) - 1.0) < 0.03;
+           });
+}
 /// #131, #145: without a known resolution, card sizes of nearly the same shape (Instax Square, Polaroid 600)
 /// are told apart by where the picture sits in the card. All prints of a scan share one resolution, so this
 /// is for prints that were all taken for one type: when more than half of them show the layout of another
@@ -2669,7 +2688,8 @@ Result<std::optional<DetectionResult>> recheckOneCard(ImageSource& src, const Pr
 /// give.
 void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
     const auto measured = std::find_if(r.warnings.begin(), r.warnings.end(), [](const std::string& w) {
-        return w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
+        return w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0 ||
+               w.rfind("dpi_rescaled", 0) == 0;
     });
     if (measured == r.warnings.end()) return;
     const auto says = [](const DetectedItem& it, const char* x) {
@@ -2684,10 +2704,16 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
         if (it.filmTypeId.empty()) continue;
         ++typed;
         if (before.empty()) before = it.filmTypeId;
-        if (it.filmTypeId != before || says(it, "print_fills_scan")) return;
+        if (it.filmTypeId != before || (says(it, "print_fills_scan") && r.items.size() != 1)) return;
         if (it.outer.kind != ShapeKind::quad || says(it, "inner_prior_fallback") ||
-            says(it, "inner_circle_prior") || says(it, "inner_asymmetric"))
+            says(it, "inner_circle_prior") || says(it, "inner_asymmetric")) {
+            // its outline alone fits two types, and no picture says which
+            if (r.items.size() == 1 && it.confidence > 0.7 && anotherTypeOfItsShape(it)) {
+                r.items[i].confidence = 0.7;
+                r.items[i].reasons.emplace_back("film_type_uncertain");
+            }
             continue;
+        }
         DetectedItem other = it;
         // a real Polaroid 600 misses its own layout by 4.2, an Instax Square's by 7.5
         detail::typeByLayout(other, {info.width, info.height}, 5.0, false);
@@ -2724,6 +2750,8 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
     char buf[96];
     if (measured->rfind("dpi_untrusted", 0) == 0)
         std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX, r.dpiUsed);
+    else if (measured->rfind("dpi_rescaled", 0) == 0)
+        std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", info.dpiX, r.dpiUsed);
     else
         std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", r.dpiUsed);
     *measured = buf;
