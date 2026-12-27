@@ -118,6 +118,16 @@ are not built — the contract test runs under `core`, the app is tested by its 
   passes as the strong ones it came back as a third print at 0.20, and the whole suite passed). The lines
   along a print's side, which take one term of a sample's position once a run now, stay under
   `Detection.EdgeLinesAreTheOnesOfTheSampleGrid` (U081).
+- The smoothing and the grain measure before a second search (U092), against the code of 3f6d3df, kept in
+  the tests word for word: `CvAverages.TwoAveragingsInOnePassAreTheFourEarlierPasses` (`cv::average3x3Twice`
+  bit for bit, 10 widths × 10 heights from one pixel on, 1 to 4 values a pixel, values of a proxy, 8-bit
+  levels and values of very different sizes and signs, also into the image itself),
+  `CvAverages.OneBrightPixelIsSpreadOverFiveByFive` (what the averaging is, without the earlier code),
+  `Detection.ASmoothedProxyIsTheEarlierOne` (`detail::smoothed`: the pixels bit for bit, the proxy's other
+  fields, its bytes in the memory budget) and `Detection.GrainIsWhatTheMedianOfTheStepsSaid`
+  (`detail::grainy`: exactly half of the pairs rough, one more and one fewer, for 1 to 9 pairs; steps at the
+  limit and one float beside it; noise from none to strong on sizes whose last row and pixel are and are
+  not looked at; nothing to look at).
 - Split search of touching prints: `SplitSearch.*` compares the sweep that detection uses with the earlier
   search kept in the library as its reference (`detail::splitCoarseCutsForTest`); the cuts must be equal bit
   for bit.

@@ -252,6 +252,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   faster (two such scans: 1.28 s → 1.07 s and 1.37 s → 1.24 s; a phone photo: 1.75 s → 1.57 s): the masks of a
   search stay packed, 64 pixels to a word, through all of its steps, and the lines read along a print's sides
   take less work a sample. The results are the same.
+- A file that is searched a second time on smoothed pixels gets them faster (two such scans: 1.04 s → 0.86 s
+  and 0.94 s → 0.77 s; a phone photo: 1.42 s → 1.15 s): the smoothing reads the picture once, row by row,
+  where it went over it four times, twice down the columns. The results are the same.
 
 ## 1.0.0-rc.2 — F17 pro polish: a quieter, keyboard-first, faster interface, and the bugs found on the way
 - Design (PRD/F17, spec docs/design/pro-polish-spec.md): theme tokens v2 with contrast checks; the workspace switch

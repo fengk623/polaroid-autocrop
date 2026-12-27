@@ -251,6 +251,13 @@ struct RefineStats {
     Shape outside{}; ///< with `onTheEdge`: the outline outside all its edge points
 };
 
+/// Whether the pixels of the proxy differ from their neighbours nearly everywhere: grain or sensor noise that
+/// no reduction has averaged out (a small file). Of the pairs of neighbours looked at (every second pair of
+/// every third row), more than half differ by more than 1 of 255 then, taken as the mean over the channels.
+bool grainy(const Proxy& proxy);
+/// The proxy averaged over 3 x 3 pixels, twice (cv::average3x3Twice).
+Proxy smoothed(const Proxy& proxy);
+
 /// Stage B: refines outer quads (containment by construction) and inner shapes of all items in one
 /// increasing-row pass over the source.
 /// `reachMm`: search at most this far on each side of a line (0: a fixed number of pixels, which on a print

@@ -2931,25 +2931,24 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
 }
 } // namespace
 
-namespace {
-/// Whether the pixels of the proxy differ from their neighbours nearly everywhere: grain or sensor noise that
-/// no reduction has averaged out (a small file). Half of the neighbours differ by 1 of 255 or more then.
+namespace detail {
+// U092: the median of the steps is above the limit exactly when at most half of them (as many as lie before
+// the median in order) are at or below it. They are counted; no list of them is kept or put in order.
 bool grainy(const Proxy& proxy) {
-    std::vector<float> steps;
+    const float limit = 1.0F / 255;
+    size_t steps = 0, calm = 0;
     for (int64_t y = 0; y < proxy.height; y += 3) {
         const float* row = proxy.rgb.data() + static_cast<size_t>(y * proxy.width) * 3;
         for (int64_t x = 0; x + 1 < proxy.width; x += 2) {
             const float *a = row + x * 3, *b = a + 3;
-            steps.push_back((std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2])) / 3);
+            const float step = (std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2])) / 3;
+            ++steps;
+            calm += step <= limit ? 1 : 0;
         }
     }
-    if (steps.empty()) return false;
-    const auto middle = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
-    std::nth_element(steps.begin(), middle, steps.end());
-    return *middle > 1.0F / 255;
+    return steps > 0 && calm <= steps / 2;
 }
 
-/// The proxy averaged over 3 x 3 pixels, twice.
 Proxy smoothed(const Proxy& proxy) {
     Proxy out;
     out.scale = proxy.scale;
@@ -2958,29 +2957,15 @@ Proxy smoothed(const Proxy& proxy) {
     out.sourceWidth = proxy.sourceWidth;
     out.sourceHeight = proxy.sourceHeight;
     out.linearSource = proxy.linearSource;
-    out.rgb = proxy.rgb;
+    out.rgb.resize(proxy.rgb.size());
     out.ticket = accountBytes(MemCategory::proxy, out.rgb.size() * sizeof(float));
-    const auto average = [&](int64_t n, int64_t lines, int64_t step, int64_t lineStep) {
-        std::vector<float> line(static_cast<size_t>(n));
-        for (int64_t l = 0; l < lines; ++l)
-            for (int64_t c = 0; c < 3; ++c) {
-                float* v = out.rgb.data() + (l * lineStep) * 3 + c;
-                for (int64_t i = 0; i < n; ++i)
-                    line[static_cast<size_t>(i)] = v[i * step * 3];
-                for (int64_t i = 0; i < n; ++i)
-                    v[i * step * 3] =
-                        (line[static_cast<size_t>(std::max<int64_t>(i - 1, 0))] +
-                         line[static_cast<size_t>(i)] + line[static_cast<size_t>(std::min(i + 1, n - 1))]) /
-                        3;
-            }
-    };
-    for (int pass = 0; pass < 2; ++pass) {
-        average(out.width, out.height, 1, out.width);
-        average(out.height, out.width, out.width, 1);
-    }
+    // U092: both averagings in one pass over the rows (it was four passes, two of them down the columns)
+    cv::average3x3Twice(proxy.rgb.data(), out.rgb.data(), out.width, out.height, 3);
     return out;
 }
+} // namespace detail
 
+namespace {
 /// Without a known resolution, cards of nearly the same shape (Polaroid 600, Instax Square, Instax Wide) can
 /// be taken for one another, and a scale a few % off cuts a card in two. When a print's picture was not
 /// found, only placed or off its place, or the prints are of several types, each type of the sure outlines'
@@ -3154,8 +3139,8 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             return t.confidence >= 0.5 && gives(t, "perspective");
         });
         std::optional<Proxy> soft;
-        if (!allSure && !atAnAngle && (small || grainy(proxy))) {
-            soft = smoothed(proxy);
+        if (!allSure && !atAnAngle && (small || detail::grainy(proxy))) {
+            soft = detail::smoothed(proxy);
             auto calm = detectUpright(src, *soft, params, cancel, {});
             if (!calm && calm.error().code == Errc::cancelled) return calm;
             // (one print that is the whole file gives way to several prints only)

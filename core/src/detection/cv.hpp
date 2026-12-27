@@ -90,6 +90,13 @@ void openMask(BitMask& m, int r);
 void fillHoles(BitMask& m);
 void keepComponentsWith(BitMask& m, const BitMask& seed);
 
+/// U092: an image of `w` x `h` pixels with `channels` float values each, averaged over 3 x 3 pixels, twice.
+/// One averaging takes each value with its two neighbours along the row, then the result with its two
+/// neighbours along the column, `((before + itself) + after) / 3`; at an end the value itself stands in for
+/// the missing neighbour. `dst` holds w * h * channels values and is `src` or does not overlap it. The image
+/// is read once and written once, row by row.
+void average3x3Twice(const float* src, float* dst, int64_t w, int64_t h, int channels);
+
 std::vector<Vec2> convexHull(std::vector<Vec2> pts);
 /// The same hull for points already sorted with hullOrderLess (no sort; #104: the split search sorts once).
 std::vector<Vec2> convexHullSorted(std::vector<Vec2> pts);

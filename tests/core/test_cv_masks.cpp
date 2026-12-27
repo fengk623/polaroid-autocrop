@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <random>
@@ -846,4 +847,102 @@ TEST(CvLines, CountNearALineEndsOnlyWhenItCannotBeTheMost) {
     for (int i = 0; i < 7; ++i)
         rows.push_back({static_cast<double>(i), i % 2 == 0 ? 1.25 : -1.25});
     EXPECT_EQ(cv::countNearLine(rows, along, 1.5, 0), 7u);
+}
+
+// ---- U092: 3 x 3 averages -------------------------------------------------------------------------------
+namespace {
+// The smoothing as it was before U092 (commit 3f6d3df), word for word but for `ch` values a pixel where it
+// had 3: four passes over the whole image, a line at a time, two of them down the columns.
+std::vector<float> oldAverageTwice(std::vector<float> rgb, int64_t width, int64_t height, int64_t ch) {
+    const auto average = [&](int64_t n, int64_t lines, int64_t step, int64_t lineStep) {
+        std::vector<float> line(static_cast<size_t>(n));
+        for (int64_t l = 0; l < lines; ++l)
+            for (int64_t c = 0; c < ch; ++c) {
+                float* v = rgb.data() + (l * lineStep) * ch + c;
+                for (int64_t i = 0; i < n; ++i)
+                    line[static_cast<size_t>(i)] = v[i * step * ch];
+                for (int64_t i = 0; i < n; ++i)
+                    v[i * step * ch] =
+                        (line[static_cast<size_t>(std::max<int64_t>(i - 1, 0))] +
+                         line[static_cast<size_t>(i)] + line[static_cast<size_t>(std::min(i + 1, n - 1))]) /
+                        3;
+            }
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        average(width, height, 1, width);
+        average(height, width, width, 1);
+    }
+    return rgb;
+}
+
+/// Values as a proxy holds them (0 to 1), or of very different sizes and signs, where every rounding shows
+std::vector<float> valuesOf(int kind, size_t n, uint32_t seed) {
+    std::mt19937 rng(seed);
+    std::vector<float> v(n);
+    std::uniform_real_distribution<float> unit(0.0F, 1.0F);
+    std::uniform_int_distribution<int> exponent(-30, 30);
+    for (float& x : v) {
+        if (kind == 0)
+            x = unit(rng);
+        else if (kind == 1)
+            x = std::round(unit(rng) * 255) / 255; // 8-bit levels: many equal neighbours
+        else
+            x = std::ldexp(unit(rng) - 0.5F, exponent(rng));
+    }
+    return v;
+}
+
+bool sameBits(const std::vector<float>& a, const std::vector<float>& b) {
+    return a.size() == b.size() &&
+           (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+}
+} // namespace
+
+// Bit for bit what the four passes gave, for every size from one pixel on (ends of rows and columns, images
+// lower or narrower than the three rows kept), 1 to 4 values a pixel, and into the image itself.
+TEST(CvAverages, TwoAveragingsInOnePassAreTheFourEarlierPasses) {
+    const int64_t sizes[] = {1, 2, 3, 4, 5, 6, 7, 9, 16, 31};
+    uint32_t seed = 1;
+    for (const int64_t w : sizes)
+        for (const int64_t h : sizes)
+            for (int ch = 1; ch <= 4; ++ch)
+                for (int kind = 0; kind < 3; ++kind) {
+                    const std::vector<float> in = valuesOf(kind, static_cast<size_t>(w * h * ch), seed++);
+                    const std::vector<float> want = oldAverageTwice(in, w, h, ch);
+                    std::vector<float> got(in.size(), -7.0F);
+                    cv::average3x3Twice(in.data(), got.data(), w, h, ch);
+                    ASSERT_TRUE(sameBits(got, want))
+                        << w << " x " << h << ", " << ch << " values, kind " << kind;
+                    std::vector<float> inPlace = in;
+                    cv::average3x3Twice(inPlace.data(), inPlace.data(), w, h, ch);
+                    ASSERT_TRUE(sameBits(inPlace, want))
+                        << w << " x " << h << ", " << ch << " values, kind " << kind << ", in place";
+                }
+}
+
+// What the averaging is, said without the earlier code: a flat image stays flat, and one bright pixel is
+// spread over 5 x 5 pixels with the weights (1 2 3 2 1) x (1 2 3 2 1) / 81.
+TEST(CvAverages, OneBrightPixelIsSpreadOverFiveByFive) {
+    const int64_t w = 11, h = 9;
+    std::vector<float> flat(static_cast<size_t>(w * h * 3), 0.25F), out(flat.size());
+    cv::average3x3Twice(flat.data(), out.data(), w, h, 3);
+    for (const float v : out)
+        ASSERT_NEAR(v, 0.25F, 1e-6F);
+    std::vector<float> dot(static_cast<size_t>(w * h * 3), 0.0F);
+    dot[static_cast<size_t>((4 * w + 5) * 3 + 1)] = 81.0F; // row 4, column 5, second value
+    cv::average3x3Twice(dot.data(), out.data(), w, h, 3);
+    const float weights[5] = {1, 2, 3, 2, 1};
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x)
+            for (int c = 0; c < 3; ++c) {
+                const int64_t dx = x - 5, dy = y - 4;
+                const float want = c == 1 && std::abs(dx) <= 2 && std::abs(dy) <= 2
+                                       ? weights[dx + 2] * weights[dy + 2]
+                                       : 0.0F;
+                ASSERT_NEAR(out[static_cast<size_t>((y * w + x) * 3 + c)], want, 1e-4F)
+                    << "x " << x << " y " << y << " value " << c;
+            }
+    // nothing is read or written for an image without pixels
+    cv::average3x3Twice(nullptr, nullptr, 0, 5, 3);
+    cv::average3x3Twice(nullptr, nullptr, 5, 0, 3);
 }

@@ -595,6 +595,54 @@ void keepComponentsWith(BitMask& m, const BitMask& seed) {
     }
 }
 
+// ---- U092: 3 x 3 averages, row by row ---------------------------------------------------------------
+
+namespace {
+/// A row of n = w * ch values averaged along the row: `out` does not overlap `in`
+void averageAlongRow(const float* in, float* out, int64_t w, int64_t ch) {
+    const int64_t n = w * ch, last = n - ch;
+    for (int64_t c = 0; c < ch; ++c) // the first pixel stands in for the one before it
+        out[c] = ((in[c] + in[c]) + in[std::min(ch, last) + c]) / 3;
+    for (int64_t k = ch; k < last; ++k)
+        out[k] = ((in[k - ch] + in[k]) + in[k + ch]) / 3;
+    if (w > 1)
+        for (int64_t c = 0; c < ch; ++c) // the last pixel stands in for the one after it
+            out[last + c] = ((in[last - ch + c] + in[last + c]) + in[last + c]) / 3;
+}
+
+/// Three rows averaged across: `out` may be one of them
+void averageAcrossRows(const float* before, const float* row, const float* after, float* out, int64_t n) {
+    for (int64_t k = 0; k < n; ++k)
+        out[k] = ((before[k] + row[k]) + after[k]) / 3;
+}
+} // namespace
+
+void average3x3Twice(const float* src, float* dst, int64_t w, int64_t h, int channels) {
+    if (w <= 0 || h <= 0 || channels <= 0) return;
+    const int64_t ch = channels, n = w * ch;
+    // Row y of the result needs rows y - 1 to y + 1 of the first averaging, and those need rows y - 2 to
+    // y + 2 of the source. Of each stage the three rows last made are kept: `a` holds the source's rows
+    // averaged along the row, `b` the first averaging's rows averaged along the row.
+    std::vector<float> rows(static_cast<size_t>(7 * n));
+    float* const a = rows.data();
+    float* const b = a + 3 * n;
+    float* const first = b + 3 * n; // a row of the first averaging
+    const auto clamped = [h](int64_t r) { return std::clamp<int64_t>(r, 0, h - 1); };
+    int64_t aMade = 0, bMade = 0;
+    for (int64_t y = 0; y < h; ++y) {
+        for (; bMade <= clamped(y + 1); ++bMade) {
+            for (; aMade <= clamped(bMade + 1); ++aMade)
+                averageAlongRow(src + aMade * n, a + (aMade % 3) * n, w, ch);
+            averageAcrossRows(a + (clamped(bMade - 1) % 3) * n, a + (bMade % 3) * n,
+                              a + (clamped(bMade + 1) % 3) * n, first, n);
+            averageAlongRow(first, b + (bMade % 3) * n, w, ch);
+        }
+        // (source rows up to y + 2 have been read: `dst` may be `src`)
+        averageAcrossRows(b + (clamped(y - 1) % 3) * n, b + (y % 3) * n, b + (clamped(y + 1) % 3) * n,
+                          dst + y * n, n);
+    }
+}
+
 std::vector<Component> connectedComponents(const Mask& m, std::vector<int32_t>& labels, bool withBoundary) {
     // U072: labelled by runs of set pixels in a row instead of pixel by pixel (a run joins the runs of the
     // row above that it touches, also diagonally). The numbering is the earlier one, by a component's first

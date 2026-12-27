@@ -1410,5 +1410,58 @@ fewer samples, which is not this unit), the dilations 1.19 G, the second search'
 measure 0.97 G (and three tenths of the run's first-level cache misses), stage A twice (Lab numbers, blur,
 distances) about 2.3 G.
 
+### 3.27 The second search's smoothing in one pass over the rows; grain counted, not put in order (U092), cloud Linux VM
+Machine as in §3.7, Release, idle, measured on 2026-12-27. Before = 282690e, after = this unit on it (the
+unit was made on 3f6d3df and moved three times with the branch; the comparisons below name their base).
+
+A file whose prints are not all sure is searched a second time on smoothed pixels when it is small or
+grainy (26d2f60, 0665a8f). Before that search, `grainy` put the steps between neighbouring pixels (every
+second pair of every third row: 0.66 M for a 1701 × 2339 proxy) into a list and put the list in order
+around its median, and `smoothed` copied the proxy and went over the copy four times, a line at a time
+through a buffer. Two of the four passes went down the columns, where each value read and written lies
+20 KB from the last one (§3.26: three tenths of the first-level cache misses of a scan searched twice).
+
+Now `detail::grainy` counts the steps at or below the limit: the median is above the limit exactly when at
+most half of the steps are not. `cv::average3x3Twice` makes both averagings in one pass over the rows: of
+each of the two stages it keeps the three rows last made (seven rows of buffers), reads the proxy once and
+writes the result once. Every value is the sum it was, in the same order, `((before + itself) + after) / 3`,
+so the smoothed proxy is the earlier one bit for bit.
+
+| the two steps alone, on noise (best of 7) | Before | After |
+| --- | --- | --- |
+| 1701 × 2339: smoothing, grain measure | 209 ms, 11.7 ms | 35 ms, 3.3 ms |
+| 2182 × 3000 (a proxy of full size) | 444 ms, 21.8 ms | 64 ms, 5.6 ms |
+| 1000 × 700 | 15.8 ms, 1.9 ms | 6.7 ms, 0.5 ms |
+
+| whole run (detection time), best of 7, in turns in one run | Before | After |
+| --- | --- | --- |
+| searched twice: `corp11/scan_0010.tif`, `corp11/scan_0003.tif`, `touch/t28.tif` | 1.04 s (0.99 s), 0.94 s (0.76 s), 1.12 s (1.03 s) | 0.86 s (0.81 s), 0.77 s (0.59 s), 0.96 s (0.86 s) |
+| searched twice: `phone-wood-3p-a.jpg`, `phone-hand-1p.jpg`, without the option | 1.42 s, 2.22 s | 1.15 s, 1.96 s |
+| searched once: `corp11/scan_0005.tif`, `polaroid_23.jpg`, a 150 dpi JPEG scan, a 3000 px JPEG of four prints | 0.61 s, 0.58 s, 0.18 s, 1.06 s | 0.63 s, 0.55 s, 0.18 s, 1.10 s |
+| with `--perspective`, searched twice: `corp11/scan_0010.tif`, `phone-bed-2p-close.jpg` | 1.59 s, 2.06 s | 1.45 s, 1.80 s |
+| with `--perspective`, searched once: `phone-stone-1p.jpg`, 12 prints, a film scan without prints | 1.36 s, 2.12 s, 2.24 s | 1.36 s, 2.21 s, 2.21 s |
+| one thread (best of 5): `corp11/scan_0010.tif`, `corp11/scan_0003.tif`, `phone-wood-3p-a.jpg` | 1.40 s, 1.27 s, 2.03 s | 1.22 s, 1.11 s, 1.77 s |
+
+Instructions, one thread (callgrind): `corp11/scan_0010.tif` 11.75 G → 10.98 G; a photo of 12 prints with
+`--perspective`, which is not searched twice, 31.186 G → 31.186 G (its 2.12 s → 2.21 s above is the scatter
+of this machine).
+
+Peak resident memory is the same within 1 MB in all 18 runs (the smoothed proxy is filled as it is made
+instead of being a copy that is then changed). `fkcli` is 6 507 184 → 6 507 416 bytes.
+
+Results: the detection JSON apart from the time and memory fields is byte for byte the earlier one, each
+file also run on one thread, on four heads of the branch as it moved: against 3f6d3df 4313 files (without
+the option: 7 phone photos, 273 corpus scans, 720 of the margin set, 105 real scans, 1440 tagged copies, the
+395 files of the format list, 228 grainy and print-less files; with `--perspective`: 168 photos, 204 cut
+crops, the 273, the 395 and the 105), against 4b906f3 2445 files (300 made-up scans on 25 grounds as PNG and
+as JPEG, 70 copies of a real scan, 84 pale frames on white, 80 corpus scans as JPEG, 1080 of the margin set
+with other tags, and 531 with the option), against 282690e 1308 files (the 395, the 273, the 105, the 300
+JPEG scans, the 70 copies, 165 photos with the option), against da2e775 619 files (the 273, the 70, 200 of
+the JPEG scans, 76 photos and print-less files with the option). No file differs. The tag sweep of ten corpus scans
+gives the same table.
+
+Seeded errors (39, one at a time, in `average3x3Twice`, `grainy`, `smoothed` and their two calls): 38 turn
+a test red, one does not compile.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

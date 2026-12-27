@@ -5,6 +5,7 @@
 #include "fk/color.hpp"
 #include "fk/detection.hpp"
 #include "fk/image_io.hpp"
+#include "fk/memory.hpp"
 #include "support/test_support.hpp"
 
 #include "detection/cv.hpp"
@@ -814,6 +815,149 @@ TEST(Detection, DistanceFromTheBackgroundIsTheOneOfEachPixel) {
         }
     }
     EXPECT_EQ(cases, 18);
+}
+
+// ---- U092: the grain measure and the smoothed proxy, as they were (commit 3f6d3df), word for word --------
+namespace {
+bool oldGrainy(const Proxy& proxy) {
+    std::vector<float> steps;
+    for (int64_t y = 0; y < proxy.height; y += 3) {
+        const float* row = proxy.rgb.data() + static_cast<size_t>(y * proxy.width) * 3;
+        for (int64_t x = 0; x + 1 < proxy.width; x += 2) {
+            const float *a = row + x * 3, *b = a + 3;
+            steps.push_back((std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2])) / 3);
+        }
+    }
+    if (steps.empty()) return false;
+    const auto middle = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), middle, steps.end());
+    return *middle > 1.0F / 255;
+}
+
+Proxy oldSmoothed(const Proxy& proxy) {
+    Proxy out;
+    out.scale = proxy.scale;
+    out.width = proxy.width;
+    out.height = proxy.height;
+    out.sourceWidth = proxy.sourceWidth;
+    out.sourceHeight = proxy.sourceHeight;
+    out.linearSource = proxy.linearSource;
+    out.rgb = proxy.rgb;
+    const auto average = [&](int64_t n, int64_t lines, int64_t step, int64_t lineStep) {
+        std::vector<float> line(static_cast<size_t>(n));
+        for (int64_t l = 0; l < lines; ++l)
+            for (int64_t c = 0; c < 3; ++c) {
+                float* v = out.rgb.data() + (l * lineStep) * 3 + c;
+                for (int64_t i = 0; i < n; ++i)
+                    line[static_cast<size_t>(i)] = v[i * step * 3];
+                for (int64_t i = 0; i < n; ++i)
+                    v[i * step * 3] =
+                        (line[static_cast<size_t>(std::max<int64_t>(i - 1, 0))] +
+                         line[static_cast<size_t>(i)] + line[static_cast<size_t>(std::min(i + 1, n - 1))]) /
+                        3;
+            }
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        average(out.width, out.height, 1, out.width);
+        average(out.height, out.width, out.width, 1);
+    }
+    return out;
+}
+
+Proxy proxyOf(int64_t w, int64_t h, float fill = 0.5F) {
+    Proxy p;
+    p.width = w;
+    p.height = h;
+    p.sourceWidth = w;
+    p.sourceHeight = h;
+    p.rgb.assign(static_cast<size_t>(w * h * 3), fill);
+    return p;
+}
+} // namespace
+
+// The grain measure counts the steps at or below the limit instead of putting all steps in order. It must
+// say what the median said: with exactly half of the pairs rough, one more and one fewer, for even and odd
+// numbers of pairs, with steps exactly at the limit and a hair beside it, and on noise of every strength.
+TEST(Detection, GrainIsWhatTheMedianOfTheStepsSaid) {
+    // one looked-at row of `pairs` pairs, `rough` of them 0.5 apart: grainy from half of them on
+    for (int64_t pairs = 1; pairs <= 9; ++pairs)
+        for (int64_t rough = 0; rough <= pairs; ++rough) {
+            Proxy p = proxyOf(2 * pairs, 3);
+            for (int64_t i = 0; i < rough; ++i)
+                for (int c = 0; c < 3; ++c)
+                    p.rgb[static_cast<size_t>((2 * i + 1) * 3 + c)] = 1.0F;
+            const bool want = rough >= pairs - pairs / 2;
+            ASSERT_EQ(detail::grainy(p), want) << pairs << " pairs, " << rough << " rough";
+            ASSERT_EQ(oldGrainy(p), want) << pairs << " pairs, " << rough << " rough";
+        }
+    // every pair the same step, at the limit of 1 / 255 and beside it; in one value or in all three
+    const float limit = 1.0F / 255;
+    const float steps[] = {std::nextafter(limit, 0.0F),
+                           limit,
+                           std::nextafter(limit, 1.0F),
+                           std::nextafter(3 * limit, 0.0F),
+                           3 * limit,
+                           std::nextafter(3 * limit, 1.0F),
+                           0.0F,
+                           std::numeric_limits<float>::denorm_min()};
+    for (const float step : steps)
+        for (int values = 1; values <= 3; ++values)
+            for (const float base : {0.0F, 0.25F, 0.7F}) {
+                Proxy p = proxyOf(8, 7, base);
+                for (int64_t y = 0; y < p.height; ++y)
+                    for (int64_t x = 1; x < p.width; x += 2)
+                        for (int c = 0; c < values; ++c)
+                            p.rgb[static_cast<size_t>((y * p.width + x) * 3 + c)] = base + step;
+                ASSERT_EQ(detail::grainy(p), oldGrainy(p)) << "step " << step << ", " << values << " values";
+            }
+    // noise from none to strong on sizes whose last row and last pixel are and are not looked at
+    std::mt19937 rng(92);
+    int grainyOnes = 0, calmOnes = 0;
+    for (const int64_t w : {1, 2, 3, 4, 5, 37, 64})
+        for (const int64_t h : {1, 2, 3, 4, 7, 30})
+            for (const float sigma : {0.0F, 0.001F, 0.003F, 0.0045F, 0.005F, 0.0055F, 0.006F, 0.01F, 0.05F}) {
+                Proxy p = proxyOf(w, h);
+                std::normal_distribution<float> noise(0.0F, sigma > 0 ? sigma : 1.0F);
+                if (sigma > 0)
+                    for (float& v : p.rgb)
+                        v += noise(rng);
+                const bool want = oldGrainy(p);
+                ASSERT_EQ(detail::grainy(p), want) << w << " x " << h << " sigma " << sigma;
+                (want ? grainyOnes : calmOnes) += 1;
+            }
+    EXPECT_GT(grainyOnes, 60); // both answers were asked for
+    EXPECT_GT(calmOnes, 60);
+    EXPECT_FALSE(detail::grainy(Proxy{})); // nothing to look at
+}
+
+// The smoothed proxy is the earlier one bit for bit, with the proxy's other fields.
+TEST(Detection, ASmoothedProxyIsTheEarlierOne) {
+    std::mt19937 rng(93);
+    std::uniform_real_distribution<float> unit(0.0F, 1.0F);
+    for (const int64_t w : {1, 2, 3, 5, 40, 257})
+        for (const int64_t h : {1, 2, 3, 4, 33, 131}) {
+            Proxy p = proxyOf(w, h);
+            p.scale = 3;
+            p.sourceWidth = 3 * w + 1;
+            p.sourceHeight = 3 * h + 2;
+            p.linearSource = (w + h) % 2 == 1;
+            for (float& v : p.rgb)
+                v = std::round(unit(rng) * 255) / 255 + (unit(rng) - 0.5F) * 0.01F;
+            const Proxy want = oldSmoothed(p);
+            const uint64_t before = currentMemoryStats().accountedBytes;
+            const Proxy got = detail::smoothed(p);
+            // its pixels are accounted like any proxy's
+            EXPECT_EQ(currentMemoryStats().accountedBytes - before, got.rgb.size() * sizeof(float));
+            ASSERT_EQ(got.rgb.size(), want.rgb.size());
+            ASSERT_EQ(std::memcmp(got.rgb.data(), want.rgb.data(), want.rgb.size() * sizeof(float)), 0)
+                << w << " x " << h;
+            EXPECT_EQ(got.width, w);
+            EXPECT_EQ(got.height, h);
+            EXPECT_EQ(got.scale, 3);
+            EXPECT_EQ(got.sourceWidth, p.sourceWidth);
+            EXPECT_EQ(got.sourceHeight, p.sourceHeight);
+            EXPECT_EQ(got.linearSource, p.linearSource);
+        }
 }
 
 // U091: stage A hands the passes its two masks as bits. A patch of a print's size that is further from the
