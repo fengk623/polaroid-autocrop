@@ -3209,6 +3209,52 @@ void doubtMissingMargins(DetectionResult& r, const ImageInfo& info) {
         }
 }
 
+/// A print without one of its margins takes the reading of the search at an angle, which looks for the
+/// picture inside the outline alone, when that one lies in the same place and has all margins. The film type
+/// stays, except for a single print in a file without a trusted resolution, whose type came from the same
+/// mistake.
+void takeMissingMargins(DetectionResult& r, const std::vector<DetectedItem>& atAnyAngle,
+                        const ImageInfo& info) {
+    const bool alone = r.items.size() == 1 && !dpiTagTrusted(info);
+    for (DetectedItem& it : r.items) {
+        if (!missesAMargin(it, info)) continue;
+        const auto& o = it.outer.quad.p;
+        const double longSide = std::max(norm(o[1] - o[0]), norm(o[2] - o[1]));
+        const auto samePlace = [&](const DetectedItem& t) {
+            if (t.outer.kind != ShapeKind::quad) return false;
+            // (the outline itself may be the wrong one of the two, by one margin)
+            for (const Vec2 c : o)
+                if (std::none_of(t.outer.quad.p.begin(), t.outer.quad.p.end(), [&](const Vec2 d) {
+                        return norm(c - d) < (alone ? 0.08 : 0.01) * longSide;
+                    }))
+                    return false;
+            return true;
+        };
+        for (const DetectedItem& t : atAnyAngle) {
+            const FilmType* type = findFilmType(t.filmTypeId);
+            if (!type || t.confidence < 0.7 || t.inner.kind != ShapeKind::quad ||
+                (t.filmTypeId != it.filmTypeId && !alone) || !samePlace(t) || missesAMargin(t, info) ||
+                gives(t, "frame_cut_off") || gives(t, "perspective") || gives(t, "inner_prior_fallback"))
+                continue;
+            if (t.filmTypeId != it.filmTypeId) {
+                const auto& q = t.outer.quad.p;
+                r.dpiUsed = std::max(norm(q[1] - q[0]), norm(q[2] - q[1])) /
+                            std::max(type->widthMm, type->heightMm) * 25.4;
+                std::erase_if(r.warnings, [](const std::string& w) { return w.rfind("dpi_", 0) == 0; });
+                char buf[96];
+                if (info.dpiX > 0)
+                    std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX,
+                                  r.dpiUsed);
+                else
+                    std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", r.dpiUsed);
+                r.warnings.emplace_back(buf);
+            }
+            it = t;
+            break;
+        }
+    }
+}
+
 /// The checks of what the search for upright rectangles found in `proxy`.
 Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                 const CancelToken& cancel, DetectionResult r) {
@@ -3266,12 +3312,16 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     DetectParams params = asked;
     auto r = detectOnTheGround(src, proxy, params, cancel, progress);
     if (r && !params.tmpl) {
-        std::vector<DetectedItem> tilted;
-        if (params.perspective && proxy.width >= 16 && proxy.height >= 16) {
-            const StageA sa = stageA(proxy, params.wideGround);
+        const auto atAnyAngle = [&](const Proxy& seen) -> Result<std::vector<DetectedItem>> {
+            if (seen.width < 16 || seen.height < 16) return std::vector<DetectedItem>{};
+            const StageA sa = stageA(seen, params.wideGround);
             const int unit = static_cast<int>(std::max<int64_t>(1, std::min(sa.lab.w, sa.lab.h) / 400));
             const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
-            auto found = detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, proxy.scale, params, cancel);
+            return detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, seen.scale, params, cancel);
+        };
+        std::vector<DetectedItem> tilted;
+        if (params.perspective) {
+            auto found = atAnyAngle(proxy);
             if (!found) return found.error();
             tilted = std::move(*found);
         }
@@ -3309,6 +3359,11 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (params.perspective) {
             replaceByTilted(*r, std::move(tilted), params, src.info());
             doubtTypesOfOneSize(*r);
+        } else if (std::any_of(r->items.begin(), r->items.end(),
+                               [&](const DetectedItem& it) { return missesAMargin(it, src.info()); })) {
+            auto found = atAnyAngle(soft ? *soft : proxy);
+            if (!found) return found.error();
+            takeMissingMargins(*r, *found, src.info());
         }
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
