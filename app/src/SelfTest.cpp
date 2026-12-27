@@ -33,6 +33,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLineF>
+#include <QLockFile>
 #include <QMetaProperty>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -1361,6 +1362,23 @@ void SelfTest::runDataProtection() {
     };
     const bool hiddenWhileOpen = ownSnapshot().isEmpty();
     app_->newProject(); // what a crash looks like to the next session: the snapshot is still there
+    {                   // the snapshot of another FrameKeeper is offered once that one no longer runs
+        QFile f(ownFile);
+        QJsonObject o =
+            f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+        f.close();
+        const bool named = !o.value("writer").toString().isEmpty();
+        o["writer"] = QStringLiteral("other.live");
+        if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(o).toJson());
+        f.close();
+        QLockFile other(QFileInfo(ownFile).dir().filePath(QStringLiteral("other.live")));
+        const bool runs = other.tryLock(0);
+        const bool hidden = ownSnapshot().isEmpty();
+        other.unlock();
+        check(QStringLiteral("FK-008 the unsaved work of another FrameKeeper that runs is not offered"),
+              named && runs && hidden && !ownSnapshot().isEmpty(),
+              QStringLiteral("named %1, runs %2, hidden %3").arg(named).arg(runs).arg(hidden));
+    }
     const QString snap = ownSnapshot();
     const bool recovered = !snap.isEmpty() && app_->recoverSnapshot(snap);
     app_->waitIdle(300000);
@@ -7396,6 +7414,9 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("source")) { // where a file comes from, on its own
         runCaptureSource();
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("scanformats")) { // JPEG, PNG and DNG scans, a damaged profile
+        runScanFormats();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("undowalk")) { // FK_UNDO_SEED: another set of sequences
         runUndoWalks(12, qEnvironmentVariableIntValue("FK_UNDO_SEED") + 1u);

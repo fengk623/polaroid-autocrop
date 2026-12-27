@@ -49,6 +49,8 @@ class DisplayConverter {
     QImage convertProxy(const fk::Proxy& p) const;
 
   private:
+    bool open(const fk::Profile& src, const fk::Profile& dst);
+
     fk::ImageInfo info_;
     fk::Transform rowTransform_;   ///< source layout → sRGB 8-bit RGB
     fk::Transform proxyTransform_; ///< float RGB (or float grey) → sRGB 8-bit RGB

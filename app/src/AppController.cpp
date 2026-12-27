@@ -35,6 +35,7 @@
 #include <QStandardPaths>
 #include <QTransform>
 #include <QUrl>
+#include <QUuid>
 
 #include <algorithm>
 #include <array>
@@ -1172,9 +1173,11 @@ bool AppController::writeRecoveryFile(RecoveryWriter& w, quint64 seq, const QStr
 }
 
 std::string AppController::recoveryText(const QString& projectPath, const QString& libraryFolder,
-                                        const std::string& name, const std::string& projectJson) {
+                                        const QString& writer, const std::string& name,
+                                        const std::string& projectJson) {
     QJsonObject o;
     o["schema"] = QStringLiteral("fk.recovery/1");
+    if (!writer.isEmpty()) o["writer"] = writer;
     o["projectPath"] = projectPath;
     if (!libraryFolder.isEmpty()) o["libraryFolder"] = libraryFolder; // recovered into the same library
     o["name"] = toQ(name);
@@ -1188,6 +1191,28 @@ std::string AppController::recoveryText(const QString& projectPath, const QStrin
     return text;
 }
 
+QString AppController::recoveryWriterName() {
+    if (!recoveryLive_) {
+        QDir().mkpath(recoveryDir());
+        const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".live");
+        auto lock = std::make_unique<QLockFile>(QDir(recoveryDir()).filePath(name));
+        lock->setStaleLockTime(0); // stale only when its process is gone
+        if (!lock->tryLock(0)) return {};
+        recoveryLive_ = std::move(lock);
+        recoveryLiveName_ = name;
+    }
+    return recoveryLiveName_;
+}
+
+bool AppController::writerStillRuns(const QString& writer) const {
+    if (writer.isEmpty() || writer == recoveryLiveName_) return false;
+    const QString path = QDir(recoveryDir()).filePath(QFileInfo(writer).fileName());
+    if (!QFileInfo::exists(path)) return false;
+    QLockFile lock(path);
+    lock.setStaleLockTime(0);
+    return !lock.tryLock(0); // a lock left by a crash is taken here and removed
+}
+
 void AppController::recoveryWritten(const QString& file) {
     // the document's key changed (Save As, first save): the earlier snapshot of this work is replaced
     if (!recoveryWritten_.isEmpty() && recoveryWritten_ != file) QFile::remove(recoveryWritten_);
@@ -1199,8 +1224,8 @@ void AppController::writeRecovery() {
     const quint64 seq = ++recoverySeq_;
     const QString file = recoveryFileFor(recoveryKey());
     if (writeRecoveryFile(*recoveryWriter_, seq, recoveryDir(), file,
-                          recoveryText(projectPath_, isLibrary() ? libraryFolder_ : QString(), project_.name,
-                                       fk::projectToJson(project_))))
+                          recoveryText(projectPath_, isLibrary() ? libraryFolder_ : QString(),
+                                       recoveryWriterName(), project_.name, fk::projectToJson(project_))))
         recoveryWritten(file);
 }
 
@@ -1209,6 +1234,7 @@ void AppController::writeRecoveryInBackground() {
     const quint64 seq = ++recoverySeq_;
     const QString file = recoveryFileFor(recoveryKey()), dir = recoveryDir();
     const QString path = projectPath_, library = isLibrary() ? libraryFolder_ : QString();
+    const QString writerName = recoveryWriterName();
     // a copy of the project: the UI keeps editing while it is written
     auto copy = std::make_shared<const fk::Project>(project_);
     auto writer = recoveryWriter_;
@@ -1216,9 +1242,10 @@ void AppController::writeRecoveryInBackground() {
     const JobSnapshot snap = snapshotFor({}, {});
     jobs_->start(
         Lane::io, QString(),
-        [copy, writer, ok, seq, file, dir, path, library](JobContext&) {
-            *ok = writeRecoveryFile(*writer, seq, dir, file,
-                                    recoveryText(path, library, copy->name, fk::projectToJson(*copy)));
+        [copy, writer, ok, seq, file, dir, path, library, writerName](JobContext&) {
+            *ok = writeRecoveryFile(
+                *writer, seq, dir, file,
+                recoveryText(path, library, writerName, copy->name, fk::projectToJson(*copy)));
         },
         [this, ok, seq, file, snap](const JobOutcome&) -> JobDone {
             if (!*ok || !sameProject(snap)) return JobApply::outdated;
@@ -1252,6 +1279,8 @@ QVariantList AppController::recoverySnapshots() const {
         if (o.value("schema").toString() != QLatin1String("fk.recovery/1")) continue;
         // the open project's own snapshot is not "earlier" work
         if (dirty_ && (fi.fileName() == own || fi.absoluteFilePath() == recoveryWritten_)) continue;
+        // nor is what another running FrameKeeper has open
+        if (writerStillRuns(o.value("writer").toString())) continue;
         out << QVariantMap{{"file", fi.absoluteFilePath()},
                            {"name", o.value("name").toString()},
                            {"projectPath", o.value("projectPath").toString()},
@@ -3248,8 +3277,11 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
             notify(tr("%1: no print here was photographed at an angle.").arg(name));
     }
     if (detectStep == DetectStep::scan && !flipped && changed.empty() && added.empty() &&
-        m.removedIds.empty())
+        m.removedIds.empty()) {
         dropDetectStep(scanId);
+        endedUnchanged_ = {scanId, undoSeq_, {}};
+        endedUnchanged_.since.start();
+    }
     for (const auto& w : s->warnings) {
         const QString q = toQ(w);
         if (q.startsWith(QLatin1String("count_mismatch")))
@@ -3347,6 +3379,7 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
     if (choice != QLatin1String("remove") && choice != QLatin1String("keep")) {
         notify(tr("%1: the new detection was not applied; the prints are unchanged.").arg(name));
         if (pr.step == DetectStep::scan) dropDetectStep(id);
+        if (pr.step == DetectStep::source) dropSourceStep(id);
         return;
     }
     if (!canEdit()) return;
@@ -3838,6 +3871,13 @@ void AppController::applyLibraryStep(const LibraryStep& step, bool forward) {
 // `seq`. Undo takes the most recent; redo the most recently undone.
 void AppController::undo() {
     if (!canEdit()) return;
+    // #176: meant for the detection that was on the screen a moment ago, not for the step before it
+    const EndedRun ended = std::exchange(endedUnchanged_, {});
+    if (!ended.scanId.empty() && ended.scanId == curScan_ && ended.seq == undoSeq_ &&
+        ended.since.elapsed() < kUndoMeantForRunMs) {
+        notify(tr("Detection had just finished without changing anything, so nothing was undone."));
+        return;
+    }
     fk::ItemRecord* it = findItemMut(curItem_);
     fk::ScanRecord* sc = findScan(curScan_);
     auto ui = undo_.find(curItem_);
@@ -3905,6 +3945,17 @@ void AppController::dropDetectStep(const std::string& scanId) {
     findScan(scanId)->correctPerspective = last.correctPerspective;
     f->second.undo.pop_back();
     Q_EMIT currentChanged();
+}
+
+void AppController::dropSourceStep(const std::string& scanId) {
+    fk::ScanRecord* s = findScan(scanId);
+    const auto f = scanUndo_.find(scanId);
+    if (!canEdit() || !s || f == scanUndo_.end() || f->second.undo.empty()) return;
+    const ScanStep& last = f->second.undo.back();
+    if (!last.prints || last.captureSource == s->captureSource) return; // another step came after it
+    const ScanStep step = last;
+    f->second.undo.pop_back();
+    restoreScan(*s, step);
 }
 
 void AppController::restoreScan(fk::ScanRecord& scan, const ScanStep& step) {

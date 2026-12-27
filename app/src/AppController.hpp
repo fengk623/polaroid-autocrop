@@ -16,6 +16,7 @@
 
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLockFile>
 #include <QObject>
 #include <QRectF>
 #include <QSettings>
@@ -712,6 +713,14 @@ class AppController : public QObject {
     std::map<std::string, ScanRuntime> rt_;
     std::map<std::string, UndoState> undo_;
     std::map<std::string, ScanUndo> scanUndo_;
+    /// #176: a detection by command that just ended without a change (its undo step is gone).
+    struct EndedRun {
+        std::string scanId;
+        quint64 seq = 0; ///< `undoSeq_` then: a step made since is what Undo means
+        QElapsedTimer since;
+    };
+    static constexpr qint64 kUndoMeantForRunMs = 1000;
+    EndedRun endedUnchanged_;
     std::map<std::string, double> edgeChange_; ///< UX-08: last composite preview's edge change (ΔE00)
     /// UX-08 (self-test): the mask the last composite preview and the last final output of a print were made
     /// with
@@ -744,6 +753,8 @@ class AppController : public QObject {
     ScanStep stepOf(const fk::ScanRecord& scan, bool withPrints) const;
     /// #176: the step of a detection by command that changed nothing is no step.
     void dropDetectStep(const std::string& scanId);
+    /// #171: a new photo source whose detection was refused is taken back, without a step.
+    void dropSourceStep(const std::string& scanId);
     void pushScanUndo(const fk::ScanRecord& scan, bool withPrints = false);
     void putPrintsBack(fk::ScanRecord& scan, const ScanStep& step);
     void restoreScan(fk::ScanRecord& scan, const ScanStep& step);
@@ -847,6 +858,11 @@ class AppController : public QObject {
     /// The snapshot this session last wrote or recovered: removed with the current one when the work is
     /// saved or discarded (the key changes on Save As).
     QString recoveryWritten_;
+    /// Held while this app runs and named in its snapshots, so that another running copy does not offer them.
+    std::unique_ptr<QLockFile> recoveryLive_;
+    QString recoveryLiveName_;
+    QString recoveryWriterName(); ///< takes the lock the first time
+    bool writerStillRuns(const QString& writer) const;
     /// Audit-perf #10: snapshots are written on the io lane, in order; a discard waits for a write in
     /// flight and stops the ones not yet written.
     struct RecoveryWriter {
@@ -862,7 +878,8 @@ class AppController : public QObject {
     void recoveryWritten(const QString& file);
     /// The snapshot's text: a small header around fk::projectToJson (no second parse).
     static std::string recoveryText(const QString& projectPath, const QString& libraryFolder,
-                                    const std::string& name, const std::string& projectJson);
+                                    const QString& writer, const std::string& name,
+                                    const std::string& projectJson);
     // ---- audit-perf #6: the composite preview's inputs that do not depend on the mask ----
     struct CompositeInputs;
     std::map<std::string, std::shared_ptr<const CompositeInputs>> compositeInputs_; ///< current print only

@@ -32,7 +32,8 @@ Status: Accepted (2026-10-30) · Unit U008 · Tickets FK-001, FK-008 (UX-05 late
    backup bound to the original path, **unsaved** — the user decides to save.
 5. **Recovery (crash, forced quit).** At start, and from File ▸ Recover Unsaved Work…, snapshots of earlier sessions
    are listed (name, time, path or "never saved"): Recover (through the question of §3), Discard, Later. Recovered
-   work opens unsaved, bound to its original path. Opening a project that has a snapshot tells the user.
+   work opens unsaved, bound to its original path. The snapshot of a FrameKeeper that still runs is not offered:
+   each running app holds a lock file `recovery/<random name>.live`, which its snapshots name. Opening a project that has a snapshot tells the user.
 6. **Output parameters travel with the project.** Besides the typed export settings, the output parameters
    (geometry, upright, final mode/format/depth, mask, frame, sidecar option, JPEG quality) are saved in
    `settings.output`, so a reopened project — also on another machine — produces the same outputs. Projects of

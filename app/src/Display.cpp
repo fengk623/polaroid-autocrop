@@ -170,9 +170,15 @@ bool DisplayConverter::init(const fk::ImageInfo& info, const DisplayProfileInfo*
         auto p = fk::Profile::fromIcc(info.icc);
         if (p && ((gray_ && p->isGray()) || (!gray_ && p->isRgb()))) src = *p;
     }
-    const bool alpha = info.channels == 2 || info.channels == 4;
-    const fk::Profile& dst = target.profile;
-    auto t1 = fk::Transform::create(src, {colorCh_, info.bitsPerSample, alpha}, dst, {3, 8, false},
+    if (open(src, target.profile)) return true;
+    // #182: a picture is always shown: one without a display profile's id would be read again and again
+    src = gray_ ? fk::Profile::gray22() : fk::Profile::sRGB();
+    return open(src, target.profile) || open(src, fk::Profile::sRGB());
+}
+
+bool DisplayConverter::open(const fk::Profile& src, const fk::Profile& dst) {
+    const bool alpha = info_.channels == 2 || info_.channels == 4;
+    auto t1 = fk::Transform::create(src, {colorCh_, info_.bitsPerSample, alpha}, dst, {3, 8, false},
                                     fk::Intent::relative_colorimetric, true);
     if (!t1) return false;
     rowTransform_ = *t1;

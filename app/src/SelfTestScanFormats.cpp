@@ -85,6 +85,30 @@ void SelfTest::runScanFormats() {
     QDir(base).removeRecursively();
     QDir().mkpath(base);
 
+    { // #182: a profile whose header opens but whose tables hold nothing: shown, not opened for ever
+        fk::ImageInfo damaged;
+        auto pixels = fk::readImageFile(toPath(scan_), &damaged);
+        damaged.icc = fk::Profile::adobeRGB1998().icc();
+        std::fill(damaged.icc.begin() + 240, damaged.icc.end(), uint8_t{0xA5});
+        const QString path = QDir(base).filePath(QStringLiteral("damaged profile.jpg"));
+        const bool written = pixels && writeAs(*pixels, damaged, path, fk::FileFormat::jpeg);
+        app_->newProject();
+        app_->importScans({QUrl::fromLocalFile(path)});
+        const bool idle = app_->waitIdle(120000);
+        const QString project = QDir(base).filePath(QStringLiteral("damaged.fkproj"));
+        const bool saved = !app_->project().scans.empty() && app_->saveProjectAs(project);
+        app_->newProject();
+        app_->openProject(QUrl::fromLocalFile(project)); // opening reads the picture without a detection
+        const bool again = app_->waitIdle(120000);
+        check(QStringLiteral("#182 a JPEG with a damaged color profile is opened once and shown"),
+              written && idle && saved && again && !app_->canvasScan().display.isNull(),
+              QStringLiteral("written %1, idle %2, saved %3, idle after opening %4")
+                  .arg(written)
+                  .arg(idle)
+                  .arg(saved)
+                  .arg(again));
+    }
+
     QStringList errors;
     auto c = connect(app_, &AppController::notification, this, [&](const QString& text, const QString& kind) {
         if (kind == QStringLiteral("error")) errors << text;
@@ -196,6 +220,8 @@ void SelfTest::runPerspective() {
         const bool kept = items().front().upright == turned && corrected() == 0;
         app_->correctPerspective(scanId); // changes nothing: no step
         app_->waitIdle(300000);
+        app_->undo(); // meant for the run that has just ended: the step before stays
+        const bool late = items().front().upright == turned;
         app_->undo();
         const bool noStep = items().front().upright == upright;
         const fk::Quad was = items().front().outer.quad;
@@ -211,9 +237,12 @@ void SelfTest::runPerspective() {
         app_->undo();
         app_->undo();
         check(QStringLiteral("#176 Correct Perspective is one undo step, also while it runs"),
-              kept && noStep && done == 1 && back && again == 1 && corrected() == 0,
-              QStringLiteral("earlier step kept %1, no empty step %2, corrected %3, undone %4, redone %5")
+              kept && late && noStep && done == 1 && back && again == 1 && corrected() == 0,
+              QStringLiteral(
+                  "earlier step kept %1, also just after the run %2, no empty step %3, corrected %4, "
+                  "undone %5, redone %6")
                   .arg(kept)
+                  .arg(late)
                   .arg(noStep)
                   .arg(done)
                   .arg(back)
@@ -575,15 +604,20 @@ void SelfTest::runCaptureSource() {
         app_->setCaptureSource(file, QString());
         settle();
         const bool asked = !app_->redetectReview().isEmpty();
+        app_->resolveRedetection(file.front(), QStringLiteral("cancel"));
+        const bool kept2 = asked && scan().captureSource == "phone";
+        app_->setCaptureSource(file, QString());
+        settle();
         app_->resolveRedetection(file.front(), QStringLiteral("remove"));
         app_->setCaptureSource(file, QStringLiteral("phone"));
         settle();
         check(QStringLiteral(
                   "SOURCE choosing the source replaces untouched prints, and asks about a rated one"),
-              replaced && asked,
-              QStringLiteral("replaced %1, asked %2, %3 prints")
+              replaced && asked && kept2,
+              QStringLiteral("replaced %1, asked %2, Cancel keeps the old source %3, %4 prints")
                   .arg(replaced)
                   .arg(asked)
+                  .arg(kept2)
                   .arg(scan().items.size()));
     }
     QString cutOff;

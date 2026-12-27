@@ -142,6 +142,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- Damaged color profile (#182): `Color.FromIccRefusesDamagedTables`; self-test `scanformats` "#182 a JPEG with a
+  damaged color profile is opened once and shown" (import, and opening the saved project again).
+- Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
+  recovery beside a running copy (FK-008): the full self-test.
 - Pale prints beside a dark frame (#181): `Detection.PalePrintsBesideADarkFrameAreFound` writes a black-framed and
   three cream Instax Squares with bright pictures on white ground: four prints at 0.7 or more (before: one).
 - Whole prints beside cut-off ones (#180): the samples `mosaic-0001-right-1000-q88`, `-bottom-1200-q88` and

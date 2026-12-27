@@ -231,7 +231,7 @@ merged; it only decides the `count_mismatch` warning.
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
 - **Pale prints cut off along the border** (#177, #180): when the narrow fit is not a calm ground, but less noisy
   than the wide one (noise below 3), it is kept in reserve. When the wide fit shows no print, a picture without
-  its frame or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its
+  its frame, one print of the file's size with its picture off its place, or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its
   value (a shade between two prints joins them at the lowest) and the reading with the highest summed confidence
   counts, if that is 0.5 above the wide one's.
 - **Pale prints beside a dark frame** (#181): one dark frame puts Otsu's threshold above its cap, so the strong

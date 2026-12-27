@@ -68,6 +68,18 @@ struct LcmsInit {
 void ensureInit() {
     static LcmsInit init;
 }
+
+/// Whether colors can be read with an RGB or gray profile; other color spaces are not judged here.
+bool readsColors(cmsHPROFILE h) {
+    const auto cs = cmsGetColorSpace(h);
+    if (cs != cmsSigRgbData && cs != cmsSigGrayData) return true;
+    static const cmsHPROFILE srgb = cmsCreate_sRGBProfile();
+    const cmsUInt32Number in = cs == cmsSigGrayData ? TYPE_GRAY_16 : TYPE_RGB_16;
+    cmsHTRANSFORM t = cmsCreateTransform(h, in, srgb, TYPE_RGB_16, INTENT_RELATIVE_COLORIMETRIC,
+                                         cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE);
+    if (t) cmsDeleteTransform(t);
+    return t != nullptr;
+}
 } // namespace
 
 Profile::Impl::~Impl() {
@@ -93,6 +105,10 @@ Result<Profile> Profile::fromIcc(const std::vector<uint8_t>& bytes) {
     if (bytes.empty()) return makeError(Errc::color_profile, "Empty ICC profile");
     cmsHPROFILE h = cmsOpenProfileFromMem(bytes.data(), static_cast<cmsUInt32Number>(bytes.size()));
     if (!h) return makeError(Errc::color_profile, "The embedded ICC profile cannot be read");
+    if (!readsColors(h)) { // #182: a header that opens, but damaged tables
+        cmsCloseProfile(h);
+        return makeError(Errc::color_profile, "The embedded ICC profile cannot be read");
+    }
     Profile p;
     p.impl_ = std::make_shared<Impl>();
     p.impl_->handle = h;

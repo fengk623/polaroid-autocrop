@@ -246,6 +246,7 @@
   "Detecting prints — %1": "正在偵測相片 — %1",
   "Detecting “%1” again found %2 print(s). %n of its current prints were not found again. Removing them loses %3.": "重新偵測「%1」找到 %2 張相片，其中現有的 %n 張未再次偵測到。移除後會失去：%3。",
   "Detecting…": "正在偵測…",
+  "Detection had just finished without changing anything, so nothing was undone.": "偵測剛好已結束，沒有任何變更，因此沒有復原任何步驟。",
   "Detection": "偵測",
   "Different sources": "來源不同",
   "Discard": "捨棄",

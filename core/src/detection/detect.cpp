@@ -3408,10 +3408,14 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
         // tried when the wide reading shows none, an unsure one, leaves things out, or gives the whole file
         // as one print
         const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
-        // the reserve is for pale frames taken for ground: nothing found, things left out, or pictures alone
+        // the reserve is for pale frames taken for ground: nothing found, things left out, pictures alone, or
+        // several prints read as one (its picture is not where it belongs)
+        const auto framesMayBeLost = [](const DetectedItem& it) {
+            return gives(it, "frame_not_visible") ||
+                   (gives(it, "print_fills_scan") && gives(it, "inner_asymmetric"));
+        };
         if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) &&
-            std::none_of(r->items.begin(), r->items.end(),
-                         [](const DetectedItem& it) { return gives(it, "frame_not_visible"); }))
+            std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
             return r;
         if (!wholeFile && !leavesThingsOut(*r) && !r->items.empty() &&
             std::all_of(r->items.begin(), r->items.end(),

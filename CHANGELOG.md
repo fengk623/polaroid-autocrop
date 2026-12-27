@@ -260,6 +260,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- A scan whose embedded color profile is damaged opens (read as sRGB) instead of staying on "Opening…" for ever (#182).
+- Undo that comes just as a Detect Again ends without a change no longer takes back the step before (#176); Cancel in
+  "Some prints were not found again" also takes the new photo source back (#171).
+- Unsaved work of another FrameKeeper window that still runs is no longer offered for recovery.
 - Detection (#181): prints with a white or cream frame and a bright picture are found on a white ground also when
   a print with a dark frame lies in the same scan.
 - Detection (#180): whole prints with pale frames on a pale ground are found again when the scan's border cuts

@@ -246,6 +246,7 @@
   "Detecting prints — %1": "正在识别相片：%1",
   "Detecting “%1” again found %2 print(s). %n of its current prints were not found again. Removing them loses %3.": "重新识别“%1”找到 %2 张相片，现有相片中有 %n 张未再次识别到。移除它们将丢失 %3。",
   "Detecting…": "正在识别…",
+  "Detection had just finished without changing anything, so nothing was undone.": "识别刚好已结束，没有任何改动，因此没有撤销任何步骤。",
   "Detection": "识别",
   "Different sources": "来源不同",
   "Discard": "丢弃",

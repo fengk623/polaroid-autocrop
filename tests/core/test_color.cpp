@@ -3,6 +3,7 @@
 
 #include "fk/color.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -22,6 +23,16 @@ TEST(Color, FromIccKeepsBytesExactly) {
     ASSERT_TRUE(p.ok());
     EXPECT_EQ(p->icc(), bytes);
     EXPECT_FALSE(Profile::fromIcc({1, 2, 3}).ok());
+}
+
+// #182: a header that opens over tables that hold nothing is no profile
+TEST(Color, FromIccRefusesDamagedTables) {
+    auto bytes = Profile::adobeRGB1998().icc();
+    const size_t tags = 128 + 4 + 12 * size_t(bytes[131]);
+    ASSERT_LT(tags, bytes.size());
+    std::fill(bytes.begin() + static_cast<std::ptrdiff_t>(tags), bytes.end(), uint8_t{0xA5});
+    EXPECT_FALSE(Profile::fromIcc(bytes).ok());
+    EXPECT_TRUE(Profile::fromIcc(Profile::gray22().icc()).ok());
 }
 
 TEST(Color, KnownValuesSrgbToAdobe) {
