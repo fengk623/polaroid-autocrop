@@ -500,6 +500,8 @@ double misplacedPicture(const FilmType& t, int turns, const std::array<double, 4
         if (l.type == t.id && (inPhoto || !l.inPhotos)) off = std::min(off, from(l.margins));
     return off;
 }
+/// How far a picture's sides may be from the published ones: real Polaroid 600 cards show 75 mm of 79 (5 %).
+constexpr double kPictureSizeOff = 0.08;
 /// What that weighs against the score of the reading (mm).
 constexpr double kMisplaced = 400;
 
@@ -992,6 +994,54 @@ void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo) {
         items[i].upright = (4 - mine.quarterTurns) % 4;
         doubtType(items[i]);
     }
+}
+
+bool pictureOfItsTypesSize(const DetectedItem& it) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    if (!t || t->innerShape != ShapeKind::quad || it.outer.kind != ShapeKind::quad ||
+        it.inner.kind != ShapeKind::quad)
+        return true;
+    const auto unit = squareToQuad(it.outer.quad);
+    const auto back = unit ? unit->inverse() : std::nullopt;
+    if (!back) return true;
+    std::array<Vec2, 4> p;
+    for (size_t k = 0; k < 4; ++k)
+        p[k] = back->apply(it.inner.quad.p[k]);
+    double w = 0.5 * (norm(p[1] - p[0]) + norm(p[2] - p[3])),
+           h = 0.5 * (norm(p[2] - p[1]) + norm(p[3] - p[0]));
+    if (it.upright % 2 != 0) std::swap(w, h);
+    return std::abs(w * t->widthMm / t->imageWidthMm - 1.0) < kPictureSizeOff &&
+           std::abs(h * t->heightMm / t->imageHeightMm - 1.0) < kPictureSizeOff;
+}
+
+Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, const DetectParams& params,
+                         std::vector<DetectedItem>& items, const CancelToken& cancel) {
+    const SizeI photo{src.info().width, src.info().height};
+    const std::vector<DetectedItem> asked = items;
+    items.clear();
+    for (const DetectedItem& was : asked) {
+        DetectedItem it = was;
+        if (it.outer.kind != ShapeKind::quad || !readTilted(lab, proxyScale, photo, nullptr, it)) continue;
+        for (const std::string& x : was.reasons) // what was said about the outline still holds
+            if (x.rfind("inner_", 0) != 0 &&
+                std::find(it.reasons.begin(), it.reasons.end(), x) == it.reasons.end())
+                it.reasons.push_back(x);
+        items.push_back(std::move(it));
+    }
+    if (cancel.cancelled()) return cancelledError();
+    if (params.refine && !items.empty()) {
+        std::vector<DetectedItem> refined = items; // the outlines stay as they are
+        std::vector<RefineStats> stats;
+        FK_TRY(refineBySize(src, refined, proxyScale, params.safetyMarginPx, stats, cancel));
+        for (size_t i = 0; i < items.size(); ++i)
+            if (items[i].inner.kind == ShapeKind::quad) {
+                items[i].inner = refined[i].inner;
+                items[i].innerConfidence = refined[i].innerConfidence;
+            }
+    }
+    for (DetectedItem& it : items)
+        it.confidence = std::min({0.8, it.outerConfidence, it.innerConfidence});
+    return {};
 }
 
 Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage& lab, const cv::ImageF& dist,

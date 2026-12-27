@@ -3199,22 +3199,22 @@ bool missesAMargin(const DetectedItem& it, const ImageInfo& info) {
     }
     return false;
 }
-/// A print without one of its margins is unsure, whatever else was measured: its outline or its picture area
-/// is wrong, and with them often the film type (small files, #167).
-void doubtMissingMargins(DetectionResult& r, const ImageInfo& info) {
+/// A print without one of its margins, or with a picture of another size than its film type's, is unsure,
+/// whatever else was measured: its outline or its picture area is wrong, and with them often the film type
+/// (small files, #167).
+void doubtMisplacedPictures(DetectionResult& r, const ImageInfo& info) {
     for (DetectedItem& it : r.items)
-        if (it.confidence > 0.55 && missesAMargin(it, info)) {
+        if (it.confidence > 0.55 && (missesAMargin(it, info) || !detail::pictureOfItsTypesSize(it))) {
             it.confidence = 0.55;
             if (!gives(it, "inner_asymmetric")) it.reasons.emplace_back("inner_asymmetric");
         }
 }
 
-/// A print without one of its margins takes the reading of the search at an angle, which looks for the
-/// picture inside the outline alone, when that one lies in the same place and has all margins. The film type
-/// stays, except for a single print in a file without a trusted resolution, whose type came from the same
-/// mistake.
-void takeMissingMargins(DetectionResult& r, const std::vector<DetectedItem>& atAnyAngle,
-                        const ImageInfo& info) {
+/// A print without one of its margins takes the reading `again` made as in the search at an angle, which
+/// looks for the picture inside the outline alone, when that one lies in the same place and has all margins
+/// and a picture of the type's size. The film type stays, except for a single print in a file without a
+/// trusted resolution, whose type came from the same mistake.
+void takeMissingMargins(DetectionResult& r, const std::vector<DetectedItem>& again, const ImageInfo& info) {
     const bool alone = r.items.size() == 1 && !dpiTagTrusted(info);
     for (DetectedItem& it : r.items) {
         if (!missesAMargin(it, info)) continue;
@@ -3230,11 +3230,12 @@ void takeMissingMargins(DetectionResult& r, const std::vector<DetectedItem>& atA
                     return false;
             return true;
         };
-        for (const DetectedItem& t : atAnyAngle) {
+        for (const DetectedItem& t : again) {
             const FilmType* type = findFilmType(t.filmTypeId);
             if (!type || t.confidence < 0.7 || t.inner.kind != ShapeKind::quad ||
                 (t.filmTypeId != it.filmTypeId && !alone) || !samePlace(t) || missesAMargin(t, info) ||
-                gives(t, "frame_cut_off") || gives(t, "perspective") || gives(t, "inner_prior_fallback"))
+                !detail::pictureOfItsTypesSize(t) || gives(t, "frame_cut_off") || gives(t, "perspective") ||
+                gives(t, "inner_prior_fallback"))
                 continue;
             if (t.filmTypeId != it.filmTypeId) {
                 const auto& q = t.outer.quad.p;
@@ -3265,7 +3266,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     auto c = recheckOneCard(src, proxy, params, cancel, r);
     if (!c) return c.error();
     if (*c) r = std::move(**c);
-    doubtMissingMargins(r, src.info());
+    doubtMisplacedPictures(r, src.info());
     doubtTypesOfOneSize(r);
     return r;
 }
@@ -3358,12 +3359,22 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (!r) return r;
         if (params.perspective) {
             replaceByTilted(*r, std::move(tilted), params, src.info());
+            doubtMisplacedPictures(*r, src.info());
             doubtTypesOfOneSize(*r);
-        } else if (std::any_of(r->items.begin(), r->items.end(),
-                               [&](const DetectedItem& it) { return missesAMargin(it, src.info()); })) {
-            auto found = atAnyAngle(soft ? *soft : proxy);
-            if (!found) return found.error();
-            takeMissingMargins(*r, *found, src.info());
+        } else {
+            std::vector<DetectedItem> again;
+            for (const DetectedItem& it : r->items)
+                if (missesAMargin(it, src.info())) again.push_back(it);
+            const Proxy& seen = soft ? *soft : proxy;
+            if (!again.empty() && r->items.size() == 1 && !dpiTagTrusted(src.info())) {
+                auto found = atAnyAngle(seen); // its outline may be the wrong one
+                if (!found) return found.error();
+                again = std::move(*found);
+            } else if (!again.empty()) {
+                FK_TRY(
+                    detail::readPicturesAgain(src, detail::toLab(seen), seen.scale, params, again, cancel));
+            }
+            takeMissingMargins(*r, again, src.info());
         }
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported

@@ -3432,3 +3432,27 @@ TEST(Detection, EquallyLargePrintsAgreeOnOneFilmType) {
     EXPECT_EQ(items[2].filmTypeId, "instax_square");
     EXPECT_EQ(items[2].confidence, 0.8);
 }
+
+// A picture 6 mm longer than its film type's is not that type's picture; one 4 mm smaller (real Polaroid 600)
+// is.
+TEST(Detection, APictureOfTheWrongSizeIsNoticed) {
+    const auto item = [](const char* type, int upright, double w, double h, double x, double y, double iw,
+                         double ih) {
+        const auto box = [](double x0, double y0, double x1, double y1) {
+            Quad q;
+            q.p = {Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}};
+            return Shape::fromQuad(q);
+        };
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.upright = upright;
+        it.outer = box(100, 100, 100 + 10 * w, 100 + 10 * h);
+        it.inner = box(100 + 10 * x, 100 + 10 * y, 100 + 10 * (x + iw), 100 + 10 * (y + ih));
+        return it;
+    };
+    EXPECT_TRUE(detail::pictureOfItsTypesSize(item("instax_mini", 0, 54, 86, 4, 6, 46, 62)));
+    EXPECT_FALSE(detail::pictureOfItsTypesSize(item("instax_mini", 0, 54, 86, 4, 6, 46, 68)));
+    EXPECT_TRUE(detail::pictureOfItsTypesSize(item("instax_mini", 1, 86, 54, 18, 4, 62, 46)));
+    EXPECT_FALSE(detail::pictureOfItsTypesSize(item("instax_mini", 1, 86, 54, 12, 4, 68, 46)));
+    EXPECT_TRUE(detail::pictureOfItsTypesSize(item("polaroid_600", 0, 88, 107, 6.5, 7.4, 75, 77)));
+}

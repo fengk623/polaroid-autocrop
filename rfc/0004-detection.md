@@ -231,11 +231,12 @@ merged; it only decides the `count_mismatch` warning.
   size by the proxy: the outlines of larger ones are true to 1 %.
 - **A missing margin**: every film type leaves a margin on all four sides. A print with a side of its picture on the
   card's own edge (less than 0.3 of the type's narrowest margin away; not at the border of the scan) has a wrong
-  outline or picture: 0.55 at most and `inner_asymmetric`. The search at an angle then runs for that file, also with
-  the option off, and its reading replaces the print when it lies in the same place (corners within 1 % of the long
-  side), is of the same type, has all margins, no perspective and at least 0.7. A single print without a trusted
-  resolution may change its type, with corners within 8 %, and the resolution follows. Measured on 360 copies of
-  single prints at 320 to 800 px: right types 340 → 350, wrong ones above 0.8 from 8 to 1 (#167).
+  outline or picture: 0.55 at most and `inner_asymmetric`; so has one whose picture's sides are 8 % or more off the
+  type's. After a missing margin the picture is read again inside that outline, as in the search at an angle, also with
+  the option off; the reading is taken when it is of the same type, has all margins, a picture of the type's size, no
+  perspective and at least 0.7. For a single print without a trusted resolution the whole search at an angle runs, and
+  its print may change the type, with corners within 8 % of the long side; the resolution follows. Measured on 360
+  copies of single prints at 320 to 800 px: right types 340 → 350, wrong ones above 0.8 from 8 to 1 (#167).
 - **Cards of one size**: a print whose picture was not found (`inner_prior_fallback`) gives 0.7 at most and
   `film_type_uncertain` when another type has a card of its size within 3 % (Polaroid 600 and Instax Wide), and always
   when it was photographed at an angle, where the card's own shape is only known to a few % (#168, #170).
