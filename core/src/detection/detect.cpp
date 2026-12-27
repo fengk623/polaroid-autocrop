@@ -1994,8 +1994,9 @@ double elapsed(std::chrono::steady_clock::time_point t0) {
 } // namespace
 
 namespace {
-/// How the ground was read: only one way, or the narrower of two ways, which may be the wrong one.
-enum class Ground { plain, narrow, narrowUnclear };
+/// How the ground was read: only one way, or the narrower of two ways, which may be the wrong one, or the
+/// wider one because much of the file's border stands out from the narrower (`wideForTheBorder`).
+enum class Ground { plain, narrow, narrowUnclear, wideForTheBorder };
 /// The part of stage A that does not depend on the resolution (#95: computed once for every guess).
 struct StageA {
     LabImage lab;
@@ -2014,7 +2015,7 @@ struct StageA {
     };
     CardSearch cards;
 };
-StageA stageA(const Proxy& proxy, bool wideGround);
+StageA stageA(const Proxy& proxy, const DetectParams& params);
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
                                       const StageA* pre = nullptr, bool scaleProbe = false,
@@ -2469,7 +2470,7 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     if (proxy.width < 16 || proxy.height < 16) return detectWithDpi(src, proxy, params, cancel, progress);
     // U072: stage A does not depend on the resolution; it is computed once for the pass at the tag, the
     // measured search, the shrunk-scan check and the sharp-print fallback (it was computed for each of them)
-    StageA pre = stageA(proxy, params.wideGround);
+    StageA pre = stageA(proxy, params);
     if (cancel.cancelled()) return cancelledError();
     *ground = pre.ground;
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
@@ -3337,6 +3338,23 @@ Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, 
     Ground ground = Ground::plain;
     auto r = detectUpright(src, proxy, params, cancel, progress, &ground);
     if (!r || params.tmpl || ground == Ground::plain) return r;
+    if (ground == Ground::wideForTheBorder) {
+        // #177: what stands out along the border may be prints that the file cuts off, not a second ground:
+        // tried when the wide reading shows none, an unsure one, or the whole file as one print
+        const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
+        if (!wholeFile && !r->items.empty() &&
+            std::all_of(r->items.begin(), r->items.end(),
+                        [](const DetectedItem& it) { return it.confidence >= 0.6; }))
+            return r;
+        DetectParams narrow = params;
+        narrow.narrowGround = true;
+        auto other = detectUpright(src, proxy, narrow, cancel, {}, &ground);
+        if (!other && other.error().code == Errc::cancelled) return other;
+        if (!other || probeScore(*other) < probeScore(*r) + 0.5 || (wholeFile && other->items.size() < 2))
+            return r;
+        params.narrowGround = true;
+        return other;
+    }
     if (ground == Ground::narrow && std::all_of(r->items.begin(), r->items.end(),
                                                 [](const DetectedItem& it) { return it.confidence >= 0.6; }))
         return r;
@@ -3365,7 +3383,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     if (r && !params.tmpl) {
         const auto atAnyAngle = [&](const Proxy& seen) -> Result<std::vector<DetectedItem>> {
             if (seen.width < 16 || seen.height < 16) return std::vector<DetectedItem>{};
-            const StageA sa = stageA(seen, params.wideGround);
+            const StageA sa = stageA(seen, params);
             const int unit = static_cast<int>(std::max<int64_t>(1, std::min(sa.lab.w, sa.lab.h) / 400));
             const cv::Mask fg = detail::foregroundOfPass(sa.strong, sa.weak, unit, 2 * unit, 2 * unit);
             return detail::detectTilted(src, sa.lab, sa.dist, sa.thr, fg, seen.scale, params, cancel);
@@ -3757,7 +3775,7 @@ OneGround isTheWholeGround(const LabImage& lab, const Background& narrow) {
                                                                                : OneGround::yes;
 }
 
-StageA stageA(const Proxy& proxy, bool wideGround) {
+StageA stageA(const Proxy& proxy, const DetectParams& params) {
     StageA a;
     a.lab = detail::toLab(proxy);
     const LabImage& lab = a.lab;
@@ -3766,13 +3784,15 @@ StageA stageA(const Proxy& proxy, bool wideGround) {
     // taken in and raise the noise further: a JPEG's coarse colours start that (#138). When a narrow range
     // shows a calm ground, that is the ground. A ground with a real texture (wood, cloth, a pattern) stays
     // above 1.1 there.
-    if (!wideGround && a.bg.noise > 0.9)
+    if (!params.wideGround && a.bg.noise > 0.9)
         if (const Background strict = modelBackground(lab, 6.0);
-            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise)
-            if (const OneGround one = isTheWholeGround(lab, strict); one != OneGround::no) {
-                a.bg = strict;
-                a.ground = one == OneGround::yes ? Ground::narrow : Ground::narrowUnclear;
-            }
+            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise) {
+            const OneGround one = isTheWholeGround(lab, strict);
+            if (one != OneGround::no || params.narrowGround) a.bg = strict;
+            a.ground = one == OneGround::yes       ? Ground::narrow
+                       : one == OneGround::unclear ? Ground::narrowUnclear
+                                                   : Ground::wideForTheBorder;
+        }
     a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
     const double otsu = detail::otsuOfEveryOtherPixel(a.dist); // U096: counted, not copied first
     a.thr = std::max(6.0 * a.bg.noise + 3.0, std::min(otsu, 20.0));
@@ -3819,7 +3839,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
     } else {
         std::optional<StageA> own;
         if (!pre) {
-            own = stageA(proxy, params.wideGround);
+            own = stageA(proxy, params);
             if (cancel.cancelled()) return cancelledError();
         }
         const StageA& sa = pre ? *pre : *own;

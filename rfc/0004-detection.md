@@ -11,7 +11,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    that shows a calm ground (σ < 1 and < 0.75 of the first): a JPEG's coarse colours otherwise let pale frames on
    white (ΔE 7 to 9) into the model (#138). Grounds with a real texture stay above 1.1 there. The narrow fit must
    also be the whole ground: at most 5 % of the scan's border may lie outside it. A sheet under the prints that ends
-   inside the scan is a second level of the ground, not an object. When the narrow fit was taken and a print is below
+   inside the scan is a second level of the ground, not an object. Prints that the scan cuts off lie along the
+   border as well: when the wide fit then gives no print, one below 0.6 or the whole file as one, the narrow one is tried and kept when its
+   summed confidence is at least 0.5 higher (#177). When the narrow fit was taken and a print is below
    0.6, or more than 15 % of the stretches of 16 border pixels lie more than ΔE 2 beside it on average (a faint step,
    or a JPEG of quality 30), the search runs once more with the wide fit, whose result counts when its summed
    confidence is at least 0.5 higher, or not lower with fewer prints below 0.6 (#170).

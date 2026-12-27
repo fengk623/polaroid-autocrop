@@ -75,6 +75,9 @@ struct DetectParams {
     /// Set by detectPrints itself, for a second search where the ground can be read in two ways: everything
     /// near the ground's colour belongs to it, also what a narrower reading takes for pale frames.
     bool wideGround = false;
+    /// Set by detectPrints itself: the narrower reading counts although much of the border stands out from
+    /// it.
+    bool narrowGround = false;
 };
 
 struct DetectedItem {

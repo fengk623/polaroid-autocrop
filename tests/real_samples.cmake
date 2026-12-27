@@ -72,7 +72,10 @@
 # Square at 1.00; the search at an angle finds both its margins (#167).
 # raf-7435-margin-grey-1000: such a re-photograph cut to the card and set into a grey margin: the card, not the file
 # (#131; branch testdata/issue-131).
+# mosaic-0001-cut-900-q88: the same scan with its left edge cut off, through the frames of two prints, tagged 96 dpi:
+# prints along the border are no second level of the ground (#177).
 set(cases
+  "mosaic-0001-cut-900-q88.jpg|4|polaroid_600"
   "synthetic-polaroid-600-white-320.jpg|1|polaroid_600|-"
   "raf-7435-margin-grey-1000.jpg|1|instax_square|nofill"
   "synthetic-instax-wide-black-dark-u.jpg|1|instax_wide|nofill"
