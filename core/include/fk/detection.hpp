@@ -78,6 +78,8 @@ struct DetectParams {
     /// Set by detectPrints itself: the narrower reading counts although much of the border stands out from
     /// it.
     bool narrowGround = false;
+    /// Set by detectPrints itself (#180): factor of the limit above which a pixel may belong to a pale frame.
+    double weakLimit = 1.0;
 };
 
 struct DetectedItem {

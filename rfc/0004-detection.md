@@ -229,6 +229,11 @@ merged; it only decides the `count_mismatch` warning.
   Square whose shape it has; an outline outside its card is not confirmed by the tag, one inside it is a print
   cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
+- **Pale prints cut off along the border** (#177, #180): when the narrow fit is not a calm ground, but less noisy
+  than the wide one (noise below 3), it is kept in reserve like the fit of #177. When the wide fit shows no print,
+  an unsure one or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its
+  value (a shade between two prints joins them at the lowest) and the reading with the highest summed confidence
+  counts, if that is 0.5 above the wide one's.
 - **Single pixels of a noisy ground** (#179): the ground's noise reaches the weak limit now and then. When more
   than 0.2 % of the proxy are weak pixels without a weak neighbour, the closing (0.6 mm, 7 px at 300 dpi) joins
   them to one area and that area joins the prints, so stage A drops them. Not on a ground with a noise of 2.2 ΔE

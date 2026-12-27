@@ -3401,20 +3401,35 @@ Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, 
     if (!r || params.tmpl || ground == Ground::plain) return r;
     if (ground == Ground::wideForTheBorder) {
         // #177: what stands out along the border may be prints that the file cuts off, not a second ground:
-        // tried when the wide reading shows none, an unsure one, or the whole file as one print
+        // tried when the wide reading shows none, an unsure one, leaves things out, or gives the whole file
+        // as one print
         const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
-        if (!wholeFile && !r->items.empty() &&
+        const bool missed = std::any_of(r->warnings.begin(), r->warnings.end(), [](const std::string& w) {
+            return w.rfind("possible_missed", 0) == 0;
+        });
+        if (!wholeFile && !missed && !r->items.empty() &&
             std::all_of(r->items.begin(), r->items.end(),
                         [](const DetectedItem& it) { return it.confidence >= 0.6; }))
             return r;
-        DetectParams narrow = params;
-        narrow.narrowGround = true;
-        auto other = detectUpright(src, proxy, narrow, cancel, {}, &ground);
-        if (!other && other.error().code == Errc::cancelled) return other;
-        if (!other || probeScore(*other) < probeScore(*r) + 0.5 || (wholeFile && other->items.size() < 2))
-            return r;
-        params.narrowGround = true;
-        return other;
+        // #180: prints that nearly touch on a pale ground stay joined at the usual weak limit of that reading
+        // (the shade between them), so it is read with a higher one when it shows nothing more
+        std::optional<DetectParams> chosen;
+        for (const double weakLimit : {1.0, 1.2, 1.4}) {
+            DetectParams narrow = params;
+            narrow.narrowGround = true;
+            narrow.weakLimit = weakLimit;
+            auto other = detectUpright(src, proxy, narrow, cancel, {}, &ground);
+            if (!other && other.error().code == Errc::cancelled) return other;
+            if (!other || (wholeFile && other->items.size() < 2)) continue;
+            if (probeScore(*other) < probeScore(*r) + (chosen ? 1e-9 : 0.5)) continue;
+            r = std::move(other);
+            chosen = narrow;
+            if (std::all_of(r->items.begin(), r->items.end(),
+                            [](const DetectedItem& it) { return it.confidence >= 0.8; }))
+                break;
+        }
+        if (chosen) params = *chosen;
+        return r;
     }
     if (ground == Ground::narrow && std::all_of(r->items.begin(), r->items.end(),
                                                 [](const DetectedItem& it) { return it.confidence >= 0.6; }))
@@ -3869,21 +3884,26 @@ StageA stageA(const Proxy& proxy, const DetectParams& params) {
     // taken in and raise the noise further: a JPEG's coarse colours start that (#138). When a narrow range
     // shows a calm ground, that is the ground. A ground with a real texture (wood, cloth, a pattern) stays
     // above 1.1 there.
-    if (!params.wideGround && a.bg.noise > 0.9)
-        if (const Background strict = modelBackground(lab, 6.0);
-            strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise) {
+    if (!params.wideGround && a.bg.noise > 0.9) {
+        const Background strict = modelBackground(lab, 6.0);
+        if (strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise) {
             const OneGround one = isTheWholeGround(lab, strict);
             if (one != OneGround::no || params.narrowGround) a.bg = strict;
             a.ground = one == OneGround::yes       ? Ground::narrow
                        : one == OneGround::unclear ? Ground::narrowUnclear
                                                    : Ground::wideForTheBorder;
+        } else if (a.bg.noise < 3.0 && strict.noise < a.bg.noise) {
+            // #180: no calm ground in either reading, but the narrow one leaves something out
+            if (params.narrowGround) a.bg = strict;
+            a.ground = Ground::wideForTheBorder;
         }
+    }
     a.dist = detail::distanceFromSurfaces(lab, a.bg.poly);
     const double otsu = detail::otsuOfEveryOtherPixel(a.dist); // U096: counted, not copied first
     a.thr = std::max(6.0 * a.bg.noise + 3.0, std::min(otsu, 20.0));
     // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
     // when their cleaned component touches a strong component.
-    a.thrWeak = std::min(a.thr, std::max(3.5 * a.bg.noise + 1.5, 2.5));
+    a.thrWeak = std::min(a.thr, params.weakLimit * std::max(3.5 * a.bg.noise + 1.5, 2.5));
     cv::bitsAbove(a.dist, a.thr, a.thrWeak, a.strong, a.weak); // U096: as bits at once
     // #179: on a calm ground whose noise reaches the weak limit now and then, single pixels lie so close that
     // the closing (0.6 mm, 7 px at 300 dpi) joins them to one area, and that area joins the prints. A single

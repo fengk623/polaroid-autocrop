@@ -142,6 +142,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- Whole prints beside cut-off ones (#180): the samples `mosaic-0001-right-1000-q88`, `-bottom-1200-q88` and
+  `-lower-1000-q96` (the scan of `mosaic-0001-*` cut along three sides) give 2, 4 and 2 Polaroid 600; before: no
+  print with a type, one Instax Square of the file's size, and no print with a type.
 - Single noisy pixels of the ground (#179): `CvMasks.LonePixelsHaveNoSetNeighbour` compares `cv::lonePixels`
   and `cv::countSet` with a count of the eight neighbours, for all sizes of the bit tests at four densities.
   `Detection.NoisyPixelsOfADarkGroundDoNotJoinThePrints` writes three Instax Squares and an Instax Mini on dark
