@@ -142,6 +142,17 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a TIFF) and `DecodedShare.TheProxyAndARegionOfADecodedScanAreTheSameFromOneReaderOrSeveral` (`buildProxy`
   of a 16-bit PNG, a JPEG and a grey PNG at four long sides with 1, 2, 3 and 4 workers, and `loadRegion`
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
+- The serial parts of stage A (U096), each against the earlier code kept word for word:
+  `Detection.StageAsMasksAsBitsAreTheBitsOfTheThresholdMasks` (widths around the 64 pixels of a word,
+  values at a limit and a float above and below it, limits that no float holds, that lie past the floats
+  and that are no number; every bit also against the rule itself, and no bit past the right edge),
+  `Detection.StageAsOtsuIsTheOneOfTheCopiedValues` (five kinds of values on eleven sizes, the uncounted
+  pixels holding other values, other numbers of bins), `CvFit.ThreeSurfacesAtOnceAreTheThreeFittedAlone`
+  (ordinary points, few, one line, one point, the diagonal near and far out: bit for bit) and
+  `Detection.TheBackgroundModelIsTheOneFittedFromLists` (calm, uneven and noisy grounds with cards, three
+  gates, images too small for a fit; a fitted surface follows a ground of known slope).
+  `Detection.PaleCardsAreFoundAtTheScansOwnThreshold` shows that stage A uses Otsu's threshold: two prints
+  that differ from the ground by less than its upper limit are found whole.
 - The search for one card (U095): `Detection.ABlurIsTheOneMadeLineByLine` keeps the earlier blur loop and
   compares the new one bit for bit (sizes from 1 × 1 to 850 × 1169, six widths from below one pixel to wider
   than the image, three kinds of values, an empty image). `Detection.TheSearchForOneCardLooksOnceAndFindsTheSame`

@@ -260,6 +260,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Opening a large JPEG, PNG, WebP, HEIC or camera raw file is a little faster (a 20-megapixel JPEG: opening it and making that copy takes 0.22 s → 0.19 s): the small copy of the
   picture that the search works on is made by several threads, as it already was for a compressed TIFF. The
   results are the same.
+- Detection is a little faster again (a scan without a print in it: 1.56 s → 1.42 s; a scan whose
+  resolution has to be measured: 0.84 s → 0.76 s; a 12-megapixel phone photo: 1.78 s → 1.67 s): the first
+  step, which tells the ground from what lies on it, no longer writes its two masks and a list of values
+  that it only read once. The results are the same.
 - Detection needs less memory at its peak (a 20-megapixel scan of one print: 310 MB → 280 MB; a 12-megapixel phone photo: 239 MB → 221 MB): a pass of the search no longer keeps a table of
   its areas that nothing read. A file that is one print on a ground of its own is found a little faster
   (a print photographed with a camera: 0.70 s → 0.65 s; a print in a dark margin: 0.84 s → 0.74 s): the search for a single card smooths its copy of the picture in the order of the image's
