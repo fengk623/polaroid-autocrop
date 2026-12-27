@@ -587,6 +587,7 @@ class AppController : public QObject {
     fk::ItemRecord* findItemMut(const std::string& id, fk::ScanRecord** scan = nullptr);
     void touch(bool structural);
     void pushUndo(fk::ItemRecord& it);
+    void addStep(const fk::ScanRecord& scan, const std::string& itemId, Snapshot before);
     /// While one of these exists, the undo steps of all prints are one step: Undo takes them back together,
     /// and Redo brings them back together (#148).
     class OneUndoStep {

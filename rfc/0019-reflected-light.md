@@ -24,6 +24,7 @@ A new source, Reduce glare and the perspective switch are one undo step each, fo
 The step of a source that detects again keeps the file's prints with their own undo history and detected boundaries:
 Undo puts them back and stops a detection that is still running or asking, Redo brings the new ones again. What is no
 undo step of a print (ratings, labels, exports, relinks) stays as it is now on the prints that both have.
+A scan's steps and its prints' steps are one history: a new step gives up everything that was taken back before it.
 
 ## Reflected light
 A glossy print photographed under a lamp or a window reflects light into the camera. The reflection adds to the picture

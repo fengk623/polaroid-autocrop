@@ -7369,6 +7369,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("source")) { // where a file comes from, on its own
         runCaptureSource();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("undowalk")) { // FK_UNDO_SEED: another set of sequences
+        runUndoWalks(40, qEnvironmentVariableIntValue("FK_UNDO_SEED") + 1u);
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("perspective")) { // prints photographed at an angle, on their own
         runPerspective();
         rc = allOk_ ? 0 : 1;
@@ -8334,6 +8337,7 @@ int SelfTest::run() {
     runLowsText();         // U050 (also in the text scenario)
     runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
     runCaptureSource();    // where a file comes from, and reducing glare (RFC-0019)
+    runUndoWalks(6, 1);    // any order of undo steps
     runPerspective();      // perspective correction of photographed prints
     runScanFormats();      // F01 U067: JPEG and PNG scans
     runCacheFolders();     // Windows test 2026-12-18

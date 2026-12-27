@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <random>
 #include <utility>
 
 #include "fk/color.hpp"
@@ -549,6 +550,135 @@ void SelfTest::runCaptureSource() {
                   .arg(cut)
                   .arg(found.join(QStringLiteral(", "))));
     }
+    app_->newProject();
+    app_->waitIdle(300000);
+}
+
+// #171: chance sequences of everything that is an undo step of a scan or its first print, detections still
+// running included: Undo to the start and Redo to the end must give back exactly what was there
+void SelfTest::runUndoWalks(int walks, unsigned seed) {
+    std::mt19937 rng(seed);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    int wrong = 0, steps = 0;
+    QStringList what;
+    for (int walk = 0; walk < walks; ++walk) {
+        app_->newProject();
+        app_->importScans({QUrl::fromLocalFile(scan_)});
+        app_->waitIdle(300000);
+        if (app_->project().scans.empty() || app_->project().scans.front().items.empty()) break;
+        const auto scan = [&]() -> const fk::ScanRecord& { return app_->project().scans.front(); };
+        const QStringList file{toQ(scan().scanId)};
+        const auto first = [&] {
+            const QString id = scan().items.empty() ? QString() : toQ(scan().items.front().itemId);
+            if (app_->currentItemId() != id) app_->selectItem(id);
+            return id;
+        };
+        const auto settle = [&] {
+            app_->waitIdle(300000);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            app_->waitIdle(300000);
+        };
+        const auto state = [&] {
+            QString out = QStringLiteral("%1 %2 %3 %4 %5x%6;")
+                              .arg(toQ(scan().captureSource))
+                              .arg(scan().reduceGlare)
+                              .arg(scan().correctPerspective)
+                              .arg(scan().rotation)
+                              .arg(scan().glareMarks.places.size())
+                              .arg(scan().glareMarks.strength);
+            for (const auto& it : scan().items) {
+                out += QStringLiteral(" %1 %2 %3 %4%5%6 %7")
+                           .arg(toQ(it.itemId))
+                           .arg(toQ(it.filmType))
+                           .arg(it.confidence)
+                           .arg(it.upright)
+                           .arg(it.excluded)
+                           .arg(it.perspective)
+                           .arg(static_cast<int>(it.outerSource));
+                for (const auto& p : it.outer.quad.p)
+                    out += QStringLiteral(" %1,%2").arg(p.x).arg(p.y);
+                for (const auto& p : it.inner.quad.p)
+                    out += QStringLiteral(" %1,%2").arg(p.x).arg(p.y);
+            }
+            return out;
+        };
+        const QString start = state();
+        QString done;
+        const int n = 4 + pick(8);
+        for (int i = 0; i < n; ++i) {
+            const QString id = first();
+            const int op = pick(9);
+            done += QString::number(op);
+            static const char* const sources[] = {"", "scan", "copy", "phone"};
+            switch (op) {
+            case 0:
+            case 1:
+                app_->setCaptureSource(file, QString::fromLatin1(sources[pick(4)]));
+                break;
+            case 2:
+                app_->setReduceGlare(file, !scan().reduceGlare);
+                break;
+            case 3:
+                app_->setPhonePerspective(file, !scan().correctPerspective);
+                break;
+            case 4:
+                app_->rotateScan(file.front(), 1);
+                break;
+            case 5:
+                if (!id.isEmpty()) {
+                    const auto& p = scan().items.front().outer.quad.p[1];
+                    app_->setOuterNumeric(id, 1, p.x + 3 + pick(20), p.y + pick(9));
+                }
+                break;
+            case 6:
+                app_->rotateUpright(id, 1);
+                break;
+            case 7:
+                app_->setExcluded(id, !scan().items.empty() && !scan().items.front().excluded);
+                break;
+            default:
+                app_->undo();
+                break;
+            }
+            if (pick(3) == 0) continue; // the next step comes while a detection runs
+            settle();
+            done += QLatin1Char('.');
+            if (!app_->redetectReview().isEmpty()) {
+                static const char* const answers[] = {"keep", "remove", "cancel"};
+                app_->resolveRedetection(file.front(), QString::fromLatin1(answers[pick(3)]));
+                done += QLatin1Char('?');
+            }
+        }
+        settle();
+        if (!app_->redetectReview().isEmpty())
+            app_->resolveRedetection(file.front(), QStringLiteral("cancel"));
+        const QString end = state();
+        int back = 0;
+        for (first(); app_->canUndo() && back < 60; first(), ++back)
+            app_->undo();
+        settle();
+        const bool toStart = state() == start;
+        const QString atStart = state();
+        for (first(); app_->canRedo() && back > 0; first(), --back)
+            app_->redo();
+        settle();
+        steps += n;
+        if (toStart && state() == end) continue;
+        ++wrong;
+        what << QStringLiteral("walk %1 (%2): %3")
+                    .arg(walk)
+                    .arg(done, toStart ? QStringLiteral("Redo") : QStringLiteral("Undo"));
+        qInfo().noquote() << what.last() << "\n start" << start << "\n undone" << atStart << "\n end  " << end
+                          << "\n redone" << state();
+    }
+    check(QStringLiteral("#171 Undo to the start and Redo to the end give back what was there, in any order "
+                         "of steps"),
+          wrong == 0 && steps > 0,
+          QStringLiteral("%1 walks, %2 steps, %3 wrong %4")
+              .arg(walks)
+              .arg(steps)
+              .arg(wrong)
+              .arg(what.join(QStringLiteral("; "))));
     app_->newProject();
     app_->waitIdle(300000);
 }

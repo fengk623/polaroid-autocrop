@@ -3155,11 +3155,7 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
         if (!changed.count(was.itemId)) continue;
         invalidateItem(was.itemId);
         if (sourceChanged) continue; // #171: the step of the new source holds the prints of before
-        auto& u = undo_[was.itemId];
-        u.undo.push_back(snap(was));
-        u.undo.back().seq = undoGroup_;
-        if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
-        u.redo.clear();
+        addStep(*s, was.itemId, snap(was));
     }
     // UX-08: new prints get the default mask for new prints (natural blend unless set otherwise), in mm when
     // the DPI is reliable
@@ -3708,11 +3704,17 @@ void AppController::pushUndo(fk::ItemRecord& it) {
         it.library.editedAt = fk::isoDateTimeNowUtc();
         ++it.library.editCount;
     }
-    auto& u = undo_[it.itemId];
-    u.undo.push_back(snap(it));
-    u.undo.back().seq = undoGroup_ ? undoGroup_ : ++undoSeq_;
+    if (const fk::ScanRecord* s = scanOf(it.itemId)) addStep(*s, it.itemId, snap(it));
+}
+
+void AppController::addStep(const fk::ScanRecord& scan, const std::string& itemId, Snapshot before) {
+    before.seq = undoGroup_ ? undoGroup_ : ++undoSeq_;
+    auto& u = undo_[itemId];
+    u.undo.push_back(std::move(before));
     if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
     u.redo.clear();
+    // a scan's steps and its prints' are one history: what was taken back before a new step is given up
+    if (const auto f = scanUndo_.find(scan.scanId); f != scanUndo_.end()) f->second.redo.clear();
 }
 
 void AppController::stepItems(quint64 seq, bool forward) {
@@ -3861,6 +3863,8 @@ AppController::ScanStep AppController::stepOf(const fk::ScanRecord& scan, bool w
 }
 
 void AppController::pushScanUndo(const fk::ScanRecord& scan, bool withPrints) {
+    for (const auto& it : scan.items) // before the prints are kept: see addStep
+        if (const auto f = undo_.find(it.itemId); f != undo_.end()) f->second.redo.clear();
     auto& u = scanUndo_[scan.scanId];
     u.undo.push_back(stepOf(scan, withPrints));
     u.undo.back().seq = undoGroup_ ? undoGroup_ : ++undoSeq_;
@@ -4252,11 +4256,7 @@ void AppController::endMaskEdit(const QString& itemId, bool commit) {
     Snapshot before = snap(*it);
     before.mask = startMask;
     before.maskSet = startSet;
-    auto& u = undo_[it->itemId];
-    u.undo.push_back(before);
-    u.undo.back().seq = ++undoSeq_;
-    if (u.undo.size() > 100) u.undo.erase(u.undo.begin());
-    u.redo.clear();
+    if (const fk::ScanRecord* s = scanOf(it->itemId)) addStep(*s, it->itemId, before);
     touch(false);
 }
 
