@@ -20,20 +20,20 @@ fail() { echo "FAIL FK-014 $*"; FAILED=1; NFAILED=$((NFAILED + 1)); }
 skipped() { echo "SKIP FK-014 $*"; SKIPPED=$((SKIPPED + 1)); }
 # the counts as a CI annotation, so that a green run's result can be read back too (FK-014 evidence)
 finish() { echo "::notice title=FK-014 macOS DMG::$PASSED passed, $NFAILED failed, $SKIPPED skipped"; exit $FAILED; }
-check() { local what=$1; shift; if "$@"; then pass "$what"; else fail "$what"; fi; }
+check() { local what=$1; shift; if "$@"; then pass "$what"; else fail "$what"; return 1; fi; }
 attach() { # <dmg> <mount point>
-  local i
+  local wait
   mkdir -p "$2"
-  for i in 1 2 3 4 5; do # hdiutil is sometimes busy on CI runners (AGENTS T19)
+  for wait in 5 10 20 30 45 60 0; do # hdiutil is sometimes busy on CI runners, for longer than 25 s (AGENTS T19)
     hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$2" "$1" > /dev/null && { MOUNTS+=("$2"); return 0; }
-    sleep 5
+    sleep "$wait"
   done
   return 1
 }
 cleanup() { local m; for m in "${MOUNTS[@]}"; do hdiutil detach -force "$m" > /dev/null 2>&1; done; }
 trap cleanup EXIT
 tree() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 shasum -a 256) }
-same_app() { [ "$(tree "$1" | shasum -a 256)" = "$(tree "$2" | shasum -a 256)" ]; }
+same_app() { [ -d "$1" ] && [ -d "$2" ] && [ "$(tree "$1" | shasum -a 256)" = "$(tree "$2" | shasum -a 256)" ]; }
 replace_app() { rm -rf "$APPS/FrameKeeper.app" && ditto "$1" "$APPS/FrameKeeper.app"; } # what Finder's "Replace" does
 selftest() { # <app> <dir>
   QT_QPA_PLATFORM=offscreen FK_SETTINGS_DIR="$2-settings" "$1/Contents/MacOS/FrameKeeper" \
@@ -56,7 +56,7 @@ data_unchanged() { [ -s "$WORK/data.sha" ] && shasum -a 256 -c --quiet "$WORK/da
 
 mkdir -p "$APPS"
 NEW="$WORK/mnt-new"
-check "the DMG mounts" attach "$DMG" "$NEW" || exit 1
+check "the DMG mounts" attach "$DMG" "$NEW" || finish # nothing below means anything without it
 check "DMG contents: app, Applications shortcut, READ ME FIRST, BUILDINFO, licences, Info.plist version" \
   python3 "$ROOT/tools/release/check-package.py" dmg "$NEW" "$VER" "$SHA"
 check "the app's signature is intact (ad-hoc, not notarised)" codesign --verify --deep --strict "$NEW/FrameKeeper.app"
@@ -89,7 +89,7 @@ if ! gh release download "$TAG" -R "$REPO" -D "$WORK/rel" -p '*.dmg' -p 'SHA256S
 fi
 check "release $TAG: the DMG matches its SHA256SUMS" bash -c "cd '$WORK/rel' && grep '\.dmg' SHA256SUMS.txt | shasum -a 256 -c --quiet"
 OLD="$WORK/mnt-old"
-check "release $TAG's DMG mounts" attach "$WORK/rel"/*.dmg "$OLD" || exit 1
+check "release $TAG's DMG mounts" attach "$WORK/rel"/*.dmg "$OLD" || finish
 old_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APPS/FrameKeeper.app/Contents/Info.plist"; }
 replace_app "$OLD/FrameKeeper.app"
 check "release $TAG installed" same_app "$APPS/FrameKeeper.app" "$OLD/FrameKeeper.app"
