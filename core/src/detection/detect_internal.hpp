@@ -231,6 +231,15 @@ bool pictureOfItsTypesSize(const DetectedItem& it, double off = kPictureSizeOff)
 /// `within`: how badly the type taken may fit (mm); it must be 1 mm better than the next, 3 mm when it does
 /// not fit well (2 mm). `inPhoto`: also compare with the margins measured on phone photos.
 void typeByLayout(DetectedItem& it, SizeI photo, double within = 3.0, bool inPhoto = true);
+/// typeByLayout's measure for every film type with a rectangular picture whose shape the print's outline can
+/// have: how far the outline and the picture's place are from that type's (mm), and the quarter turns at
+/// which they are nearest. Empty when the print cannot be measured.
+struct LayoutOff {
+    const FilmType* type = nullptr;
+    double off = 0;
+    int quarterTurns = 0;
+};
+std::vector<LayoutOff> layoutOffs(const DetectedItem& it, SizeI photo, bool inPhoto);
 /// Equally large prints of one photo (sides within 8 %, 15 % from an unsure one to a sure one) with different
 /// film types take the type whose layout fits all of them best; one that changes is unsure of its type (0.7).
 void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo);
@@ -294,6 +303,17 @@ struct CardSearchWork {
     uint64_t sharp = 0, bright = 0, passes = 0, sharpFound = 0, brightFound = 0;
 };
 CardSearchWork cardSearchWork();
+
+/// U100: whether the readings of one proxy share what stage A makes of it whatever the reading (the Lab
+/// image, the ground's models) and the checks at the outlines' scale share one stage A. On by default; off
+/// makes each of them again as before (tests: the results must be the same).
+void setGroundReuse(bool on);
+/// What stage A has made since the start of the process (tests): Lab images, models of the ground, and
+/// stage A's themselves.
+struct GroundWork {
+    uint64_t labs = 0, models = 0, stages = 0;
+};
+GroundWork groundWork();
 
 /// The resolution guesses whose results the measurement of a scan's resolution has looked at since the start
 /// of the process (tests; #178: a guess that leaves a rectangle of a card's shape as no card holds the

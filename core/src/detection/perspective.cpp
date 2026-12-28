@@ -942,6 +942,14 @@ void doubtType(DetectedItem& it) {
 }
 } // namespace
 
+std::vector<LayoutOff> layoutOffs(const DetectedItem& it, SizeI photo, bool inPhoto) {
+    std::vector<LayoutOff> offs;
+    for (const LayoutFit& fit : layoutFits(it, photo, inPhoto))
+        if (fit.off < std::numeric_limits<double>::max())
+            offs.push_back({fit.type, fit.off, fit.quarterTurns});
+    return offs;
+}
+
 void typeByLayout(DetectedItem& it, SizeI photo, double within, bool inPhoto) {
     constexpr double clearly = 1.0;
     const FilmType* type = nullptr;

@@ -3637,6 +3637,171 @@ TEST(Detection, PalePrintsBesideADarkFrameAreFound) {
                              [](const std::string& w) { return w.rfind("possible_missed", 0) == 0; }));
 }
 
+namespace {
+/// The prints of a real sample (any format), counted automatically.
+DetectionResult printsOfSample(const char* name) {
+    CancelToken cancel;
+    auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+    EXPECT_TRUE(src.ok()) << name;
+    if (!src.ok()) return {};
+    auto proxy = buildProxy(**src, 3000, cancel, {});
+    EXPECT_TRUE(proxy.ok()) << name;
+    if (!proxy.ok()) return {};
+    DetectParams params;
+    params.expectedCount = 0;
+    auto r = detectPrints(**src, *proxy, params, cancel, {});
+    EXPECT_TRUE(r.ok()) << name;
+    return r.ok() ? std::move(*r) : DetectionResult{};
+}
+} // namespace
+
+// #180 (U100): a real scan of four Polaroid 600 with a side cut off, scaled to 1000 px, no resolution. Real
+// cards have a picture smaller than the published one, so no single print showed its layout clearly, and
+// the reading as Instax Square (nearly the same shape, the scale 22 % off) won: by its score at the
+// outlines' scale, or because its guess of the scan's size came first. Together the prints do show it.
+TEST(Detection, PrintsOfOneScanShowTheirFilmTypeTogether) {
+    // 5 mm cut off at the bottom; 95 mm at the right (the left two prints are whole); 10 mm at the top
+    const std::array<std::tuple<const char*, size_t, double>, 3> scans{
+        std::tuple{"mosaic-0001-bottom5-1000-q90.jpg", size_t{4}, 107.7},
+        std::tuple{"mosaic-0001-right95-1000-q90.jpg", size_t{2}, 105.5},
+        std::tuple{"mosaic-0001-top10-1000-q90.jpg", size_t{4}, 110.0}};
+    for (const auto& [name, prints, dpi] : scans) {
+        const DetectionResult res = printsOfSample(name);
+        ASSERT_EQ(res.items.size(), prints) << name;
+        EXPECT_NEAR(res.dpiUsed, dpi, 0.03 * dpi) << name;
+        for (const DetectedItem& it : res.items)
+            EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
+        // a print that does not show the layout clearly by itself has the others' type, and is not sure of it
+        if (prints == 2) {
+            ASSERT_GE(res.items.size(), 2u);
+            const DetectedItem& it = res.items[1];
+            EXPECT_LE(it.confidence, 0.7) << name;
+            EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") !=
+                        it.reasons.end())
+                << name;
+        }
+    }
+    // A reading as the other type still counts when its own prints turn it back into theirs: in these coarse
+    // copies of the whole scan the fourth picture is found at the Instax Square's scale and not at their own.
+    for (const char* name : {"mosaic-0001-1200-q50.jpg", "mosaic-0001-3200-q50.jpg"}) {
+        const DetectionResult res = printsOfSample(name);
+        ASSERT_EQ(res.items.size(), 4u) << name;
+        for (const DetectedItem& it : res.items) {
+            EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
+            EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "inner_prior_fallback") ==
+                        it.reasons.end())
+                << name;
+        }
+    }
+    // One print alone does not decide this way: a fixture Instax Square with a black frame in a margin,
+    // tagged 72 dpi, whose picture sits 1 to 3 mm nearer to the Polaroid's layout, stays what its outline
+    // says.
+    const DetectionResult one = printsOfSample("synthetic-instax-square-black-margin-1800.jpg");
+    ASSERT_EQ(one.items.size(), 1u);
+    EXPECT_EQ(one.items[0].filmTypeId, "instax_square");
+}
+
+// U100: an Instax Wide with a pale picture on a dark striped ground (fixture prints, JPEG, 150 dpi) was read
+// as two Instax Mini that touch, split by guess. The reading with the narrow ground shows one card; it is
+// asked for such a print as well.
+TEST(Detection, APrintSplitByGuessAsksForTheNarrowGround) {
+    const DetectionResult res = printsOfSample("synthetic-striped-ground-wide-150dpi.jpg");
+    std::vector<std::string> types;
+    for (const DetectedItem& it : res.items) {
+        types.push_back(it.filmTypeId);
+        EXPECT_GE(it.confidence, 0.8);
+        EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "touching_split") == it.reasons.end());
+    }
+    std::sort(types.begin(), types.end());
+    EXPECT_EQ(types,
+              (std::vector<std::string>{"instax_wide", "instax_wide", "polaroid_600", "polaroid_600"}));
+}
+
+// U100: a scan that leaves things out or has an unsure print is read several times: with the ground read
+// narrowly at three weak limits (#180), with the low strong limit (#181), at any angle, at the outlines'
+// scale. Each reading made the Lab image and the ground's models again. They are made once a proxy, the
+// readings at the outlines' scale share one stage A, and the result is the one of making each again.
+TEST(Detection, TheReadingsOfAScanShareItsLabImageAndGround) {
+    struct Reset {
+        ~Reset() {
+            fk::detail::setGroundReuse(true);
+            fk::detail::setDetectThreads(0);
+        }
+    } reset;
+    CancelToken cancel;
+    int fewerLabs = 0, fewerModels = 0, fewerStages = 0;
+    // cut scans (reserve readings, the outlines' scale: one with the narrow ground chosen); pale frames on a
+    // white ground that is the narrow fit's whole ground; a small file (the smoothed proxy, any angle);
+    // coarse JPEG colours (the wide reading); a phone photo and a table photo with the option on; one print
+    // that fills its file; a striped ground (the reserve for a print split by guess); a print whose picture
+    // was not found
+    const std::array<std::pair<const char*, bool>, 11> scans{
+        std::pair{"mosaic-0001-bottom5-1000-q90.jpg", false},
+        std::pair{"mosaic-0001-left95-1000-q90.jpg", false},
+        std::pair{"mosaic-0001-3200-q50.jpg", false},
+        std::pair{"mosaic-0001-right-1000-q88.jpg", false},
+        std::pair{"synthetic-polaroid-600-white-320.jpg", false},
+        std::pair{"mosaic-0001-1800-q30.jpg", false},
+        std::pair{"phone-wood-3p-b-2k.jpg", true},
+        std::pair{"photo-3-polaroid-600-1600.jpg", true},
+        std::pair{"polaroid_13-2k.jpg", false},
+        std::pair{"synthetic-striped-ground-wide-150dpi.jpg", false},
+        std::pair{"synthetic-150dpi-q85.jpg", false}};
+    for (const auto& [name, perspective] : scans) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        ASSERT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        ASSERT_TRUE(proxy.ok()) << name;
+        DetectParams params;
+        params.expectedCount = 0;
+        params.perspective = perspective;
+        const auto run = [&](bool reuse, int threads, detail::GroundWork& work) {
+            fk::detail::setGroundReuse(reuse);
+            fk::detail::setDetectThreads(threads);
+            const detail::GroundWork before = detail::groundWork();
+            auto r = detectPrints(**src, *proxy, params, cancel, {});
+            const detail::GroundWork after = detail::groundWork();
+            work = {after.labs - before.labs, after.models - before.models, after.stages - before.stages};
+            return r;
+        };
+        detail::GroundWork a{}, b{};
+        const auto each = run(false, 1, a);
+        const auto shared = run(true, 3, b);
+        ASSERT_TRUE(each.ok()) << name;
+        ASSERT_TRUE(shared.ok()) << name;
+        EXPECT_EQ(each->warnings, shared->warnings) << name;
+        EXPECT_EQ(each->dpiUsed, shared->dpiUsed) << name;
+        EXPECT_EQ(each->proxyScale, shared->proxyScale) << name;
+        ASSERT_EQ(each->items.size(), shared->items.size()) << name;
+        for (size_t i = 0; i < each->items.size(); ++i) {
+            const DetectedItem &x = each->items[i], &y = shared->items[i];
+            EXPECT_TRUE(x.outer == y.outer) << name;
+            EXPECT_TRUE(x.inner == y.inner) << name;
+            EXPECT_EQ(x.cornerRadiusPx, y.cornerRadiusPx) << name;
+            EXPECT_EQ(x.filmTypeId, y.filmTypeId) << name;
+            EXPECT_EQ(x.upright, y.upright) << name;
+            EXPECT_EQ(x.confidence, y.confidence) << name;
+            EXPECT_EQ(x.outerConfidence, y.outerConfidence) << name;
+            EXPECT_EQ(x.innerConfidence, y.innerConfidence) << name;
+            EXPECT_EQ(x.reasons, y.reasons) << name;
+            EXPECT_EQ(x.refineOffsetPx, y.refineOffsetPx) << name;
+            EXPECT_EQ(x.contrast, y.contrast) << name;
+        }
+        // made again for every stage A without the sharing; with it once a proxy: the file's, the smoothed
+        // one, and the file's again when the smoothed reading is not taken
+        EXPECT_GE(a.labs, a.stages) << name;
+        EXPECT_LE(b.labs, 3u) << name;
+        EXPECT_LE(b.models, 6u) << name;
+        EXPECT_LE(b.stages, a.stages) << name;
+        fewerLabs += b.labs < a.labs ? 1 : 0;
+        fewerModels += b.models < a.models ? 1 : 0;
+        fewerStages += b.stages < a.stages ? 1 : 0;
+    }
+    EXPECT_GE(fewerLabs, 6);
+    EXPECT_GE(fewerModels, 6);
+    EXPECT_GE(fewerStages, 1);
+}
+
 TEST(Detection, ScaledOutputWithNominalDpiTag) {
     // The scanner software scaled the output to 103 % but tagged the nominal resolution.
     TempDir dir;

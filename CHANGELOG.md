@@ -264,6 +264,16 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Undo that comes just as a Detect Again ends without a change no longer takes back the step before (#176); Cancel in
   "Some prints were not found again" also takes the new photo source back (#171).
 - Unsaved work of another FrameKeeper window that still runs is no longer offered for recovery.
+- Detection (#180): Polaroid 600 prints in a scan without a usable resolution, with a side cut off, could come
+  out as Instax Square, some of them "accepted automatically": real cards have a smaller picture than the
+  published one, and no single print showed clearly where its picture sits. The prints of one scan now decide
+  their film type together. A real four-print scan cut every 5 mm along each side (192 files): 11 prints
+  with the wrong type at 0.80 or more became none, and no print got worse.
+- Detection: an Instax Wide with a pale picture on a patterned ground is no longer split into two Instax Mini
+  (five prints in 600 made-up scans).
+- Detection is faster for scans that are read more than once (something left out, an unsure print): the
+  color conversion and the model of the ground are made once a scan. A noisy four-print scan needs 14 %
+  fewer instructions, a phone photo with perspective correction 9 % fewer; results and peak memory are the same.
 - Detection (#181): prints with a white or cream frame and a bright picture are found on a white ground also when
   a print with a dark frame lies in the same scan.
 - Detection (#180): whole prints with pale frames on a pale ground are found again when the scan's border cuts

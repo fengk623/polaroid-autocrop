@@ -1984,5 +1984,130 @@ guess that leaves a rectangle, at an unsure one that leaves none, at none, at th
 the guess that ends it, the guesses not counted); two change no result (a search held also after a
 card-size ending, which is only slower; every guess counted twice).
 
+### 3.35 Film types decided together, the reserve for a split print, what the readings of a scan share (U100, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28. Before = aad3c29, after = this unit on it. Two parts
+for right results and one for time; the order they were done in.
+
+**1. Polaroid 600 read as Instax Square in cut scans without a resolution (#180).** The repository's copy
+of a real scan of four Polaroid 600 (`mosaic-0001-3300-q90-tag1200`, 348 dpi by its outlines) cut every
+5 mm from each side, each cut at full size and at 1000 px, no tag: 192 files, 278 prints whole in them.
+Two ways led to Instax Square: the guess of the scan's size that fits an Instax Square came first and
+made every print sure, or the search ended right and the check at the outlines' scale took the reading
+as Instax Square for its higher score (a fourth picture found, two outlines 5 mm off). In all of them
+each print's picture lay nearer to the Polaroid's layout (0.7 to 2.6 against 2.9 to 4.5), none by enough
+to count by itself. Over 566 calls of `typeAllByLayout` (these cuts and 192 fixture scans of four prints
+of one type), summing the prints with a picture found gives the wrong type in no call with two prints
+or more; the true type's margin is 1.04 a print or more in all calls but one, of a single print. The rule: more than half of the prints, at least two, on
+average 1 mm nearer to another type of their shape, and all get it; the same sum in favour of their own
+type rules a reading as the other type out at the outlines' scale, unless its own prints turn that
+reading back into their type.
+
+| 192 cuts, 278 whole prints | Before, option off | After | Before, option on | After |
+|---|---|---|---|---|
+| Right type and box within 1.5 mm | 233 | 237 | 268 | 270 |
+| Wrong type at 0.80 or more | 6 | 0 | 0 | 0 |
+| Wrong or no type below 0.80 | 4 | 3 | 0 | 0 |
+| Right type, box more than 1.5 mm off | 23 | 26 | 9 | 7 |
+| Lost | 12 | 12 | 1 | 1 |
+| Cut prints given another type at 0.80 or more | 5 | 0 | 1 | 0 |
+| Files with the resolution more than 8 % off | 18 | 14 | 18 | 14 |
+
+Four files change with the option off; no print is worse. (c876e21 had 214 right, 8 wrong at 0.80 or
+more and 33 files with the resolution off.) A first version skipped every reading that was ruled out:
+in nine of 70 copies of the uncut scan (JPEG quality 30 and 50, PNG at 1200 px) the fourth picture, found
+only at the Instax Square's scale, was then placed instead of found (one print 1.00 → 0.70, a picture box
+39 and 48 px off in two files). With the reading turned back by its own prints those nine are as before.
+192 fixture scans of four prints of one type (Instax Square or Polaroid 600, three grounds, cut and
+uncut) give the same results as before.
+
+**2. The narrow ground for a print split by guess.** aad3c29 reads the reserve of #180 only for four
+marks; five prints that 3f2c5da had got right were wrong again (an Instax Wide with a pale picture on a
+patterned ground, read as two Instax Mini at 0.2 to 0.3). Two more marks were tried on the 600 scans on
+patterned grounds (300 scenes as PNG and JPEG, about 1200 prints each):
+
+| Marks that ask for the reserve | Right, PNG | Right, JPEG | Worse |
+|---|---|---|---|
+| As in aad3c29 | 1064 | 969 | |
+| + a print split by guess (`touching_split`) | 1065 | 973 | 0 |
+| + an item without a type on the scan's border | 1064 | 969 | 1 (an Instax Wide split in two), 1 better |
+| + both | 1064 | 973 | 1 |
+
+Only the first is in. Seven of the 600 files change: the five prints, one print 0.70 → 1.00 and one
+1.00 → 0.80 in a sixth scan, sub-pixel boxes in a seventh.
+
+**3. What the readings of a scan share.** A scan that leaves things out or has an unsure print is read
+again: the narrow ground at three weak limits, the low strong limit of #181, the smoothed proxy, the
+search at any angle, the checks at the outlines' scale. Each reading made the Lab image of the proxy and
+both models of the ground again, and each scale tried by the check its own stage A. They are made once a
+proxy (`ProxyGround`), and the check uses one stage A. Not shared: the distances from the ground (0.4 of
+36 G below; keeping two of them would raise the peak by 9 MB for a 2.2 MP proxy). The file's Lab image is
+given back before the smoothed proxy is read, as before.
+
+| Instructions (callgrind, G) | Before | After | Lab images | Ground models |
+|---|---|---|---|---|
+| A noisy four-print scan on white, no tag (seven readings) | 42.21 | 36.44 | 7.02 → 2.16 | 1.04 → 0.26 |
+| `mosaic-0001-right-1000-q88` (a cut real scan) | 12.29 | 10.63 | 1.68 → 0.49 | 0.66 → 0.22 |
+| `phone-wood-3p-b-2k`, perspective correction on | 19.78 | 17.98 | 3.24 → 1.62 | 0.29 → 0.15 |
+
+The passes themselves are untouched: 31.1 of the 36.4 G of the noisy scan (seven readings of 17 guesses
+each; the guesses of two readings have the same radii but other masks, so nothing of them can be shared
+exactly).
+
+Time on the idle machine, `secondsDetect`, before → after:
+
+| Set or file | Time | Peak memory |
+|---|---|---|
+| 105 real scans, one run each, three pairs of runs | 47.7 → 46.9 s, 54.7 → 52.0 s, 52.9 → 51.3 s; no file slower by 0.2 s; results the same | |
+| Ten noisy fixture scans | 8.4 → 7.4 s, 8.1 → 7.4 s | |
+| 300 JPEG scans on patterned grounds | 81.2 → 71.3 s (6 files slower by 0.1 s or more, 42 faster) | |
+| 96 cuts of the real scan at 1000 px | 59.3 → 54.0 s | |
+| The noisy four-print scan (best of 5) | 2.90 → 2.66 s | 154 → 155 MB (accounted 78.9 → 78.9) |
+| `mosaic-0001-right-1000-q88` | 0.97 → 0.88 s | 35 → 35 MB |
+| `mosaic-0001-bottom5-1000-q90` (now Polaroid 600) | 0.51 → 0.40 s | 47 → 47 MB |
+| `mosaic-0001-3200-q50` | 0.69 → 0.59 s | 123 → 122 MB |
+| `synthetic-striped-ground-wide-150dpi` (now read with the reserve) | 0.21 → 0.39 s | 85 → 87 MB |
+| `polaroid_13-2k` (one print, one reading) | 0.42 → 0.43 s | 156 → 156 MB |
+| A corpus TIFF, four prints, one reading | 0.53 → 0.52 s | 208 → 208 MB |
+| `phone-wood-3p-b-2k`, option on | 1.25 → 1.20 s | 177 → 177 MB |
+| `photo-3-polaroid-600-1600`, option on | 1.10 → 0.96 s | 113 → 112 MB |
+
+Results against aad3c29, row by row (type, confidence, reasons, boxes, warnings):
+
+| Set | Files | Differ |
+|---|---|---|
+| Noise set, option off / on | 432 / 216 | 0 / 0 |
+| Fixture cut set (§3.34), option off / on | 162 / 162 | 0 / 0 |
+| Small copies of #131, two sets | 360 + 360 | 0 |
+| Fixture crops without a usable tag, option off / on | 395 / 395 | 0 / 0 |
+| Generated corpus, option off / on | 273 / 273 | 0 / 0 |
+| Real scans, option off / on | 105 / 105 | 0 / 0 |
+| Tagged crops, tag sweep | 1440 + 110 | 0 |
+| Pale frames, margins, corpus copies (TIFF, JPEG), files without prints (off / on) | 84 + 70 + 40 + 40 + 148 / 148 | 0 |
+| Grounds, PNG / JPEG | 300 / 300 | 3 / 4, part 2 above |
+| Table photos, their crops (936 rows), phone photos, photos on a white table, corpus TIFFs, option on | 141 + 204 + 6 + 18 + 120 | 0 |
+
+The Develop thread's own sets (554 and 219 files) were not run here.
+
+Checked by `Detection.PrintsOfOneScanShowTheirFilmTypeTogether`,
+`Detection.APrintSplitByGuessAsksForTheNarrowGround` (both fail on aad3c29: Instax Square at a resolution
+23 to 24 % too high; five items) and `Detection.TheReadingsOfAScanShareItsLabImageAndGround` (eleven real
+samples, everything made again on one thread against shared on three: equal field for field). 29 seeded
+errors: 23 turn a test red (the prints never decide together, no reading ruled out, a ruled-out reading
+never or always counting or counting for the wrong prints, the margin 3, the fit 2, the sums swapped, more
+prints asked for than there are, one print enough, a print retyped with the others left sure, no reserve
+for a split print, nothing shared, the Lab image or the wide model made for every stage A, the narrow model
+standing in for the wide one, a wrong verdict on the whole ground kept, a stage A for every scale or one
+made with default parameters, the ground made anew for every stage A, two counters not counting). Six
+change no result: types of any shape compared and prints with a placed picture counted (other conditions
+cover both), the file's Lab image not given back before the smoothed proxy (memory only), and three around
+a ground handed to stage A for another proxy than its own. Stage A refuses such a ground and starts anew;
+with that refusal taken out and the smoothed proxy's ground left for the file's proxy, about 1400 files
+(crops, grounds, pale frames, margins, noisy scans, files without prints) still give the same results, so
+no test shows that mistake.
+
+Not done: the passes of the extra readings; the 14 cuts whose resolution is still off and the 12 lost
+prints of the cuts; the cream or white print with a bright picture beside a dark frame at noise 0.015
+(#181's remainder, below the strong limit's floor).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

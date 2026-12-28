@@ -17,6 +17,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    0.6, or more than 15 % of the stretches of 16 border pixels lie more than ΔE 2 beside it on average (a faint step,
    or a JPEG of quality 30), the search runs once more with the wide fit, whose result counts when its summed
    confidence is at least 0.5 higher, or not lower with fewer prints below 0.6 (#170).
+   The Lab image, both fits and the verdict on the whole ground do not depend on which of these readings is made:
+   they are made once a proxy and shared by all its readings, the search at any angle and the checks after them
+   (U100).
 3. Distance: CIE76 ΔE in approximate Lab (sRGB assumption only for detection) to the local background.
 4. Hysteresis mask. Strong: ΔE > max(6σ_bg + 3, min(Otsu, 20)), opened (≈ 0.3 mm). Weak:
    ΔE > max(3.5σ_bg + 1.5, 2.5), closed (≈ 0.6 mm) then opened with ≈ 1 mm (frames are ≥ 4 mm wide; dust and
@@ -219,7 +222,11 @@ merged; it only decides the `count_mismatch` warning.
   were taken for one type and more than half show another type's layout, with an outline of its shape (within 3 %), all
   get that type, and the resolution is the one their outlines then give (#131, #145). Each print has to
   fit the other layout better by 1 mm, or by 3 mm where it fits that by more than 2 mm: JPEG copies of a real scan show
-  1.2 to 1.8 (#167). A single print between two layouts (within 0.5 mm) gives 0.7 at most and `film_type_uncertain`
+  1.2 to 1.8 (#167). Prints that do not each show it are taken together (#180, U100): the layouts of the prints
+  whose picture was found (one that fits neither layout within 5 is left out: a card the scan cuts) are summed, and
+  when more than half of the prints, at least two, are on average 1 mm nearer to another type of their shape, all
+  get that type; a print that does not show it by itself gets 0.7 at most and `film_type_uncertain`. One print alone
+  never decides this way. A single print between two layouts (within 0.5 mm) gives 0.7 at most and `film_type_uncertain`
   (#170). So does one whose picture was not measured while its outline fits two types; a single print that fills its
   file, or whose resolution was replaced, is checked the same way (#127, #131: a Polaroid 600 cut by the scan). A
   file that is one print, whose resolution was not known, also gives 0.7 at most when its picture is more than 5 %
@@ -233,7 +240,8 @@ merged; it only decides the `count_mismatch` warning.
   than the wide one (noise below 3), it is kept in reserve. When the wide fit shows no print, a picture without
   its frame, one print of the file's size with its picture off its place, or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its
   value (a shade between two prints joins them at the lowest) and the reading with the highest summed confidence
-  counts, if that is 0.5 above the wide one's.
+  counts, if that is 0.5 above the wide one's. A print that was split in two by guess (`touching_split`) asks for
+  the narrow fit as well (U100: an Instax Wide with a pale picture on a patterned ground, read as two Instax Mini).
 - **Pale prints beside a dark frame** (#181): one dark frame puts Otsu's threshold above its cap, so the strong
   limit is 20 and a pale card with a bright picture has no strong pixel. When the result leaves things out
   (`possible_missed`), a second reading takes 6σ_bg + 3 as the strong limit; it counts when its summed confidence
@@ -255,6 +263,10 @@ merged; it only decides the `count_mismatch` warning.
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type
   implies. A reading is kept when all its prints are of that type and more pictures are found, or as many and surer.
+  Prints of one type that together show their own layout (the sum above, 1 mm a print in their favour) rule the
+  other types of their shape out: a reading as one of those counts only when its own prints turn it back into their
+  type (#180, U100: a real scan of four Polaroid 600 with a side cut off was read as four Instax Square, two of
+  them with outlines 5 mm off, because a fourth picture was found there).
 - **A tag that was right after all**: in a JPEG of 150 dpi the first outlines take in the soft shadow around the cards
   and are 4 to 5 % too large, so the tag was "corrected". Before the pictures are looked for, the outlines are put on
   the paper's edges (stage B); when the cards then have their types' size at the tag within 1.2 % (median), the tag

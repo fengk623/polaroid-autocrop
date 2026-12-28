@@ -77,7 +77,22 @@
 # mosaic-0001-bottom-1200-q88: 10 mm cut off at the bottom; mosaic-0001-lower-1000-q96: the lower half
 # mosaic-0001-cut-900-q88: the same scan with its left edge cut off, through the frames of two prints, tagged 96 dpi:
 # prints along the border are no second level of the ground (#177).
+# U100 (#180), the same scan cut along other sides, scaled to 1000 px, no resolution: real Polaroid 600 were taken
+# for Instax Square, by the order of the guesses of the scan's size or by a reading at the outlines' scale that
+# scored higher; together the prints show their layout. mosaic-0001-bottom5-1000-q90: 5 mm cut off at the bottom;
+# -right95-: 95 mm at the right, the left two prints are whole; -top10-: 10 mm at the top; -left95-: 95 mm at the
+# left, right before too (its reading at the outlines' scale is made with the ground the scan was read with).
+# synthetic-striped-ground-wide-150dpi: fixture prints (seed 14) on a dark striped ground: an Instax Wide with a pale
+# picture was read as two Instax Mini, split by guess; the narrow ground shows one card (U100).
+# synthetic-instax-square-black-margin-1800: a fixture Instax Square with a black frame in a margin, tagged 72 dpi:
+# one print alone is not given another type by the rule for several prints (U100; right before too).
 set(cases
+  "mosaic-0001-bottom5-1000-q90.jpg|4|polaroid_600"
+  "mosaic-0001-right95-1000-q90.jpg|2|polaroid_600"
+  "mosaic-0001-top10-1000-q90.jpg|4|polaroid_600"
+  "mosaic-0001-left95-1000-q90.jpg|2|polaroid_600"
+  "synthetic-striped-ground-wide-150dpi.jpg|4|polaroid_600"
+  "synthetic-instax-square-black-margin-1800.jpg|1|instax_square"
   "mosaic-0001-cut-900-q88.jpg|4|polaroid_600"
   "mosaic-0001-right-1000-q88.jpg|2|polaroid_600"
   "mosaic-0001-bottom-1200-q88.jpg|4|polaroid_600"

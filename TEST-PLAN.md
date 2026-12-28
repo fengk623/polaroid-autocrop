@@ -146,6 +146,23 @@ are not built — the contract test runs under `core`, the app is tested by its 
   damaged color profile is opened once and shown" (import, and opening the saved project again).
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
+- Film types that the prints of a scan show together, the narrow ground for a split print, and what the
+  readings of a scan share (U100, #180): `Detection.PrintsOfOneScanShowTheirFilmTypeTogether` reads three cuts
+  of the scan of `mosaic-0001-*`, scaled to 1000 px, without a resolution (`-bottom5-`, `-right95-` and
+  `-top10-1000-q90`): 4, 2 and 4 Polaroid 600 at the scan's resolution to 3 % (before: Instax Square, three of
+  them at 1.00, at a resolution 23 to 24 % too high). In `-right95-` the print that does not show the layout by
+  itself is at 0.7 with `film_type_uncertain`. `mosaic-0001-1200-q50` and `-3200-q50` keep all four pictures
+  found (a reading as the other type still counts when its own prints turn it back), and
+  `synthetic-instax-square-black-margin-1800`, one print, stays an Instax Square.
+  `Detection.APrintSplitByGuessAsksForTheNarrowGround`: `synthetic-striped-ground-wide-150dpi` gives two
+  Polaroid 600 and two Instax Wide at 0.8 or more (before: five items, an Instax Wide as two Instax Mini at
+  0.2 and 0.3). `Detection.TheReadingsOfAScanShareItsLabImageAndGround` runs eleven real samples (cut scans,
+  pale frames on white, a small file, coarse JPEG colours, a phone photo and a table photo with perspective
+  correction, one print that fills its file, the striped ground, a print whose picture was not found) once
+  with everything made again for each reading on one thread and once shared on three: the results are equal
+  field for field; shared, a file needs three Lab images and six ground models at most, fewer than before in
+  six files or more, and the checks at the outlines' scale make fewer stage A's. The six samples are also in
+  `detect_real_samples` (`mosaic-0001-left95-1000-q90` is there for the shared stage A of those checks).
 - Pale prints beside a dark frame (#181): `Detection.PalePrintsBesideADarkFrameAreFound` writes a black-framed and
   three cream Instax Squares with bright pictures on white ground: four prints at 0.7 or more (before: one).
 - Whole prints beside cut-off ones (#180): the samples `mosaic-0001-right-1000-q88`, `-bottom-1200-q88` and
