@@ -2095,20 +2095,42 @@ bool weakEvidence(const DetectionResult& r) {
 
 /// Evidence that a resolution guess is right: the summed confidence of prints whose frame was found and whose
 /// size fits a film type.
+bool countsAsEvidence(const DetectedItem& it) {
+    const auto has = [&](const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+    };
+    if (it.filmTypeId.empty() || has("frame_not_visible") || has("size_implausible")) return false;
+    // #99: "the whole scan is one print" is the fallback of every card-sized guess, not evidence for it
+    return !has("print_fills_scan");
+}
 double probeScore(const DetectionResult& r) {
     double s = 0;
-    for (const auto& it : r.items) {
-        const auto has = [&](const char* x) {
-            return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
-        };
-        if (it.filmTypeId.empty() || has("frame_not_visible") || has("size_implausible")) continue;
-        // #99: "the whole scan is one print" is the fallback of every card-sized guess, not evidence for it
-        if (has("print_fills_scan")) continue;
-        s += it.confidence;
-    }
+    for (const auto& it : r.items)
+        if (countsAsEvidence(it)) s += it.confidence;
     return s;
 }
 } // namespace
+
+namespace detail {
+double evidenceAgainst(const DetectionResult& d, const DetectionResult& against) {
+    const auto split = [](const DetectedItem& it) {
+        return std::find(it.reasons.begin(), it.reasons.end(), "touching_split") != it.reasons.end();
+    };
+    double sum = probeScore(d);
+    for (const DetectedItem& whole : against.items) {
+        if (split(whole) || !countsAsEvidence(whole)) continue;
+        double halves = 0;
+        int n = 0;
+        for (const DetectedItem& it : d.items)
+            if (split(it) && countsAsEvidence(it) && contains(whole.outer, centroid(it.outer))) {
+                halves += it.confidence;
+                ++n;
+            }
+        if (n >= 2) sum -= halves;
+    }
+    return sum;
+}
+} // namespace detail
 
 namespace {
 /// `pre` is stage A of this proxy. `tagPass`, when given, is the result of the pass at the file's own tag
@@ -2790,6 +2812,14 @@ std::vector<Together> layoutsTogether(const std::vector<DetectedItem>& items, co
     }
     return together;
 }
+/// A print cut by the scan's border whose picture was placed by its type, not found: only what is left of
+/// its outline speaks for the type.
+bool cutWithoutAPicture(const DetectedItem& it) {
+    const auto says = [&](const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+    };
+    return !it.filmTypeId.empty() && says("touches_scan_edge") && says("inner_prior_fallback");
+}
 /// #131, #145: without a known resolution, card sizes of nearly the same shape (Instax Square, Polaroid 600)
 /// are told apart by where the picture sits in the card. All prints of a scan share one resolution, so this
 /// is for prints that were all taken for one type: when more than half of them show the layout of another
@@ -2827,6 +2857,10 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
     for (size_t i = 0; i < r.items.size(); ++i) {
         const DetectedItem& it = r.items[i];
         if (it.filmTypeId.empty()) continue;
+        // U101: a print that the scan's border cuts has its type from what is left of its outline. With its
+        // picture placed, not found, it says nothing of the others: a Polaroid 600 cut to 66 mm is an Instax
+        // Mini at the resolution at which the whole ones are Instax Squares. It gets their type below.
+        if (r.items.size() > 1 && cutWithoutAPicture(it)) continue;
         ++typed;
         if (before.empty()) before = it.filmTypeId;
         if (it.filmTypeId != before || (says(it, "print_fills_scan") && r.items.size() != 1)) return;
@@ -3439,6 +3473,16 @@ void doubtMisplacedPictures(DetectionResult& r, const ImageInfo& info) {
             if (!gives(it, "inner_asymmetric")) it.reasons.emplace_back("inner_asymmetric");
         }
 }
+/// U101 (#180): a print that the scan's border cuts off has its type from what is left of its outline, and
+/// with its picture placed, not found, nothing else speaks for it: a Polaroid 600 with 35 mm cut off its
+/// length is the size of an Instax Square.
+void doubtCutPrintsWithoutAPicture(DetectionResult& r) {
+    for (DetectedItem& it : r.items)
+        if (it.confidence > 0.7 && cutWithoutAPicture(it)) {
+            it.confidence = 0.7;
+            if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+        }
+}
 /// #131: a file that is one print has its type from its shape when its resolution is not known. A white
 /// margin that cannot be told from the paper (1 or 2 levels) makes a Polaroid 600 the shape of an Instax
 /// Square; its picture is then a little small for that type.
@@ -3538,6 +3582,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     if (!c) return c.error();
     if (*c) r = std::move(**c);
     doubtMisplacedPictures(r, src.info());
+    doubtCutPrintsWithoutAPicture(r);
     doubtTypesOfOneSize(r);
     doubtTheShapeOfTheFile(r);
     doubtAFileLargerThanItsCard(r);
@@ -3576,12 +3621,21 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
         // (U100: also prints that touch and were split by guess: on patterned grounds the reserve reads them
         // as whole cards. A thing on the scan's border that is no card does not ask for it: in 600 scans on
         // patterned grounds that brought one print back and split another.)
-        const auto framesMayBeLost = [](const DetectedItem& it) {
+        // (U101: a whole file whose picture is not where it belongs gets its mark only from the checks that
+        // follow the readings (`doubtMisplacedPictures`), so the same is asked here. And pictures alone may
+        // have no mark at all: things of no film type's size and nothing else. Cuts of a real scan of four
+        // Polaroid 600 with one or two prints whole gave the file as one Instax Mini, or two pictures of no
+        // type at a resolution 27 % off.)
+        const auto framesMayBeLost = [&](const DetectedItem& it) {
             return gives(it, "frame_not_visible") ||
-                   (gives(it, "print_fills_scan") && gives(it, "inner_asymmetric")) ||
+                   (gives(it, "print_fills_scan") &&
+                    (gives(it, "inner_asymmetric") || missesAMargin(it, src.info()) ||
+                     !detail::pictureOfItsTypesSize(it))) ||
                    gives(it, "touching_split");
         };
-        if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) &&
+        const bool noneOfAType = std::all_of(r->items.begin(), r->items.end(),
+                                             [](const DetectedItem& it) { return it.filmTypeId.empty(); });
+        if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) && !noneOfAType &&
             std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
             return r;
         if (!wholeFile && !leavesThingsOut(*r) && !r->items.empty() &&
@@ -3590,6 +3644,8 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
             return r;
         // #180: prints that nearly touch on a pale ground stay joined at the usual weak limit of that reading
         // (the shade between them), so it is read with a higher one when it shows nothing more
+        // (U101: compared by `evidenceAgainst`: the halves of a print split by guess counted 0.3 each, so a
+        // reading that shows the print whole and sure gained 0.4 and was not taken.)
         std::optional<DetectParams> chosen;
         for (const double weakLimit : {1.0, 1.2, 1.4}) {
             DetectParams narrow = params;
@@ -3598,7 +3654,9 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
             auto other = detectUpright(src, proxy, narrow, cancel, {}, &ground, seen);
             if (!other && other.error().code == Errc::cancelled) return other;
             if (!other || (wholeFile && other->items.size() < 2)) continue;
-            if (probeScore(*other) < probeScore(*r) + (chosen ? 1e-9 : 0.5)) continue;
+            if (detail::evidenceAgainst(*other, *r) <
+                detail::evidenceAgainst(*r, *other) + (chosen ? 1e-9 : 0.5))
+                continue;
             r = std::move(other);
             chosen = narrow;
             if (std::all_of(r->items.begin(), r->items.end(),

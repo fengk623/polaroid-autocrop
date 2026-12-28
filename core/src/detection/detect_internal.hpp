@@ -315,6 +315,13 @@ struct GroundWork {
 };
 GroundWork groundWork();
 
+/// What the reading `d` of a scan shows, for comparing it with the reading `against` of the same scan (U101):
+/// the summed confidence of its prints of a film type (things without a visible frame or of no card's size
+/// and a print that fills the file do not count), less the halves of a print split by guess
+/// (`touching_split`) where `against` shows one such print, not split itself, over two or more of them
+/// (their centres inside its outline). One half found again as a print takes nothing from the other half.
+double evidenceAgainst(const DetectionResult& d, const DetectionResult& against);
+
 /// The resolution guesses whose results the measurement of a scan's resolution has looked at since the start
 /// of the process (tests; #178: a guess that leaves a rectangle of a card's shape as no card holds the
 /// search open, which shows in this count).

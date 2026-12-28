@@ -86,7 +86,23 @@
 # picture was read as two Instax Mini, split by guess; the narrow ground shows one card (U100).
 # synthetic-instax-square-black-margin-1800: a fixture Instax Square with a black frame in a margin, tagged 72 dpi:
 # one print alone is not given another type by the rule for several prints (U100; right before too).
+# U101 (#180), three more cuts of that scan: mosaic-0001-bottom25-1000-q90 (25 mm off the bottom: its pictures were
+# found without their frames, as things of no film type at a resolution 27 % off), -left50-1000-q90 (50 mm off the
+# left: the whole file was one Instax Mini; now its two whole Polaroid 600 and what is left of a third print) and
+# -left55-1500-q88 (55 mm off the left at 1500 px: one Instax Mini again, with no margin missing and a picture that
+# is not an Instax Mini's size). All three are read with the narrow ground now.
+# synthetic-wood-ground-wide-150dpi: fixture prints (seed 14) on a dark wood ground: the halves of an Instax Wide
+# split by guess no longer count against the reading that shows it whole.
+# mosaic-0001-left40-1000-tag103 (the Mac round's cut, 40 mm off the left, tagged with its true 103 dpi): the print
+# cut to 66 mm, an Instax Mini at 132 dpi, kept the two whole ones Instax Squares. mosaic-0001-bottom40-5600-q55
+# (40 mm off the bottom, 5600 px): the cut print, an Instax Square's size, is not sure of a type (0.7 at most).
 set(cases
+  "mosaic-0001-bottom25-1000-q90.jpg|2|polaroid_600"
+  "mosaic-0001-left50-1000-q90.jpg|3|polaroid_600"
+  "mosaic-0001-left55-1500-q88.jpg|2|polaroid_600"
+  "synthetic-wood-ground-wide-150dpi.jpg|4|polaroid_600"
+  "mosaic-0001-left40-1000-tag103.jpg|3|polaroid_600"
+  "mosaic-0001-bottom40-5600-q55.jpg|4|polaroid_600"
   "mosaic-0001-bottom5-1000-q90.jpg|4|polaroid_600"
   "mosaic-0001-right95-1000-q90.jpg|2|polaroid_600"
   "mosaic-0001-top10-1000-q90.jpg|4|polaroid_600"

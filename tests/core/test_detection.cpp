@@ -3717,6 +3717,150 @@ TEST(Detection, APrintSplitByGuessAsksForTheNarrowGround) {
               (std::vector<std::string>{"instax_wide", "instax_wide", "polaroid_600", "polaroid_600"}));
 }
 
+// U101: the narrow ground of #180 was read only for a few marks. Two cuts of the real scan had none of them.
+// 25 mm off the bottom: the first reading shows three pictures without their frames as things of no film
+// type, at a resolution 27 % too low. 50 mm off the left: the whole file as one Instax Mini; that its picture
+// is not where it belongs is marked only by the checks that follow the readings.
+TEST(Detection, PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround) {
+    const std::array<std::pair<const char*, double>, 3> scans{
+        std::pair{"mosaic-0001-bottom25-1000-q90.jpg", 117.7},
+        std::pair{"mosaic-0001-left50-1000-q90.jpg", 105.5},
+        // 55 mm off the left, 1500 px: the one print the file was read as misses no margin, its picture
+        // is not its type's size
+        std::pair{"mosaic-0001-left55-1500-q88.jpg", 158.5}};
+    for (const auto& [name, dpi] : scans) {
+        const DetectionResult res = printsOfSample(name);
+        EXPECT_NEAR(res.dpiUsed, dpi, 0.03 * dpi) << name;
+        const auto sure = std::count_if(res.items.begin(), res.items.end(), [](const DetectedItem& it) {
+            return it.filmTypeId == "polaroid_600" && it.confidence >= 0.8;
+        });
+        EXPECT_EQ(sure, 2) << name;
+        for (const DetectedItem& it : res.items)
+            EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "print_fills_scan") ==
+                        it.reasons.end())
+                << name;
+    }
+}
+
+// U101 (#180, the Mac's cut of the scan of `mosaic-0001-*`: 40 mm off the left, 1000 px, tagged 103 dpi,
+// which is right). At 132 dpi its two whole Polaroid 600 are Instax Squares and the print cut to 66 mm is
+// an Instax Mini. The prints' pictures show the Polaroid's layout together, but that was asked only when
+// all prints had one type, and the cut one, its picture placed, had another: Instax Square at 1.00 and 0.80.
+TEST(Detection, ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether) {
+    const DetectionResult res = printsOfSample("mosaic-0001-left40-1000-tag103.jpg");
+    const auto has = [](const DetectedItem& it, const char* why) {
+        return std::find(it.reasons.begin(), it.reasons.end(), why) != it.reasons.end();
+    };
+    EXPECT_NEAR(res.dpiUsed, 105.9, 0.03 * 105.9);
+    int whole = 0, cut = 0;
+    for (const DetectedItem& it : res.items) {
+        if (it.filmTypeId.empty()) continue;
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        if (has(it, "touches_scan_edge") && has(it, "inner_prior_fallback")) {
+            ++cut;
+            EXPECT_LE(it.confidence, 0.7);
+            EXPECT_TRUE(has(it, "film_type_uncertain"));
+        } else if (it.confidence >= 0.8) {
+            ++whole;
+        }
+    }
+    EXPECT_EQ(whole, 2);
+    EXPECT_EQ(cut, 1);
+}
+
+// U101 (#180, the Mac's bottom cut of the same scan: 40 mm off, here at 5600 px): what is left of the lower
+// left Polaroid 600 is 88 x 72 mm, an Instax Square's size, and with its picture placed by that type it was
+// an Instax Square at 0.80. Nothing but the cut outline speaks for a type there.
+TEST(Detection, ACutPrintWithoutAPictureIsNotSureOfItsType) {
+    const DetectionResult res = printsOfSample("mosaic-0001-bottom40-5600-q55.jpg");
+    const auto has = [](const DetectedItem& it, const char* why) {
+        return std::find(it.reasons.begin(), it.reasons.end(), why) != it.reasons.end();
+    };
+    int whole = 0, cut = 0;
+    for (const DetectedItem& it : res.items) {
+        if (it.filmTypeId.empty()) continue;
+        if (has(it, "touches_scan_edge") && has(it, "inner_prior_fallback")) {
+            ++cut;
+            EXPECT_LE(it.confidence, 0.7);
+            EXPECT_TRUE(has(it, "film_type_uncertain"));
+        } else if (it.filmTypeId == "polaroid_600" && it.confidence >= 0.8) {
+            ++whole;
+        }
+    }
+    EXPECT_EQ(whole, 2);
+    EXPECT_EQ(cut, 1);
+}
+
+// U101: the two halves of a print split by guess counted 0.3 each for the reading that split it, so the
+// narrow ground's reading with the print whole and sure gained 0.4 and was not taken (fixture prints, seed
+// 14, on a dark wood ground, JPEG, 150 dpi: an Instax Wide as two Instax Mini).
+TEST(Detection, TheHalvesOfASplitPrintAreNoEvidenceForTheirReading) {
+    const DetectionResult res = printsOfSample("synthetic-wood-ground-wide-150dpi.jpg");
+    std::vector<std::string> types;
+    for (const DetectedItem& it : res.items) {
+        types.push_back(it.filmTypeId);
+        EXPECT_GE(it.confidence, 0.8);
+        EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "touching_split") == it.reasons.end());
+    }
+    std::sort(types.begin(), types.end());
+    EXPECT_EQ(types,
+              (std::vector<std::string>{"instax_wide", "instax_wide", "polaroid_600", "polaroid_600"}));
+}
+
+// U101: what the halves of a split print count when two readings of a scan are compared. They count unless
+// the other reading shows one print of a film type over two of them. (A table photo cut through a print,
+// which may not be in the repository: one half found again as an Instax Mini at 0.58 was taken for it.)
+TEST(Detection, HalvesOfASplitPrintCountUnlessTheOtherReadingShowsThePrintWhole) {
+    const auto item = [](double x0, double y0, double x1, double y1, const char* type, double confidence,
+                         std::vector<std::string> reasons = {}) {
+        DetectedItem it;
+        it.outer = Shape::fromQuad(Quad{{Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}}});
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    DetectionResult splitting; // a print apart, and an Instax Wide as two halves
+    splitting.items = {item(0, 0, 100, 120, "polaroid_600", 1.0),
+                       item(200, 0, 300, 160, "instax_mini", 0.3, {"touching_split"}),
+                       item(300, 0, 400, 160, "instax_mini", 0.3, {"touching_split"})};
+    const DetectedItem apart = splitting.items[0];
+    const auto against = [&](DetectedItem other) {
+        DetectionResult r;
+        r.items = {apart, std::move(other)};
+        return fk::detail::evidenceAgainst(splitting, r);
+    };
+    // one print over both halves: they do not count
+    EXPECT_NEAR(against(item(200, 0, 400, 160, "instax_wide", 1.0)), 1.0, 1e-9);
+    // one print over both halves and over the print apart: only the halves do not count
+    EXPECT_NEAR(against(item(0, 0, 400, 160, "instax_wide", 1.0)), 1.0, 1e-9);
+    // over one half only (that half found again as a print by itself): both count
+    EXPECT_NEAR(against(item(195, 0, 305, 160, "instax_mini", 0.6)), 1.6, 1e-9);
+    // a print somewhere else: both count
+    EXPECT_NEAR(against(item(500, 0, 700, 160, "instax_wide", 1.0)), 1.6, 1e-9);
+    // over both, but a half of a split itself, a thing of no type, a thing whose frame is not seen, or
+    // the whole file: both count
+    EXPECT_NEAR(against(item(200, 0, 400, 160, "instax_wide", 0.3, {"touching_split"})), 1.6, 1e-9);
+    EXPECT_NEAR(against(item(200, 0, 400, 160, "", 0.4)), 1.6, 1e-9);
+    EXPECT_NEAR(against(item(200, 0, 400, 160, "instax_wide", 0.2, {"frame_not_visible"})), 1.6, 1e-9);
+    EXPECT_NEAR(against(item(0, 0, 400, 160, "instax_wide", 0.6, {"print_fills_scan"})), 1.6, 1e-9);
+    // the reading with the print whole loses nothing to the one that split it
+    DetectionResult whole;
+    whole.items = {apart, item(200, 0, 400, 160, "instax_wide", 1.0)};
+    EXPECT_NEAR(fk::detail::evidenceAgainst(whole, splitting), 2.0, 1e-9);
+    // a piece that never counted (its frame is not seen) is not taken off and is no second half: the other
+    // one stays
+    DetectionResult unseen = splitting;
+    unseen.items[1].reasons.emplace_back("frame_not_visible");
+    EXPECT_NEAR(fk::detail::evidenceAgainst(unseen, whole), 1.3, 1e-9);
+    // three halves under one print
+    DetectionResult three = splitting;
+    three.items.push_back(item(250, 160, 350, 200, "instax_mini", 0.2, {"touching_split"}));
+    DetectionResult tall;
+    tall.items = {apart, item(200, 0, 400, 300, "polaroid_600", 0.8)};
+    EXPECT_NEAR(fk::detail::evidenceAgainst(three, tall), 1.0, 1e-9);
+}
+
 // U100: a scan that leaves things out or has an unsure print is read several times: with the ground read
 // narrowly at three weak limits (#180), with the low strong limit (#181), at any angle, at the outlines'
 // scale. Each reading made the Lab image and the ground's models again. They are made once a proxy, the

@@ -242,6 +242,21 @@ merged; it only decides the `count_mismatch` warning.
   value (a shade between two prints joins them at the lowest) and the reading with the highest summed confidence
   counts, if that is 0.5 above the wide one's. A print that was split in two by guess (`touching_split`) asks for
   the narrow fit as well (U100: an Instax Wide with a pale picture on a patterned ground, read as two Instax Mini).
+  U101: so does a reading in which nothing has a film type (pictures alone are things of no type's size and
+  carry no other mark), and "its picture off its place" is asked of the one print of the file's size itself
+  (a missing margin, a picture of another size than its type's): the mark for it is given only by the checks
+  that follow the readings. When the readings are compared, the halves of a print split by guess do not
+  count against a reading that shows one print of a film type where two of them lie (their centres inside
+  its outline): at 0.3 each they left that reading 0.4 ahead, below the 0.5 asked. One half found again as a
+  print by itself takes nothing from the other (a table photo cut through a print: the reading with one
+  doubtful Instax Mini at 0.58 is not taken for it).
+- **A print cut by the scan's border, its picture placed** (`touches_scan_edge` with `inner_prior_fallback`,
+  U101, #180) has its type from what is left of its outline alone. It is never surer than 0.7 of it
+  (`film_type_uncertain`, `doubtCutPrintsWithoutAPicture`: a Polaroid 600 with 35 mm cut off is the size of
+  an Instax Square), and where a scan has other prints it is left out when `typeAllByLayout` asks whether
+  all prints were taken for one type: a Polaroid 600 cut to 66 mm is an Instax Mini at the resolution at
+  which the whole ones are Instax Squares, and as a third type it kept them from being asked what their
+  pictures show together. It gets their type, at 0.7 at most.
 - **Pale prints beside a dark frame** (#181): one dark frame puts Otsu's threshold above its cap, so the strong
   limit is 20 and a pale card with a bright picture has no strong pixel. When the result leaves things out
   (`possible_missed`), a second reading takes 6σ_bg + 3 as the strong limit; it counts when its summed confidence

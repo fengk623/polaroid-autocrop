@@ -264,6 +264,17 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Undo that comes just as a Detect Again ends without a change no longer takes back the step before (#176); Cancel in
   "Some prints were not found again" also takes the new photo source back (#171).
 - Unsaved work of another FrameKeeper window that still runs is no longer offered for recovery.
+- Detection (#180): in a scan without a usable resolution whose prints have pale frames on a pale ground, the
+  whole file could come out as one print, or the pictures without their frames as things of no film type, at a
+  resolution a quarter off. Such a scan is now read once more with the ground taken narrowly. And a print
+  that had been split in two by guess no longer speaks against a reading that shows it whole: an Instax Wide
+  or a Polaroid given as two Instax Mini comes out whole in more scans.
+- Detection (#180): a print cut off by the scan's border could keep the whole prints beside it from getting
+  their film type right: in a scan of Polaroid 600 with 40 mm cut off its left side, also with the right
+  resolution in the file, the two whole prints came out as Instax Square at 1.00 and 0.80. Such a cut print,
+  whose picture cannot be found, no longer counts when the prints of a scan show their type together, and it
+  is itself never surer than 0.70 of a type ("film type uncertain"): a Polaroid 600 cut to an Instax Square's
+  size had been given as one at 0.80.
 - Detection (#180): Polaroid 600 prints in a scan without a usable resolution, with a side cut off, could come
   out as Instax Square, some of them "accepted automatically": real cards have a smaller picture than the
   published one, and no single print showed clearly where its picture sits. The prints of one scan now decide

@@ -2109,5 +2109,85 @@ Not done: the passes of the extra readings; the 14 cuts whose resolution is stil
 prints of the cuts; the cream or white print with a bright picture beside a dark frame at noise 0.015
 (#181's remainder, below the strong limit's floor).
 
+### 3.36 Cut scans: when the narrow ground is asked for, split prints, prints cut by the border (U101, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28. Before = 8d7516d (U100), after = this unit on it. All
+four parts are for right results; time and memory were only checked.
+
+**1. The narrow ground for a scan read as pictures alone or as one print.** The reserve of #180 was read
+for four marks of the first reading. Two more cases had none of them. In a scan cut 25 mm from the bottom
+(pale frames on a pale ground) the first reading showed the pictures without their frames, as things of no
+card's size, at a resolution 27 % off. And several cuts from the left were read as one Instax Mini that
+fills the file at 295 or 975 dpi: the mark for its misplaced picture is given only by the checks that
+follow the readings. Now a reading in which nothing has a film type asks for the reserve, and the one
+print of the file's size is asked itself what that check asks (a missing margin, a picture that is not its
+type's size).
+
+**2. The halves of a split print.** When the reserve's reading is compared with the first one, the two
+halves of a print split by guess counted 0.3 each, so a reading with the print whole and sure was 0.4
+ahead and not taken. They do not count against a reading that shows one print of a film type, not split
+itself, where two of them lie (`evidenceAgainst`). A first version took the halves off whatever the other
+reading showed: on a table photo cut through a print, perspective correction on, a reading with that
+print as one doubtful Instax Mini (0.58, its picture placed) was then taken where nothing had been given
+before (1 of 936 rows of that set). With the condition that row is as before.
+
+**3. Prints cut by the border, their picture placed.** From the Mac round on 8d7516d (1854 cuts of the
+original scan; files with a sure wrong type on a whole print 32 → 12 by U100). Two of the cases left are
+in the repository now. 40 mm cut off the left, 1000 px, the right 103 dpi in the file: the two whole
+Polaroid 600 were Instax Squares at 1.00 and 0.80 at 132 dpi, because the print cut to 66 mm is an Instax
+Mini at that resolution, a third type, and the question what the prints show together (U100) was asked
+only of scans whose prints had one type. Such a print is left out of that question now; the layouts of
+the two whole prints are 1.2 and 1.7 from the Polaroid's and 3.9 from the Instax Square's. 40 mm cut off
+the bottom at full size (1200 dpi; here at 5600 px): what is left of a Polaroid 600 is 88 x 72 mm, an
+Instax Square's size, and it was one at 0.80; a print cut by the border whose picture is placed is at 0.7
+at most now, with `film_type_uncertain`. In every other set here no item with those two marks was above
+0.7 before, and none changes.
+
+The repository's copy of the scan cut every 5 mm from each side, full size and 1000 px, no tag (192 files,
+278 whole prints, as in §3.35):
+
+| 192 cuts, 278 whole prints | Before, option off | After | Before, option on | After |
+|---|---|---|---|---|
+| Right type and box within 1.5 mm | 237 | 244 | 270 | 270 |
+| Wrong type at 0.80 or more | 0 | 0 | 0 | 0 |
+| Wrong or no type below 0.80 | 3 | 2 | 0 | 0 |
+| Right type, box more than 1.5 mm off | 26 | 27 | 7 | 7 |
+| Lost | 12 | 5 | 1 | 1 |
+| Files with the resolution more than 8 % off | 14 | 8 | 14 | 8 |
+
+Option off, nine files change: nine prints better (seven lost ones and two without a type are right at
+1.00) and two worse. Worse: in the cut 45 mm from the left at 1000 px one of the two whole prints goes from
+right at 1.00 to 0.55 with its box 5.3 mm off and `inner_asymmetric` (the reserve's reading is taken now,
+and in it the refinement pushes one side of that print to the scan's border: the reach of the refinement
+on small files, not in this unit); in the cut 85 mm from the right at full size the print that was right
+at 0.44 is lost and the other one, split in two before, is right at 1.00. Option on: no print changes its
+class, seven go from 0.80 to 1.00 and one from 1.00 to 0.80.
+
+Other sets against 8d7516d (results without their time fields):
+
+| Set | Files | Differ |
+|---|---|---|
+| Option off: noise 432, fixture cuts 162, crops 360 + 360 + 395, corpus 273, real 105, tagged 1440 + 110, margin 70, white 84, corpus copies 40 + 40, one type 192 | 4063 | 0 |
+| Option off: patterned grounds, PNG and JPEG | 600 | 3 (three prints right instead of split, none worse; right 1065 → 1066 and 973 → 975) |
+| Option on: noise 216, fixture cuts 162, table photos 141 and 204 crops of them, phone 17 + 36, scans 120, crops 395, real 105, corpus 273 | 1669 | 0 |
+
+48 cuts made from the full-size mosaic scan (branch `testdata/real-scans-0001`) as the Mac round names
+them (left 40 and 65, right 90, top 15, bottom 10 and 40 mm; 1000 and 2000 px; three resampling filters;
+true tag and none) show no wrong type at 0.80 or more with this unit; two of them change (a split print
+found whole). The Mac's bottom-10-mm cut that is read as one print fails only on the original scan, which is
+not public.
+
+Time on the idle machine, `secondsDetect`, one run each, before → after: 105 real scans 45.6 → 45.6 s (two
+runs each way: 44.5 to 45.8; results the same); 300 scans on patterned grounds (JPEG) 63.0 → 63.2 s; the
+192 cuts 146.1 → 150.9 s. Seven cuts are read once more and cost 0.3 to 1.1 s more: three of the files
+that are right now, and four in which every print is cut and nothing has a type (bottom 130 and 135 mm:
+same result as before). Largest peak RSS over the cuts 374 → 374 MB.
+
+Seeded errors (`/tmp` scripts of the unit, each rebuilt and run against the seven tests): 35; 28 red, 1 does
+not compile, 6 without a change of result: "nothing has a type" asked of any item instead of all (0 of 300
+ground scans differ); the missing margin alone (the samples' prints also have the wrong picture size);
+every whole-file print asks (time only); the reserve's reading compared by its plain score (it has no
+halves in the samples); a single cut print left out of the question (the cap covers it); every print with
+a placed picture counted as cut (those not at the border are at 0.7 or below already). 462 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

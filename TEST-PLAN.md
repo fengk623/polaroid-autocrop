@@ -146,6 +146,27 @@ are not built — the contract test runs under `core`, the app is tested by its 
   damaged color profile is opened once and shown" (import, and opening the saved project again).
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
+- When the narrow ground is asked for, and what counts when its reading is compared (U101, #180):
+  `Detection.PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround` reads three more cuts of the scan of
+  `mosaic-0001-*` without a resolution: `-bottom25-1000-` (before: three things of no film type at
+  85.5 dpi), `-left50-1000-` (before: the whole file as one Instax Mini at 295 dpi) and `-left55-1500-q88`
+  (one Instax Mini at 443 dpi; it misses no margin, only its picture's size tells); each gives its two whole
+  Polaroid 600 at 0.8 or more, at the scan's resolution to 3 %, and nothing that fills the file.
+  `Detection.TheHalvesOfASplitPrintAreNoEvidenceForTheirReading` reads `synthetic-wood-ground-wide-150dpi`
+  (fixture prints on a dark wood ground; before: an Instax Wide as two Instax Mini at 0.3): two Instax Wide and
+  two Polaroid 600 at 0.8 or more, none split.
+  `Detection.HalvesOfASplitPrintCountUnlessTheOtherReadingShowsThePrintWhole` asks `detail::evidenceAgainst`
+  with made-up readings: halves under one print of the other reading are taken off; under a print that
+  covers one of them, beside it, under a split item, a thing of no type, an unseen frame or the whole file
+  they count; a print that is no half always counts.
+  `Detection.ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether` reads `mosaic-0001-left40-1000-tag103`
+  (the Mac round's cut, 40 mm off the left, its tag right; before: Instax Square at 1.00 and 0.80, an Instax
+  Mini at 0.60, 132 dpi): every print with a type is a Polaroid 600, two at 0.8 or more, the cut one at 0.7
+  at most with `film_type_uncertain`, 106 dpi to 3 %.
+  `Detection.ACutPrintWithoutAPictureIsNotSureOfItsType` reads `mosaic-0001-bottom40-5600-q55` (40 mm off
+  the bottom; before: the cut print an Instax Square at 0.80): it is at 0.7 at most with
+  `film_type_uncertain`, the two whole prints are Polaroid 600 at 0.8 or more. The six samples are also
+  cases of `detect_real_samples`.
 - Film types that the prints of a scan show together, the narrow ground for a split print, and what the
   readings of a scan share (U100, #180): `Detection.PrintsOfOneScanShowTheirFilmTypeTogether` reads three cuts
   of the scan of `mosaic-0001-*`, scaled to 1000 px, without a resolution (`-bottom5-`, `-right95-` and
