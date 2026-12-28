@@ -251,7 +251,8 @@ merged; it only decides the `count_mismatch` warning.
   counts, if that is 0.5 above the wide one's. A print that was split in two by guess (`touching_split`) asks for
   the narrow fit as well (U100: an Instax Wide with a pale picture on a patterned ground, read as two Instax Mini).
   U101: so does a reading in which nothing has a film type (pictures alone are things of no type's size and
-  carry no other mark), and "its picture off its place" is asked of the one print of the file's size itself
+  carry no other mark; U103: at least two such things, since one thing alone is the scan's subject, a photo
+  of one print or of none, and the three readings found nothing for it), and "its picture off its place" is asked of the one print of the file's size itself
   (a missing margin, a picture of another size than its type's): the mark for it is given only by the checks
   that follow the readings. When the readings are compared, the halves of a print split by guess do not
   count against a reading that shows one print of a film type where two of them lie (their centres inside

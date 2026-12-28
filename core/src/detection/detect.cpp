@@ -3633,10 +3633,15 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
                      !detail::pictureOfItsTypesSize(it))) ||
                    gives(it, "touching_split");
         };
-        const bool noneOfAType = std::all_of(r->items.begin(), r->items.end(),
-                                             [](const DetectedItem& it) { return it.filmTypeId.empty(); });
-        if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) && !noneOfAType &&
-            std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
+        // (U103: pictures alone are several things. One thing of no film type and nothing else is the scan's
+        // subject, a photo of one print or of none: a phone photo of one print was read eight times instead
+        // of twice for the same result, on the file's proxy and on the smoothed one. In 1600 scans and
+        // photos read with this reserve, it was taken for things without a mark only where there were three.)
+        const bool picturesAlone =
+            r->items.size() >= 2 && std::all_of(r->items.begin(), r->items.end(),
+                                                [](const DetectedItem& it) { return it.filmTypeId.empty(); });
+        if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) &&
+            !picturesAlone && std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
             return r;
         if (!wholeFile && !leavesThingsOut(*r) && !r->items.empty() &&
             std::all_of(r->items.begin(), r->items.end(),

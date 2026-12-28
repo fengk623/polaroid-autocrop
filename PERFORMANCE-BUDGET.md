@@ -2260,5 +2260,67 @@ a case no sample has: where it fails, all is as before this unit); the border an
 outline; the line asked at its anchor; agreement within 0.6 mm; within 3 mm; in pixels instead of
 millimetres. 463 tests.
 
+### 3.38 One thing of no film type does not ask for the narrow ground (U103), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28. Before = cd081ef (U102), after = this unit on it. For
+time; the results must stay.
+
+**The defect.** Found by the Mac round on 5372549: a private phone photo of one print cost three times the
+work since U101 for the same result (18.5 → 54.7 G instructions and 0.59 → 1.99 s with perspective
+correction on, 14.3 → 50.6 G and 0.48 → 1.88 s with it off). None of 579 files that
+the Develop thread timed and none of 2200 files here shows it, so a build with a trace of every reading
+(branch `trace/U103-readings`, not merged; numbers only, the photo stays on the Mac) was run there. The
+ground is "wide with reserve"; the first reading shows one thing of no film type and nothing else; U101's
+rule "nothing has a film type" then reads the narrow ground at its three weak limits, on the file's proxy
+and again on the smoothed one: eight readings and 128 guesses of the resolution instead of two and 32, the
+six added ones with no evidence against none, three quarters of the time.
+
+**The rule.** U101 added that trigger for pictures found without their frames, which carry no mark. Those
+are several things. Now it needs at least two things of no film type; one thing alone is the scan's
+subject. In the files here that read this reserve (86 of 369 table and phone photos, 170 of 192 cuts, 60 of
+800 scans on patterned grounds, 8 of 168 on white), the trigger alone (ground "wide with reserve", no other
+mark) led to a reading that was taken only in the cut 25 mm from the bottom, with three things; with one
+thing it was asked eight times in six files (the cuts 130 and 135 mm from the bottom at both sizes, one
+scan on a fibre ground, one table photo crop) and never taken.
+
+**Tried first and dropped.** "No further weak limit when the first one shows nothing better": on patterned
+grounds the reading at 1.2 or 1.4 is often the first that is taken (35 of the 66 times the reserve was read
+there, 7 of 86 in the photos).
+"No reading when the narrow ground's mask has the components of the wide one's (to 1 px and 1 %)": never
+taken in 870 readings, but that holds for only 86 of the 576 readings that brought nothing. A reading that
+brings nothing costs about as much as the first one, half in the guesses and half in the last pass with its
+refinement; in the table photos of the first group that is 3 of 4 readings for 74 of 86 files. That cost is
+older than U101 and stays (no stop was found that keeps every result).
+
+`mosaic-0001-bottom130-1000-q90` (every print cut; read like that photo): stage A 8 → 2, guesses 128 → 32,
+the result the same (one thing of no film type at 0.30). The four kinds of file here that the rule
+touches, on the idle machine, `secondsDetect`, best of 5:
+
+| File | Before | After |
+|---|---|---|
+| `mosaic-0001-bottom130-1000-q90` | 0.78 s | 0.31 s |
+| The cut 135 mm from the bottom, full size | 1.71 s | 0.57 s |
+| A fixture scan on a fibre ground, 150 dpi | 2.25 s | 0.65 s |
+| A crop of a table photo | 0.50 s | 0.10 s |
+
+The phone photo itself is private and is timed by the next Mac round; by its trace it goes back to the two
+readings it had before U101 (0.48 s).
+
+Sets against cd081ef (results without their time fields):
+
+| Set | Files | Differ |
+|---|---|---|
+| Option off: noise 432, fixture cuts 162, crops 360 + 360 + 395, corpus 273, real 105, tagged 1440 + 110, margin 70, white 84, corpus copies 40 + 40, patterned grounds 300 + 300, files without prints 148, cuts of the real scan 192, one type 192 | 5003 | 0 |
+| Option on: noise 216, fixture cuts 162, table photos 141 and 204 crops of them, phone 17 + 36, scans 120, crops 395, real 105, corpus 273, files without prints 148, cuts of the real scan 192 | 2009 | 0 |
+
+Time on the idle machine, `secondsDetect`: 105 real scans 47.2 → 45.6 s (no file differs by more than
+0.2 s, results the same); two public phone photos of one print 0.66 → 0.68 s and 1.37 → 1.42 s (they do
+not ask for the reserve; within the noise of the runs). Peak RSS the same.
+
+Seeded errors (`/tmp` script of the unit, each rebuilt and run against the detection tests): 8; 6 red, 2
+without a change of result. Red: one thing counts (U101's rule); four things needed; exactly two; pictures
+alone never ask; things of a type count instead; one thing never asks whatever its marks. Without a change:
+three things needed (the one sample has three; two is the rule because two prints' pictures are pictures
+alone as well); any thing without a type instead of all (as in §3.36). 464 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

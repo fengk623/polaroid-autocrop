@@ -3742,6 +3742,32 @@ TEST(Detection, PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround) {
     }
 }
 
+// U103: since U101 a first reading in which nothing has a film type asks for the narrow ground, three more
+// readings. A phone photo of one print (private; found by the Mac round) was read eight times instead of
+// twice for the same result: its first reading shows one thing of no card's size, on the file's proxy and on
+// the smoothed one. One thing is no set of pictures without their frames; the cut 130 mm off the bottom of
+// the real scan, in which every print is cut, is read like that photo (one thing, 112 x 115 mm at a guess).
+TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
+    CancelToken cancel;
+    auto src = openScan(std::filesystem::path(FK_REAL_DIR) / "mosaic-0001-bottom130-1000-q90.jpg");
+    ASSERT_TRUE(src.ok());
+    auto proxy = buildProxy(**src, 3000, cancel, {});
+    ASSERT_TRUE(proxy.ok());
+    DetectParams params;
+    params.expectedCount = 0;
+    const detail::GroundWork before = detail::groundWork();
+    const uint64_t guessesBefore = detail::guessesTaken();
+    auto res = detectPrints(**src, *proxy, params, cancel, {});
+    ASSERT_TRUE(res.ok());
+    // one reading of the file's proxy and one of the smoothed one (the file is small), 16 guesses each
+    EXPECT_EQ(detail::groundWork().stages - before.stages, 2u);
+    EXPECT_EQ(detail::guessesTaken() - guessesBefore, 32u);
+    // the result is the one of the eight readings
+    ASSERT_EQ(res->items.size(), 1u);
+    EXPECT_TRUE(res->items[0].filmTypeId.empty());
+    EXPECT_LT(res->items[0].confidence, 0.5);
+}
+
 // U101 (#180, the Mac's cut of the scan of `mosaic-0001-*`: 40 mm off the left, 1000 px, tagged 103 dpi,
 // which is right). At 132 dpi its two whole Polaroid 600 are Instax Squares and the print cut to 66 mm is
 // an Instax Mini. The prints' pictures show the Polaroid's layout together, but that was asked only when

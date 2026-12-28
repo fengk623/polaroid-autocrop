@@ -146,6 +146,13 @@ are not built — the contract test runs under `core`, the app is tested by its 
   damaged color profile is opened once and shown" (import, and opening the saved project again).
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
+- One thing of no film type does not ask for the narrow ground (U103):
+  `Detection.OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround` reads `mosaic-0001-bottom130-1000-q90` (the
+  scan of `mosaic-0001-*` with 130 mm cut off the bottom, 1000 px: every print is cut, the first reading
+  shows one thing of no film type, as it does for a private phone photo of one print that the Mac round
+  found three times slower since U101) and counts the work: two stage A and 32 guesses of the resolution
+  (before: eight and 128), one item of no film type below 0.5 as before. The cuts with several pictures
+  alone keep their reserve (`Detection.PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround`).
 - A side beside the scan's border in a small file (U102, #180):
   `Detection.AProfileCutOffByTheBorderDoesNotMoveASideThatThePassSawInsideTheScan` reads
   `mosaic-0001-left45-1000-q90` and `-left40-1000-q90` (the scan of `mosaic-0001-*` with 45 and 40 mm cut
