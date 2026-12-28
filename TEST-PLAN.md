@@ -146,6 +146,23 @@ are not built — the contract test runs under `core`, the app is tested by its 
   damaged color profile is opened once and shown" (import, and opening the saved project again).
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
+- A tag below 150 dpi that still says something (U104, #180):
+  `Detection.AGuessNearATellingTagGoesBeforeOneAwayFromIt` reads `synthetic-instax-square-three-1000-tag86`
+  (three fixture Instax Squares, a 200 dpi scan made 1000 px high, tagged with its true 86 dpi; read at 75 dpi
+  as a Polaroid 600 and halves before) and wants the resolution within 8 %, at least two sure Instax Squares
+  and no other film type. `Detection.ATellingTagKeepsTheGuessNearIt` reads the Mac round's public cuts with
+  their true tag: `mosaic-0001-left65-1000-tag103` (two Instax Squares at 0.80 at 132 dpi before; now 106 dpi
+  and two sure Polaroid 600; also in the samples list) and `mosaic-0001-left40-1000-tag103` (106 dpi, the two
+  whole Polaroid 600 sure, both cut prints things of no film type);
+  `Detection.ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether` (U101) reads
+  the same file with the tag taken off (`mosaic-0001-left40-1000-notag`), where the guess at 132 dpi is still
+  taken first. `Detection.ATellingTagBetweenTwoGuesses` asks the two functions with made-up numbers (which
+  tags count: not 72, 96, a trusted one or one that makes the file no flatbed's size; the guesses of the Mac
+  round's cuts in both orders, a guess with one more print, a guess near the tag without a whole print) and
+  `Detection.TypesReadFarFromATellingTagAreNotSure` the limit of 0.7 (a file as one print at 297 dpi against
+  a tag of 107; prints that the border cuts; not with a sure whole print, within 20 %, or without a tag;
+  and in a reading, `synthetic-instax-mini-file-tag110`, a fixture Instax Mini filling its file).
+  The original cuts are private and are read by the Mac round.
 - One thing of no film type does not ask for the narrow ground (U103):
   `Detection.OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround` reads `mosaic-0001-bottom130-1000-q90` (the
   scan of `mosaic-0001-*` with 130 mm cut off the bottom, 1000 px: every print is cut, the first reading

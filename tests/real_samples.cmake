@@ -93,15 +93,19 @@
 # is not an Instax Mini's size). All three are read with the narrow ground now.
 # synthetic-wood-ground-wide-150dpi: fixture prints (seed 14) on a dark wood ground: the halves of an Instax Wide
 # split by guess no longer count against the reading that shows it whole.
-# mosaic-0001-left40-1000-tag103 (the Mac round's cut, 40 mm off the left, tagged with its true 103 dpi): the print
-# cut to 66 mm, an Instax Mini at 132 dpi, kept the two whole ones Instax Squares. mosaic-0001-bottom40-5600-q55
+# mosaic-0001-left40-1000-notag (the Mac round's cut, 40 mm off the left, its tag taken off): the print cut to
+# 66 mm, an Instax Mini at 132 dpi, kept the two whole ones Instax Squares. mosaic-0001-left65-1000-tag103 (the
+# Mac round's cut 65 mm off the left with its true tag of 103 dpi): two Instax Squares at 0.80 at 132 dpi before
+# U104. (The left 40 mm cut with its tag and synthetic-instax-square-three-1000-tag86 are read by test_detection
+# alone: their first item is a thing of no film type, which this list cannot say.) mosaic-0001-bottom40-5600-q55
 # (40 mm off the bottom, 5600 px): the cut print, an Instax Square's size, is not sure of a type (0.7 at most).
 set(cases
   "mosaic-0001-bottom25-1000-q90.jpg|2|polaroid_600"
   "mosaic-0001-left50-1000-q90.jpg|3|polaroid_600"
   "mosaic-0001-left55-1500-q88.jpg|2|polaroid_600"
   "synthetic-wood-ground-wide-150dpi.jpg|4|polaroid_600"
-  "mosaic-0001-left40-1000-tag103.jpg|3|polaroid_600"
+  "mosaic-0001-left40-1000-notag.jpg|3|polaroid_600"
+  "mosaic-0001-left65-1000-tag103.jpg|2|polaroid_600"
   "mosaic-0001-bottom40-5600-q55.jpg|4|polaroid_600"
   "mosaic-0001-bottom5-1000-q90.jpg|4|polaroid_600"
   "mosaic-0001-right95-1000-q90.jpg|2|polaroid_600"

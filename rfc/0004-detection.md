@@ -283,6 +283,20 @@ merged; it only decides the `count_mismatch` warning.
   guess only: one with every print sure that leaves no such rectangle. It takes the held guess's place when its
   score is higher. No other guess counts, so a scan with a card-shaped thing that is no print, or with prints of a
   format that is not known, is read as before.
+- **A tag that still says something** (#180, U104): a tag below 150 dpi is not trusted, because 72 and 96 are what
+  phones and exports write whatever the picture is. Any other such tag at which the file is a flatbed's size (60 to
+  450 mm) was most likely divided with the pixels when a scan was made smaller, as a preview program does, and is
+  right. It does not replace the measurement; it stands between two guesses. A guess within 10 % of it that shows a
+  print of a film type lying whole in the scan goes before a guess further from it, unless that one shows 0.25 more
+  of such prints (the summed confidence of the prints that do not touch the scan's border: what the border cuts has
+  the size of what is left of it, and is a card of another type as easily). A real scan of four Polaroid 600 with 40
+  or 65 mm cut off, 1000 px, tagged 103 dpi: the guess at 106 dpi showed the whole print and the cut one beside it
+  (0.80 and 0.64), the guess at 132 dpi two or three sure Instax and ended the search; three fixture Instax Squares,
+  1000 px, tagged 86 dpi: the guess at 75 dpi showed one Polaroid 600 (0.64) against one Instax Square at 90 dpi
+  (0.42). With the tag wrong by 10 to 30 % either way, 320 small copies of fixture scans are read as before but one,
+  which is read right. Two more things follow from such a tag: a file read as one print more than 20 % from it asks
+  for the reserve readings below (at the tag the file is larger than any card), and a result that far from it which
+  shows no print whole in the scan and sure (0.8) has its film types at 0.7 at most, with `film_type_uncertain`.
 - **A scale a few % off** cuts a card in two or takes it for a neighbouring type (Instax Wide). When a print's picture was
   not found, only placed or off its place, or the types differ, each type of the sure outlines' shape (within 3 %) is
   tried at the resolution those outlines give; when most pictures were only placed, also at the one the first type

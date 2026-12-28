@@ -3742,6 +3742,140 @@ TEST(Detection, PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround) {
     }
 }
 
+// U104 (#180): a file's tag below the trusted resolution is right when a preview program made the scan
+// smaller and divided the tag with the pixels. The Mac round's cuts of a real scan, 1000 px, tagged 103 dpi:
+// the guess at 106 dpi showed the two Polaroid 600 and lost by its score to a guess at 132 dpi with two or
+// three sure Instax. Here: three Instax Square of the fixture, a 200 dpi scan made 1000 px high and tagged
+// 86 dpi. The guess at 90 dpi showed one Instax Square (0.42, its picture placed), the guess at 75 dpi one
+// Polaroid 600 (0.64) and won: 75 dpi, a Polaroid 600 and the other two prints as halves of no type's size.
+TEST(Detection, AGuessNearATellingTagGoesBeforeOneAwayFromIt) {
+    const DetectionResult res = printsOfSample("synthetic-instax-square-three-1000-tag86.jpg");
+    EXPECT_NEAR(res.dpiUsed, 85.5, 0.08 * 85.5);
+    int squares = 0;
+    for (const DetectedItem& it : res.items) {
+        EXPECT_TRUE(it.filmTypeId.empty() || it.filmTypeId == "instax_square") << it.filmTypeId;
+        if (it.filmTypeId == "instax_square" && it.confidence >= 0.8) ++squares;
+    }
+    EXPECT_GE(squares, 2);
+}
+
+// U104: the Mac round's cuts of the scan of `mosaic-0001-*` with their true tag, 1000 px, 103 dpi. 65 mm off
+// the left: the narrow ground's guess at 106 dpi showed the two Polaroid 600 (0.80 and 0.64, the second on
+// the border), the guess at 132 dpi two sure Instax Squares (1.60) and ended the search: two Instax Squares
+// at 0.80. 40 mm off the left (see `ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether` for the same
+// file without its tag): 1.44 against three sure Instax (2.40); the types came out right by U101's rule,
+// one cut print as a Polaroid 600 at 0.55 with its picture placed, the other not shown. Each guess shows one
+// print whole in the scan, at 0.80, so the guess near the tag stays.
+TEST(Detection, ATellingTagKeepsTheGuessNearIt) {
+    const DetectionResult l65 = printsOfSample("mosaic-0001-left65-1000-tag103.jpg");
+    EXPECT_NEAR(l65.dpiUsed, 105.9, 0.03 * 105.9);
+    ASSERT_EQ(l65.items.size(), 2u);
+    for (const DetectedItem& it : l65.items) {
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        EXPECT_GE(it.confidence, 0.8);
+    }
+    const DetectionResult l40 = printsOfSample("mosaic-0001-left40-1000-tag103.jpg");
+    EXPECT_NEAR(l40.dpiUsed, 105.9, 0.03 * 105.9);
+    int sure = 0, noType = 0;
+    for (const DetectedItem& it : l40.items) {
+        if (it.filmTypeId.empty()) {
+            ++noType; // the two prints cut to 66 mm
+            EXPECT_LT(it.confidence, 0.5);
+            continue;
+        }
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        if (it.confidence >= 0.8) ++sure;
+    }
+    EXPECT_EQ(sure, 2);
+    EXPECT_EQ(noType, 2);
+}
+
+// U104: which tags say something, and what they say between two guesses (the numbers of the Mac round's
+// cuts: both guesses show one print whole in the scan at 0.80, the others touch its border).
+TEST(Detection, ATellingTagBetweenTwoGuesses) {
+    const auto info = [](int w, int h, double dpi) {
+        ImageInfo i;
+        i.width = w;
+        i.height = h;
+        i.dpiX = dpi;
+        i.dpiY = dpi;
+        return i;
+    };
+    EXPECT_EQ(fk::detail::tellingTag(info(567, 1000, 103)), 103.0);
+    EXPECT_EQ(fk::detail::tellingTag(info(567, 1000, 72)), 0.0); // what phones and exports write
+    EXPECT_EQ(fk::detail::tellingTag(info(567, 1000, 96)), 0.0);
+    EXPECT_EQ(fk::detail::tellingTag(info(567, 1000, 0)), 0.0);
+    EXPECT_EQ(fk::detail::tellingTag(info(2000, 3000, 300)), 0.0); // trusted: read at the tag
+    EXPECT_EQ(fk::detail::tellingTag(info(567, 1000, 1200)), 0.0); // 21 mm: the tag of the scan it was
+    EXPECT_EQ(fk::detail::tellingTag(info(3072, 4096, 100)), 0.0); // 1040 mm: no flatbed
+    using fk::detail::tagBetweenGuesses;
+    // near the tag first, then the guess away from it with as much: not taken, whatever its score
+    EXPECT_EQ(tagBetweenGuesses(103, 106.2, 0.80, 132.1, 0.80), -1);
+    // the other order: the guess near the tag is taken, whatever its score
+    EXPECT_EQ(tagBetweenGuesses(103, 132.1, 0.80, 106.2, 0.80), +1);
+    // a guess away from the tag with one more print: the scores decide, as without a tag
+    EXPECT_EQ(tagBetweenGuesses(103, 106.2, 0.80, 132.1, 1.05), 0);
+    EXPECT_EQ(tagBetweenGuesses(103, 132.1, 1.05, 106.2, 0.80), 0);
+    // a guess near the tag that shows no print whole in the scan says nothing
+    EXPECT_EQ(tagBetweenGuesses(103, 106.2, 0.0, 132.1, 0.10), 0);
+    EXPECT_EQ(tagBetweenGuesses(103, 132.1, 0.10, 106.2, 0.0), 0);
+    // two guesses near the tag, two away from it, no tag, no guess yet
+    EXPECT_EQ(tagBetweenGuesses(103, 106.2, 0.80, 98.0, 0.80), 0);
+    EXPECT_EQ(tagBetweenGuesses(103, 132.1, 0.80, 75.0, 0.80), 0);
+    EXPECT_EQ(tagBetweenGuesses(0, 106.2, 0.80, 132.1, 0.80), 0);
+    EXPECT_EQ(tagBetweenGuesses(103, 0, 0, 132.1, 0.80), 0);
+}
+
+// U104: the same cuts' strip 10 mm off the bottom, tagged 107 dpi, was read as one Instax Square filling the
+// file at 297 dpi, 0.80. A result more than 20 % from a telling tag is sure of its film types only with a
+// print that lies whole in the scan and is sure.
+TEST(Detection, TypesReadFarFromATellingTagAreNotSure) {
+    const auto item = [](const char* type, double confidence, std::vector<std::string> reasons = {}) {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    const auto uncertain = [](const DetectedItem& it) {
+        return std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") != it.reasons.end();
+    };
+    DetectionResult file; // the file as one print
+    file.dpiUsed = 297;
+    file.items = {item("instax_square", 0.8, {"print_fills_scan"})};
+    DetectionResult r = file;
+    fk::detail::doubtTypesFarFromTheTag(r, 107);
+    EXPECT_EQ(r.items[0].confidence, 0.7);
+    EXPECT_TRUE(uncertain(r.items[0]));
+    r = file; // no telling tag, or a result within 20 % of it
+    fk::detail::doubtTypesFarFromTheTag(r, 0);
+    EXPECT_EQ(r.items[0].confidence, 0.8);
+    fk::detail::doubtTypesFarFromTheTag(r, 250);
+    EXPECT_EQ(r.items[0].confidence, 0.8);
+    EXPECT_FALSE(uncertain(r.items[0]));
+    DetectionResult cut; // prints that the border cuts, a thing of no type, a print below the limit
+    cut.dpiUsed = 156;
+    cut.items = {item("instax_square", 1.0, {"touches_scan_edge"}), item("", 0.9), item("instax_mini", 0.55)};
+    fk::detail::doubtTypesFarFromTheTag(cut, 127);
+    EXPECT_EQ(cut.items[0].confidence, 0.7);
+    EXPECT_TRUE(uncertain(cut.items[0]));
+    EXPECT_EQ(cut.items[1].confidence, 0.9);
+    EXPECT_EQ(cut.items[2].confidence, 0.55);
+    EXPECT_FALSE(uncertain(cut.items[2]));
+    DetectionResult whole = cut; // one print whole in the scan and sure: the measurement stands
+    whole.items = {item("instax_square", 1.0, {"touches_scan_edge"}), item("instax_square", 0.8)};
+    fk::detail::doubtTypesFarFromTheTag(whole, 127);
+    EXPECT_EQ(whole.items[0].confidence, 1.0);
+    EXPECT_FALSE(uncertain(whole.items[0]));
+    // in a reading: the fixture's Instax Mini that fills its file (628 x 1000 px, 295 dpi), tagged 110 dpi,
+    // at which the file would be 231 mm long (with a tag of 72 it stays at 0.80)
+    const DetectionResult res = printsOfSample("synthetic-instax-mini-file-tag110.jpg");
+    ASSERT_EQ(res.items.size(), 1u);
+    EXPECT_EQ(res.items[0].filmTypeId, "instax_mini");
+    EXPECT_EQ(res.items[0].confidence, 0.7);
+    EXPECT_TRUE(uncertain(res.items[0]));
+}
+
 // U103: since U101 a first reading in which nothing has a film type asks for the narrow ground, three more
 // readings. A phone photo of one print (private; found by the Mac round) was read eight times instead of
 // twice for the same result: its first reading shows one thing of no card's size, on the file's proxy and on
@@ -3768,12 +3902,14 @@ TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
     EXPECT_LT(res->items[0].confidence, 0.5);
 }
 
-// U101 (#180, the Mac's cut of the scan of `mosaic-0001-*`: 40 mm off the left, 1000 px, tagged 103 dpi,
-// which is right). At 132 dpi its two whole Polaroid 600 are Instax Squares and the print cut to 66 mm is
-// an Instax Mini. The prints' pictures show the Polaroid's layout together, but that was asked only when
-// all prints had one type, and the cut one, its picture placed, had another: Instax Square at 1.00 and 0.80.
+// U101 (#180, the Mac's cut of the scan of `mosaic-0001-*`: 40 mm off the left, 1000 px). At 132 dpi its two
+// whole Polaroid 600 are Instax Squares and the print cut to 66 mm is an Instax Mini. The prints' pictures
+// show the Polaroid's layout together, but that was asked only when all prints had one type, and the cut
+// one, its picture placed, had another: Instax Square at 1.00 and 0.80.
+// (U104: the file without its tag. With its true tag of 103 dpi the search no longer takes the guess at 132
+// dpi: `ATellingTagKeepsTheGuessNearIt`.)
 TEST(Detection, ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether) {
-    const DetectionResult res = printsOfSample("mosaic-0001-left40-1000-tag103.jpg");
+    const DetectionResult res = printsOfSample("mosaic-0001-left40-1000-notag.jpg");
     const auto has = [](const DetectedItem& it, const char* why) {
         return std::find(it.reasons.begin(), it.reasons.end(), why) != it.reasons.end();
     };

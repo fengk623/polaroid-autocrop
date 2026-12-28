@@ -322,6 +322,28 @@ GroundWork groundWork();
 /// (their centres inside its outline). One half found again as a print takes nothing from the other half.
 double evidenceAgainst(const DetectionResult& d, const DetectionResult& against);
 
+/// U104 (#180): the resolution tag of a file whose tag is not trusted (`dpiTagTrusted`) when it still says
+/// something, else 0. Phones, chat programs and many exports write 72 or 96 whatever the picture is; any
+/// other tag at which the file is a flatbed's size (60 to 450 mm) was most likely carried along when a scan
+/// was made smaller, as a preview program does that divides the tag with the pixels.
+double tellingTag(const ImageInfo& info);
+
+/// U104 (#180): what such a tag says when two guesses of the measured resolution are compared. A guess
+/// within 10 % of the tag that shows a print of a film type lying whole in the scan is near it; a guess
+/// further from the tag goes before a near one only when its whole prints sum to 0.25 more (one print more
+/// that is sure instead of placed). `whole`: the summed confidence of a guess's prints that count as evidence
+/// and do not touch the scan's border (what the border cuts has the size of what is left of it).
+/// Returns +1 when the new guess is taken whatever its score, -1 when it is not, 0 when the scores decide.
+int tagBetweenGuesses(double tagDpi, double bestDpi, double bestWhole, double dpi, double whole);
+
+/// U104 (#180): a result read more than 20 % from the file's telling tag `tagDpi` that shows no print of a
+/// film type lying whole in the scan and sure (0.8): its film types are at most 0.7 with
+/// `film_type_uncertain`. The file read as one print, or prints that the border cuts, do not outweigh a tag.
+void doubtTypesFarFromTheTag(DetectionResult& r, double tagDpi);
+
+/// U104: whether `dpi` is more than 20 % from the telling tag `tagDpi` (false without one).
+bool farFromTheTag(double tagDpi, double dpi);
+
 /// The resolution guesses whose results the measurement of a scan's resolution has looked at since the start
 /// of the process (tests; #178: a guess that leaves a rectangle of a card's shape as no card holds the
 /// search open, which shows in this count).

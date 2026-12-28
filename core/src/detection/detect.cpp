@@ -2130,6 +2130,46 @@ double evidenceAgainst(const DetectionResult& d, const DetectionResult& against)
     }
     return sum;
 }
+double tellingTag(const ImageInfo& info) {
+    if (info.dpiX <= 0 || dpiTagTrusted(info)) return 0;
+    if (std::abs(info.dpiX - 72.0) < 0.5 || std::abs(info.dpiX - 96.0) < 0.5) return 0;
+    const double longMm = static_cast<double>(std::max(info.width, info.height)) * 25.4 / info.dpiX;
+    return longMm >= 60 && longMm <= 450 ? info.dpiX : 0;
+}
+namespace {
+constexpr double kNearTheTag = 0.10, kFarFromTheTag = 0.20;
+double offTheTag(double tagDpi, double dpi) {
+    return std::abs(dpi / tagDpi - 1.0);
+}
+} // namespace
+bool farFromTheTag(double tagDpi, double dpi) {
+    return tagDpi > 0 && dpi > 0 && offTheTag(tagDpi, dpi) > kFarFromTheTag;
+}
+int tagBetweenGuesses(double tagDpi, double bestDpi, double bestWhole, double dpi, double whole) {
+    if (tagDpi <= 0 || bestDpi <= 0 || dpi <= 0) return 0;
+    constexpr double kClearly = 0.25;
+    const auto near = [&](double d, double w) { return w > 0 && offTheTag(tagDpi, d) <= kNearTheTag; };
+    const auto away = [&](double d) { return offTheTag(tagDpi, d) > kNearTheTag; };
+    if (near(bestDpi, bestWhole) && away(dpi)) return whole >= bestWhole + kClearly ? 0 : -1;
+    if (near(dpi, whole) && away(bestDpi)) return bestWhole >= whole + kClearly ? 0 : +1;
+    return 0;
+}
+void doubtTypesFarFromTheTag(DetectionResult& r, double tagDpi) {
+    if (!farFromTheTag(tagDpi, r.dpiUsed)) return;
+    const auto says = [](const DetectedItem& it, const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+    };
+    if (std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
+            return !it.filmTypeId.empty() && it.confidence >= 0.8 && !says(it, "touches_scan_edge") &&
+                   !says(it, "print_fills_scan");
+        }))
+        return;
+    for (DetectedItem& it : r.items) {
+        if (it.filmTypeId.empty() || it.confidence <= 0.7) continue;
+        it.confidence = 0.7;
+        if (!says(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+    }
+}
 } // namespace detail
 
 namespace {
@@ -3586,6 +3626,7 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     doubtTypesOfOneSize(r);
     doubtTheShapeOfTheFile(r);
     doubtAFileLargerThanItsCard(r);
+    detail::doubtTypesFarFromTheTag(r, detail::tellingTag(src.info()));
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).
@@ -3626,11 +3667,14 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
         // have no mark at all: things of no film type's size and nothing else. Cuts of a real scan of four
         // Polaroid 600 with one or two prints whole gave the file as one Instax Mini, or two pictures of no
         // type at a resolution 27 % off.)
+        // (U104: and a whole file read far from a tag that says something: at the tag the file is larger
+        // than any card.)
+        const bool farFromTheTag = detail::farFromTheTag(detail::tellingTag(src.info()), r->dpiUsed);
         const auto framesMayBeLost = [&](const DetectedItem& it) {
             return gives(it, "frame_not_visible") ||
                    (gives(it, "print_fills_scan") &&
                     (gives(it, "inner_asymmetric") || missesAMargin(it, src.info()) ||
-                     !detail::pictureOfItsTypesSize(it))) ||
+                     !detail::pictureOfItsTypesSize(it) || farFromTheTag)) ||
                    gives(it, "touching_split");
         };
         // (U103: pictures alone are several things. One thing of no film type and nothing else is the scan's
@@ -3875,6 +3919,17 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
         return fit;
     };
     double bestDpi = 0, bestScore = 0;
+    // U104: of the best guess, the prints that lie whole in the scan (see detail::tagBetweenGuesses)
+    double bestWhole = 0;
+    const double tellingTag = detail::tellingTag(info);
+    const auto wholePrints = [](const DetectionResult& d) {
+        double sum = 0;
+        for (const DetectedItem& it : d.items)
+            if (countsAsEvidence(it) &&
+                std::find(it.reasons.begin(), it.reasons.end(), "touches_scan_edge") == it.reasons.end())
+                sum += it.confidence;
+        return sum;
+    };
     bool bestPartLike = false; // a single print that may be part of the picture (#108)
     bool bestWeak = false;
     // a scan or photo cropped to one print: the guess at which the whole scan is one print of a film type
@@ -3911,8 +3966,16 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
             // every print of this guess is sure: such a guess ends the search
             const bool sure = !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
             const auto takeIfBetter = [&] {
-                if (sc <= bestScore + 1e-9) return;
+                // U104 (#180): the file's tag between a guess near it and one far from it. Cuts of a real
+                // scan, 1000 px, tagged 103 dpi, which is right: the guess at 106 dpi showed the two Polaroid
+                // 600 (0.80, and 0.64 for the one on the border), the guess at 132 dpi two or three sure
+                // Instax (1.60 and 2.40 against 1.44) and ended the search. Of the prints whole in the scan
+                // both guesses showed one, at 0.80.
+                const double whole = wholePrints(*r);
+                const int tag = detail::tagBetweenGuesses(tellingTag, bestDpi, bestWhole, r->dpiUsed, whole);
+                if (tag < 0 || (tag == 0 && sc <= bestScore + 1e-9)) return;
                 bestScore = sc;
+                bestWhole = whole;
                 bestDpi = r->dpiUsed;
                 bestPartLike = r->items.size() == 1 &&
                                std::any_of(r->items[0].reasons.begin(), r->items[0].reasons.end(),

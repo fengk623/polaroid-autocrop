@@ -2322,5 +2322,90 @@ alone never ask; things of a type count instead; one thing never asks whatever i
 three things needed (the one sample has three; two is the rule because two prints' pictures are pictures
 alone as well); any thing without a type instead of all (as in §3.36). 464 tests.
 
+### 3.39 A tag below 150 dpi that still says something (U104, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28. Before = db007b3 (U103), after = this unit on it. For
+right results; time must not suffer elsewhere.
+
+**The defect.** The Mac round's cuts of a real scan of four Polaroid 600, made 1000 px high by a preview
+program that divides the resolution tag with the pixels (103 and 107 dpi, which is right): 40 and 65 mm off
+the left were read at 132 dpi as Instax Square and Instax Mini at 0.55 to 1.00, 10 mm off the bottom as one
+Instax Square filling the file at 297 dpi. A tag below 150 dpi is not trusted, since 72 and 96 are written
+whatever the picture is, so the resolution is measured by guesses. The traces of §3.38's build show that
+the guess near the tag found the right prints in both left cuts (106 dpi; a whole Polaroid 600 at 0.80 and
+the one on the border at 0.64) and lost by its score to the guess at 132 dpi (two or three sure Instax,
+1.60 and 2.40 against 1.44), which also ended the search. The cut 65 mm off the left fails the same way
+when it is made from the public mosaic copy with the same program (`mosaic-0001-left65-1000-tag103`); cuts
+of that copy made with another resizer do not.
+
+**The rule.** A tag below the trusted resolution says something when it is not 72 or 96 and the file is a
+flatbed's size at it (60 to 450 mm). (1) Between two guesses: one within 10 % of such a tag that shows a
+print of a film type whole in the scan goes before a guess further from it, unless that one shows 0.25
+more of such prints (summed confidence; prints on the scan's border do not count: what the border cuts
+has the size of what is left). (2) A file read as one print more than 20 % from such a tag asks for the
+reserve readings. (3) A result more than 20 % from it without a print whole in the scan and sure has its
+film types at 0.7 at most (`film_type_uncertain`).
+
+**Limits tried.** With the guess further away needing 0.5 more and counting only beyond 20 % from the tag
+(the first version), a fixture scan of four Polaroid 600 tagged 30 % too high was read at the tag's guess
+as four Instax Square below 0.7 (the right guess led by 0.31), and the three Instax Squares tagged right
+were still read as a Polaroid 600 (its guess is 13 % from the tag). 0.25 and one limit of 10 % read both
+right.
+
+| File, option off | Before | After |
+|---|---|---|
+| `mosaic-0001-left65-1000-tag103` | 132 dpi, Instax Square 0.80 twice | 106 dpi, Polaroid 600 1.00 twice |
+| the same, option on | 132 dpi, Polaroid 600 0.80 twice | 106 dpi, Polaroid 600 1.00 twice |
+| `mosaic-0001-left40-1000-tag103` | 106 dpi, Polaroid 600 1.00 and 0.80, one cut print as Polaroid 600 0.55 | 106 dpi, Polaroid 600 1.00 and 0.80, both cut prints things of no type 0.36 |
+| `synthetic-instax-square-three-1000-tag86` | 75 dpi, Polaroid 600 0.55, Instax Mini 0.30 twice | 91 dpi, Instax Square 0.80 twice, the third not found |
+| `synthetic-instax-mini-file-tag110` (a made-up tag) | Instax Mini 0.80 | Instax Mini 0.70, `film_type_uncertain` |
+
+Tags that are wrong, the risk of the rule: 40 fixture scans as 1000 px JPEG (86 dpi), each tagged with
+0.75, 0.80, 0.82, 0.90, 1.00, 1.10, 1.22, 1.25 and 1.30 of its resolution (360 files; the factors around
+0.8 and 1.22 are where an Instax Square and a Polaroid 600 change places). 358 are read as before. The two
+that differ are one scan (three Instax Squares) at the right tag and at 1.10 of it, both better: resolution
+more than 8 % off in 5 → 4 and 13 → 12 of 40 files. Prints with a wrong film type at 0.80 or more: 2 at 0.80
+and 2 at 0.82 before and after (older than this unit), none elsewhere. The 96 cuts of the mosaic copy at
+1000 px with their true tag (another resizer): 110 of 139 whole prints right before and after; three files
+move by less than 0.1 mm. In all these 456 files no result more than 20 % from its tag has a type above
+0.7 without a sure whole print, so rule 3 changes none of them.
+
+Sets against db007b3 (results without their time fields), the sets of §3.38:
+
+| Set | Files | Differ |
+|---|---|---|
+| Option off, among them the tagged crops 1440 and the scans with swept tags 110 | 5003 | 0 |
+| Option on | 2009 | 0 |
+
+Time on the idle machine, `secondsDetect`: 105 real scans 51.7 → 50.6 s and, with the builds in the other
+order, 50.7 → 49.2 s (the same results; the build run second is the slower one in both). The
+files of the table, best of 5: left 65 0.26 → 0.52 s, left 40 1.13 → 1.58 s (the reading that ended at the
+guess of 132 dpi with every print sure now goes on to the next weak limit), the three Instax Squares 0.50 →
+0.27 s, the Instax Mini 0.10 → 0.10 s. Peak RSS the same.
+
+Seeded errors (`/tmp` script of the unit, each rebuilt and run against the detection tests that read a
+tag): 19; 18 red, 1 without a change of result. Red: the tag says nothing between guesses; near within 3 %
+and within 30 %; a guess further away needs no more, or one whole print more; a near guess counts without
+a whole print; prints on the border count as whole; a guess further away is never refused; a near guess is
+never taken for the tag; 72 and 96 say something; a trusted tag says something here too; any file size at
+the tag; far beyond 60 % and beyond 5 %; a sure whole print does not keep the types; a print on the border
+keeps them; the limit is 0.5; the limit is not applied to results. Without a change: a file as one print
+far from the tag does not ask for the reserve (rule 2; no file here reads the reserve for it, the Mac
+round's bottom cut below does). 468 tests.
+
+**The Mac round** (build of this unit's code, the cuts of the original scan at 1000 px with their true
+tags; the files are private, numbers only). All three are right, with the option off and on:
+
+| Cut | Before (db007b3) | After, option off |
+|---|---|---|
+| 65 mm off the left, tag 103 | 132 dpi, Instax Square twice, sure | 105.6 dpi, Polaroid 600 1.00 twice |
+| 40 mm off the left, tag 103 | 132 dpi, Instax Square and Instax Mini, sure | 105.9 dpi, Polaroid 600 1.00 and 0.80 (on the border), both cut prints things of no type 0.36 |
+| 10 mm off the bottom, tag 107 | 297 dpi, the file as one Instax Square 0.80 | 109.8 dpi, Polaroid 600 1.00 twice, the two cut prints Polaroid 600 0.60 on the border |
+
+In the bottom cut's first reading no guess showed a print (§3.38's trace: only the file as one print, and
+no reserve asked), so it is rule 2 that reads the narrow ground there. With a tag of 96 or without a tag
+the three files are read as before (132, 132 and 297 dpi, sure and wrong): nothing in them but the tag
+says which reading is right. A second pale scan without a tag is unchanged as well (593 dpi, the file as
+one Instax Square at 0.80).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
