@@ -3639,7 +3639,7 @@ TEST(Detection, PalePrintsBesideADarkFrameAreFound) {
 
 namespace {
 /// The prints of a real sample (any format), counted automatically.
-DetectionResult printsOfSample(const char* name) {
+DetectionResult printsOfSample(const char* name, bool perspective = false) {
     CancelToken cancel;
     auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
     EXPECT_TRUE(src.ok()) << name;
@@ -3649,6 +3649,7 @@ DetectionResult printsOfSample(const char* name) {
     if (!proxy.ok()) return {};
     DetectParams params;
     params.expectedCount = 0;
+    params.perspective = perspective;
     auto r = detectPrints(**src, *proxy, params, cancel, {});
     EXPECT_TRUE(r.ok()) << name;
     return r.ok() ? std::move(*r) : DetectionResult{};
@@ -4605,4 +4606,93 @@ TEST(Detection, APictureOfTheWrongSizeIsNoticed) {
     EXPECT_TRUE(detail::pictureOfItsTypesSize(item("instax_mini", 1, 86, 54, 18, 4, 62, 46)));
     EXPECT_FALSE(detail::pictureOfItsTypesSize(item("instax_mini", 1, 86, 54, 12, 4, 68, 46)));
     EXPECT_TRUE(detail::pictureOfItsTypesSize(item("polaroid_600", 0, 88, 107, 6.5, 7.4, 75, 77)));
+}
+
+// U105 (#144): a card that the photo's border cuts through its picture gets no box, and neither does what
+// lies in that picture. Three Polaroid 600 on a wooden table, the right 22 % of the photo cut away, so that
+// the third card's picture is cut: beside the two whole prints came an "Instax Square" at 0.45 (a window pane
+// in that picture, with margins that are not that type's) and an "Instax Wide" at 0.55, over three times
+// smaller than the two prints beside it (the rule for things far too small asked for three sure prints,
+// the thing itself counted when it was one).
+TEST(Detection, WhatLiesInThePictureOfACardCutByThePhotoGetsNoBox) {
+    const DetectionResult res = printsOfSample("phone-wood-3p-a-right22-2500.jpg", true);
+    EXPECT_EQ(res.items.size(), 2u);
+    for (const DetectedItem& it : res.items) {
+        EXPECT_NE(it.filmTypeId, "instax_square") << "the pane in the cut picture";
+        EXPECT_NE(it.filmTypeId, "instax_wide") << "the thing far smaller than the two prints";
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        EXPECT_GE(it.confidence, 0.8);
+    }
+}
+
+// U105 (#144): two cards on a white cloth, the right 22 % of the photo cut away, so that both pictures are
+// cut. The paper cannot be told from the cloth; the dark half of the lower picture stood there as a thing of
+// no film type (0.30), and the search at an angle saw a card in it only by placing a picture. With the
+// option on nothing is returned; with it off the photo is read as before.
+TEST(Detection, APartOfACutPictureInWhichNoPictureIsFoundGetsNoBox) {
+    const DetectionResult res = printsOfSample("phone-bed-2p-close-right22-1200.jpg", true);
+    EXPECT_TRUE(res.items.empty());
+    EXPECT_TRUE(hasWarning(res, "no_prints_found"));
+    const DetectionResult flat = printsOfSample("phone-bed-2p-close-right22-1200.jpg");
+    ASSERT_EQ(flat.items.size(), 1u);
+    EXPECT_TRUE(flat.items[0].filmTypeId.empty());
+    EXPECT_LE(flat.items[0].confidence, 0.3);
+}
+
+// U105: the two rules with made-up items, for what the two photos above do not show.
+TEST(Detection, ThingsWithoutAPictureAndThingsFarTooSmall) {
+    const auto item = [](const char* type, double confidence, double x, double y, double w, double h,
+                         std::vector<std::string> reasons = {}) {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.outer = Shape::fromQuad(Quad{{Vec2{x, y}, Vec2{x + w, y}, Vec2{x + w, y + h}, Vec2{x, y + h}}});
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    // only a reading at an angle whose picture was placed says "no picture here"
+    const std::vector<DetectedItem> atAnAngle{
+        item("instax_mini", 0.26, 100, 100, 300, 500, {"inner_prior_fallback", "perspective"}),
+        item("polaroid_600", 0.8, 1000, 100, 440, 535, {"perspective"})};
+    const std::vector<Shape> noPicture = fk::detail::readWithoutAPicture(atAnAngle);
+    ASSERT_EQ(noPicture.size(), 1u);
+    EXPECT_EQ(noPicture[0], atAnAngle[0].outer);
+    // there, a thing of no film type goes; a typed print, the file as one thing, a picture seen without its
+    // frame, what the search at an angle returned, and a thing elsewhere stay
+    std::vector<DetectedItem> items{
+        item("", 0.30, 90, 90, 320, 520, {"size_implausible"}),
+        item("instax_mini", 0.45, 90, 90, 320, 520),
+        item("", 0.30, 0, 0, 2000, 3000, {"print_fills_scan"}),
+        item("", 0.06, 80, 80, 340, 540, {"frame_not_visible", "size_implausible"}),
+        item("", 0.30, 95, 95, 310, 510, {"perspective"}),
+        item("", 0.30, 1000, 1000, 300, 500, {"size_implausible"})};
+    const std::vector<DetectedItem> all = items;
+    fk::detail::dropThingsWithoutAPicture(items, {});
+    EXPECT_EQ(items.size(), all.size());
+    fk::detail::dropThingsWithoutAPicture(items, noPicture);
+    ASSERT_EQ(items.size(), 5u);
+    for (size_t i = 0; i < items.size(); ++i)
+        EXPECT_EQ(items[i].outer, all[i + 1].outer) << i;
+
+    // far too small: a print at `scale` px/mm, by its film type's card
+    const auto print = [&](const char* type, double confidence, double scale, double x) {
+        const FilmType* t = findFilmType(type);
+        return item(type, confidence, x, 0, t->widthMm * scale, t->heightMm * scale);
+    };
+    const auto left = [](std::vector<DetectedItem> v) {
+        fk::detail::dropFarTooSmall(v);
+        return v.size();
+    };
+    const DetectedItem a = print("polaroid_600", 0.8, 10, 0), b = print("polaroid_600", 0.8, 10, 2000);
+    // 3.3 times smaller than the two sure prints beside it: gone, sure of itself or not (at 0.55 it stayed)
+    EXPECT_EQ(left({a, b, print("instax_wide", 0.55, 3, 4000)}), 2u);
+    EXPECT_EQ(left({a, b, print("instax_wide", 0.6, 3, 4000)}), 2u);
+    // twice smaller is a print further away
+    EXPECT_EQ(left({a, b, print("instax_wide", 0.55, 5, 4000)}), 3u);
+    // beside a single sure print only an unsure one more than 4 times smaller goes (#158)
+    EXPECT_EQ(left({a, print("instax_wide", 0.55, 3, 4000)}), 2u);
+    EXPECT_EQ(left({a, print("instax_wide", 0.6, 3, 4000)}), 2u);
+    EXPECT_EQ(left({a, print("instax_wide", 0.45, 3, 4000)}), 2u);
+    EXPECT_EQ(left({a, print("instax_wide", 0.45, 2, 4000)}), 1u);
+    EXPECT_EQ(left({a, print("instax_wide", 0.55, 2, 4000)}), 2u);
 }

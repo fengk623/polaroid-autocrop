@@ -2407,5 +2407,97 @@ the three files are read as before (132, 132 and 297 dpi, sure and wrong): nothi
 says which reading is right. A second pale scan without a tag is unchanged as well (593 dpi, the file as
 one Instax Square at 0.80).
 
+### 3.40 What lies in the picture of a card cut by the photo (U105, #144), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28. Before = d6346a5 (U104), after = this unit on it. For
+right results with perspective correction on; nothing may change with it off, and no whole print may be lost.
+
+**The defect.** A card that the photo's border cuts through its picture gets no box (#144). The Develop
+thread cut the six public phone photos by 22 % on each side (24 files) and found a box inside such a picture
+in two: three Polaroid 600 on wood, right 22 % off: an "Instax Square" at 0.45 with `inner_asymmetric` and
+`frame_cut_off`, a window pane in the third card's picture; two cards on a white cloth, right 22 % off: a
+thing of no film type at 0.30, the dark half of the lower picture. Neither search finds the cut card: on
+wood the three touching cards are one piece of foreground that reaches the border; on the cloth the paper
+is not told from the ground and only the dark parts of the pictures stand out. A rule "the box lies in the
+picture of a card that runs out" therefore has nothing to hold on to, and the first two rules, fitted to
+the two full-size files, did not hold at 2000 px (wood: an "Instax Wide" at 0.55 a tenth of the prints'
+area; cloth: the search at an angle read the thing without the mark the rule asked for).
+
+**The rules**, by what the box is:
+1. `onlyCompletePictures`: a card at the border with a found picture whose margins are not its film type's
+   is left out. It was kept at 0.45. In 936 crops of table photos these margins occurred on none of 565
+   prints that were whole or had only their card cut, and on two of the six cut pictures that were returned.
+2. `detail::dropFarTooSmall`: what would be a print 2.5 times smaller than two sure prints beside it goes.
+   Three sure ones were asked for with the thing itself counted when it was sure, so an unsure thing needed
+   three prints beside it.
+3. `detail::dropThingsWithoutAPicture`: a thing of no film type goes where the search at an angle found no
+   picture either and only placed one. Kept: the file as one thing, a picture seen without its frame
+   (`frame_not_visible`; without this two scans lost the 0.06 box of a print whose paper is not told from
+   the ground) and what the search at an angle returned.
+
+**Cuts of the six public phone photos**, 10, 22 and 35 % off each side, full size and 2000 px, 144 files,
+judged against the cards' true corners, option on:
+
+| | before | after |
+|---|---|---|
+| whole cards found | 104 of 104 | 104 of 104 |
+| card cut, picture at least 97 % inside: returned | 56 of 64 | 54 of 64 |
+| picture cut: returned | 10 of 96 | 8 of 96 |
+| boxes on no card | 2 | 2 |
+
+The two that go in the second row are the thing of no type on the cloth photo's lower card, at both sizes:
+it covered half of the picture, not the card. Still returned with a cut picture: four files read as one
+print (a single card cut by 35 %, Instax Square at 0.32 to 0.60) and two cards with 4 and 5 % of the picture
+outside, at both sizes (0.55 and 0.60, `frame_cut_off`). The two boxes on no card are one of those files and
+a small thing beside a cut card (0.55). The two cuts of the report at eight sizes and qualities each
+(1200 to 3072 px, JPEG quality 60 to 92): wood, seven wrong boxes in six files, none left; cloth, the thing
+in all eight files, left in two (1600 px, and full size at quality 60), where the search at an angle reads
+nothing at all: it stays at 0.30, as with the option off.
+
+**Everything else, option on** (before → after, file by file):
+
+| set | files | differ |
+|---|---|---|
+| noise on fixture scans | 216 | 0 |
+| cut fixture scans | 162 | 0 |
+| files without prints | 148 | 1: a thing of no type at 0.30 on a photo of a note goes |
+| table photos A to D | 141 | 0 |
+| phone photos, wrong-tag photos | 24 | 0 |
+| crops of table photos | 936 | 2: cards with 3 and 13 % of the picture outside, "Instax Wide" at 0.45, go |
+| fixture scans, two sets | 668 | 0 |
+| real scans | 105 | 0 |
+| cuts of the real scan | 192 | 7: seven boxes at 0.45 on cut prints go, five of them with a wrong film type; whole prints the same |
+
+10 of 2592. Option off: the three places run only with the option on; the 24 cuts of the report and the 105
+real scans were run all the same: 0 differ. ctest 471.
+
+**Tests.** `Detection.WhatLiesInThePictureOfACardCutByThePhotoGetsNoBox` (`phone-wood-3p-a-right22-2500`:
+four items on d6346a5, the two prints now) and `.APartOfACutPictureInWhichNoPictureIsFoundGetsNoBox`
+(`phone-bed-2p-close-right22-1200`) fail on d6346a5; `.ThingsWithoutAPictureAndThingsFarTooSmall` asks
+rules 2 and 3 with made-up items. Seeded faults: 13 (three sure prints as before, one, or the thing itself
+among two; the margins kept at 0.45; no reading or every reading counts as without a picture; things of a
+film type, the file as one thing, a picture without its frame, what the search at an angle returned or a
+thing elsewhere taken out as well; the readings asked after the filters; nothing taken out), 13 red.
+
+**Time.** The six public phone photos, option on, idle, best of three each: 6.71 → 6.69 s together (0.74
+to 1.48 s each), peak memory the same (197 to 233 MB). The rules read the items' lists only.
+
+**Not covered.** A single card cut by a third that fills the photo is read as one print (0.32 to 0.60); a
+card with a few % of its picture outside is returned with `frame_cut_off`; where only the flat search sees
+a part of a cut picture, the thing of no type stays at 0.30.
+
+**A cut that is worse since U104** (found by the Mac round on its 1854 cuts, one file; reproduced here from
+the public mosaic copy: 35 mm off the top, 1000 px, Lanczos, JPEG quality 80, tag 120). Before U104 the
+search ended at a sure guess at 155 dpi (two Instax Square) and the layout rule turned both prints into
+Polaroid 600 at 123 dpi; that guess happened to find all four edges of the picture of the print at the
+scan's border. U104 takes the guess at the tag's scale, 124 dpi, which is the right one, and there three
+of the four edges are found: the print is a cut print with a placed picture, 0.80 → 0.70 with
+`inner_prior_fallback` and `film_type_uncertain` (U101's and #168's limits), its box and picture box the
+same to 0.5 px. With the option on such a print is left out as a part of a card and the tilted reading
+takes its place: the same box within 4 px on the public copy; on the private original its left side is
+9 mm out, a reading that was there before and lost to the flat one. Tried and dropped: keeping a border
+print as large as a sure print of its type (the #168 limit applies as well, and the tilted reading at 0.80
+is preferred to 0.70 anyway). Of 18 such cuts here (30, 35, 40 mm; three filters; two qualities) one shows
+it. Open.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

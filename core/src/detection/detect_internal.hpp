@@ -344,6 +344,21 @@ void doubtTypesFarFromTheTag(DetectionResult& r, double tagDpi);
 /// U104: whether `dpi` is more than 20 % from the telling tag `tagDpi` (false without one).
 bool farFromTheTag(double tagDpi, double dpi);
 
+/// #143, #158: takes out what would be a print far smaller than the sure ones (0.6) beside it: more than 2.5
+/// times smaller than two or more of them, or, below 0.5, more than 4 times smaller than a single one.
+/// (U105: the thing itself is not one of the two.)
+void dropFarTooSmall(std::vector<DetectedItem>& items);
+
+/// U105 (#144): the outlines of the readings at an angle in which no picture was found (it was placed by
+/// the film type, `inner_prior_fallback`).
+std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngle);
+
+/// U105 (#144): takes out the things of no film type that lie where the search at an angle found no picture
+/// either (`noPicture`, from readWithoutAPicture): a part of something, as the dark half of the picture of
+/// a card that runs out of the photo. Kept: a file read as one thing, a picture seen without its frame
+/// (`frame_not_visible`), and what the search at an angle returned itself.
+void dropThingsWithoutAPicture(std::vector<DetectedItem>& items, const std::vector<Shape>& noPicture);
+
 /// The resolution guesses whose results the measurement of a scan's resolution has looked at since the start
 /// of the process (tests; #178: a guess that leaves a rectangle of a card's shape as no card holds the
 /// search open, which shows in this count).

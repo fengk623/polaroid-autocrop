@@ -3031,22 +3031,6 @@ double printScale(const DetectedItem& it) {
     const FilmType* t = findFilmType(it.filmTypeId);
     return t ? std::sqrt(area(it.outer) / (t->widthMm * t->heightMm)) : 0.0;
 }
-/// #143: prints on one table are at about the same distance from the camera. What would be a print more than
-/// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth), and so is an
-/// unsure one more than 4 times smaller than a single sure one (keys of a laptop beside it, #158).
-void dropFarTooSmall(std::vector<DetectedItem>& items) {
-    std::vector<double> sure;
-    for (const auto& it : items)
-        if (it.confidence >= 0.6 && printScale(it) > 0) sure.push_back(printScale(it));
-    if (sure.empty()) return;
-    std::sort(sure.begin(), sure.end());
-    const double usual = sure[sure.size() / 2];
-    const bool several = sure.size() >= 3;
-    std::erase_if(items, [&](const DetectedItem& it) {
-        const double s = printScale(it);
-        return s > 0 && ((several && s * 2.5 < usual) || (it.confidence < 0.5 && s * 4 < usual));
-    });
-}
 /// #142: where three or more prints lie square to the camera, an unsure one at an angle that covers less than
 /// a third of what they do is a part of something (a straight scan with a print that was not found).
 void dropUnsureParts(std::vector<DetectedItem>& items) {
@@ -3083,9 +3067,13 @@ void onlyCompletePictures(std::vector<DetectedItem>& items, const ImageInfo& inf
         if (!borderAt(it.outer, near * side)) return false;
         if (placed) return true; // a part of a card, read as a smaller one
         if (borderAt(it.inner, 0.01 * side)) return true;
+        // margins that differ from the film type's: the picture's end is a line across the picture of a
+        // larger card that runs out of the photo. (U105: left out; it was kept at 0.45. Of 565 prints whole
+        // or with only their card cut in crops of table photos none had these margins; the four things that
+        // had them were parts of cut pictures: a window pane inside the picture of a Polaroid 600 as an
+        // Instax Square.)
+        if (gives(it, "inner_asymmetric")) return true;
         it.reasons.emplace_back("frame_cut_off");
-        // margins that differ from the film type's: the picture's end may be a line across the picture
-        if (gives(it, "inner_asymmetric")) it.confidence = std::min(it.confidence, 0.45);
         return false;
     });
 }
@@ -3233,6 +3221,8 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
         std::any_of(r.items.begin(), r.items.end(), [](const DetectedItem& it) {
             return !it.filmTypeId.empty() && it.confidence >= 0.8 && !gives(it, "print_fills_scan");
         });
+    // U105 (#144): as they come from the search, before any of them is left out
+    const std::vector<Shape> noPicture = detail::readWithoutAPicture(tilted);
     // before they are compared: a part of a card must not keep out the reading of the whole one (#154)
     onlyCompletePictures(r.items, info);
     onlyCompletePictures(tilted, info);
@@ -3247,12 +3237,13 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
                       r.items.end());
         r.items.push_back(std::move(t));
     }
+    detail::dropThingsWithoutAPicture(r.items, noPicture);
     if (!scaleKnown) {
         for (auto& it : r.items)
             detail::typeByLayout(it, {info.width, info.height});
         detail::oneTypeForOneSize(r.items, {info.width, info.height});
     }
-    dropFarTooSmall(r.items);
+    detail::dropFarTooSmall(r.items);
     dropUnsureParts(r.items);
     if (!scaleKnown) dropPartsOfCutCards(r.items, info);
     doubtPartsAtTheBorder(r.items, info);
@@ -3286,6 +3277,45 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
 } // namespace
 
 namespace detail {
+/// #143: prints on one table are at about the same distance from the camera. What would be a print more than
+/// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth), and so is an
+/// unsure one more than 4 times smaller than a single sure one (keys of a laptop beside it, #158).
+void dropFarTooSmall(std::vector<DetectedItem>& items) {
+    std::vector<double> sure;
+    for (const auto& it : items)
+        if (it.confidence >= 0.6 && printScale(it) > 0) sure.push_back(printScale(it));
+    if (sure.empty()) return;
+    std::sort(sure.begin(), sure.end());
+    const double usual = sure[sure.size() / 2];
+    std::erase_if(items, [&](const DetectedItem& it) {
+        const double s = printScale(it);
+        // (U105: two sure ones beside it. Three sure ones were asked for, the thing itself counted when it
+        // was one: at 0.55 it needed three prints beside it, so a thing in the picture of a cut card, over
+        // three times smaller than the two prints beside it, stayed.)
+        const bool several = sure.size() >= (it.confidence >= 0.6 ? 3u : 2u);
+        return s > 0 && ((several && s * 2.5 < usual) || (it.confidence < 0.5 && s * 4 < usual));
+    });
+}
+// U105 (#144): where the search at an angle found no picture in a thing (it could only place one), a thing of
+// no film type there is a part of something: the dark half of the picture of a card that runs out of the
+// photo, white paper on a white cloth.
+std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngle) {
+    std::vector<Shape> out;
+    for (const DetectedItem& t : atAnAngle)
+        if (gives(t, "inner_prior_fallback")) out.push_back(t.outer);
+    return out;
+}
+void dropThingsWithoutAPicture(std::vector<DetectedItem>& items, const std::vector<Shape>& noPicture) {
+    std::erase_if(items, [&](const DetectedItem& it) {
+        // (a picture seen without its frame is a print whose paper cannot be told from the ground: the
+        // search for rectangles has its own evidence of it)
+        return it.filmTypeId.empty() && !gives(it, "print_fills_scan") && !gives(it, "frame_not_visible") &&
+               !gives(it, "perspective") &&
+               std::any_of(noPicture.begin(), noPicture.end(), [&](const Shape& s) {
+                   return contains(s, centroid(it.outer)) || contains(it.outer, centroid(s));
+               });
+    });
+}
 // U092: the median of the steps is above the limit exactly when at most half of them (as many as lie before
 // the median in order) are at or below it. They are counted; no list of them is kept or put in order.
 bool grainy(const Proxy& proxy) {

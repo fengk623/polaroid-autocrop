@@ -146,6 +146,17 @@ are not built — the contract test runs under `core`, the app is tested by its 
   damaged color profile is opened once and shown" (import, and opening the saved project again).
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
+- What lies in the picture of a card cut by the photo (U105, #144):
+  `Detection.WhatLiesInThePictureOfACardCutByThePhotoGetsNoBox` reads `phone-wood-3p-a-right22-2500` (the
+  public photo of three Polaroid 600 with the right 22 % cut away, 2500 px: the third card's picture is
+  cut) with the option on and wants the two whole prints alone, without the "Instax Square" at 0.45 and the
+  "Instax Wide" at 0.55 that stood in the cut picture.
+  `Detection.APartOfACutPictureInWhichNoPictureIsFoundGetsNoBox` reads `phone-bed-2p-close-right22-1200`
+  (two cards on a white cloth, both pictures cut): nothing with the option on, the thing of no film type at
+  0.30 as before with it off. `Detection.ThingsWithoutAPictureAndThingsFarTooSmall` asks the two rules
+  with made-up items: which things go where no picture was found (not a typed print, the file as one
+  thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
+  beside it make a thing far too small.
 - A tag below 150 dpi that still says something (U104, #180):
   `Detection.AGuessNearATellingTagGoesBeforeOneAwayFromIt` reads `synthetic-instax-square-three-1000-tag86`
   (three fixture Instax Squares, a 200 dpi scan made 1000 px high, tagged with its true 86 dpi; read at 75 dpi

@@ -170,7 +170,7 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
 5. **What is not a print** (#141, #143). Dropped: an outline around two or more prints; the picture area of a
    print found straight on, or of a card placed around it; with a trusted resolution that fits a sure print, a card more than 10 % off its film
-   type's size; a card more than 2.5 times smaller than the prints beside it, or, when unsure, 4 times smaller than a single sure one (#158); where three or more
+   type's size; a card more than 2.5 times smaller than two or more sure prints beside it (U105: an unsure one needed three), or, when unsure, 4 times smaller than a single sure one (#158); where three or more
    prints lie square to the camera, one at an angle below 0.5 that covers less than 0.3 of what they do (a straight
    scan with a print that was not found, #142). A ring that is not plain paper
    gives 0.45 at most. Without a trusted tag, a reading of 0.8 with nothing in doubt also replaces a surer one
@@ -187,8 +187,12 @@ Polaroid 600 has the size of an Instax Mini: in a photo without a known resoluti
 was only placed is left out when a card of a sure print's type with a side in common would leave the photo there, and
 when it is one half of a cut cluster and nothing touches it (the other half was left out). A print at an angle right
 at the border that alone has another film type than two or more sure ones, all of one type, gives 0.45: it may be the
-visible part of a card. A print not at an angle gives the same if all the sure ones are, and so does a cut-off card
-whose picture's margins do not fit its film type (`inner_asymmetric`). A print seen straight on whose sides are more than
+visible part of a card. A print not at an angle gives the same if all the sure ones are. A cut-off card
+whose picture's margins do not fit its film type (`inner_asymmetric`) is left out (U105; it gave 0.45): its
+picture's end is a line across the picture of a larger card that runs out of the photo, a pane of a window in
+it for example. So is a thing of no film type in which the search at an angle found no picture either and
+could only place one: the dark part of a cut card's picture where the paper cannot be told from the ground
+(U105). Where neither search reads anything but that thing, it stays at 0.30, as with the option off. A print seen straight on whose sides are more than
 10 % off its film type's proportions gives 0.45 with `film_type_uncertain`: a sheet of paper with text (#166).
 
 ## Confidence

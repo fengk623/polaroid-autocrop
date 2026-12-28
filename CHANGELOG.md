@@ -184,6 +184,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   corners on the paper; they were up to 55 px beside it in a 12 MP photo (#150).
 - With perspective correction on, more prints whose paper runs out of the photo but whose picture is complete are
   found (#154), and fewer cut-off pictures pass for a sure print of another film type (#144).
+- With perspective correction on, a card that the photo's border cuts through its picture no longer leaves a box
+  on something inside that picture: a window pane as an Instax Square at 0.45, a small "Instax Wide" at 0.55, or
+  the dark half of the picture as a thing without a film type (#144).
 - With perspective correction on, many small prints in one photo are found (#142): of 30 to 50 prints on a table in
   a 12 MP photo about nine in ten, before about four in ten. A print less than 290 px long is marked as having an
   uncertain film type, and so is a slightly longer one among them.
