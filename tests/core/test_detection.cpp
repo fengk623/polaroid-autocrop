@@ -3791,6 +3791,53 @@ TEST(Detection, ACutPrintWithoutAPictureIsNotSureOfItsType) {
     EXPECT_EQ(cut, 1);
 }
 
+// U102 (#180, the same scan with 45 and 40 mm cut off at the left, at 1000 px, 105 dpi): the upper right
+// print lies whole, 3 to 6 mm from the scan's right border. A profile across its right side reaches 5 mm out
+// and 7 mm in at this size: the border cut some of them off, their inner end lay in the picture, and with
+// that for paper they read "paper up to the border". More than a quarter of the side's profiles did, so the
+// side went to the border: 5 mm out, the picture no longer in the middle, 0.55. The pass saw the side
+// inside the scan, and the other profiles measured it where the pass saw it, so the paper ends there.
+TEST(Detection, AProfileCutOffByTheBorderDoesNotMoveASideThatThePassSawInsideTheScan) {
+    const auto has = [](const DetectedItem& it, const char* why) {
+        return std::find(it.reasons.begin(), it.reasons.end(), why) != it.reasons.end();
+    };
+    const std::array<std::pair<const char*, double>, 2> scans{
+        std::pair{"mosaic-0001-left45-1000-q90.jpg", 643.0},
+        std::pair{"mosaic-0001-left40-1000-q90.jpg", 664.0}};
+    for (const auto& [name, width] : scans) {
+        const DetectionResult res = printsOfSample(name);
+        const double pxPerMm = res.dpiUsed / 25.4;
+        EXPECT_NEAR(res.dpiUsed, 105.5, 3.0) << name;
+        int found = 0;
+        for (const DetectedItem& it : res.items) {
+            const Vec2 c = centroid(it.outer);
+            if (it.filmTypeId != "polaroid_600" || c.y > 400 || c.x < width / 2)
+                continue; // the upper right one
+            ++found;
+            EXPECT_GE(it.confidence, 0.8) << name;
+            EXPECT_FALSE(has(it, "inner_asymmetric")) << name;
+            const auto& q = it.outer.quad.p;
+            EXPECT_LT(std::max(q[1].x, q[2].x), width - 2.0 * pxPerMm) << name;
+            EXPECT_NEAR(0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])) / pxPerMm, 88.0, 2.5) << name;
+        }
+        EXPECT_EQ(found, 1) << name;
+    }
+    // A side that the border does cut keeps it: the top of the second print, 3 mm of which are cut off. The
+    // pass saw that side at the border. (A print that fills the scan:
+    // Detection.SnapKeepsThePrintThatFillsTheScan.)
+    const DetectionResult cut = printsOfSample("mosaic-0001-top10-1000-q90.jpg");
+    ASSERT_EQ(cut.items.size(), 4u);
+    int atTheBorder = 0;
+    for (const DetectedItem& it : cut.items) {
+        const Vec2 c = centroid(it.outer);
+        if (c.y > 400 || c.x < 440) continue; // the upper right one
+        ++atTheBorder;
+        EXPECT_TRUE(has(it, "touches_scan_edge"));
+        EXPECT_LT(std::min(it.outer.quad.p[0].y, it.outer.quad.p[1].y), 2.0);
+    }
+    EXPECT_EQ(atTheBorder, 1);
+}
+
 // U101: the two halves of a print split by guess counted 0.3 each for the reading that split it, so the
 // narrow ground's reading with the print whole and sure gained 0.4 and was not taken (fixture prints, seed
 // 14, on a dark wood ground, JPEG, 150 dpi: an Instax Wide as two Instax Mini).

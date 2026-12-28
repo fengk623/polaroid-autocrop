@@ -90,6 +90,14 @@ neighbouring side's shadow. The contrast is judged against the backing's noise.
 **Profiles cut off by the scan border** (tightly cropped single-print scans): their backing is the most distant
 in-scan samples and their threshold uses the print's contrast from complete profiles; when the paper reaches
 the border, the border position is a containment point (not a fit point) — the paper continues outside the scan.
+Such a profile's inner end may lie in the picture instead of on the paper (a thin margin; a file of about
+100 dpi, where a profile reaches 5 mm out and 7 mm in), and then it reads "paper up to the border" where
+the paper ended before it. A border position further out than the outlier gate below is therefore no
+containment point when at most a quarter of the side's crossings are such positions (#131), or when the
+pass saw the side inside the scan there (its outline more than 1.5 mm from the border) and the fitted line
+lies within 1.5 mm of that outline (U102, #180): the pass saw ground beyond the side and the other
+profiles measured the side where the pass saw it, so the paper ends there. A side that the border cuts,
+or a print that fills the scan, is no such side: the pass saw it at the border.
 Robust line fit (LMedS-initialised Tukey IRLS) on the lines outside the corner zones; the line is translated
 outward until every accepted crossing is inside — **containment by construction** — plus the safety margin
 (default 1 px). Not counted for the translation: isolated single-line outliers beyond 4σ + 2 px, and outliers

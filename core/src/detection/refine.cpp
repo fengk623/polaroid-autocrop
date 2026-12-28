@@ -177,6 +177,11 @@ void samplesOfSpan(const ProfileSpan& span, const uint16_t* numbers, const Image
 namespace {
 
 constexpr double kPi = std::numbers::pi;
+/// How far from the pass's outline a measured side may lie and still be the side that the pass saw, and how
+/// far inside the scan's border the pass must have seen it to have seen ground beyond it (mm): the pass is
+/// good to a proxy pixel and a scanner shadow of about 1 mm; the picture's edge is 4 mm and more inside the
+/// paper's.
+constexpr double kPassAgreesMm = 1.5;
 /// Outer edge on a backing lighter than the paper: fraction of the backing–paper luminance difference by
 /// which the luminance must drop below the paper's to end the paper (shadow band, dark edge line). On the
 /// owner's 826 dpi white-on-white scan the band is 0.3–1.0 of that difference darker than the paper.
@@ -771,10 +776,22 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             // the scan, such a profile is no evidence of paper beyond it.
             const auto nBorder = static_cast<size_t>(std::count(toBorder.begin(), toBorder.end(), true));
             const bool borderFew = 4 * nBorder <= pts.size();
+            // U102 (#180, a whole print 3 to 6 mm from the border of a scan at 105 dpi): there a profile
+            // reaches 5 mm out and 7 mm in, so the border cut off a third of the side's profiles and their
+            // inner end lay in the picture. Where the pass saw the side inside the scan, with ground between
+            // it and the border, and the measured line lies where the pass saw it, the paper ends there,
+            // however many such profiles say otherwise. A side that the border cuts, or a print that fills
+            // the scan, is no such side: the pass saw it at the border.
+            const auto seenInsideTheScan = [&](size_t k) {
+                const Vec2 onLine = pts[k] - perp(L.d) * signedDistance(L, pts[k]);
+                const double agrees = kPassAgreesMm * pxPerMm;
+                return std::abs(signedDistance(startLine, onLine)) <= agrees &&
+                       -signedDistance(startLine, pts[k]) > agrees;
+            };
             for (size_t k = 0; k < pts.size(); ++k) {
                 double o = outward[k];
                 if (o <= shift) continue;
-                if (toBorder[k] && borderFew && o - (-med) > outlierGate) continue;
+                if (toBorder[k] && o - (-med) > outlierGate && (borderFew || seenInsideTheScan(k))) continue;
                 if (o - (-med) > outlierGate) {
                     // corner zones: profiles there cross the neighbouring side's shadow band or the rounded
                     // corner, and the corner itself is contained by the two side lines — an outlier there is

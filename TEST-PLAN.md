@@ -146,6 +146,15 @@ are not built — the contract test runs under `core`, the app is tested by its 
   damaged color profile is opened once and shown" (import, and opening the saved project again).
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
+- A side beside the scan's border in a small file (U102, #180):
+  `Detection.AProfileCutOffByTheBorderDoesNotMoveASideThatThePassSawInsideTheScan` reads
+  `mosaic-0001-left45-1000-q90` and `-left40-1000-q90` (the scan of `mosaic-0001-*` with 45 and 40 mm cut
+  off the left, 1000 px, 105 dpi; before: the upper right print at 0.55 with `inner_asymmetric`, its right
+  side at the scan's border, 93 mm wide): that print is a Polaroid 600 at 0.8 or more, 88 mm wide to
+  2.5 mm, its right side at least 2 mm inside the border. And `mosaic-0001-top10-1000-q90`, whose second
+  print the border does cut: its outline still reaches the border. A print that fills its scan keeps its
+  outline when snapped (`Detection.SnapKeepsThePrintThatFillsTheScan`, which a first version of the rule
+  failed).
 - When the narrow ground is asked for, and what counts when its reading is compared (U101, #180):
   `Detection.PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround` reads three more cuts of the scan of
   `mosaic-0001-*` without a resolution: `-bottom25-1000-` (before: three things of no film type at

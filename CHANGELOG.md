@@ -264,6 +264,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Undo that comes just as a Detect Again ends without a change no longer takes back the step before (#176); Cancel in
   "Some prints were not found again" also takes the new photo source back (#171).
 - Unsaved work of another FrameKeeper window that still runs is no longer offered for recovery.
+- Detection (#180): in a small scan (about 100 dpi, a file of 1000 pixels) a whole print lying a few
+  millimetres from the scan's border could get the side next to that border pushed out to it: the outline
+  came out 5 mm too wide, and the print at 0.55 with "picture off-center". The side now stays where it was
+  measured.
 - Detection (#180): in a scan without a usable resolution whose prints have pale frames on a pale ground, the
   whole file could come out as one print, or the pictures without their frames as things of no film type, at a
   resolution a quarter off. Such a scan is now read once more with the ground taken narrowly. And a print

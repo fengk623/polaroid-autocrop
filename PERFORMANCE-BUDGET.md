@@ -2189,5 +2189,76 @@ every whole-file print asks (time only); the reserve's reading compared by its p
 halves in the samples); a single cut print left out of the question (the cap covers it); every print with
 a placed picture counted as cut (those not at the border are at 0.7 or below already). 462 tests.
 
+### 3.37 A side beside the scan's border in a small file (U102, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28. Before = 5372549 (U101), after = this unit on it. For
+right results; time and memory were only checked.
+
+**The defect.** The cut 45 mm from the left at 1000 px that §3.36 names as worse, and the cut 40 mm from
+the left beside it: a whole Polaroid 600 lies 3 to 6 mm from the scan's right border at 105 dpi, and its
+right side was put on that border, 5.3 and 5.5 mm out (0.55, `inner_asymmetric`). A profile of the outline
+runs from 4.8 mm outside the pass's outline to 6.7 mm inside it at that resolution. The border cuts some of
+them off before they reach the ground; what is left of such a profile ends in the picture, so its "paper"
+sample is unquiet, no crossing counts, and the profile says "paper up to the border". #131's rule drops
+such positions only while they are a quarter of the side's crossings at most; here they were more, and
+the containment step moved the side out to them.
+
+**The rule.** A border position beyond the outlier gate is no containment point either where the pass's
+outline lies more than 1.5 mm inside the border and the line fitted through the side's own crossings lies
+within 1.5 mm of that outline: the pass saw ground beyond the side there, and the crossings agree with it.
+Where the pass's outline is on the border (a print that fills the scan, a print the border cuts), all is
+as before.
+
+**Tried first and dropped.** A shorter reach of the profiles in millimetres (3.0, 3.4, 3.5 and 4.0 mm; for
+the outline alone or for the picture too; inside only) mends the two files, and at every limit up to
+3.5 mm `mosaic-0001-right-1000-q88` loses a print whose side the long inside reach pulls in by 22 px; at
+3.0 mm the patterned grounds at 150 dpi shuffle (PNG 17 prints better, 6 worse with three pale prints
+lost; JPEG 14 and 4, one box 1.7 mm off at 1.00), and a placed picture stays 3.4 mm off. Calling a cut-off
+profile with an unquiet rest "no reading" puts the outline of a print the border really cuts on its
+picture's edge. A first version of the rule without the condition on the border moved the sides of a print
+that fills its scan 7 to 43 px inwards (`Detection.SnapKeepsThePrintThatFillsTheScan`).
+
+The 192 cuts of §3.35, 278 whole prints:
+
+| 192 cuts, 278 whole prints | Before, option off | After | Before, option on | After |
+|---|---|---|---|---|
+| Right type and box within 1.5 mm | 244 | 246 | 270 | 271 |
+| Wrong type at 0.80 or more | 0 | 0 | 0 | 0 |
+| Wrong or no type below 0.80 | 2 | 2 | 0 | 0 |
+| Right type, box more than 1.5 mm off | 27 | 25 | 7 | 6 |
+| Lost | 5 | 5 | 1 | 1 |
+| Files with the resolution more than 8 % off | 8 | 8 | 8 | 8 |
+
+Two files change, the two named: the outline of the print is 0.8 and 0.9 mm off instead of 5.5 and 5.3
+(against the uncut copy of the same size), at 0.80 and 1.00 instead of 0.55 twice; with the option on one
+goes from off to right and the other from 0.80 to 1.00. No outline or picture of the other 190 files
+moves by more than 1 mm.
+
+Other sets against 5372549 (results without their time fields):
+
+| Set | Files | Differ |
+|---|---|---|
+| Option off: noise 432, fixture cuts 162, crops 360 + 360 + 395, corpus 273, real 105, tagged 110, white 84, corpus copies 40 + 40, patterned grounds 300 + 300, files without prints 148, one type 192 | 3301 | 0 |
+| Option off: tagged crops | 1440 | 1 (a print split in two at 0.2 and 0.3, as before; the right side of one half no longer on the border) |
+| Option off: margin copies | 70 | 2 (the copies at 1200 px, JPEG quality 50, of the repository's `mosaic-0001-1200-q50`) |
+| Option on: noise 216, fixture cuts 162, table photos 141 and 204 crops of them, phone 17 + 36, scans 120, crops 395, real 105, corpus 273, files without prints 148 | 1817 | 0 |
+
+In those two copies and in `mosaic-0001-1200-q50` the fourth print, 3 mm from the right border at 127 dpi,
+goes from 0.70 with `film_type_uncertain` to 0.80; its outline is 1.9 mm from the full-size result's
+instead of 3.7 mm, its picture 0.3 mm as before.
+
+Time on the idle machine, `secondsDetect`: 105 real scans, two runs in each order, 48.4 and 61.7 s before,
+50.0 and 54.7 s after (the build that runs second is the slower one each time; results the same);
+the 192 cuts,
+several at a time, sum of the detection times, 211 → 205 s. The rule is a few comparisons for each border position of a side.
+
+Seeded errors (`/tmp` script of the unit, each rebuilt and run against the detection tests): 16; 9 red, 7
+without a change of result. Red: the rule off; every cut-off profile beyond the gate left out; the new
+rule without #131's quarter rule; the fitted line must lie away from the pass's outline; the border not
+asked (the first version); the border must lie inside the outline; the border point asked in place of the
+line; 0.2 mm; 8 mm. Without a change: the gate not asked for the new rule; the line not asked (it guards
+a case no sample has: where it fails, all is as before this unit); the border anywhere but on the pass's
+outline; the line asked at its anchor; agreement within 0.6 mm; within 3 mm; in pixels instead of
+millimetres. 463 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
