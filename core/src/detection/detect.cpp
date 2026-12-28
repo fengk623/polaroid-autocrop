@@ -9,6 +9,8 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -107,6 +109,52 @@ std::atomic<uint64_t> g_guessesTaken{0};
 uint64_t guessesTaken() {
     return g_guessesTaken.load(std::memory_order_relaxed);
 }
+
+// TRACE BRANCH ONLY (U103, not to be merged): FK_TRACE=1 prints one line per reading and decision to stderr.
+// Numbers and reason names only, no picture data.
+namespace {
+bool traceOn() {
+#ifdef _WIN32
+    return false;
+#else
+    static const bool on = std::getenv("FK_TRACE") != nullptr;
+    return on;
+#endif
+}
+const std::chrono::steady_clock::time_point g_traceT0 = std::chrono::steady_clock::now();
+double traceMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_traceT0).count();
+}
+std::string traceItems(const DetectionResult& r) {
+    std::string out;
+    char buf[160];
+    for (const DetectedItem& it : r.items) {
+        double w = 0, h = 0;
+        if (it.outer.kind == ShapeKind::quad && r.dpiUsed > 0) {
+            const auto& q = it.outer.quad.p;
+            const auto len = [](Vec2 a, Vec2 b) { return std::hypot(a.x - b.x, a.y - b.y); };
+            w = 0.5 * (len(q[0], q[1]) + len(q[2], q[3])) * 25.4 / r.dpiUsed;
+            h = 0.5 * (len(q[1], q[2]) + len(q[3], q[0])) * 25.4 / r.dpiUsed;
+        }
+        std::snprintf(buf, sizeof buf, " {%s %.2f %.1fx%.1fmm",
+                      it.filmTypeId.empty() ? "-" : it.filmTypeId.c_str(), it.confidence, w, h);
+        out += buf;
+        for (const std::string& x : it.reasons)
+            out += " " + x;
+        out += "}";
+    }
+    for (const std::string& x : r.warnings)
+        out += " [" + x + "]";
+    return out;
+}
+void traceResult(const char* what, const DetectionResult& r) {
+    if (!traceOn()) return;
+    std::fprintf(stderr, "TRACE %8.0f ms %s: dpi %.1f items %zu guesses %llu stages %llu%s\n", traceMs(),
+                 what, r.dpiUsed, r.items.size(), static_cast<unsigned long long>(guessesTaken()),
+                 static_cast<unsigned long long>(g_groundWork.stages.load(std::memory_order_relaxed)),
+                 traceItems(r).c_str());
+}
+} // namespace
 
 void blurApprox(cv::ImageF& im, double sigma) {
     const int r =
@@ -2411,9 +2459,29 @@ bool hasTypedPrint(const DetectionResult& r) {
 /// `sa` is stage A of this proxy; it receives the found print's mask, so it is of no use to other passes
 /// after. `type`: the film type that another reading gave, which wins between two that fit as well.
 /// `brightOnly`: only the bright card on a dark ground is looked for.
+std::optional<Result<DetectionResult>> sharpCardFallbackUntraced(ImageSource& src, const Proxy& proxy,
+                                                                 const DetectParams& params,
+                                                                 const CancelToken& cancel, StageA& sa,
+                                                                 const std::string& type, bool brightOnly);
 std::optional<Result<DetectionResult>>
 sharpCardFallback(ImageSource& src, const Proxy& proxy, const DetectParams& params, const CancelToken& cancel,
                   StageA& sa, const std::string& type = {}, bool brightOnly = false) {
+    const double t0 = detail::traceMs();
+    auto r = sharpCardFallbackUntraced(src, proxy, params, cancel, sa, type, brightOnly);
+    if (detail::traceOn()) {
+        std::fprintf(stderr, "TRACE %8.0f ms     one-card search (type '%s' brightOnly=%d): %.0f ms %s\n",
+                     detail::traceMs(), type.c_str(), int(brightOnly), detail::traceMs() - t0,
+                     !r    ? "nothing"
+                     : !*r ? "no result"
+                           : "found");
+        if (r && *r) detail::traceResult("      one card", **r);
+    }
+    return r;
+}
+std::optional<Result<DetectionResult>> sharpCardFallbackUntraced(ImageSource& src, const Proxy& proxy,
+                                                                 const DetectParams& params,
+                                                                 const CancelToken& cancel, StageA& sa,
+                                                                 const std::string& type, bool brightOnly) {
     if (cancel.cancelled()) return Result<DetectionResult>(cancelledError());
     // U095: the lightness both finders work on is reduced once, and a finder that found no card for this
     // stage A does not look again (a file that is one print asks up to four times)
@@ -2544,6 +2612,8 @@ Result<DetectionResult> detectEveryPass(ImageSource& src, const Proxy& proxy, co
     auto r = dpiTagTrusted(info) ? detectWithDpi(src, proxy, params, cancel, progress, &pre)
                                  : detectMeasured(src, proxy, params, cancel, progress, pre, nullptr);
     if (!r) return r;
+    if (detail::traceOn())
+        detail::traceResult(dpiTagTrusted(info) ? "    pass at the tag" : "    resolution search", *r);
     // #110: a scan made smaller in an editor often keeps its scanner's tag. When the tag finds nothing of a
     // film type with some confidence, or only "the whole scan is one print" (a shrunk multi-print scan can be
     // a card's size at the old tag), the measured scale is tried as for an untrusted tag.
@@ -3575,12 +3645,16 @@ void takeMissingMargins(DetectionResult& r, const std::vector<DetectedItem>& aga
 Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                 const CancelToken& cancel, DetectionResult r, ProxyGround& seen) {
     if (params.dpiOverride > 0 || params.tmpl) return r;
+    if (detail::traceOn()) detail::traceResult("checks begin", r);
     auto other = atTheOutlinesScale(src, proxy, params, cancel, r, seen);
     if (!other) return other.error();
     if (*other) r = std::move(**other);
+    if (detail::traceOn())
+        detail::traceResult(*other ? "outlines' scale: replaced" : "outlines' scale: kept", r);
     auto c = recheckOneCard(src, proxy, params, cancel, r, seen);
     if (!c) return c.error();
     if (*c) r = std::move(**c);
+    if (detail::traceOn()) detail::traceResult(*c ? "one card again: replaced" : "one card again: kept", r);
     doubtMisplacedPictures(r, src.info());
     doubtCutPrintsWithoutAPicture(r);
     doubtTypesOfOneSize(r);
@@ -3593,8 +3667,21 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
 Result<DetectionResult> detectUpright(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress, Ground* ground,
                                       ProxyGround& seen) {
+    const double t0 = detail::traceMs();
+    if (detail::traceOn())
+        std::fprintf(
+            stderr,
+            "TRACE %8.0f ms reading begins: narrow=%d wide=%d weakLimit=%.1f floor=%d proxy %lldx%lld\n", t0,
+            int(params.narrowGround), int(params.wideGround), params.weakLimit, int(params.strongAtFloor),
+            static_cast<long long>(proxy.width), static_cast<long long>(proxy.height));
     auto r = detectEveryPass(src, proxy, params, cancel, progress, ground, seen);
+    if (r && detail::traceOn()) detail::traceResult("  before the types together", *r);
     if (r && params.dpiOverride <= 0 && !params.tmpl) typeAllByLayout(*r, src.info());
+    if (detail::traceOn()) {
+        std::fprintf(stderr, "TRACE %8.0f ms reading ends: %.0f ms ground=%d%s\n", detail::traceMs(),
+                     detail::traceMs() - t0, int(*ground), r ? "" : " (no result)");
+        if (r) detail::traceResult("  reading", *r);
+    }
     return r;
 }
 bool leavesThingsOut(const DetectionResult& r) {
@@ -3611,6 +3698,11 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
     Ground ground = Ground::plain;
     auto r = detectUpright(src, proxy, params, cancel, progress, &ground, seen);
     if (!r || params.tmpl || ground == Ground::plain) return r;
+    if (detail::traceOn())
+        std::fprintf(stderr,
+                     "TRACE %8.0f ms ground of the first reading: %d (0 plain, 1 narrow, 2 narrow unclear, "
+                     "3 wide for the border, 4 wide with reserve)\n",
+                     detail::traceMs(), int(ground));
     if (ground == Ground::wideForTheBorder || ground == Ground::wideWithReserve) {
         // #177: what stands out along the border may be prints that the file cuts off, not a second ground:
         // tried when the wide reading shows none, an unsure one, leaves things out, or gives the whole file
@@ -3647,16 +3739,38 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
         // (U101: compared by `evidenceAgainst`: the halves of a print split by guess counted 0.3 each, so a
         // reading that shows the print whole and sure gained 0.4 and was not taken.)
         std::optional<DetectParams> chosen;
+        if (detail::traceOn())
+            std::fprintf(
+                stderr,
+                "TRACE %8.0f ms reserve asked: ground=%d wholeFile=%d leftOut=%d noneOfAType=%d "
+                "framesMayBeLost=%d items=%zu\n",
+                detail::traceMs(), int(ground), int(wholeFile), int(leavesThingsOut(*r)), int(noneOfAType),
+                int(std::any_of(r->items.begin(), r->items.end(), framesMayBeLost)), r->items.size());
         for (const double weakLimit : {1.0, 1.2, 1.4}) {
             DetectParams narrow = params;
             narrow.narrowGround = true;
             narrow.weakLimit = weakLimit;
             auto other = detectUpright(src, proxy, narrow, cancel, {}, &ground, seen);
             if (!other && other.error().code == Errc::cancelled) return other;
+            if (detail::traceOn()) {
+                if (!other)
+                    std::fprintf(stderr, "TRACE %8.0f ms reserve %.1f: no result\n", detail::traceMs(),
+                                 weakLimit);
+                else
+                    std::fprintf(
+                        stderr,
+                        "TRACE %8.0f ms reserve %.1f: items=%zu evidence %.2f against %.2f (needs +%.1f)%s\n",
+                        detail::traceMs(), weakLimit, other->items.size(),
+                        detail::evidenceAgainst(*other, *r), detail::evidenceAgainst(*r, *other),
+                        chosen ? 0.0 : 0.5,
+                        wholeFile && other->items.size() < 2 ? " dropped: whole file and fewer than 2" : "");
+            }
             if (!other || (wholeFile && other->items.size() < 2)) continue;
             if (detail::evidenceAgainst(*other, *r) <
                 detail::evidenceAgainst(*r, *other) + (chosen ? 1e-9 : 0.5))
                 continue;
+            if (detail::traceOn())
+                std::fprintf(stderr, "TRACE %8.0f ms reserve %.1f: taken\n", detail::traceMs(), weakLimit);
             r = std::move(other);
             chosen = narrow;
             if (std::all_of(r->items.begin(), r->items.end(),
@@ -3709,7 +3823,17 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     DetectParams params = asked;
     // U100: of the proxy that is being read: `proxy`, then the smoothed one when its reading is taken
     ProxyGround ground;
+    if (detail::traceOn())
+        std::fprintf(stderr,
+                     "TRACE %8.0f ms file %lldx%lld px tag %.1f dpi trusted=%d proxy %lldx%lld scale %d "
+                     "perspective=%d threads=%d\n",
+                     detail::traceMs(), static_cast<long long>(src.info().width),
+                     static_cast<long long>(src.info().height), src.info().dpiX,
+                     int(dpiTagTrusted(src.info())), static_cast<long long>(proxy.width),
+                     static_cast<long long>(proxy.height), int(proxy.scale), int(params.perspective),
+                     detail::detectThreads());
     auto r = detectOnTheGround(src, proxy, params, cancel, progress, ground);
+    if (r && detail::traceOn()) detail::traceResult("first proxy done", *r);
     if (r && !params.tmpl) {
         const auto atAnyAngle = [&](const Proxy& seen,
                                     ProxyGround& its) -> Result<std::vector<DetectedItem>> {
@@ -3740,6 +3864,10 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             return t.confidence >= 0.5 && gives(t, "perspective");
         });
         std::optional<Proxy> soft;
+        if (detail::traceOn())
+            std::fprintf(stderr,
+                         "TRACE %8.0f ms smoothed proxy: allSure=%d atAnAngle=%d small=%d tilted=%zu\n",
+                         detail::traceMs(), int(allSure), int(atAnAngle), int(small), tilted.size());
         if (!allSure && !atAnAngle && (small || detail::grainy(proxy))) {
             // (the Lab image of `proxy` is given back first, as before: both at once would raise the peak)
             ground = ProxyGround{};
@@ -3750,6 +3878,11 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             if (!calm && calm.error().code == Errc::cancelled) return calm;
             // (one print that is the whole file gives way to several prints only)
             const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
+            if (detail::traceOn() && calm)
+                std::fprintf(
+                    stderr,
+                    "TRACE %8.0f ms smoothed proxy read: score %.2f against %.2f wholeFile=%d items=%zu\n",
+                    detail::traceMs(), probeScore(*calm), probeScore(*r), int(wholeFile), calm->items.size());
             if (calm && probeScore(*calm) >= probeScore(*r) + 0.5 && (!wholeFile || calm->items.size() > 1)) {
                 r = std::move(calm);
                 params = calmParams;
@@ -3789,6 +3922,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
     if (r) r->secondsDetect = std::max(r->secondsDetect, elapsed(t0) - r->secondsRefine);
+    if (r && detail::traceOn()) detail::traceResult("END", *r);
     return r;
 }
 
@@ -3905,6 +4039,12 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
             });
             // every print of this guess is sure: such a guess ends the search
             const bool sure = !fills && sc >= 0.75 && sc >= 0.75 * static_cast<double>(r->items.size());
+            if (detail::traceOn())
+                std::fprintf(stderr,
+                             "TRACE %8.0f ms     guess %zu of %zu: scan %.0f mm dpi %.1f score %.2f fills=%d "
+                             "sure=%d cardShapedLeft=%d held=%d%s\n",
+                             detail::traceMs(), i + 1, plan.size(), plan[i], r->dpiUsed, sc, int(fills),
+                             int(sure), cardShapedLeft[i], int(held), detail::traceItems(*r).c_str());
             const auto takeIfBetter = [&] {
                 if (sc <= bestScore + 1e-9) return;
                 bestScore = sc;
@@ -4196,6 +4336,18 @@ StageA stageA(const Proxy& proxy, const DetectParams& params, ProxyGround* seen)
             static_cast<double>(cv::countSet(lone)) > 0.002 * static_cast<double>(lab.w * lab.h))
             for (size_t i = 0; i < lone.v.size(); ++i)
                 a.weak.v[i] &= ~lone.v[i];
+    if (detail::traceOn()) {
+        const double px = static_cast<double>(lab.w * lab.h);
+        std::fprintf(
+            stderr,
+            "TRACE %8.0f ms   stageA narrow=%d wide=%d weakLimit=%.1f floor=%d: ground=%d noise=%.2f "
+            "strictNoise=%.2f otsu=%.1f thr=%.2f thrWeak=%.2f strong=%.4f weak=%.4f of %lldx%lld\n",
+            detail::traceMs(), int(params.narrowGround), int(params.wideGround), params.weakLimit,
+            int(params.strongAtFloor), int(a.ground), a.bg.noise, known.strict ? known.strict->noise : -1.0,
+            otsu, a.thr, a.thrWeak, static_cast<double>(cv::countSet(a.strong)) / px,
+            static_cast<double>(cv::countSet(a.weak)) / px, static_cast<long long>(lab.w),
+            static_cast<long long>(lab.h));
+    }
     return a;
 }
 
