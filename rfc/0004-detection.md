@@ -263,6 +263,13 @@ merged; it only decides the `count_mismatch` warning.
   Square whose shape it has; an outline outside its card is not confirmed by the tag, one inside it is a print
   cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
+- **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
+  size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
+  and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its
+  frame, the whole search is made again with the weak limit at 2, then 3 times its value. The new result is taken when
+  its evidence is 0.2 more and every print that counted has something in its place; one print of the file's size
+  gives way to several things only, and a trusted resolution may not change by more than 6 %. A new result that shows
+  the same ends it. Not for a photo taken at an angle.
 - **Pale paper on a white lid in a JPEG** (#180, U110): the paper can be only 6 to 8 (ΔE) from the lid, and the narrow
   fit (pixels within 6 of the surface, two rounds) can stop halfway between the two. When it shows no calm ground
   (noise 1 to 3), the fit is made again with the range at 5 and four rounds. The result takes its place only when it

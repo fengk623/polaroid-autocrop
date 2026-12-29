@@ -2063,6 +2063,7 @@ struct ProxyGround {
     std::optional<Background> wide, strict; ///< modelBackground(lab) and modelBackground(lab, 6.0)
     std::optional<OneGround> one;           ///< isTheWholeGround(lab, *strict)
     bool settled = false;                   ///< U110: `strict` shows a calm ground only since it was settled
+    bool calm = false; ///< U111: the last reading had one calm ground, and none asked for the narrow model
 };
 struct StageA {
     std::shared_ptr<const LabImage> lab; ///< U100: shared with the other readings of its proxy
@@ -2153,6 +2154,33 @@ double evidenceAgainst(const DetectionResult& d, const DetectionResult& against)
         if (n >= 2) sum -= halves;
     }
     return sum;
+}
+
+bool showsTheSame(const DetectionResult& a, const DetectionResult& b) {
+    return std::equal(a.items.begin(), a.items.end(), b.items.begin(), b.items.end(),
+                      [](const DetectedItem& x, const DetectedItem& y) {
+                          const double side = std::sqrt(area(y.outer));
+                          return x.filmTypeId == y.filmTypeId &&
+                                 std::abs(x.confidence - y.confidence) < 0.02 &&
+                                 norm(centroid(x.outer) - centroid(y.outer)) < 0.01 * side &&
+                                 std::abs(std::sqrt(area(x.outer)) - side) < 0.01 * side;
+                      });
+}
+bool showsMoreAndLosesNothing(const DetectionResult& d, const DetectionResult& than) {
+    // (a print that fills the file does not count as evidence: here it does)
+    const bool wholeFile =
+        than.items.size() == 1 &&
+        std::count(than.items[0].reasons.begin(), than.items[0].reasons.end(), "print_fills_scan") > 0;
+    if (wholeFile && d.items.size() < 2) return false;
+    const double before = wholeFile ? than.items[0].confidence : evidenceAgainst(than, d);
+    if (evidenceAgainst(d, than) < before + 0.2) return false;
+    return std::all_of(than.items.begin(), than.items.end(), [&](const DetectedItem& it) {
+        return !countsAsEvidence(it) ||
+               std::any_of(d.items.begin(), d.items.end(), [&](const DetectedItem& other) {
+                   return contains(other.outer, centroid(it.outer)) ||
+                          contains(it.outer, centroid(other.outer));
+               });
+    });
 }
 double tellingTag(const ImageInfo& info) {
     if (info.dpiX <= 0 || dpiTagTrusted(info)) return 0;
@@ -3902,13 +3930,17 @@ void keepHintsInsideTheScan(std::vector<DetectedItem>& items, SizeI scan) {
 }
 } // namespace detail
 
-Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
-                                     const CancelToken& cancel, const ProgressFn& progress) {
-    const auto t0 = std::chrono::steady_clock::now();
+namespace {
+/// The whole search with one weak limit (`asked`), its checks included. `ground`: what stage A made of the
+/// proxy that was read last. `calmFile`: the file has one calm ground, which no reading had to fit again.
+Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
+                                   const CancelToken& cancel, const ProgressFn& progress, ProxyGround& ground,
+                                   bool& calmFile) {
     DetectParams params = asked;
-    // U100: of the proxy that is being read: `proxy`, then the smoothed one when its reading is taken
-    ProxyGround ground;
+    // U100: `ground` is of the proxy that is being read: `proxy`, then the smoothed one when its reading is
+    // taken
     auto r = detectOnTheGround(src, proxy, params, cancel, progress, ground);
+    calmFile = ground.calm;
     if (r && !params.tmpl) {
         const auto atAnyAngle = [&](const Proxy& seen,
                                     ProxyGround& its) -> Result<std::vector<DetectedItem>> {
@@ -3998,6 +4030,53 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
                 }
             }
             detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
+        }
+        if (soft) ground = ProxyGround{}; // (it is of `soft`, which ends here)
+    }
+    return r;
+}
+} // namespace
+
+Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
+                                     const CancelToken& cancel, const ProgressFn& progress) {
+    const auto t0 = std::chrono::steady_clock::now();
+    ProxyGround ground;
+    bool calm = false;
+    auto r = detectOnce(src, proxy, asked, cancel, progress, ground, calm);
+    // U111 (#167): a small JPEG copy, as messengers send them, has a calm ground (its noise is at the least
+    // that is assumed), and the lowest weak limit that goes with it takes the JPEG's own marks around the
+    // prints for pale frames: cards that stand out clearly grow together, or lose their shape. A file that is
+    // read at its own pixels and leaves a print unsure is read again with a higher limit. (Decided on what
+    // the checks leave, not on the readings: many of these prints were sure until the checks looked at them.
+    // A larger file's proxy is the mean of several pixels, which takes these marks away.)
+    if (r && !asked.tmpl && calm && proxy.scale == 1) {
+        // (Not for a photo taken at an angle, as with the smoothed proxy. And a thing of no film type beside
+        // sure prints is most often no print: a ruler, a strip of paper.)
+        const auto asks = [&] {
+            const auto any = [&](const auto& what) {
+                return std::any_of(r->items.begin(), r->items.end(), what);
+            };
+            if (any([](const DetectedItem& it) { return it.confidence >= 0.5 && gives(it, "perspective"); }))
+                return false;
+            const auto sure = [](const DetectedItem& it) {
+                return !it.filmTypeId.empty() && it.confidence >= 0.8;
+            };
+            return !any(sure) || leavesThingsOut(*r) || any([&](const DetectedItem& it) {
+                return !sure(it) && (!it.filmTypeId.empty() || gives(it, "frame_not_visible"));
+            });
+        };
+        for (const double weakLimit : {2.0, 3.0}) {
+            if (!asks()) break;
+            DetectParams higher = asked;
+            higher.weakLimit = weakLimit;
+            auto other = detectOnce(src, proxy, higher, cancel, {}, ground, calm);
+            if (!other && other.error().code == Errc::cancelled) return other;
+            if (!other) continue;
+            // the marks are not what leaves the print unsure: a still higher limit changes nothing either
+            if (detail::showsTheSame(*other, *r)) break;
+            // (paper as light as the ground can be lost at the higher limit: a trusted resolution stays)
+            if (dpiTagTrusted(src.info()) && std::abs(other->dpiUsed / r->dpiUsed - 1.0) > 0.06) continue;
+            if (detail::showsMoreAndLosesNothing(*other, *r)) r = std::move(other);
         }
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
@@ -4436,6 +4515,7 @@ StageA stageA(const Proxy& proxy, const DetectParams& params, ProxyGround* seen)
     // Hysteresis: weak pixels (low-contrast frames, e.g. a black frame on a dark background) are kept
     // when their cleaned component touches a strong component.
     a.thrWeak = std::min(a.thr, params.weakLimit * std::max(3.5 * a.bg.noise + 1.5, 2.5));
+    if (seen) seen->calm = a.ground == Ground::plain && !known.strict && a.bg.noise < kCalmGround;
     cv::bitsAbove(a.dist, a.thr, a.thrWeak, a.strong, a.weak); // U096: as bits at once
     // #179: on a calm ground whose noise reaches the weak limit now and then, single pixels lie so close that
     // the closing (0.6 mm, 7 px at 300 dpi) joins them to one area, and that area joins the prints. A single

@@ -2660,5 +2660,52 @@ bottom side has two edges to choose from near that resolution (known since U102)
 with the option off. Seeds: no second fit, two rounds, range 6, the two other classes of ground, one untyped
 thing asks, one print of the file's size asks: 7, all red.
 
+### 3.46 Small JPEG copies without a resolution (U111, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-29. Before = 73422e9 (U110), after = this unit.
+
+Made-up scans of one to six prints reduced to the size in the first column and saved at JPEG quality 75 without a
+resolution, as messengers do. Prints returned with their film type:
+
+| Long side | Dark ground, 40 scans, 140 prints: before | After | Light ground, 48 scans, 156 prints: before | After |
+|---|---|---|---|---|
+| 900 px | 86 | 108 | 137 | 156 |
+| 1080 px | 85 | 113 | 121 | 155 |
+| 1440 px | 100 | 113 | 137 | 156 |
+| 2000 px | 110 | 116 | 148 | 156 |
+| full size (2339 px) | 117 | 118 | 156 | 156 |
+
+A wrong type at 0.80 or more: 1 → 0 on the dark ground, 1 → 0 on the light one. The rule was made on the dark set; the
+light set (`fkfixture --background 0.85/0.92/0.97`) was made afterwards.
+
+**Why.** The ground of such a file is calm: its noise is at the least that stage A assumes (0.5), so the weak limit is
+at its lowest (3.25 ΔE). The JPEG's marks around the prints are above that. Cards that stand out clearly grew together
+or lost their shape: in `synthetic-gold-four-1080-notag` no print was found. The limit doubled for every reading gave
+113 prints at 1080 px too, but cost prints at full size (117 → 116, at 1.5 times 113), so it is a reading of its own.
+
+| Other sets | Before | After |
+|---|---|---|
+| 300 patterned grounds, JPEG (1200 prints): right (type, corners within 1.5 mm) | 975 | 1048 |
+| boxes that are no print | 35 | 7 |
+| 300 patterned grounds, PNG: right | 1066 | 1077 |
+| 84 scans on white lids (336 prints): type right / right | 300 / 277 | 307 / 283 |
+| 192 single cards cut by the scan's border: right type at 0.80 or more | 306 | 311 |
+
+All sets, measured with this unit and U112 (§3.47) together, against 73422e9: 153 of 5003 files differ with the option
+off (129 patterned grounds, 11 white lids, 10 single cut cards, 3 others) and 1 of 2688 with it on (a dark note is an
+Instax Square at 0.20). Of the prints on patterned grounds and white lids 91 got right and 1 got wrong, none of them
+sure of a wrong type. 105 real pictures: no difference.
+
+**Time.** 164 real pictures, one after the other (`secondsDetect`): 86.4 and 86.9 s → 86.9 and 89.3 s. A file that asks is
+searched once or twice more: the 84 scans on white lids 30 → 54 s, the 200 dark copies above 212 → 341 s of processor
+time. The second extra reading is left out when the first one shows the same.
+
+**Tried first and dropped.** Decided on the readings instead of the finished results: at 1080 px 103 prints instead of 113,
+many are sure until the checks look at them. Without the rule that nothing found may go: a touching print was
+lost in three files. One reading at three times the limit: 110 at 1080 px and two wrong types at 0.80. Not asking for
+prints at 0.75: a fifth less time on the white lids, four types fewer.
+
+**Not covered.** At 900 px 32 of 140 prints on the dark ground still have no or a wrong type (below 0.80). On white
+lids three hint boxes (0.06, no type) of six went where the print beside them became sure.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

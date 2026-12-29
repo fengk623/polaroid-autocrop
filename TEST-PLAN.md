@@ -159,6 +159,12 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- Small JPEG copies without a resolution (U111, #167): `Detection.SmallJpegCopiesAreReadAgainWithAHigherWeakLimit`
+  reads three made-up scans at 1080 and 1440 px, quality 75 (`synthetic-polaroid-round-blue-1080-notag`,
+  `synthetic-instax-wide-three-1440-notag`, `synthetic-gold-four-1080-notag`) and wants the prints that were lost or
+  mistyped at 0.8 or more, their corners within 8 px. `Detection.AReadingAgainThatLosesAPrintIsNotTaken` keeps all
+  five prints of `synthetic-instax-five-2000-notag`, two of them halves of a touching pair.
+  `Detection.WhatAReadingAgainMustShowToBeTaken` asks the comparison with made-up items.
 - Pale paper on a white lid in a JPEG (U110, #180): `Detection.PalePaperOnAWhiteLidInAJpegOfMiddleQualityIsNoGround`
   reads three cuts of the public mosaic scan (`mosaic-0001-bottom20-1600-q50`, `-bottom25-1200-q70`,
   `-bottom50-2000-q75`) and wants the two whole prints as Polaroid 600 at 0.8 or more, their corners within 6 px of

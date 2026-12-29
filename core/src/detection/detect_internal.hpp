@@ -322,6 +322,14 @@ GroundWork groundWork();
 /// (their centres inside its outline). One half found again as a print takes nothing from the other half.
 double evidenceAgainst(const DetectionResult& d, const DetectionResult& against);
 
+/// U111: whether two results show the same things in the same order: film types, confidences, and boxes to
+/// 1 % of their size.
+bool showsTheSame(const DetectionResult& a, const DetectionResult& b);
+/// U111 (#167): whether the finished result `d` of a file read again is taken before `than`: its evidence is
+/// at least 0.2 more, and where `than` shows a print that counts, `d` shows something too. One print that
+/// fills the file gives way to several things only, whose evidence is 0.2 above its confidence.
+bool showsMoreAndLosesNothing(const DetectionResult& d, const DetectionResult& than);
+
 /// U104 (#180): the resolution tag of a file whose tag is not trusted (`dpiTagTrusted`) when it still says
 /// something, else 0. Phones, chat programs and many exports write 72 or 96 whatever the picture is; any
 /// other tag at which the file is a flatbed's size (60 to 450 mm) was most likely carried along when a scan

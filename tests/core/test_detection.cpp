@@ -2786,7 +2786,8 @@ TEST(Detection, RoundSearchOnlyWhereNeededGivesTheSame) {
     EXPECT_GT(searchesNeeded, 0u);
     EXPECT_LT(searchesNeeded, searchesForAll);
     EXPECT_GT(searchesOnTheTable, 0u);
-    EXPECT_LE(searchesOnTheTable, 5u); // one for each print
+    // one for each print in each of two searches (U111: they are unsure, so the file is read again)
+    EXPECT_LE(searchesOnTheTable, 2 * 5u);
     EXPECT_EQ(prints, 8u);
     EXPECT_EQ(roundPrints, 2u);
 
@@ -3481,6 +3482,8 @@ TEST(Detection, ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen) {
     // What keeps the search open, counted in guesses. On a scan as long as an A4 the first guess of a scan's
     // size is right and ends the search.
     // (The scenes from here on are at 150 dpi: a quarter of the pixels, the same sizes in mm.)
+    // (U111: a thing whose frame is not seen has the whole search made once more with a higher weak limit,
+    // which shows the same here and ends there.)
     s.hMm = 297;
     s.dpi = 150;
     s.cards = prints();
@@ -3508,7 +3511,7 @@ TEST(Detection, ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen) {
         Card c = thing(64.8, 51.6, 160, 250);
         c.patches = {{{0, 0, 14, 51.6}, pale}, {{50.8, 0, 14, 51.6}, pale}, {{0, 37.6, 64.8, 14}, pale}};
         with.cards.push_back(c);
-        EXPECT_EQ(printsRight(with, "a4-and-a-u.tif"), plain);
+        EXPECT_EQ(printsRight(with, "a4-and-a-u.tif"), 2 * plain);
     }
     {
         // a clean strip twice as long as wide: a third off the nearest card's shape
@@ -3516,7 +3519,7 @@ TEST(Detection, ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen) {
         Card c = thing(30, 64.8, 160, 250);
         c.patches = {{{0, 0, 30, 64.8}, pale}};
         with.cards.push_back(c);
-        EXPECT_EQ(printsRight(with, "a4-and-a-strip.tif"), plain);
+        EXPECT_EQ(printsRight(with, "a4-and-a-strip.tif"), 2 * plain);
     }
     {
         // the card-shaped rectangle cut by the scan's border: what is seen of it says nothing of its shape
@@ -3950,6 +3953,109 @@ TEST(Detection, OnePrintOfTheFilesSizeIsNotReadAgainOnASettledGround) {
     ASSERT_EQ(res.items.size(), 1u);
     EXPECT_EQ(res.items[0].filmTypeId, "instax_wide");
     EXPECT_GE(res.items[0].confidence, 0.8);
+}
+
+// U111 (#167): copies without a resolution of made-up scans, reduced and saved at JPEG quality 75 as
+// messengers do. The ground is black and calm, and with the lowest weak limit the JPEG's marks around the
+// cards counted as pale frames.
+TEST(Detection, SmallJpegCopiesAreReadAgainWithAHigherWeakLimit) {
+    struct Print {
+        const char* type;
+        Vec2 corners[4];
+    };
+    struct Case {
+        const char* name;
+        std::vector<Print> prints;
+    };
+    const Case cases[] = {
+        // was a Polaroid 600 at 0.55, its box 7 % too small
+        {"synthetic-polaroid-round-blue-1080-notag.jpg",
+         {{"polaroid_round", {{241, 336}, {560, 310}, {590, 698}, {271, 723}}}}},
+        // the third was a Polaroid 600 at 0.55
+        {"synthetic-instax-wide-three-1440-notag.jpg",
+         {{"instax_wide", {{152, 28}, {675, 48}, {659, 465}, {136, 445}}},
+          {"instax_wide", {{277, 494}, {799, 538}, {764, 953}, {242, 909}}},
+          {"instax_wide", {{363, 1001}, {887, 984}, {900, 1401}, {377, 1418}}}}},
+        // no print at all was found; the other three are found now, but are not sure
+        {"synthetic-gold-four-1080-notag.jpg",
+         {{"instax_wide", {{359, 62}, {752, 47}, {764, 360}, {371, 375}}}}},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        const DetectionResult res = printsOfSample(c.name);
+        for (const Print& want : c.prints) {
+            const auto found = std::find_if(res.items.begin(), res.items.end(), [&](const DetectedItem& it) {
+                return norm(centroid(it.outer) -
+                            centroid(Shape::fromQuad(Quad{want.corners[0], want.corners[1], want.corners[2],
+                                                          want.corners[3]}))) < 6;
+            });
+            ASSERT_NE(found, res.items.end());
+            EXPECT_EQ(found->filmTypeId, want.type);
+            EXPECT_GE(found->confidence, 0.8);
+            for (size_t k = 0; k < 4; ++k)
+                EXPECT_LT(norm(found->outer.quad.p[k] - want.corners[k]), 8);
+        }
+    }
+}
+
+// U111: a print that touches another and shows only as an unsure half stays in the result: the readings with
+// the higher limits are surer of the other four, but do not show it.
+TEST(Detection, AReadingAgainThatLosesAPrintIsNotTaken) {
+    const DetectionResult res = printsOfSample("synthetic-instax-five-2000-notag.jpg");
+    ASSERT_EQ(res.items.size(), 5u);
+    for (const Vec2 centre : {Vec2{368, 464}, {984, 450}, {474, 1286}, {1189, 1494}, {478, 1711}})
+        EXPECT_TRUE(std::any_of(res.items.begin(), res.items.end(),
+                                [&](const DetectedItem& it) {
+                                    return norm(centroid(it.outer) - centre) < 30 && !it.filmTypeId.empty();
+                                }))
+            << centre.x << ", " << centre.y;
+}
+
+TEST(Detection, WhatAReadingAgainMustShowToBeTaken) {
+    using fk::detail::showsMoreAndLosesNothing;
+    const auto item = [](double x, double w, double confidence, std::vector<std::string> reasons = {},
+                         const char* type = "instax_mini") {
+        DetectedItem it;
+        it.outer = Shape::fromQuad(Quad{Vec2{x, 0}, {x + w, 0}, {x + w, 160}, {x, 160}});
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    const auto result = [](std::vector<DetectedItem> items) {
+        DetectionResult r;
+        r.items = std::move(items);
+        return r;
+    };
+    const DetectionResult one = result({item(0, 100, 0.55)});
+    using fk::detail::showsTheSame;
+    EXPECT_TRUE(showsTheSame(one, result({item(0.5, 100, 0.56)})));
+    EXPECT_FALSE(showsTheSame(one, result({item(0, 100, 0.6)})));
+    EXPECT_FALSE(showsTheSame(one, result({item(4, 100, 0.55)})));
+    EXPECT_FALSE(showsTheSame(one, result({item(-3, 106, 0.55)})));
+    EXPECT_FALSE(showsTheSame(one, result({item(0, 100, 0.55, {}, "instax_wide")})));
+    EXPECT_FALSE(showsTheSame(one, result({item(0, 100, 0.55), item(200, 100, 0.3)})));
+    EXPECT_TRUE(showsMoreAndLosesNothing(result({item(5, 100, 0.8)}), one));
+    EXPECT_FALSE(showsMoreAndLosesNothing(result({item(5, 100, 0.7)}), one)); // not clearly more
+    EXPECT_FALSE(showsMoreAndLosesNothing(one, one));
+    EXPECT_TRUE(showsMoreAndLosesNothing(one, result({})));
+    // surer, but one print is gone; a thing whose frame is not seen may go
+    const DetectionResult two = result({item(0, 100, 0.5), item(200, 100, 0.24)});
+    EXPECT_FALSE(showsMoreAndLosesNothing(result({item(0, 100, 1.0)}), two));
+    EXPECT_TRUE(showsMoreAndLosesNothing(result({item(0, 100, 0.8), item(200, 100, 0.24)}), two));
+    EXPECT_TRUE(
+        showsMoreAndLosesNothing(result({item(0, 100, 1.0)}),
+                                 result({item(0, 100, 0.5), item(200, 100, 0.06, {"frame_not_visible"})})));
+    // two halves found again as one print, and one print found again as two
+    EXPECT_TRUE(showsMoreAndLosesNothing(result({item(0, 210, 1.0)}),
+                                         result({item(0, 100, 0.3), item(110, 100, 0.3)})));
+    EXPECT_TRUE(showsMoreAndLosesNothing(result({item(0, 100, 0.8), item(110, 100, 0.8)}),
+                                         result({item(0, 210, 0.55)})));
+    // one print that fills the file gives way to several, and to more than its own confidence
+    const DetectionResult whole = result({item(0, 400, 0.7, {"print_fills_scan"})});
+    EXPECT_FALSE(showsMoreAndLosesNothing(result({item(100, 100, 1.0)}), whole));
+    EXPECT_FALSE(showsMoreAndLosesNothing(result({item(0, 100, 0.4), item(200, 100, 0.4)}), whole));
+    EXPECT_TRUE(showsMoreAndLosesNothing(result({item(0, 100, 0.8), item(200, 100, 0.8)}), whole));
 }
 
 // U109 (#188): a made-up photo of 50 cards on wood (their pictures are coarse colour fields), tagged far too
