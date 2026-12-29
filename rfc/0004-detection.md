@@ -186,7 +186,9 @@ A print is returned only when its picture is complete in the photo (Scott, 2026-
 gets `frame_cut_off`: the outline is where the film type puts it (0.55 when a whole side is outside) and the app
 draws only the picture's box, and "full print" exports only the picture (`outlineEstimated`, until the outline is
 edited). This holds for the prints of the passes above too: one whose outline and picture
-reach the photo's border, or whose picture was only placed, not found, is left out (#144). So is a part of a card
+reach the photo's border, or whose picture was only placed, not found, is left out (#144). So is a card marked
+`frame_cut_off` by the search at an angle when a corner of its picture lies outside the photo by more than 1 % of
+the card's size: that search goes by the picture's sides, which can cross outside (U107). So is a part of a card
 that ends short of the border: beyond both corners of one end the margin goes on as the same paper (ΔE < 8, with
 something else beside it, ΔE > 12) all the way to the border, so that end is a line across the picture. Half of a
 Polaroid 600 has the size of an Instax Mini: in a photo without a known resolution, an unsure print (< 0.6) whose picture
