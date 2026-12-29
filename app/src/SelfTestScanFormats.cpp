@@ -977,6 +977,64 @@ void SelfTest::runChosenPrints() {
     check(QStringLiteral("#187 one Undo takes back a detection of several files, whatever was answered"),
           all187, runs.join(QStringLiteral("; ")));
 
+    // #191: how the prints are counted, for all selected scans and as one step
+    const auto counts = [&] {
+        std::vector<std::pair<bool, int>> found;
+        for (const auto& sc : scans())
+            found.emplace_back(sc.autoCount, sc.expectedCount);
+        return found;
+    };
+    const auto countsBefore = counts();
+    app_->setScanCounts({one, two}, !scans()[0].autoCount, 0);
+    const bool bothCounts = scans()[0].autoCount != countsBefore[0].first &&
+                            scans()[1].autoCount == scans()[0].autoCount &&
+                            scans()[1].expectedCount == countsBefore[1].second;
+    app_->undo();
+    check(QStringLiteral("#191 counting automatically is set for all selected scans, as one undo step"),
+          bothCounts && counts() == countsBefore);
+
+    // #190: Detect Again on a scan where nothing was found is a step, too
+    app_->selectScan(one);
+    settle();
+    const size_t found190 = scans()[0].items.size();
+    const_cast<fk::ScanRecord&>(scans()[0]).items.clear();
+    app_->detectScan(one, QString(), true);
+    settle();
+    const size_t again190 = scans()[0].items.size();
+    const bool offered190 = app_->canUndo();
+    app_->undo();
+    settle();
+    const size_t none190 = scans()[0].items.size();
+    app_->redo();
+    settle();
+    check(QStringLiteral("#190 one Undo takes back the prints found in a scan without any"),
+          found190 > 0 && again190 == found190 && offered190 && none190 == 0 &&
+              scans()[0].items.size() == found190,
+          QStringLiteral("%1 found again, %2 after Undo, %3 after Redo")
+              .arg(again190)
+              .arg(none190)
+              .arg(scans()[0].items.size()));
+
+    // #189: Undo brings a removed scan back, before the steps made earlier
+    app_->selectScan(two);
+    settle();
+    app_->rotateScan(two, 1);
+    const int turned = scans()[1].rotation;
+    app_->removeScan(one);
+    settle();
+    const bool gone189 = scans().size() == 1 && app_->canUndo();
+    app_->undo();
+    settle();
+    const bool back189 =
+        scans().size() == 2 && toQ(scans()[0].scanId) == one && scans()[1].rotation == turned;
+    app_->selectScan(two);
+    app_->undo();
+    check(QStringLiteral("#189 Undo brings a removed scan back, and only then takes back the step before"),
+          gone189 && back189 && scans()[1].rotation != turned,
+          QStringLiteral("removed %1, back %2").arg(gone189).arg(back189));
+    app_->selectScan(one);
+    settle();
+
     // a file without a profile: the last choice of "Read as" counts, also when made while the file opens
     const QString plain = QDir(base).filePath(QStringLiteral("untagged.tif"));
     fk::ImageInfo bare;
@@ -1058,6 +1116,21 @@ void SelfTest::runChosenPrints() {
               .arg(ofScans)
               .arg(ofPrints)
               .arg(shown.size()));
+    // #192: nothing is chosen while the filter hides every scan
+    app_->setLibraryView(QStringLiteral("minRating"), 0);
+    app_->setLibraryView(QStringLiteral("show"), QStringLiteral("scans"));
+    settle();
+    const qsizetype all192 = app_->chosenPrintIds().size();
+    app_->setLibraryView(QStringLiteral("minRating"), 5);
+    settle();
+    const qsizetype hidden192 = app_->chosenPrintIds().size();
+    const qsizetype files192 = app_->libraryScanIds(QStringLiteral("selection")).size();
+    check(QStringLiteral("#192 no print is chosen while a filter hides every scan"),
+          all192 > 0 && hidden192 == 0 && files192 == 0,
+          QStringLiteral("%1 without the filter, %2 with it, %3 scans")
+              .arg(all192)
+              .arg(hidden192)
+              .arg(files192));
     app_->setLibraryView(QStringLiteral("minRating"), 0);
     app_->setSetting(QStringLiteral("workspace"), workspace);
     app_->newProject();

@@ -243,7 +243,7 @@ Rectangle {
                         text: qsTr("Count prints automatically")
                         checked: hasScan ? App.currentScan.autoCount === true : App.settings.autoCount === true
                         onToggled: {
-                            if (hasScan) App.setScanCount(App.currentScanId, checked, App.currentScan.expectedCount)
+                            if (hasScan) App.setScanCounts(App.selectedScanIds(), checked, 0)
                             else App.setSetting("autoCount", checked)
                         }
                     }
@@ -258,7 +258,7 @@ Rectangle {
                             value: autoCountCheck.checked && autoCountCheck.hasScan ? (App.currentScan.itemCount || 0)
                                  : autoCountCheck.hasScan ? (App.currentScan.expectedCount || 1) : (App.settings.expectedCount || 1)
                             onValueModified: {
-                                if (autoCountCheck.hasScan) App.setScanCount(App.currentScanId, false, value)
+                                if (autoCountCheck.hasScan) App.setScanCounts(App.selectedScanIds(), false, value)
                                 else App.setSetting("expectedCount", value)
                             }
                         }

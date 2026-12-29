@@ -270,6 +270,8 @@ class AppController : public QObject {
     /// UX-01: the scan's count — automatic (no count warning) or the expected number of prints (1–12, kept
     /// while automatic). Updates the count warning at once; does not detect again.
     Q_INVOKABLE void setScanCount(const QString& scanId, bool autoCount, int expectedCount);
+    /// #191: for several scans, as one undo step; an `expectedCount` of 0 leaves each scan's number.
+    Q_INVOKABLE void setScanCounts(const QStringList& scanIds, bool autoCount, int expectedCount);
     Q_INVOKABLE void relocateMissing(const QVariant& folderUrl);
 
     // ---- selection ----
@@ -593,6 +595,8 @@ class AppController : public QObject {
         quint64 seq = 0;
         std::string captureSource;
         bool reduceGlare = false, correctPerspective = true;
+        bool autoCount = true; ///< #191
+        int expectedCount = 0;
         /// #171: a new source has the prints detected again; Undo puts those of before back
         std::shared_ptr<const KeptScan> prints;
         bool nothing = false; ///< #187: this scan is as before; the step is there for the others of its run
@@ -668,6 +672,7 @@ class AppController : public QObject {
         size_t position = 0;
         quint64 project = 0;
         std::optional<DetectRun> run; ///< a detection that was running
+        quint64 seq = 0;              ///< #189: its place among the undo steps
     };
     std::vector<RemovedScan> removedScans_;
     QElapsedTimer readOnlyNotice_;

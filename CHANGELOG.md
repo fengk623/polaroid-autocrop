@@ -274,6 +274,12 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   as it was, and whatever was answered to "Some prints were not found again" (#187).
 - A quick second Undo right after one that stopped a detection no longer takes back the step before (#176).
 - A scan removed while it is detected comes back with Undo and is detected; it stayed on "Detecting…".
+- Undo (Ctrl+Z) also brings back a scan removed from the project, not only the button in the message (#189).
+- Detect Again on a scan where no print had been found can be undone (#190).
+- Counting prints automatically, and the number of prints per scan, are set for all selected scans and can be
+  undone (#191).
+- Library, scans view: while a filter hides every scan, Export and the other commands act on none; they took
+  the scan that was current before (#192).
 - Correct Perspective can be used again after its run was cancelled in the Jobs list (#186).
 - Export, Exclude, Reviewed and Reset act on all selected prints, or all prints of the selected scans, and not
   on prints that a filter hides; a right click in the filmstrip keeps the selection. Applying a mask to other

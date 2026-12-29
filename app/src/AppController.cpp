@@ -2136,7 +2136,10 @@ QStringList AppController::selectedScans() const {
         for (const std::string& id : scanSelection_)
             if (shown.contains(toQ(id))) out << toQ(id); // as for prints: nothing out of sight changes
     }
-    return out.isEmpty() ? QStringList{toQ(curScan_)} : out;
+    if (!out.isEmpty()) return out;
+    // #192: nor the current one, when the filter hides it
+    if (libraryGrid_ && libraryShowsScans() && !libraryGrid_->ids().contains(toQ(curScan_))) return {};
+    return {toQ(curScan_)};
 }
 
 bool AppController::libraryApply(const QVariantMap& values) {
@@ -2823,7 +2826,7 @@ bool AppController::removeScan(const QString& scanId) {
         std::find_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; });
     if (pos == v.end()) return false;
     // F17 H4: kept so that Undo can put it back with its prints, history and detected boundaries
-    RemovedScan gone{keepScan(*pos), static_cast<size_t>(pos - v.begin()), projectGen_, {}};
+    RemovedScan gone{keepScan(*pos), static_cast<size_t>(pos - v.begin()), projectGen_, {}, ++undoSeq_};
     // a detection or opening that still runs ends with the scan; Undo starts the detection again
     if (const auto run = detectRuns_.find(id); run != detectRuns_.end()) {
         gone.run = run->second;
@@ -3571,7 +3574,7 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
     }
     fk::ScanRecord* s = findScan(toStd(scanId));
     if (!s) return;
-    const bool step = !s->items.empty(); // #176: one undo step, there at once
+    const bool step = !s->items.empty() || !s->detectedAt.empty(); // #176, #190: one undo step, there at once
     if (step) pushScanUndo(*s, true);
     startDetect(s->scanId, tmpl, replaceManual, false, step ? DetectStep::scan : DetectStep::prints);
     Q_EMIT currentChanged();
@@ -3580,7 +3583,7 @@ void AppController::detectScan(const QString& scanId, const QString& templateNam
 void AppController::correctPerspective(const QString& scanId) {
     fk::ScanRecord* s = findScan(toStd(scanId));
     if (!canEdit() || !s) return;
-    const bool step = !s->items.empty(); // #176: one undo step, there at once
+    const bool step = !s->items.empty() || !s->detectedAt.empty(); // #176, #190: one undo step, there at once
     if (step) pushScanUndo(*s, true);
     s->correctPerspective = true;
     startDetect(s->scanId, nullptr, false, true, step ? DetectStep::scan : DetectStep::prints);
@@ -3593,10 +3596,18 @@ void AppController::setScanCount(const QString& scanId, bool autoCount, int expe
     if (!s) return;
     const int expected = expectedCount >= 1 && expectedCount <= 12 ? expectedCount : s->expectedCount;
     if (s->autoCount == autoCount && s->expectedCount == expected) return;
+    pushScanUndo(*s); // #191
     s->autoCount = autoCount;
     s->expectedCount = expected; // kept while counting automatically, for when the switch is turned off
     fk::updateCountWarning(*s);  // no detection needed: the count only decides the warning
     touch(true);                 // unsaved change (recovery snapshot follows)
+}
+
+void AppController::setScanCounts(const QStringList& scanIds, bool autoCount, int expectedCount) {
+    if (!canEdit()) return;
+    const OneUndoStep step(*this);
+    for (const QString& id : scanIds)
+        setScanCount(id, autoCount, expectedCount);
 }
 
 void AppController::detectAllScans(const QString& templateName, bool replaceManual) {
@@ -3897,7 +3908,8 @@ bool AppController::canUndo() const {
     auto it = undo_.find(curItem_);
     auto sc = scanUndo_.find(curScan_);
     return (it != undo_.end() && !it->second.undo.empty() && item(curItem_)) ||
-           (sc != scanUndo_.end() && !sc->second.undo.empty()) || libraryStepFor(libraryUndo_);
+           (sc != scanUndo_.end() && !sc->second.undo.empty()) || libraryStepFor(libraryUndo_) ||
+           canUndoRemoveScan();
 }
 bool AppController::canRedo() const {
     if (readOnly_) return false;
@@ -3964,6 +3976,12 @@ void AppController::undo() {
     const quint64 si = it && ui != undo_.end() && !ui->second.undo.empty() ? ui->second.undo.back().seq : 0;
     const quint64 ss =
         sc && us != scanUndo_.end() && !us->second.undo.empty() ? us->second.undo.back().seq : 0;
+    // #189: a scan removed since the last step here comes back first
+    const LibraryStep* rated = libraryStepFor(libraryUndo_);
+    if (canUndoRemoveScan() && removedScans_.back().seq > std::max({si, ss, rated ? rated->seq : 0})) {
+        undoRemoveScan();
+        return;
+    }
     // ST-U049-3: a rating, pick or label step, when it is the newest
     if (const LibraryStep* ls = libraryStepFor(libraryUndo_); ls && ls->seq > std::max(si, ss)) {
         LibraryStep step = libraryUndo_.back();
@@ -4002,8 +4020,14 @@ void AppController::redo() {
 }
 
 AppController::ScanStep AppController::stepOf(const fk::ScanRecord& scan, bool withPrints) const {
-    ScanStep step{scan.rotation,           scan.glareMarks, 0,     scan.captureSource, scan.reduceGlare,
-                  scan.correctPerspective, nullptr,         false, std::nullopt};
+    ScanStep step;
+    step.rotation = scan.rotation;
+    step.glareMarks = scan.glareMarks;
+    step.captureSource = scan.captureSource;
+    step.reduceGlare = scan.reduceGlare;
+    step.correctPerspective = scan.correctPerspective;
+    step.autoCount = scan.autoCount;
+    step.expectedCount = scan.expectedCount;
     if (!withPrints) return step;
     step.prints = std::make_shared<const KeptScan>(keepScan(scan));
     if (const auto run = detectRuns_.find(scan.scanId); run != detectRuns_.end()) step.run = run->second;
@@ -4069,6 +4093,12 @@ void AppController::restoreScan(fk::ScanRecord& scan, const ScanStep& step) {
     scan.captureSource = step.captureSource;
     scan.reduceGlare = step.reduceGlare;
     scan.correctPerspective = step.correctPerspective;
+    if (scan.autoCount != step.autoCount || scan.expectedCount != step.expectedCount) {
+        scan.autoCount = step.autoCount;
+        scan.expectedCount = step.expectedCount;
+        fk::updateCountWarning(scan);
+        touch(true);
+    }
     if (step.prints) putPrintsBack(scan, step);
     if (sourceStep || step.prints) {
         touch(false);
