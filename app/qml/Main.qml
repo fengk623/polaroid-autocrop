@@ -37,6 +37,9 @@ ApplicationWindow {
     // the prints that "Export…" and the menus' "selected" take, read again with whatever changes them
     readonly property var chosenPrints: (App.selectedItemIds, App.currentScanId, App.libraryView, App.counts, App.settings.workspace,
                                          App.chosenPrintIds())
+    // the scans Detect Again and Correct Perspective take; none while the library's filter hides them (#192)
+    readonly property var chosenScans: (App.selectedItemIds, App.currentScanId, App.libraryView, App.counts, App.settings.workspace, showHome,
+                                        cmd.chosenScans())
     // M14: a modal dialog is open (the native macOS menu's key equivalents are not blocked by Qt's popups)
     readonly property bool modalOpen: modalDialogs.some((d) => d.visible)
 
@@ -132,7 +135,8 @@ ApplicationWindow {
         }
         function detectChosen(tmpl) {
             const ids = chosenScans()
-            if (ids.length < 2) { detectAgain(ids.length ? ids[0] : App.currentScanId, tmpl); return }
+            if (ids.length < 1) return
+            if (ids.length < 2) { detectAgain(ids[0], tmpl); return }
             const info = App.scansDataInfo(ids)
             if (info.prints > 0) redetectConfirm.ask({ scan: "", scans: ids, tmpl: tmpl || "", all: false, info: info })
             else App.detectScans(ids, tmpl || "", false)
@@ -141,7 +145,7 @@ ApplicationWindow {
         function correctPerspective(scanId) { App.correctPerspective(scanId) }
         function correctChosen() {
             const ids = chosenScans()
-            App.correctPerspectives(ids.length ? ids : [App.currentScanId])
+            if (ids.length) App.correctPerspectives(ids)
         }
         function detectAll(tmpl) { redetectConfirm.ask({ scan: "", tmpl: tmpl || "", all: true, info: App.scanDataInfo("") }) }
         // F17 H4: removing a scan asks first and says what goes with it (refused read-only)

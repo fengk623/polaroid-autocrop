@@ -120,8 +120,8 @@ MenuBar {
         Item2 { text: qsTr("Snap Outer to Edges"); onTriggered: App.snapOuter(App.currentItemId) }
         Item2 { text: qsTr("Reset to Detected"); onTriggered: App.resetToDetected(App.currentItemId) }
         MenuSeparator {}
-        Item2 { text: qsTr("Detect Again"); enabled: App.currentScanId.length > 0; onTriggered: cmd.detectChosen("") }
-        Item2 { objectName: "menuCorrectPerspective"; text: qsTr("Correct Perspective"); enabled: App.currentScanId.length > 0; onTriggered: cmd.correctChosen() }
+        Item2 { text: qsTr("Detect Again"); enabled: win.chosenScans.length > 0; onTriggered: cmd.detectChosen("") }
+        Item2 { objectName: "menuCorrectPerspective"; text: qsTr("Correct Perspective"); enabled: win.chosenScans.length > 0; onTriggered: cmd.correctChosen() }
         Item2 { action: Act { text: qsTr("Show Scan in Explorer"); shortcut: "Ctrl+Alt+R"; onTriggered: App.revealInFileManager(App.currentScan.path) } }
     }
     Menu2 {

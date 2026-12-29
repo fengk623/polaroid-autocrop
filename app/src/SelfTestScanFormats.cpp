@@ -1202,8 +1202,15 @@ void SelfTest::runChosenPrints() {
     settle();
     const qsizetype hidden192 = app_->chosenPrintIds().size();
     const qsizetype files192 = app_->libraryScanIds(QStringLiteral("selection")).size();
+    // nor does Photo > Detect Again ask about one
+    QObject* again192 = window_->findChild<QObject*>(QStringLiteral("redetectConfirm"));
+    if (QObject* cmd = window_->property("commands").value<QObject*>())
+        QMetaObject::invokeMethod(cmd, "detectChosen", Q_ARG(QVariant, QString()));
+    spin(150);
+    const bool quiet = again192 && !again192->property("visible").toBool() &&
+                       window_->property("chosenScans").toList().isEmpty();
     check(QStringLiteral("#192 no print is chosen while a filter hides every scan"),
-          all192 > 0 && hidden192 == 0 && files192 == 0,
+          all192 > 0 && hidden192 == 0 && files192 == 0 && quiet,
           QStringLiteral("%1 without the filter, %2 with it, %3 scans")
               .arg(all192)
               .arg(hidden192)

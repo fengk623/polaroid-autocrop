@@ -282,7 +282,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detect Again on a scan where no print had been found can be undone (#190).
 - Counting prints automatically, and the number of prints per scan, are set for all selected scans and can be
   undone (#191).
-- Library, scans view: while a filter hides every scan, Export and the other commands act on none; they took
+- Library, scans view: while a filter hides every scan, Export, Detect Again and the others act on none; they took
   the scan that was current before (#192).
 - Correct Perspective can be used again after its run was cancelled in the Jobs list (#186).
 - Export, Exclude, Reviewed and Reset act on all selected prints, or all prints of the selected scans, and not
