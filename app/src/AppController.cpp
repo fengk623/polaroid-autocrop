@@ -2823,7 +2823,22 @@ bool AppController::removeScan(const QString& scanId) {
         std::find_if(v.begin(), v.end(), [&](const fk::ScanRecord& s) { return s.scanId == id; });
     if (pos == v.end()) return false;
     // F17 H4: kept so that Undo can put it back with its prints, history and detected boundaries
-    RemovedScan gone{keepScan(*pos), static_cast<size_t>(pos - v.begin()), projectGen_};
+    RemovedScan gone{keepScan(*pos), static_cast<size_t>(pos - v.begin()), projectGen_, {}};
+    // a detection or opening that still runs ends with the scan; Undo starts the detection again
+    if (const auto run = detectRuns_.find(id); run != detectRuns_.end()) {
+        gone.run = run->second;
+        detectRuns_.erase(run);
+    }
+    if (const auto job = detectJobs_.find(id); job != detectJobs_.end()) {
+        const int running = job->second;
+        detectJobs_.erase(job);
+        jobs_->cancel(running);
+    }
+    if (const auto job = openJobs_.find(id); job != openJobs_.end()) {
+        const int running = job->second.id;
+        openJobs_.erase(job);
+        jobs_->cancel(running);
+    }
     for (const auto& it : pos->items)
         invalidateItem(it.itemId);
     const QString name = QFileInfo(toQ(pos->path)).fileName();
@@ -2835,10 +2850,10 @@ bool AppController::removeScan(const QString& scanId) {
     if (pendingRedetect_.erase(id)) Q_EMIT redetectReviewChanged();
     removedScans_.push_back(std::move(gone));
     if (removedScans_.size() > 10) removedScans_.erase(removedScans_.begin());
-    if (curScan_ == id) {
+    const bool wasCurrent = curScan_ == id;
+    if (wasCurrent) {
         curScan_.clear();
         curItem_.clear();
-        if (!v.empty()) curScan_ = v.front().scanId;
     }
     selection_.erase(std::remove_if(selection_.begin(), selection_.end(),
                                     [&](const std::string& i) { return item(i) == nullptr; }),
@@ -2849,6 +2864,7 @@ bool AppController::removeScan(const QString& scanId) {
     Q_EMIT projectChanged();
     Q_EMIT selectionChanged();
     Q_EMIT currentChanged();
+    if (wasCurrent && !v.empty()) selectScan(toQ(v.front().scanId)); // as a click on it: opened, with a print
     if (!curScan_.empty()) Q_EMIT scanImageChanged(toQ(curScan_));
     Q_EMIT scanRemoved(name);
     return true;
@@ -2899,6 +2915,8 @@ bool AppController::undoRemoveScan() {
     if (recoveryTimer_) recoveryTimer_->start();
     rebuildModels();
     Q_EMIT projectChanged();
+    if (r.run && !r.kept.scan.missing && !r.kept.scan.changed)
+        startDetect(id, r.run->tmpl, r.run->replaceManual, r.run->perspective, r.run->step);
     selectScan(toQ(id));
     notify(tr("%1 is back in the project with its prints.").arg(name));
     return true;
@@ -2951,6 +2969,7 @@ struct AppController::DetectResult {
     fk::DetectionResult det;
     QImage display;
     QString displayProfile; ///< FK-011: the display profile `display` was converted to
+    QString readAs;         ///< F12: how a file without a profile was read for `display`
     int proxyScale = 1;
     bool changed = false; ///< FK-007: the file at the path is not the imported scan
     std::string changeReason;
@@ -2978,6 +2997,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                           (s->captureSource.empty() && settings_.value("autoPerspective").toBool());
     auto res = std::make_shared<DetectResult>();
     res->perspective = perspective;
+    res->readAs = readAsIdOf(*s, settings_);
     const JobSnapshot snap = snapshotFor(scanId, {});
     const QString title = tr("Detecting prints — %1").arg(QFileInfo(toQ(path)).fileName());
     // Audit-perf #2: the picture is shown as soon as the proxy is read, before detection ends (the state
@@ -3093,12 +3113,16 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             detectRuns_.erase(latest);
             detectJobs_.erase(scanId);
             ScanRuntime& r = rt_[scanId];
+            const auto stateShown = [&] { // #186: the rail's buttons follow the current scan's state
+                rebuildModels();
+                if (curScan_ == scanId) Q_EMIT currentChanged();
+            };
             if (step == DetectStep::scan && (o.cancelled || !res->ok || !sameScan(snap) || readOnly_))
                 dropDetectStep(scanId); // nothing is applied
             if (o.cancelled) {
                 r.state = s->items.empty() ? QStringLiteral("error") : QStringLiteral("ready");
                 r.error = tr("Canceled");
-                rebuildModels();
+                stateShown();
                 return JobApply::applied;
             }
             if (!res->ok) {
@@ -3108,7 +3132,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                 s->changeReason = res->changeReason;
                 notify(tr("%1: %2").arg(QFileInfo(toQ(s->path)).fileName(), res->error),
                        QStringLiteral("error"));
-                rebuildModels();
+                stateShown();
                 // A-Q-L3: the canvas reads its status again (it showed "Loading…" for a scan that failed)
                 if (curScan_ == scanId) Q_EMIT scanImageChanged(toQ(scanId));
                 return {JobApply::failed, res->error};
@@ -3116,7 +3140,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             if (!sameScan(snap)) {
                 // the prints of this scan were edited while detection ran: never replace newer edits
                 r.state = QStringLiteral("ready");
-                rebuildModels();
+                stateShown();
                 notify(tr("%1: you edited prints while detection was running, so its result wasn’t applied. "
                           "Detect again to replace them.")
                            .arg(QFileInfo(toQ(s->path)).fileName()),
@@ -3125,7 +3149,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
             }
             if (readOnly_) { // the library was taken over while detecting
                 r.state = QStringLiteral("ready");
-                rebuildModels();
+                stateShown();
                 notify(
                     tr("%1: detection finished, but the project is now open read-only; nothing was changed.")
                         .arg(QFileInfo(toQ(s->path)).fileName()),
@@ -3150,7 +3174,7 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
                                             static_cast<int>(res->det.items.size()),
                                             step};
                 r.state = QStringLiteral("ready");
-                rebuildModels();
+                stateShown();
                 Q_EMIT redetectReviewChanged();
                 return JobApply::applied;
             }
@@ -3217,7 +3241,9 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
                                     [&](const std::string& id) { return item(id) == nullptr; }),
                      selection_.end());
     // FK-011: a proxy converted for a display profile that is no longer current is not shown
-    const bool staleDisplay = res.displayProfile != currentDisplayProfile().id;
+    // (nor one of an untagged file made before "Read as" was changed)
+    const bool staleReading = res.info.icc.empty() && res.readAs != readAsIdOf(*s, settings_);
+    const bool staleDisplay = staleReading || res.displayProfile != currentDisplayProfile().id;
     r.display = staleDisplay ? QImage() : res.display;
     r.meta = res.meta;
     r.metaKnown = true;
@@ -3228,7 +3254,10 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
     r.error.clear();
     r.rev = nextThumbRev();
     refreshItemThumbs(scanId);
-    if (staleDisplay && curScan_ == scanId) loadPreview(scanId, 1, true);
+    if (staleDisplay && curScan_ == scanId)
+        loadPreview(scanId, 1, true);
+    else if (staleReading)
+        loadPreview(scanId, 0, false);
     dirty_ = true;
     if (recoveryTimer_) recoveryTimer_->start();
     if (curScan_ == scanId && !s->items.empty() && item(curItem_) == nullptr)
@@ -3277,9 +3306,8 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
             notify(tr("%1: no print here was photographed at an angle.").arg(name));
     }
     if (detectStep == DetectStep::scan && !flipped && changed.empty() && added.empty() &&
-        m.removedIds.empty()) {
-        dropDetectStep(scanId);
-        endedUnchanged_ = {scanId, undoSeq_, {}};
+        m.removedIds.empty() && dropDetectStep(scanId)) {
+        endedUnchanged_ = {curScan_, undoSeq_, {}};
         endedUnchanged_.since.start();
     }
     for (const auto& w : s->warnings) {
@@ -3396,6 +3424,7 @@ void AppController::resolveRedetection(const QString& scanId, const QString& cho
                   "to see the new result.")
                    .arg(name),
                QStringLiteral("warning"));
+        if (pr.step == DetectStep::scan) dropDetectStep(id);
         return;
     }
     applyDetection(id, *pr.result, o, pr.step);
@@ -3419,7 +3448,8 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
     const fk::Fingerprint known = s->fingerprint;
     auto res = std::make_shared<DetectResult>();
     const JobSnapshot snap = snapshotFor(scanId, {});
-    const std::vector<uint8_t> assumed = standardIcc(readAsIdOf(*s, settings_)); // F12 (U066)
+    res->readAs = readAsIdOf(*s, settings_);
+    const std::vector<uint8_t> assumed = standardIcc(res->readAs); // F12 (U066)
     auto self = std::make_shared<int>(0);
     *self = jobs_->start(
         Lane::detect, tr("Opening %1").arg(QFileInfo(toQ(path)).fileName()),
@@ -3462,11 +3492,11 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
         },
         [this, res, scanId, snap, self](const JobOutcome& o) -> JobDone {
             if (!findScan(scanId) || !sameProject(snap)) return JobApply::outdated;
-            bool superseded = false;
-            if (auto f = openJobs_.find(scanId); f != openJobs_.end() && f->second.id == *self) {
-                superseded = f->second.superseded;
-                openJobs_.erase(f);
-            }
+            // not the scan's opening any more: it was removed (and perhaps put back) meanwhile
+            const auto f = openJobs_.find(scanId);
+            if (f == openJobs_.end() || f->second.id != *self) return JobApply::outdated;
+            const bool superseded = f->second.superseded;
+            openJobs_.erase(f);
             ScanRuntime& r = rt_[scanId];
             // A-L-L1: a detection started meanwhile owns the state; it says "ready" (or why not) when it ends
             const bool detecting = detectJobs_.count(scanId) != 0;
@@ -3497,6 +3527,12 @@ void AppController::loadPreview(const std::string& scanId, int priority, bool fo
                 // FK-011: converted for a display profile that is no longer current: read it again
                 r.state = QStringLiteral("pending");
                 if (curScan_ == scanId) loadPreview(scanId, 1, true);
+                return JobApply::outdated;
+            }
+            if (const fk::ScanRecord* sr = findScan(scanId);
+                !detecting && res->info.icc.empty() && res->readAs != readAsIdOf(*sr, settings_)) {
+                r.state = QStringLiteral("pending"); // "Read as" was changed while it opened: once more
+                loadPreview(scanId, curScan_ == scanId ? 1 : 0, curScan_ == scanId);
                 return JobApply::outdated;
             }
             r.display = res->display;
@@ -3665,11 +3701,17 @@ void AppController::selectItem(const QString& itemId, bool extend, bool toggle) 
     const std::string id = toStd(itemId);
     const fk::ScanRecord* s = scanOf(id);
     if (!s) return;
+    std::string current = id;
     if (toggle) {
         auto it = std::find(selection_.begin(), selection_.end(), id);
-        if (it != selection_.end() && selection_.size() > 1)
+        if (it != selection_.end() && selection_.size() > 1) {
+            // taken out of the selection: a print that is still in it is the current one
             selection_.erase(it);
-        else if (it == selection_.end())
+            const bool stays = std::find(selection_.begin(), selection_.end(), curItem_) != selection_.end();
+            current = stays ? curItem_ : selection_.back();
+            s = scanOf(current);
+            if (!s) return;
+        } else if (it == selection_.end())
             selection_.push_back(id);
     } else if (extend && !curItem_.empty()) {
         // range in filmstrip order
@@ -3689,7 +3731,7 @@ void AppController::selectItem(const QString& itemId, bool extend, bool toggle) 
     const bool scanChanged = curScan_ != s->scanId;
     const std::string before = curScan_;
     curScan_ = s->scanId;
-    curItem_ = id;
+    curItem_ = current;
     scanSelection_.clear();
     reprioritiseOnScreen(before);
     ScanRuntime& r = rt_[curScan_];
@@ -3727,6 +3769,22 @@ QStringList AppController::selectedItemIds() const {
     QStringList out;
     for (const auto& s : selection_)
         out << toQ(s);
+    return out;
+}
+
+QStringList AppController::chosenPrintIds() const {
+    if (!isLibrary() || settings_.value("workspace").toString() != QLatin1String("library"))
+        return selectedItemIds();
+    const QString scope = libraryView().value("mode").toString() == QLatin1String("single")
+                              ? QStringLiteral("current")
+                              : QStringLiteral("selection");
+    if (!libraryShowsScans()) return libraryActsOn(scope);
+    const QStringList scans = libraryScanIds(scope);
+    QStringList out;
+    for (const auto& s : project_.scans)
+        if (scans.contains(toQ(s.scanId)))
+            for (const auto& it : s.items)
+                out << toQ(it.itemId);
     return out;
 }
 
@@ -3895,6 +3953,10 @@ void AppController::undo() {
         notify(tr("Detection had just finished without changing anything, so nothing was undone."));
         return;
     }
+    const EndedRun stopped = std::exchange(stoppedByUndo_, {});
+    if (!stopped.scanId.empty() && stopped.scanId == curScan_ && stopped.seq == undoSeq_ &&
+        stopped.since.elapsed() < kUndoArrivedTwiceMs)
+        return;
     fk::ItemRecord* it = findItemMut(curItem_);
     fk::ScanRecord* sc = findScan(curScan_);
     auto ui = undo_.find(curItem_);
@@ -3910,7 +3972,12 @@ void AppController::undo() {
         libraryRedo_.push_back(std::move(step));
         return;
     }
+    const bool running = detectJobs_.count(curScan_) != 0;
     if (const quint64 newest = std::max(si, ss)) stepAll(newest, false);
+    if (running && detectJobs_.count(curScan_) == 0) {
+        stoppedByUndo_ = {curScan_, undoSeq_, {}};
+        stoppedByUndo_.since.start();
+    }
 }
 
 void AppController::redo() {
@@ -3935,8 +4002,8 @@ void AppController::redo() {
 }
 
 AppController::ScanStep AppController::stepOf(const fk::ScanRecord& scan, bool withPrints) const {
-    ScanStep step{scan.rotation,    scan.glareMarks,         0,       scan.captureSource,
-                  scan.reduceGlare, scan.correctPerspective, nullptr, std::nullopt};
+    ScanStep step{scan.rotation,           scan.glareMarks, 0,     scan.captureSource, scan.reduceGlare,
+                  scan.correctPerspective, nullptr,         false, std::nullopt};
     if (!withPrints) return step;
     step.prints = std::make_shared<const KeptScan>(keepScan(scan));
     if (const auto run = detectRuns_.find(scan.scanId); run != detectRuns_.end()) step.run = run->second;
@@ -3953,15 +4020,33 @@ void AppController::pushScanUndo(const fk::ScanRecord& scan, bool withPrints) {
     u.redo.clear();
 }
 
-void AppController::dropDetectStep(const std::string& scanId) {
+bool AppController::dropDetectStep(const std::string& scanId) {
     const fk::ScanRecord* s = findScan(scanId);
     const auto f = scanUndo_.find(scanId);
-    if (!s || f == scanUndo_.end() || f->second.undo.empty()) return;
+    if (!s || f == scanUndo_.end() || f->second.undo.empty()) return false;
     const ScanStep& last = f->second.undo.back();
-    if (!last.prints || last.captureSource != s->captureSource) return; // another step came after it
+    if (!last.prints || last.captureSource != s->captureSource) return false; // another step came after it
     findScan(scanId)->correctPerspective = last.correctPerspective;
-    f->second.undo.pop_back();
+    const bool current = endStepWithoutChange(scanId);
     Q_EMIT currentChanged();
+    return current;
+}
+
+bool AppController::endStepWithoutChange(const std::string& scanId) {
+    ScanStep& last = scanUndo_.at(scanId).undo.back();
+    last.nothing = true;
+    const quint64 seq = last.seq;
+    const auto ofRun = [seq](const ScanStep& step) { return step.seq == seq; };
+    for (const auto& entry : scanUndo_)
+        for (const ScanStep& step : entry.second.undo)
+            if (ofRun(step) && !step.nothing)
+                return false; // #187: Undo in this scan takes back the others' change
+    bool current = false;
+    for (auto& entry : scanUndo_) {
+        const size_t gone = std::erase_if(entry.second.undo, ofRun);
+        current = current || (gone && entry.first == curScan_);
+    }
+    return current;
 }
 
 void AppController::dropSourceStep(const std::string& scanId) {
@@ -3971,7 +4056,7 @@ void AppController::dropSourceStep(const std::string& scanId) {
     const ScanStep& last = f->second.undo.back();
     if (!last.prints || last.captureSource == s->captureSource) return; // another step came after it
     const ScanStep step = last;
-    f->second.undo.pop_back();
+    endStepWithoutChange(scanId);
     restoreScan(*s, step);
 }
 
@@ -4368,10 +4453,15 @@ int AppController::applyMaskToItems(const QString& fromItemId, const QStringList
     // converted at 300 dpi (resolveMask) — the right rail shows the resulting px
     const fk::ItemRecord* from = item(toStd(fromItemId));
     if (!from) return 0;
+    if (!canEdit()) return 0;
     const fk::MaskChoice m = maskChoiceOf(*from, settings_);
+    const OneUndoStep step(*this);
     int n = 0;
     for (const auto& id : itemIds) {
-        if (id == fromItemId || !item(toStd(id))) continue;
+        const fk::ItemRecord* to = item(toStd(id));
+        if (id == fromItemId || !to || (to->composite.maskSet && to->composite.mask == m)) continue;
+        // this print shares the step, though it stays as it is: Undo looks at the current print's steps
+        if (n == 0) pushUndo(*findItemMut(toStd(fromItemId)));
         setMask(toStd(id), m);
         ++n;
     }
@@ -4393,15 +4483,17 @@ void AppController::setReviewedWithSelection(const QString& itemId, bool reviewe
     const std::string id = toStd(itemId);
     std::vector<std::string> ids{id};
     if (std::find(selection_.begin(), selection_.end(), id) != selection_.end()) ids = selection_;
-    bool changed = false;
-    const OneUndoStep step(*this);
+    std::vector<fk::ItemRecord*> prints;
     for (const auto& i : ids)
-        if (fk::ItemRecord* it = findItemMut(i); it && it->reviewed != reviewed) {
-            pushUndo(*it);
-            it->reviewed = reviewed;
-            changed = true;
-        }
-    if (changed) touch(false);
+        if (fk::ItemRecord* it = findItemMut(i)) prints.push_back(it);
+    if (std::all_of(prints.begin(), prints.end(), [&](const auto* it) { return it->reviewed == reviewed; }))
+        return;
+    const OneUndoStep step(*this);
+    for (fk::ItemRecord* it : prints) { // all share the step: Undo looks at the current print's steps
+        pushUndo(*it);
+        it->reviewed = reviewed;
+    }
+    touch(false);
 }
 
 void AppController::setPerspective(const QString& itemId, bool corrected) {
@@ -4598,13 +4690,34 @@ void AppController::setExcluded(const QString& itemId, bool excluded) {
 
 void AppController::toggleExcludedSelection() {
     if (!canEdit()) return;
+    const QStringList ids = chosenPrintIds();
+    // one state for all of them: a mixed selection is excluded first
+    setExcludedFor(ids, std::any_of(ids.begin(), ids.end(), [&](const QString& id) {
+                       const fk::ItemRecord* it = item(toStd(id));
+                       return it && !it->excluded;
+                   }));
+}
+
+void AppController::setExcludedFor(const QStringList& itemIds, bool excluded) {
+    if (!canEdit()) return;
+    std::vector<fk::ItemRecord*> prints;
+    for (const QString& id : itemIds)
+        if (fk::ItemRecord* it = findItemMut(toStd(id))) prints.push_back(it);
+    if (std::all_of(prints.begin(), prints.end(), [&](const auto* it) { return it->excluded == excluded; }))
+        return;
     const OneUndoStep step(*this);
-    for (const auto& id : selection_)
-        if (fk::ItemRecord* it = findItemMut(id)) {
-            pushUndo(*it);
-            it->excluded = !it->excluded;
-        }
+    for (fk::ItemRecord* it : prints) { // all share the step: Undo looks at the current print's steps
+        pushUndo(*it);
+        it->excluded = excluded;
+    }
     touch(false);
+}
+
+void AppController::resetPrintsToDetected(const QStringList& itemIds) {
+    if (!canEdit()) return;
+    const OneUndoStep step(*this);
+    for (const QString& id : itemIds)
+        resetToDetected(id);
 }
 
 void AppController::reviewAndNext() {
@@ -5680,6 +5793,8 @@ QString reasonText(const std::string& r) {
     return QString::fromStdString(r);
 }
 QString noteText(const std::string& n) {
+    if (n.find("extra channel left out") != std::string::npos)
+        return AppController::tr("extra channel left out (not transparency)");
     if (n.find("transparent outside") != std::string::npos)
         return AppController::tr("round image area: transparent outside the circle");
     if (n.find("filled white") != std::string::npos)

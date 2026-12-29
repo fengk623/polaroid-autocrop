@@ -34,6 +34,9 @@ ApplicationWindow {
     // M1: the canvas takes the keys when Edit Photos is shown (the hidden library grid kept them: arrows changed
     // the print, Space did not pan); the library view takes them back when it is shown (LibraryView)
     onWorkspaceChanged: if (workspace === "edit") Qt.callLater(() => canvasArea.canvas.forceActiveFocus())
+    // the prints that "Export…" and the menus' "selected" take, read again with whatever changes them
+    readonly property var chosenPrints: (App.selectedItemIds, App.currentScanId, App.libraryView, App.counts, App.settings.workspace,
+                                         App.chosenPrintIds())
     // M14: a modal dialog is open (the native macOS menu's key equivalents are not blocked by Qt's popups)
     readonly property bool modalOpen: modalDialogs.some((d) => d.visible)
 
@@ -101,11 +104,22 @@ ApplicationWindow {
         function newProjectToEdit() { win.replaceProject("newEdit", "") }
         function relocate() { folderDialog.purpose = "relocate"; folderDialog.open() }
         function chooseExportFolder() { folderDialog.purpose = "export"; folderDialog.open() }
-        function exportImageAreas(ids) { exportDialog.openFor(ids === undefined ? App.selectedItemIds : ids, false) }
-        function exportFullPrints(ids) { exportDialog.openFor(ids === undefined ? App.selectedItemIds : ids, true) }
+        // without ids: the selected prints, in the library those it shows (an empty list would mean every print)
+        function exportChosen(open) { const ids = App.chosenPrintIds(); if (ids.length > 0) open(ids) }
+        function exportImageAreas(ids) {
+            if (ids === undefined) exportChosen((l) => exportDialog.openFor(l, false))
+            else exportDialog.openFor(ids, false)
+        }
+        function exportFullPrints(ids) {
+            if (ids === undefined) exportChosen((l) => exportDialog.openFor(l, true))
+            else exportDialog.openFor(ids, true)
+        }
         // target-first relink: with a print id only that print is considered (UX-07)
         function relink(target) { relinkFileDialog.target = target || ""; relinkFileDialog.open() }
-        function exportFinal(ids) { finalDialog.openFor(ids === undefined ? App.selectedItemIds : ids) }
+        function exportFinal(ids) {
+            if (ids === undefined) exportChosen((l) => finalDialog.openFor(l))
+            else finalDialog.openFor(ids)
+        }
         // F17 H1: the question is about the scan being detected (its prints), never the current one
         function detectAgain(scanId, tmpl) {
             const info = App.scanDataInfo(scanId)

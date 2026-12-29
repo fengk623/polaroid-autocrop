@@ -217,7 +217,7 @@ Rectangle {
                 objectName: "libraryExport"
                 Layout.fillWidth: true
                 text: qsTr("Export…"); iconName: "export"
-                enabled: App.counts.prints > 0
+                enabled: rail.Window.window ? rail.Window.window.chosenPrints.length > 0 : false
                 onClicked: rail.cmd.exportImageAreas()
             }
         }

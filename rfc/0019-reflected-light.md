@@ -22,7 +22,7 @@ on and off (one undo step); its prints are looked for at any angle either way.
 
 A new source, Reduce glare and the perspective switch are one undo step each, for all files they were set for (#171).
 Correct Perspective and Detect Again on a file are one undo step too, there from the moment they are asked for: Undo while
-they run cancels them (#176). Detect Again and Correct Perspective take every selected scan, together one step (#185). A run that changes nothing leaves no step;
+they run cancels them (#176). Detect Again and Correct Perspective take every selected scan, together one step (#185). A scan that such a run leaves as it was keeps the step while another scan of the run has changed, so that Undo there takes back the whole run (#187). A run that changes nothing leaves no step;
 an Undo that comes within a second after its end was meant for it and takes nothing back, with a message.
 The step of a source that detects again keeps the file's prints with their own undo history and detected boundaries:
 Undo puts them back and stops a detection that is still running or asking, Redo brings the new ones again. What is no

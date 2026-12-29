@@ -163,7 +163,7 @@ Rectangle {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onClicked: (m) => {
                     if (m.button === Qt.RightButton) {
-                        cell.choose(false, false)
+                        if (!cell.selected) cell.choose(false, false) // else the menu is for all selected ones
                         if (!strip.library) ctx.popup()
                         return
                     }
@@ -179,10 +179,11 @@ Rectangle {
             FkMenu {
                 id: ctx
                 objectName: "filmstripMenu"
+                function prints() { return cell.selected ? App.selectedItemIds : [cell.itemId] }
                 FkMenuItem { objectName: "filmstripReviewItem"; text: cell.reviewed ? qsTr("Unmark reviewed") : qsTr("Mark reviewed"); onTriggered: App.setReviewedWithSelection(cell.itemId, !cell.reviewed) }
-                FkMenuItem { text: cell.excluded ? qsTr("Include") : qsTr("Exclude"); onTriggered: App.setExcluded(cell.itemId, !cell.excluded) }
-                FkMenuItem { text: qsTr("Reset to detected"); onTriggered: App.resetToDetected(cell.itemId) }
-                FkMenuItem { text: qsTr("Export image area…"); onTriggered: cmd.exportImageAreas([cell.itemId]) }
+                FkMenuItem { text: cell.excluded ? qsTr("Include") : qsTr("Exclude"); onTriggered: App.setExcludedFor(ctx.prints(), !cell.excluded) }
+                FkMenuItem { text: qsTr("Reset to detected"); onTriggered: App.resetPrintsToDetected(ctx.prints()) }
+                FkMenuItem { text: qsTr("Export image area…"); onTriggered: cmd.exportImageAreas(ctx.prints()) }
             }
             // §4.6 cell states: rest → hover → selected (+1 px border) → current (ring + gap round the thumbnail)
             background: Rectangle {

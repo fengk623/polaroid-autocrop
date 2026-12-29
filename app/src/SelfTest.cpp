@@ -7421,6 +7421,9 @@ int SelfTest::runScenario(const QString& name) {
     } else if (name == QLatin1String("source")) { // where a file comes from, on its own
         runCaptureSource();
         rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("chosen")) { // which prints and scans a command takes
+        runChosenPrints();
+        rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("scanformats")) { // JPEG, PNG and DNG scans, a damaged profile
         runScanFormats();
         rc = allOk_ ? 0 : 1;
@@ -8392,6 +8395,7 @@ int SelfTest::run() {
     runLowsText();         // U050 (also in the text scenario)
     runFileUrls();         // M-2 (Mac acceptance), W-M2 (Windows acceptance)
     runCaptureSource();    // where a file comes from, and reducing glare (RFC-0019)
+    runChosenPrints();     // which prints and scans a command takes
     runUndoWalks(6, 1);    // any order of undo steps
     runPerspective();      // perspective correction of photographed prints
     runScanFormats();      // F01 U067: JPEG and PNG scans

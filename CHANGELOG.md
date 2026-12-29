@@ -270,6 +270,21 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Keys such as Ctrl+Z, Ctrl+Y or G no longer act behind an open question or dialog on Windows (#184).
 - Detect Again and Correct Perspective in the Print menu and the left rail take all selected scans, as the
   photo source does, and are one undo step for all of them (#185). All Scans is one undo step too.
+- One Undo takes back everything a detection of several scans changed, also when the open scan is one it left
+  as it was, and whatever was answered to "Some prints were not found again" (#187).
+- A quick second Undo right after one that stopped a detection no longer takes back the step before (#176).
+- A scan removed while it is detected comes back with Undo and is detected; it stayed on "Detecting…".
+- Correct Perspective can be used again after its run was cancelled in the Jobs list (#186).
+- Export, Exclude, Reviewed and Reset act on all selected prints, or all prints of the selected scans, and not
+  on prints that a filter hides; a right click in the filmstrip keeps the selection. Applying a mask to other
+  prints is one undo step.
+- A changed "Read as" counts also while the scan is still being opened or detected.
+- Export: a scan's infrared channel is left out, with a note, instead of being taken for transparency; round
+  prints with transparency have their corners cut out; the resolution of a print turned by 90° is written the
+  right way round when it differs between width and height; a canceled export leaves no file behind.
+- Saving: a color profile or file whose name is no valid text no longer keeps a project from being saved, and a
+  full disk no longer costs the earlier backup copy.
+- Relink: a graded file with a very long version number in its name is skipped instead of stopping the search.
 - Detection (#180): a small copy of a scan that carries its true resolution below 150 dpi (a preview
   program divides the resolution when it makes a scan smaller) could still be measured a quarter off, and
   its Polaroid 600 prints came out as Instax Square or Instax Mini. Such a resolution, any but the 72 and 96

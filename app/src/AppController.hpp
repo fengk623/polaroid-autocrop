@@ -345,6 +345,12 @@ class AppController : public QObject {
     /// undo step.
     Q_INVOKABLE void setReviewedWithSelection(const QString& itemId, bool reviewed);
     Q_INVOKABLE void toggleExcludedSelection();
+    /// Several prints, as one undo step.
+    Q_INVOKABLE void setExcludedFor(const QStringList& itemIds, bool excluded);
+    Q_INVOKABLE void resetPrintsToDetected(const QStringList& itemIds);
+    /// The prints that commands on "the selected prints" take: the selection, and in the library only what it
+    /// shows — in its scans view every print of the selected scans.
+    Q_INVOKABLE QStringList chosenPrintIds() const;
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void snapOuter(const QString& itemId);
@@ -589,6 +595,7 @@ class AppController : public QObject {
         bool reduceGlare = false, correctPerspective = true;
         /// #171: a new source has the prints detected again; Undo puts those of before back
         std::shared_ptr<const KeptScan> prints;
+        bool nothing = false; ///< #187: this scan is as before; the step is there for the others of its run
         std::optional<DetectRun> run; ///< with `prints`: the detection that was still to be done
     };
     struct ScanUndo {
@@ -660,6 +667,7 @@ class AppController : public QObject {
         KeptScan kept;
         size_t position = 0;
         quint64 project = 0;
+        std::optional<DetectRun> run; ///< a detection that was running
     };
     std::vector<RemovedScan> removedScans_;
     QElapsedTimer readOnlyNotice_;
@@ -728,6 +736,9 @@ class AppController : public QObject {
     };
     static constexpr qint64 kUndoMeantForRunMs = 1000;
     EndedRun endedUnchanged_;
+    /// #176: a detection that Undo has just stopped: one key press that arrives twice takes back only that
+    static constexpr qint64 kUndoArrivedTwiceMs = 500;
+    EndedRun stoppedByUndo_;
     std::map<std::string, double> edgeChange_; ///< UX-08: last composite preview's edge change (ΔE00)
     /// UX-08 (self-test): the mask the last composite preview and the last final output of a print were made
     /// with
@@ -759,7 +770,10 @@ class AppController : public QObject {
     void afterScanRotation(const std::string& scanId);
     ScanStep stepOf(const fk::ScanRecord& scan, bool withPrints) const;
     /// #176: the step of a detection by command that changed nothing is no step.
-    void dropDetectStep(const std::string& scanId);
+    /// True when the current scan has lost its step with it.
+    bool dropDetectStep(const std::string& scanId);
+    /// The scan's last step changed nothing in it. The steps of its run go when that is so for all its scans.
+    bool endStepWithoutChange(const std::string& scanId);
     /// #171: a new photo source whose detection was refused is taken back, without a step.
     void dropSourceStep(const std::string& scanId);
     void pushScanUndo(const fk::ScanRecord& scan, bool withPrints = false);

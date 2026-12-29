@@ -780,6 +780,290 @@ void SelfTest::runCaptureSource() {
     app_->waitIdle(300000);
 }
 
+// Which prints and scans a command takes when several are selected or some are hidden, and what is left when
+// a scan goes while something still runs for it
+void SelfTest::runChosenPrints() {
+    const auto spin = [](int ms) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    };
+    const auto settle = [&] {
+        app_->waitIdle(300000);
+        spin(150);
+    };
+    const QString base = QDir(dir_).filePath(QStringLiteral("chosen"));
+    QDir(base).removeRecursively();
+    QDir().mkpath(base);
+    const QString second = QDir(base).filePath(QStringLiteral("second.tif"));
+    const QVariant workspace = app_->settings().value(QStringLiteral("workspace"));
+    app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+    app_->newProject();
+    app_->waitIdle(300000);
+    const bool copied = QFile::copy(scan_, second);
+    const auto scans = [&]() -> const std::vector<fk::ScanRecord>& { return app_->project().scans; };
+    const auto state = [&] { return app_->canvasScan().state; };
+
+    // a scan is removed while its first detection runs, and put back at once and after a while
+    QStringList seen;
+    bool back = true;
+    for (const int wait : {0, 1500}) {
+        app_->newProject();
+        app_->waitIdle(300000);
+        app_->importScans({QUrl::fromLocalFile(scan_)});
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 60000 && (scans().empty() || state() != QLatin1String("detecting")))
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        const QString was = state();
+        const bool removed = !scans().empty() && app_->removeScan(toQ(scans().front().scanId));
+        spin(wait);
+        app_->undoRemoveScan();
+        settle();
+        const size_t prints = scans().empty() ? 0 : scans().front().items.size();
+        seen
+            << QStringLiteral("after %1 ms: '%2' -> '%3', %4 prints").arg(wait).arg(was, state()).arg(prints);
+        back = back && removed && was == QLatin1String("detecting") && state() == QLatin1String("ready") &&
+               prints > 0;
+    }
+    check(QStringLiteral("CHOSEN a scan removed while it is detected comes back and is detected"), back,
+          seen.join(QStringLiteral("; ")));
+
+    app_->importScans({QUrl::fromLocalFile(second)});
+    settle();
+    if (!copied || scans().size() != 2 || scans()[0].items.size() < 2 || scans()[1].items.empty()) {
+        check(QStringLiteral("CHOSEN two scans with prints"), false);
+        return;
+    }
+    const QString one = toQ(scans()[0].scanId), two = toQ(scans()[1].scanId);
+    const QString a = toQ(scans()[0].items[0].itemId), b = toQ(scans()[0].items[1].itemId),
+                  c = toQ(scans()[1].items[0].itemId);
+
+    // taking a print out of the selection leaves a selected one current
+    app_->selectItem(a);
+    app_->selectItem(b, false, true);
+    app_->selectItem(c, false, true);
+    app_->selectItem(c, false, true); // out again
+    const QString current = app_->currentItemId();
+    const QStringList chosen = app_->selectedItemIds(), files = app_->selectedScanIds();
+    check(QStringLiteral("CHOSEN a print taken out of the selection is not the current one any more"),
+          chosen == QStringList{a, b} && chosen.contains(current) && files == QStringList{one},
+          QStringLiteral("%1 selected, current among them %2, files %3")
+              .arg(chosen.size())
+              .arg(chosen.contains(current))
+              .arg(files.size()));
+
+    // a mixed selection ends in one state, and one Undo takes it back
+    const auto excluded = [&](const QString& id) { return app_->item(toStd(id))->excluded; };
+    app_->selectItem(a);
+    app_->setExcluded(a, true);
+    app_->selectItem(b, false, true);
+    app_->toggleExcludedSelection();
+    const bool both = excluded(a) && excluded(b);
+    app_->undo();
+    const bool mixed = excluded(a) && !excluded(b);
+    app_->selectItem(a); // Undo is about the current print
+    app_->undo();
+    check(QStringLiteral("CHOSEN Exclude on a mixed selection excludes all of it, as one step"),
+          both && mixed && !excluded(a), QStringLiteral("both %1, back %2").arg(both).arg(mixed));
+
+    // the mask of one print for others: one step
+    const auto mask = [&](const QString& id) { return app_->item(toStd(id))->composite.mask; };
+    app_->selectItem(a);
+    const auto maskB = mask(b), maskC = mask(c), maskA = mask(a);
+    app_->setItemMaskWidth(a, 7.0);
+    const auto wide = mask(a);
+    const int n = app_->applyMaskToItems(a, {a, b, c});
+    const bool applied = !(wide == maskA) && mask(b) == wide && mask(c) == wide;
+    app_->undo();
+    const bool taken = mask(b) == maskB && mask(c) == maskC && mask(a) == wide;
+    app_->undo();
+    check(QStringLiteral("CHOSEN a mask applied to other prints is one undo step"),
+          n == 2 && applied && taken && mask(a) == maskA,
+          QStringLiteral("%1 changed, applied %2, taken back %3").arg(n).arg(applied).arg(taken));
+
+    // the filmstrip's menu is for the selection when it opens on one of its prints
+    app_->selectItem(a);
+    app_->selectItem(b, false, true);
+    settle();
+    QQuickItem* strip = findItem(QStringLiteral("filmstripList"));
+    QQuickItem* cell = nullptr;
+    if (strip)
+        QMetaObject::invokeMethod(strip, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, cell), Q_ARG(int, 0));
+    if (cell) rightClick(cell, QPointF(cell->width() / 2, cell->height() / 2));
+    spin(200);
+    const bool stays = app_->selectedItemIds() == QStringList{a, b};
+    key(Qt::Key_Escape, Qt::NoModifier, true);
+    key(Qt::Key_Escape, Qt::NoModifier, false);
+    spin(200);
+    check(QStringLiteral("CHOSEN a right click on a selected print keeps the selection"), cell && stays);
+
+    // #186: the button is there again after its run was cancelled
+    app_->setSetting(QStringLiteral("showLeftRail"), true);
+    app_->selectScan(one);
+    settle();
+    QQuickItem* button = findItem(QStringLiteral("correctPerspectiveButton"));
+    const bool before = button && button->isEnabled();
+    app_->correctPerspective(one);
+    spin(30);
+    const bool during = button && button->isEnabled();
+    app_->jobRunner()->cancelAll();
+    settle();
+    check(QStringLiteral("#186 Correct Perspective can be asked for again after a cancelled run"),
+          before && !during && button->isEnabled(),
+          QStringLiteral("before %1, during %2").arg(before).arg(during));
+
+    // #176: Undo during a detection stops it, and a key press that arrives twice does no more than that
+    app_->selectItem(a);
+    app_->setExcluded(a, true);
+    app_->detectScan(one, QString(), true);
+    spin(30);
+    const bool ran = state() == QLatin1String("detecting");
+    app_->undo();
+    const bool ended = state() == QLatin1String("ready");
+    app_->undo();
+    const bool kept = excluded(a);
+    spin(700);
+    app_->undo();
+    check(QStringLiteral("#176 Undo that stops a detection does not take back the step before as well"),
+          ran && ended && kept && !excluded(a),
+          QStringLiteral("ran %1, ended %2, step kept %3").arg(ran).arg(ended).arg(kept));
+
+    // #187: one Undo takes back a detection of several files, also when the open file is one it did not
+    // change, whatever was answered to "Some prints were not found again"
+    QStringList runs;
+    bool all187 = true;
+    for (const QString& answer :
+         {QStringLiteral("keep"), QStringLiteral("remove"), QStringLiteral("cancel")}) {
+        app_->detectScans({one, two}); // both as detected
+        settle();
+        app_->selectItem(c);
+        app_->setExcluded(c, true); // the step before, in the file that stays as it is
+        const auto outlines = [&] {
+            std::vector<fk::Shape> found;
+            for (const auto& it : scans()[0].items)
+                found.push_back(it.outer);
+            return found;
+        };
+        const auto right = outlines();
+        for (const auto& it : scans()[0].items)
+            const_cast<fk::ItemRecord&>(it).outer =
+                fk::Shape::fromQuad(fk::rectQuad(30, 30, 200, 240)); // not where a print is
+        const auto moved = outlines();
+        app_->detectScans({one, two});
+        settle();
+        const bool asked = app_->redetectReview().value(QStringLiteral("scanId")).toString() == one;
+        app_->resolveRedetection(one, answer);
+        spin(1200); // Undo does not come just as the detection ends
+        const bool changed = !(outlines() == moved);
+        app_->undo();
+        settle();
+        const bool restored = outlines() == moved, first = excluded(c);
+        if (changed) app_->undo(); // else the first Undo has taken back the step before
+        const bool second = !excluded(c);
+        runs << QStringLiteral("%1: asked %2, changed %3, restored %4, step before %5 %6")
+                    .arg(answer)
+                    .arg(asked)
+                    .arg(changed)
+                    .arg(restored)
+                    .arg(first)
+                    .arg(second);
+        const bool cancel = answer == QLatin1String("cancel");
+        all187 = all187 && asked && changed == !cancel && restored && first == !cancel && second;
+        for (size_t i = 0; i < std::min(right.size(), scans()[0].items.size()); ++i)
+            const_cast<fk::ItemRecord&>(scans()[0].items[i]).outer = right[i];
+    }
+    check(QStringLiteral("#187 one Undo takes back a detection of several files, whatever was answered"),
+          all187, runs.join(QStringLiteral("; ")));
+
+    // a file without a profile: the last choice of "Read as" counts, also when made while the file opens
+    const QString plain = QDir(base).filePath(QStringLiteral("untagged.tif"));
+    fk::ImageInfo bare;
+    bool untagged = false;
+    if (const auto whole = fk::readImageFile(toPath(scan_), &bare); whole) {
+        bare.icc.clear();
+        bare.iccDescription.clear();
+        untagged = writeAs(*whole, bare, plain, fk::FileFormat::tiff);
+    }
+    app_->importScans({QUrl::fromLocalFile(plain)});
+    settle();
+    const QString third = scans().size() == 3 ? toQ(scans()[2].scanId) : QString();
+    app_->selectScan(third);
+    settle();
+    untagged = untagged && app_->currentScan().value(QStringLiteral("untagged")).toBool();
+    app_->setScanColorReadAs(third, QStringLiteral("adobe_rgb"));
+    app_->setScanColorReadAs(third, QStringLiteral("display_p3"));
+    settle();
+    const QImage quick = app_->canvasScan().display.copy();
+    app_->setScanColorReadAs(third, QStringLiteral("adobe_rgb"));
+    settle();
+    const QImage other = app_->canvasScan().display.copy();
+    app_->setScanColorReadAs(third, QStringLiteral("display_p3"));
+    settle();
+    const QImage slow = app_->canvasScan().display.copy();
+    check(QStringLiteral("CHOSEN the picture follows the last choice of Read as"),
+          untagged && !quick.isNull() && quick == slow && other != slow,
+          QStringLiteral("untagged %1, same %2, differs from the first choice %3")
+              .arg(untagged)
+              .arg(quick == slow)
+              .arg(other != slow));
+    app_->removeScan(third);
+    settle();
+
+    // the current scan goes: the next one is as after a click on it
+    app_->selectScan(one);
+    settle();
+    app_->removeScan(one);
+    settle();
+    check(
+        QStringLiteral("CHOSEN after the current scan is removed the next one is open with a current print"),
+        app_->currentScanId() == two && !app_->currentItemId().isEmpty() && app_->canvasScan().ready &&
+            app_->selectedItemIds().size() == 1,
+        QStringLiteral("state '%1'").arg(state()));
+
+    // a library: "Export…" takes what is chosen and shown
+    app_->newProject();
+    app_->waitIdle(300000);
+    app_->newLibrary(QUrl::fromLocalFile(base), QStringLiteral("Chosen"));
+    app_->importScans({QUrl::fromLocalFile(scan_), QUrl::fromLocalFile(second)});
+    settle();
+    app_->setSetting(QStringLiteral("workspace"), QStringLiteral("library"));
+    app_->setLibraryView(QStringLiteral("mode"), QStringLiteral("grid"));
+    app_->setLibraryView(QStringLiteral("show"), QStringLiteral("scans"));
+    settle();
+    app_->selectAllItems();
+    settle();
+    size_t all = 0;
+    for (const auto& s : scans())
+        all += s.items.size();
+    const qsizetype ofScans = app_->chosenPrintIds().size();
+    app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
+    settle();
+    app_->selectAllItems();
+    const qsizetype ofPrints = app_->chosenPrintIds().size();
+    app_->libraryApply({{QStringLiteral("rating"), 1}});
+    const QString first = toQ(scans().front().items.front().itemId);
+    app_->librarySelect(first);
+    app_->libraryApply({{QStringLiteral("rating"), 5}});
+    app_->selectAllItems();
+    app_->setLibraryView(QStringLiteral("minRating"), 5); // hides all but one
+    settle();
+    const QStringList shown = app_->chosenPrintIds();
+    check(QStringLiteral("CHOSEN Export takes every print of the selected scans, and no hidden one"),
+          scans().size() == 2 && ofScans == static_cast<qsizetype>(all) && ofPrints == ofScans &&
+              shown == QStringList{first},
+          QStringLiteral("%1 prints; %2 of the scans, %3 selected, %4 with a filter")
+              .arg(all)
+              .arg(ofScans)
+              .arg(ofPrints)
+              .arg(shown.size()));
+    app_->setLibraryView(QStringLiteral("minRating"), 0);
+    app_->setSetting(QStringLiteral("workspace"), workspace);
+    app_->newProject();
+    app_->waitIdle(300000);
+}
+
 // #171: chance sequences of everything that is an undo step of a scan or its first print, detections still
 // running included: Undo to the start and Redo to the end must give back exactly what was there
 void SelfTest::runUndoWalks(int walks, unsigned seed) {

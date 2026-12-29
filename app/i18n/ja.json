@@ -945,6 +945,7 @@
   "accepted automatically": "自動承認",
   "after restart": "再起動後に反映",
   "alpha channel dropped": "アルファチャンネルを削除",
+  "extra channel left out (not transparency)": "追加チャンネルは除外されました（透明度ではありません）",
   "an edge touches a neighbor": "エッジが隣のプリントに接しています",
   "another film type fits almost as well": "別のフィルムもほぼ一致",
   "as exported": "書き出し時と同じ",

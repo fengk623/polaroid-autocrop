@@ -43,7 +43,7 @@ MenuBar {
         MenuSeparator {}
         Item2 { action: Act { text: qsTr("Export Image Areas…"); shortcut: "Ctrl+E"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.exportImageAreas([]) } }
         // F17 A8 (U031): the top bar's export button (the selection) lives here now
-        Item2 { objectName: "menuExportSelected"; action: Act { text: qsTr("Export Selected Image Areas…"); enabled: bar.idle && (App.selectedItemIds.length > 0); onTriggered: cmd.exportImageAreas() } }
+        Item2 { objectName: "menuExportSelected"; action: Act { text: qsTr("Export Selected Image Areas…"); enabled: bar.idle && win.chosenPrints.length > 0; onTriggered: cmd.exportImageAreas() } }
         Item2 { action: Act { text: qsTr("Export Full Prints…"); enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.exportFullPrints([]) } }
         Item2 { objectName: "menuRelink"; action: Act { text: qsTr("Relink Graded Files…"); shortcut: "Ctrl+Alt+I"; enabled: bar.idle && (App.counts.prints > 0); onTriggered: cmd.relink() } }
         Item2 { action: Act { text: qsTr("Export Final…"); shortcut: "Ctrl+Shift+E"; enabled: bar.idle && (App.counts.relinked > 0); onTriggered: cmd.exportFinal([]) } }

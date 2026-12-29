@@ -268,9 +268,10 @@ class SelfTest : public QObject {
     void runFileUrls();
     void runCaptureSource();                     // RFC-0019: where a file comes from, and its switches
     void runUndoWalks(int walks, unsigned seed); // chance sequences of undo steps
-    void runPerspective();                       // Scott 2026-12-25: perspective correction, off by default
-    void runScanFormats();                       // F01 U067: JPEG/PNG scans, names in any language
-    void runCacheFolders();                      // Windows test 2026-12-18: Qt caches follow FK_SETTINGS_DIR
+    void runChosenPrints(); // which prints and scans a command takes, and what is left when one goes
+    void runPerspective();  // Scott 2026-12-25: perspective correction, off by default
+    void runScanFormats();  // F01 U067: JPEG/PNG scans, names in any language
+    void runCacheFolders(); // Windows test 2026-12-18: Qt caches follow FK_SETTINGS_DIR
     void runImportScanUrls(QQmlEngine* engine, const QString& base); // W-M2 (#68)
     void runReviewMarks();                                           // W-12 (#70)
     void runShortcutKeyNames();                                      // W-8 (#78)
