@@ -33,7 +33,7 @@ int usage() {
         << "  fkcli realeval <gt.json>... --scans DIR [--json report.json] [--enforce]\n"
         << "  fkcli maskeval <scan.tif>... [--json report.json]   (composite mask at the image-area edge)\n"
         << "  fkcli export <scan.tif> --out-dir DIR [--what image|print] [--mode crop|straighten]\n"
-        << "               [--format tif|png|jpg|dng] [--bits 8|16] [--upright] [--expected N]\n"
+        << "               [--format tif|png|jpg|dng] [--bits 8|16] [--allow-8bit] [--upright] [--expected N]\n"
         << "               [--perspective]   (prints photographed at an angle, corrected)\n"
            "               [--reduce-glare]  (reflected light taken out of the picture areas)\n"
            "               [--glare-at x,y,rx,ry[;…]]  (only at these places, in scan pixels)\n"
