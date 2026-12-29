@@ -2568,5 +2568,31 @@ With the option off the search at an angle does not run.
 
 Seeds: rule off, limit 0.05 outside, limit 0.05 inside: 3, all red. Time: a comparison of four points a card.
 
+### 3.43 Half a picture taken for a print, with the option off (U108, #183), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-29. Before = U107, after = this unit on it.
+
+The public photo `phone-bed-2p-close` without the perspective option: an Instax Mini at 0.52 (the dark half of the
+lower card's picture; the paper cannot be told from the cloth) and a thing of no film type at 0.13 that reached
+191 px above the photo. After: two Polaroid 600 at 0.60, the lower one marked `frame_cut_off`. 13 resized, turned
+or recompressed copies give the same.
+
+| Option off, 5003 files | Differ | Only a hint box cut at the border |
+|---|---|---|
+| fixture scans 273; 40 of them as TIFF and as JPEG | 24; 4 | 24; 4 |
+| patterned grounds 600, white grounds 84 | 103; 10 | 103; 10 |
+| fixture cuts 162, noisy scans 432 | 53; 24 | 53; 24 |
+| cuts of a real scan 192 | 2 | 2 |
+| scans of one film type and cuts of them 192 | 2 | 0: two halves → the whole print (0.60 and 0.80), right |
+| all others (105 real scans, crops, tags, frames, photos without prints) | 0 | |
+
+A hint box is `frame_not_visible`, 0.3 at most: a picture seen without its frame, and the widest frame there is
+around it. With the option on 0 of 2592 differ.
+
+**Time** (idle, best of three): the photo 1.79 → 2.13 s, a scan of four touching prints 1.54 → 2.36 s; files that do not
+ask are the same (phone-wood-3p-a 1.44 and 1.32 s, phone-glass-1p 1.17 and 1.19 s). 16 of 230 photos ask.
+
+**Not covered.** The box of a print that touches the scan's border can still reach up to 5 % of a side past it; a card
+at an angle changes nothing with the option off. Seeds: no part replaced, hints left outside: 2, both red.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

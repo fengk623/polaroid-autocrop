@@ -369,6 +369,16 @@ std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngl
 /// (`frame_not_visible`), and what the search at an angle returned itself.
 void dropThingsWithoutAPicture(std::vector<DetectedItem>& items, const std::vector<Shape>& noPicture);
 
+/// #183: takes out what is a part of a card's picture: a thing of a film type, unsure and with its picture
+/// only placed, whose centre lies in the picture of a clearly larger card among `cards` (what the search at
+/// an angle found) that is seen straight on with its picture found. Such cards then take its place and that
+/// of the unsure things they overlap. False: nothing was taken out, `items` is unchanged.
+bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards);
+
+/// #183: the box around a picture seen without its frame (`frame_not_visible`) is that picture and the widest
+/// frame there is, which may lie outside the scan: a side with an end outside becomes the scan's border.
+void keepHintsInsideTheScan(std::vector<DetectedItem>& items, SizeI scan);
+
 /// The resolution guesses whose results the measurement of a scan's resolution has looked at since the start
 /// of the process (tests; #178: a guess that leaves a rectangle of a card's shape as no card holds the
 /// search open, which shows in this count).

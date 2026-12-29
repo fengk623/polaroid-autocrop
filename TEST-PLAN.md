@@ -159,6 +159,12 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- Half a picture taken for a print, with the option off (U108, #183):
+  `Detection.HalfAPictureInAPhotoIsNoPrintWithoutThePerspectiveOption` reads `phone-bed-2p-close-1200` (the public
+  photo of two cards on a white cloth) and wants the upper card and the lower card's picture where they were
+  measured by hand, both Polaroid 600. `Detection.PartsOfPicturesAndHintsPastTheScan` asks the two rules with
+  made-up items (what counts as a half, what stays), and that no hint box of `synthetic-six-black-mini-200dpi` and
+  `photo-cut-picture-2304` reaches outside the file.
 - A picture with a corner outside the photo (U107, #144):
   `Detection.ACardWhosePictureHasACornerOutsideThePhotoGetsNoBox` reads `phone-wood-3p-a-left10-1200` and
   `phone-wood-3p-b-left10-1200` (the public photos of three Polaroid 600 with the left 10 % cut away) with the

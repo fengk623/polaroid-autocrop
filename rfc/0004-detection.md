@@ -53,6 +53,7 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
       (confidence ≤ 0.55, always reviewed).
    c. Otherwise **frame not visible**: grow every side by max(found growth, largest border of any film type)
       so that the real card is certainly contained → `frame_not_visible` (confidence ≤ 0.3).
+      In the result a side of that box with an end outside the scan becomes the scan's border (#183).
 9. **Effective resolution**: scanner software may scale the output (measured: 103 %) and keep the nominal
    DPI tag. Components with a card's aspect ratio (±2 %) and size (±6 %) give the median scale k; when
    |k − 1| ≥ 1.5 % the DPI used for detection becomes DPI·k (`dpi_rescaled` warning). Not applied when the DPI
@@ -202,6 +203,12 @@ it for example. So is a thing of no film type in which the search at an angle fo
 could only place one: the dark part of a cut card's picture where the paper cannot be told from the ground
 (U105). Where neither search reads anything but that thing, it stays at 0.30, as with the option off. A print seen straight on whose sides are more than
 10 % off its film type's proportions gives 0.45 with `film_type_uncertain`: a sheet of paper with text (#166).
+
+**With the option off** (#183) the search at an angle is asked for one thing: in a file without a trusted resolution,
+a thing of a film type below 0.6 whose picture was only placed, and that does not touch the scan's border, may be the
+dark half of a card's picture. It is left out when its centre lies in the picture of a card that search sees straight
+on (no `perspective`), with the picture found, at least 0.6, and it covers less than 85 % of that card. Such cards
+then take the place of the unsure things they overlap, `frame_cut_off` included. A card at an angle changes nothing.
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6

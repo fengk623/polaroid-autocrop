@@ -4738,6 +4738,105 @@ TEST(Detection, ACardWhosePictureHasACornerOutsideThePhotoGetsNoBox) {
     }
 }
 
+// #183: the photo above uncut, scaled down, read without the perspective option. The lower card runs out of
+// the photo; the dark half of its picture stood there as an Instax Mini at 0.52, and the picture of the upper
+// card, seen without its white frame, had a box that reached 57 px above the photo. Both cards lie straight
+// on: the search at an angle reads them, and the cut one is marked for only its picture to be shown.
+TEST(Detection, HalfAPictureInAPhotoIsNoPrintWithoutThePerspectiveOption) {
+    const DetectionResult res = printsOfSample("phone-bed-2p-close-1200.jpg");
+    // corners measured by hand in the photo of 3072 x 4096: the upper card, the lower card's picture
+    const double k = 1200.0 / 4096;
+    const std::array<Vec2, 4> card{Vec2{532, 185}, {2716, 202}, {2718, 2017}, {485, 2000}},
+        picture{Vec2{840, 2172}, {2467, 2416}, {2223, 3995}, {605, 3742}};
+    const auto near = [&](const Shape& s, const std::array<Vec2, 4>& truth, double tol) {
+        ASSERT_EQ(s.kind, ShapeKind::quad);
+        for (size_t i = 0; i < 4; ++i)
+            EXPECT_LE(norm(s.quad.p[i] - truth[i] * k), tol) << "corner " << i;
+    };
+    ASSERT_EQ(res.items.size(), 2u);
+    for (const DetectedItem& it : res.items)
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+    near(res.items[0].outer, card, 12);
+    near(res.items[1].inner, picture, 12);
+    const auto& why = res.items[1].reasons;
+    EXPECT_TRUE(std::find(why.begin(), why.end(), "frame_cut_off") != why.end());
+}
+
+// #183: the two rules with made-up items.
+TEST(Detection, PartsOfPicturesAndHintsPastTheScan) {
+    const auto item = [](const char* type, double confidence, double x, double y, double w, double h,
+                         std::vector<std::string> reasons) {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.outer = Shape::fromQuad(rectQuad(x, y, x + w, y + h));
+        it.inner = Shape::fromQuad(rectQuad(x + 0.08 * w, y + 0.08 * h, x + 0.92 * w, y + 0.8 * h));
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    const DetectedItem card = item("polaroid_600", 0.6, 100, 100, 880, 1070, {});
+    const DetectedItem half = item("instax_mini", 0.52, 170, 190, 400, 700, {"inner_prior_fallback"});
+    const DetectedItem hint = item("", 0.13, 80, 80, 900, 900, {"frame_not_visible"});
+    const auto after = [&](std::vector<DetectedItem> items, const DetectedItem& seen) {
+        detail::replacePartsOfPictures(items, {seen});
+        return items;
+    };
+    // the card takes the place of the half and of the hint over it
+    const auto both = after({half, hint}, card);
+    ASSERT_EQ(both.size(), 1u);
+    EXPECT_EQ(both[0].outer, card.outer);
+    // kept as they were: without a half; a surer thing; one the scan's border cuts; one beside the picture
+    EXPECT_EQ(after({hint}, card)[0].outer, hint.outer);
+    EXPECT_EQ(
+        after({item("instax_mini", 0.6, 170, 190, 400, 700, {"inner_prior_fallback"})}, card)[0].filmTypeId,
+        "instax_mini");
+    EXPECT_EQ(
+        after({item("instax_mini", 0.52, 170, 190, 400, 700, {"inner_prior_fallback", "touches_scan_edge"})},
+              card)[0]
+            .filmTypeId,
+        "instax_mini");
+    EXPECT_EQ(
+        after({item("instax_mini", 0.52, 1000, 190, 400, 700, {"inner_prior_fallback"})}, card)[0].filmTypeId,
+        "instax_mini");
+    // a card at an angle, or one whose own picture was only placed, says nothing
+    for (const char* reason : {"perspective", "inner_prior_fallback"})
+        EXPECT_EQ(after({half}, item("polaroid_600", 0.8, 100, 100, 880, 1070, {reason}))[0].filmTypeId,
+                  "instax_mini")
+            << reason;
+
+    // a hint's box ends at the scan's border; a print's box that the border cuts stays as it is
+    std::vector<DetectedItem> items{item("", 0.13, 50, -60, 300, 400, {"frame_not_visible"}),
+                                    item("polaroid_600", 0.6, 600, -20, 300, 400, {"touches_scan_edge"}),
+                                    item("", 0.13, 50, 500, 300, 400, {"frame_not_visible"})};
+    items[2].outer = Shape::fromQuad(Quad{{Vec2{-20, 520}, Vec2{300, 500}, Vec2{330, 900}, Vec2{10, 920}}});
+    const Shape print = items[1].outer;
+    detail::keepHintsInsideTheScan(items, {1000, 1000});
+    EXPECT_EQ(items[0].outer, Shape::fromQuad(rectQuad(50, 0, 350, 340)));
+    EXPECT_EQ(items[1].outer, print);
+    // turned: the side that leaves the scan becomes the border, the others keep their lines
+    const Quad& turned = items[2].outer.quad;
+    EXPECT_NEAR(turned.p[0].x, 0, 1e-9);
+    EXPECT_NEAR(turned.p[0].y, 518.75, 1e-9);
+    EXPECT_NEAR(turned.p[1].x, 300, 1e-9);
+    EXPECT_NEAR(turned.p[3].x, 0, 1e-9);
+    EXPECT_NEAR(turned.p[3].y, 920.625, 1e-9);
+    // and in the results: three hints of one of these files reached 4 to 66 px past the scan
+    for (const char* name : {"synthetic-six-black-mini-200dpi.jpg", "photo-cut-picture-2304.jpg"}) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        ASSERT_TRUE(src.ok());
+        const double w = (*src)->info().width, h = (*src)->info().height;
+        int hints = 0;
+        for (const DetectedItem& it : printsOfSample(name).items) {
+            if (std::find(it.reasons.begin(), it.reasons.end(), "frame_not_visible") == it.reasons.end())
+                continue;
+            ++hints;
+            for (const Vec2& p : it.outer.quad.p)
+                EXPECT_TRUE(p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h) << name << " " << p.x << " " << p.y;
+        }
+        EXPECT_GT(hints, 0) << name;
+    }
+}
+
 // U105: the two rules with made-up items, for what the two photos above do not show.
 TEST(Detection, ThingsWithoutAPictureAndThingsFarTooSmall) {
     const auto item = [](const char* type, double confidence, double x, double y, double w, double h,
