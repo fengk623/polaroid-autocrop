@@ -285,6 +285,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Saving: a color profile or file whose name is no valid text no longer keeps a project from being saved, and a
   full disk no longer costs the earlier backup copy.
 - Relink: a graded file with a very long version number in its name is skipped instead of stopping the search.
+- Detection speed (#188): a photo with very many small things and a resolution that is far too low (50 cards on a
+  table, tagged 96 dpi) is read about five times faster again (6.7 s → 1.2 s), with the same result.
 - Detection (#183): with Correct Perspective off, the dark half of a picture could come out as a small print of
   its own (an Instax Mini in a Polaroid 600). When the whole print lies straight on, it is found instead. The
   box that marks a picture whose frame cannot be seen no longer reaches outside the scan.

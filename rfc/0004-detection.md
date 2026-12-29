@@ -273,7 +273,8 @@ merged; it only decides the `count_mismatch` warning.
   carry no other mark; U103: at least two such things, since one thing alone is the scan's subject, a photo
   of one print or of none, and the three readings found nothing for it), and "its picture off its place" is asked of the one print of the file's size itself
   (a missing margin, a picture of another size than its type's): the mark for it is given only by the checks
-  that follow the readings. When the readings are compared, the halves of a print split by guess do not
+  that follow the readings. A reading with more things than a scan can hold prints (`too_many_candidates`) does not
+  ask (U109, #188: 5 s of 7 for nothing in a photo of 50 cards with a tag far too low). When the readings are compared, the halves of a print split by guess do not
   count against a reading that shows one print of a film type where two of them lie (their centres inside
   its outline): at 0.3 each they left that reading 0.4 ahead, below the 0.5 asked. One half found again as a
   print by itself takes nothing from the other (a table photo cut through a print: the reading with one

@@ -3903,6 +3903,25 @@ TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
     EXPECT_LT(res->items[0].confidence, 0.5);
 }
 
+// U109 (#188): a made-up photo of 50 cards on wood (their pictures are coarse colour fields), tagged far too
+// low: more things than a scan can hold prints. The narrow ground was read three times more, for nothing:
+// four to five times the time.
+TEST(Detection, MoreThingsThanPrintsDoNotAskForTheNarrowGround) {
+    CancelToken cancel;
+    auto src = openScan(std::filesystem::path(FK_REAL_DIR) / "table-50-cards-tag36.jpg");
+    ASSERT_TRUE(src.ok());
+    auto proxy = buildProxy(**src, 3000, cancel, {});
+    ASSERT_TRUE(proxy.ok());
+    DetectParams params;
+    params.expectedCount = 0;
+    const detail::GroundWork before = detail::groundWork();
+    auto res = detectPrints(**src, *proxy, params, cancel, {});
+    ASSERT_TRUE(res.ok());
+    EXPECT_NE(std::find(res->warnings.begin(), res->warnings.end(), "too_many_candidates"),
+              res->warnings.end());
+    EXPECT_EQ(detail::groundWork().stages - before.stages, 2u);
+}
+
 // U101 (#180, the Mac's cut of the scan of `mosaic-0001-*`: 40 mm off the left, 1000 px). At 132 dpi its two
 // whole Polaroid 600 are Instax Squares and the print cut to 66 mm is an Instax Mini. The prints' pictures
 // show the Polaroid's layout together, but that was asked only when all prints had one type, and the cut

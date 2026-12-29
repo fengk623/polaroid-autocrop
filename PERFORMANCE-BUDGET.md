@@ -2594,5 +2594,25 @@ ask are the same (phone-wood-3p-a 1.44 and 1.32 s, phone-glass-1p 1.17 and 1.19 
 **Not covered.** The box of a print that touches the scan's border can still reach up to 5 % of a side past it; a card
 at an angle changes nothing with the option off. Seeds: no part replaced, hints left outside: 2, both red.
 
+### 3.44 More things than a scan can hold prints (U109, #188), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-29, idle, best of three. Before = U108, after = this unit on it.
+
+The file: the public photo of 50 small cards, 3072 x 4096, as a TIFF tagged 96 dpi, which is wrong (a conversion
+wrote it). The Windows laptop measured 4.0 s in b7441b3 and 7.4 s in a203eca.
+
+| | 538 (5238bba) | before | after |
+|---|---|---|---|
+| tag 96, option off | 1.10 s | 6.69 s | 1.21 s |
+| tag 96, option on (one run) | 5.91 s | 9.70 s | 4.41 s |
+| no tag, option off | 0.67 s | 1.71 s | 1.79 s |
+
+At the tag the first reading holds more things than `maxCount` (50) and warns `too_many_candidates`. It then asked for
+the reserve of #180 (the narrow ground at weak limits 1.0, 1.2 and 1.4), 8.5 s of 10.8 in a trace on a loaded machine,
+and took none. `readTheGround` returns the first reading in that case. The items are the same, 11 with the option off and
+50 with it on. 0 of 5003 files with the option off and 0 of 2592 with it on differ by it.
+
+**Not covered.** Without a tag nothing is found in that file, which is what the reserve is for, so its three readings
+stay (about 1 s here, 0.5 s on the laptop). Seed: rule off, red.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
