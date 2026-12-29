@@ -996,3 +996,293 @@ TEST(ExportNames, LongScanStemIsCutAtACharacterBoundary) {
     EXPECT_EQ(cut, cjk.substr(0, cut.size()));
     EXPECT_LE(cut.size() + std::string("_P100_FRAMED_v99999.tif").size(), 255u);
 }
+
+// ---------------------------------------------------------------- a fourth channel, turned tags, grey,
+// cancel
+
+namespace {
+bool hasNote(const std::vector<std::string>& v, const char* what) {
+    return std::any_of(v.begin(), v.end(),
+                       [&](const std::string& n) { return n.find(what) != std::string::npos; });
+}
+constexpr const char* kExtraNote = "extra channel left out";
+
+/// Changes tags of a file written by writeTestTiff.
+template <class F> void editTags(const std::filesystem::path& p, F f) {
+#if defined(_WIN32)
+    TIFF* t = TIFFOpenW(p.c_str(), "r+");
+#else
+    TIFF* t = TIFFOpen(p.c_str(), "r+");
+#endif
+    ASSERT_NE(t, nullptr);
+    f(t);
+    ASSERT_EQ(TIFFRewriteDirectory(t), 1);
+    TIFFClose(t);
+}
+void setExtraSample(const std::filesystem::path& p, uint16_t kind) {
+    editTags(p, [&](TIFF* t) { TIFFSetField(t, TIFFTAG_EXTRASAMPLES, 1, &kind); });
+}
+/// The colour channels of `img` (its last channel left out).
+ImageBuffer colourOf(const ImageBuffer& img) {
+    const int ch = img.channels() - 1, bs = img.bits() / 8;
+    ImageBuffer out = std::move(ImageBuffer::create(img.width(), img.height(), ch, img.bits()).value());
+    for (int64_t y = 0; y < img.height(); ++y)
+        for (int64_t x = 0; x < img.width(); ++x)
+            std::memcpy(out.row(y) + x * ch * bs, img.row(y) + x * (ch + 1) * bs,
+                        static_cast<size_t>(ch * bs));
+    return out;
+}
+} // namespace
+
+TEST(TiffRead, AFourthChannelThatIsNotTransparencyIsLeftOut) {
+    // a scanner's infrared channel: ExtraSamples 0 (unspecified)
+    using fk::test::TiffLayout;
+    for (const TiffLayout layout : {TiffLayout::strips, TiffLayout::single_strip, TiffLayout::tiles})
+        for (const bool planar : {false, true})
+            for (const int ch : {4, 2}) {
+                TempDir dir;
+                const ImageBuffer img = fk::test::makePatternImage(150, 90, ch, 16, 7);
+                fk::test::TestTiffOptions o;
+                o.layout = layout;
+                o.planarSeparate = planar;
+                o.compression = COMPRESSION_LZW;
+                o.dpi = 600;
+                const auto p = dir / "ir.tif";
+                fk::test::writeTestTiff(p, img, o);
+                ASSERT_NO_FATAL_FAILURE(setExtraSample(p, EXTRASAMPLE_UNSPECIFIED));
+                TiffOpenOptions strict;
+                strict.maxCachedStripBytes =
+                    layout == TiffLayout::single_strip ? 1 : strict.maxCachedStripBytes;
+                auto src = openTiff(p, strict);
+                ASSERT_TRUE(src.ok()) << src.error().message;
+                ASSERT_EQ((*src)->info().channels, ch - 1);
+                EXPECT_FALSE((*src)->info().hasAlpha);
+                const ImageBuffer want = colourOf(img);
+                std::vector<uint8_t> row(static_cast<size_t>(70) * (ch - 1) * 2 * 80);
+                const size_t stride = static_cast<size_t>(70) * (ch - 1) * 2;
+                ASSERT_TRUE((*src)->readRows(5, 80, 33, 70, row.data(), stride).ok());
+                for (int64_t y = 0; y < 80; ++y)
+                    ASSERT_EQ(
+                        0, std::memcmp(row.data() + y * stride, want.row(5 + y) + 33 * (ch - 1) * 2, stride))
+                        << "row " << y;
+                auto whole = readImageFile(p);
+                ASSERT_TRUE(whole.ok());
+                EXPECT_TRUE(fk::test::sameSamples(*whole, want));
+            }
+}
+
+TEST(TiffRead, PremultipliedColourIsReadAsStraightColour) {
+    TempDir dir;
+    for (const int bits : {8, 16}) {
+        const int maxV = bits == 8 ? 255 : 65535;
+        ImageBuffer img = std::move(ImageBuffer::create(4, 1, 4, bits).value());
+        const double alpha[4] = {1.0, 0.5, 0.0, 0.25};
+        auto put = [&](int x, int c, long v) {
+            if (bits == 8)
+                img.row(0)[x * 4 + c] = static_cast<uint8_t>(v);
+            else
+                reinterpret_cast<uint16_t*>(img.row(0))[x * 4 + c] = static_cast<uint16_t>(v);
+        };
+        for (int x = 0; x < 4; ++x) {
+            for (int c = 0; c < 3; ++c)
+                put(x, c, std::lround(alpha[x] * maxV * 0.2 * (c + 1)));
+            put(x, 3, std::lround(alpha[x] * maxV));
+        }
+        const auto p = dir / ("pre" + std::to_string(bits) + ".tif");
+        fk::test::writeTestTiff(p, img, {});
+        ASSERT_NO_FATAL_FAILURE(setExtraSample(p, EXTRASAMPLE_ASSOCALPHA));
+        ImageInfo info;
+        auto got = readImageFile(p, &info);
+        ASSERT_TRUE(got.ok());
+        EXPECT_TRUE(info.hasAlpha);
+        ASSERT_EQ(got->channels(), 4);
+        for (const int x : {0, 1, 3})
+            for (int c = 0; c < 3; ++c)
+                EXPECT_NEAR(got->samplef(x, 0, c), 0.2 * (c + 1), 3.0 / maxV) << bits << " " << x << " " << c;
+        EXPECT_EQ(got->sample16(2, 0, 0), 0) << "nothing is known of a fully transparent pixel";
+        EXPECT_EQ(got->sample16(2, 0, 3), 0);
+    }
+}
+
+TEST(Export, AnInfraredChannelIsNotWrittenAsTransparency) {
+    auto s = makeScan(4, 16);
+    ASSERT_NO_FATAL_FAILURE(setExtraSample(s->path, EXTRASAMPLE_UNSPECIFIED));
+    auto src = openTiff(s->path);
+    ASSERT_TRUE(src.ok());
+    const ImageBuffer colour = colourOf(s->img);
+    for (const FileFormat fmt : {FileFormat::tiff, FileFormat::png, FileFormat::jpeg, FileFormat::dng}) {
+        ExportRequest r = cropRequest(s->dir / ("ir." + fileExtension(fmt)), 10, 20, 150, 200);
+        r.write.format = fmt;
+        r.allowDepthReduction = true;
+        auto plan = planExport(**src, r);
+        ASSERT_TRUE(plan.ok());
+        EXPECT_TRUE(hasNote(plan->notes, kExtraNote));
+        EXPECT_EQ(plan->outChannels, 3);
+        auto rep = exportRegion(**src, r, {}, {});
+        ASSERT_TRUE(rep.ok()) << rep.error().message;
+        EXPECT_EQ(rep->channels, 3);
+        EXPECT_TRUE(hasNote(rep->notes, kExtraNote));
+        if (fmt != FileFormat::tiff && fmt != FileFormat::png) continue;
+        auto img = readImageFile(rep->output);
+        ASSERT_TRUE(img.ok());
+        ASSERT_EQ(img->channels(), 3);
+        for (int64_t y = 0; y < img->height(); ++y)
+            ASSERT_EQ(0, std::memcmp(img->row(y), colour.row(20 + y) + 10 * 6, img->rowBytes()));
+    }
+    // a real transparency (as this program writes it) stays
+    auto a = makeScan(4, 16);
+    auto srcA = openTiff(a->path);
+    ASSERT_TRUE(srcA.ok());
+    auto rep = exportRegion(**srcA, cropRequest(a->dir / "a.tif", 10, 20, 150, 200), {}, {});
+    ASSERT_TRUE(rep.ok());
+    EXPECT_EQ(rep->channels, 4);
+    EXPECT_FALSE(hasNote(rep->notes, kExtraNote));
+}
+
+TEST(Export, ARoundImageAreaIsCutOutOfAScanWithTransparencyToo) {
+    // the same picture with and without an opaque alpha channel gives the same file content
+    TempDir dir;
+    const ImageBuffer rgb = fk::test::makePatternImage(320, 240, 3, 16, 5);
+    ImageBuffer rgba = std::move(ImageBuffer::create(320, 240, 4, 16).value());
+    for (int64_t y = 0; y < 240; ++y)
+        for (int64_t x = 0; x < 320; ++x) {
+            const uint16_t opaque = x < 160 ? 65535 : 30000;
+            std::memcpy(rgba.row(y) + x * 8, rgb.row(y) + x * 6, 6);
+            std::memcpy(rgba.row(y) + x * 8 + 6, &opaque, 2);
+        }
+    ImageInfo i3, i4;
+    i3.photometric = i4.photometric = Photometric::rgb;
+    i3.icc = i4.icc = Profile::sRGB().icc();
+    i4.hasAlpha = true;
+    auto s3 = makeBufferSource(rgb, i3), s4 = makeBufferSource(rgba, i4);
+    for (const FileFormat fmt : {FileFormat::tiff, FileFormat::png, FileFormat::jpeg, FileFormat::dng})
+        for (const bool convert : {false, true}) {
+            if (convert && fmt == FileFormat::dng) continue;
+            const std::string name = (convert ? "c." : "k.") + fileExtension(fmt);
+            ExportRequest r = cropRequest(dir / ("rgb_" + name), 0, 0, 1, 1);
+            r.region = Shape::fromEllipse({{160, 120}, 80, 80, 0});
+            r.frame = rectQuad(60, 20, 260, 220);
+            r.write.format = fmt;
+            r.allowDepthReduction = true;
+            if (convert) {
+                r.color.kind = ColorPolicy::convert;
+                r.color.icc = Profile::displayP3().icc();
+            }
+            auto a = exportRegion(*s3, r, {}, {});
+            ASSERT_TRUE(a.ok()) << a.error().message;
+            r.output = dir / ("rgba_" + name);
+            auto plan = planExport(*s4, r);
+            ASSERT_TRUE(plan.ok());
+            auto b = exportRegion(*s4, r, {}, {});
+            ASSERT_TRUE(b.ok()) << b.error().message;
+            EXPECT_EQ(b->channels, a->channels);
+            EXPECT_EQ(plan->outChannels, b->channels);
+            const char* note = fmt == FileFormat::jpeg  ? "filled white"
+                               : fmt == FileFormat::dng ? "keep the scanned frame"
+                                                        : "transparent outside";
+            EXPECT_TRUE(hasNote(plan->notes, note)) << name;
+            EXPECT_TRUE(hasNote(b->notes, note)) << name;
+            if (fmt == FileFormat::dng) continue;
+            auto ia = readImageFile(a->output), ib = readImageFile(b->output);
+            ASSERT_TRUE(ia.ok() && ib.ok());
+            ASSERT_EQ(ia->size(), ib->size());
+            ASSERT_EQ(ia->channels(), ib->channels());
+            for (int64_t y = 0; y < ia->height(); ++y)
+                for (int64_t x = 0; x < ia->width(); ++x)
+                    for (int c = 0; c < ia->channels(); ++c) {
+                        const double want = c == 3 && x >= 80 ? ia->sample16(x, y, 3) * (30000.0 / 65535.0)
+                                                              : ia->sample16(x, y, c);
+                        ASSERT_NEAR(ib->sample16(x, y, c), want, 1.0)
+                            << name << " " << x << "," << y << " " << c;
+                    }
+        }
+}
+
+TEST(Export, ATurnedExportSwapsUnequalResolutions) {
+    for (const FileFormat fmt : {FileFormat::tiff, FileFormat::png, FileFormat::jpeg})
+        for (int k = 0; k < 4; ++k) {
+            auto s = makeScan(3, 8, COMPRESSION_LZW, 600);
+            ASSERT_NO_FATAL_FAILURE(
+                editTags(s->path, [](TIFF* t) { TIFFSetField(t, TIFFTAG_YRESOLUTION, 300.0f); }));
+            auto src = openTiff(s->path);
+            ASSERT_TRUE(src.ok());
+            ExportRequest r = cropRequest(s->dir / ("t." + fileExtension(fmt)), 10, 20, 150, 200);
+            r.write.format = fmt;
+            r.upright = k;
+            auto rep = exportRegion(**src, r, {}, {});
+            ASSERT_TRUE(rep.ok()) << rep.error().message;
+            ImageInfo ii;
+            ASSERT_TRUE(readImageFile(rep->output, &ii).ok());
+            EXPECT_NEAR(ii.dpiX, k % 2 ? 300 : 600, 0.5) << k;
+            EXPECT_NEAR(ii.dpiY, k % 2 ? 600 : 300, 0.5) << k;
+            EXPECT_NEAR(rep->dpiX, ii.dpiX, 0.5);
+            EXPECT_NEAR(rep->dpiY, ii.dpiY, 0.5);
+        }
+}
+
+TEST(Export, GreyScansAreConvertedToAnRgbProfile) {
+    for (const int bits : {8, 16})
+        for (const int ch : {1, 2})
+            for (const bool tagged : {false, true}) {
+                TempDir dir;
+                ImageBuffer img = std::move(ImageBuffer::create(256, 40, ch, bits).value());
+                for (int64_t y = 0; y < 40; ++y)
+                    for (int64_t x = 0; x < 256; ++x)
+                        for (int c = 0; c < ch; ++c) {
+                            const auto v = static_cast<uint16_t>(c == 1 ? 40000 : x * 257);
+                            if (bits == 8)
+                                img.row(y)[x * ch + c] = static_cast<uint8_t>(v / 257);
+                            else
+                                std::memcpy(img.row(y) + (x * ch + c) * 2, &v, 2);
+                        }
+                fk::test::TestTiffOptions o;
+                if (tagged) o.icc = Profile::gray22().icc();
+                fk::test::writeTestTiff(dir / "g.tif", img, o);
+                auto src = openTiff(dir / "g.tif");
+                ASSERT_TRUE(src.ok());
+                for (const FileFormat fmt : {FileFormat::tiff, FileFormat::png, FileFormat::jpeg}) {
+                    ExportRequest r = cropRequest(dir / ("o." + fileExtension(fmt)), 0, 0, 256, 40);
+                    r.write.format = fmt;
+                    r.allowDepthReduction = true;
+                    r.color.kind = ColorPolicy::convert;
+                    r.color.icc = Profile::sRGB().icc();
+                    auto plan = planExport(**src, r);
+                    ASSERT_TRUE(plan.ok());
+                    auto rep = exportRegion(**src, r, {}, {});
+                    ASSERT_TRUE(rep.ok()) << rep.error().message << " " << bits << " " << ch << " " << tagged;
+                    const int want = ch == 2 && fmt != FileFormat::jpeg ? 4 : 3;
+                    EXPECT_EQ(rep->channels, want);
+                    EXPECT_EQ(plan->outChannels, want);
+                    ImageInfo ii;
+                    auto got = readImageFile(rep->output, &ii);
+                    ASSERT_TRUE(got.ok());
+                    EXPECT_EQ(ii.icc, Profile::sRGB().icc());
+                    for (int64_t x = 0; x < 256; x += 5) {
+                        // gamma 2.2 read, the sRGB curve written
+                        const double lin = std::pow(x / 255.0, 2.2);
+                        const double srgb =
+                            lin <= 0.0031308 ? 12.92 * lin : 1.055 * std::pow(lin, 1 / 2.4) - 0.055;
+                        for (int c = 0; c < 3; ++c)
+                            EXPECT_NEAR(got->samplef(x, 20, c), srgb, 0.008) << x << " " << c;
+                        if (want == 4) {
+                            EXPECT_NEAR(got->samplef(x, 20, 3), 40000 / 65535.0, 0.003);
+                        }
+                    }
+                }
+            }
+}
+
+TEST(Export, ACancelledExportLeavesNoFile) {
+    auto s = makeScan(3, 16);
+    auto src = openTiff(s->path);
+    ASSERT_TRUE(src.ok());
+    const auto out = s->dir / "cancel_v001.tif";
+    CancelToken c;
+    // after the last rows were written, before the file is put in place
+    auto rep = exportRegion(**src, cropRequest(out, 10, 20, 150, 60), c,
+                            [&](double, std::string_view) { c.cancel(); });
+    ASSERT_FALSE(rep.ok());
+    EXPECT_EQ(rep.error().code, Errc::cancelled);
+    EXPECT_FALSE(std::filesystem::exists(out));
+    EXPECT_EQ(tempFiles(s->dir.path()), 0);
+}

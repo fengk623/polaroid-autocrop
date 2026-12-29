@@ -45,6 +45,7 @@ enum class Photometric { min_is_black = 0, min_is_white = 1, rgb = 2 };
 enum class Compression { none = 0, lzw = 1, deflate = 2, packbits = 3, jpeg = 4, other = 99 };
 enum class FileFormat { tiff = 0, png = 1, jpeg = 2, dng = 3 };
 struct ImageInfo { int64_t width, height; int channels; int bitsPerSample; bool hasAlpha;
+  bool extraChannelLeftOut;
   Photometric photometric; Compression compression; int predictor; bool tiled;
   uint32_t tileWidth, tileHeight, rowsPerStrip; bool bigTiff; bool planarSeparate;
   double dpiX, dpiY; std::vector<uint8_t> icc; std::string iccDescription; int orientation;
@@ -137,6 +138,8 @@ Exports never overwrite: a sink's final move never replaces a file (`Errc::exist
 `createSink`). When an `exportRegion` / `compositeItem` output is named `<base>_vNNN.<ext>` and written as version
 NNN (`ids.version`), a name taken meanwhile moves the export to the next free version; `ExportReport::version` is
 the version in the written file (A-L-M3).
+`Errc::cancelled` means that no file was written: the token is looked at for the last time before the final move.
+`ColorPolicy::convert` with an RGB profile writes a grey scan as RGB; an untagged grey scan is read as gamma 2.2.
 ```cpp
 
 struct Signature { std::array<float, 4096> v; };
@@ -293,6 +296,7 @@ void fk_free(void*);
 | Version | Change |
 | --- | --- |
 | 1.0 | Initial API. |
+| next | `ImageInfo::extraChannelLeftOut`; `hasAlpha` only when the TIFF's ExtraSamples say so. Additive. |
 | next (U039a) | `ExportReport::version`; the final move of every sink never replaces (A-L-M3). Additive. |
 | next (U039a) | `PathStyle`, `normalizePathText`, `samePathText`; Windows long paths (A-L-M9, A-L-M4). Additive. |
 | next (U039a) | `kUnreadableLockSettleSeconds`; `refreshLibraryLock` reports `conflict` only for another token (A-L-M8). Additive. |

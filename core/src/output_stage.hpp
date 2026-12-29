@@ -41,9 +41,13 @@ struct OutputLayout {
     std::vector<std::string> notes;
 };
 
-/// Validates format/depth constraints. Errc::needs_confirmation for an unconsented 16→8 reduction.
+/// Validates format/depth constraints. Errc::needs_confirmation for an unconsented 16→8 reduction. A grey
+/// scan converted to an RGB profile is written with three colour channels.
 Result<OutputLayout> computeOutputLayout(const ImageInfo& in, const WriteOptions& write,
-                                         bool allowDepthReduction);
+                                         const ColorPolicy& color, bool allowDepthReduction);
+
+/// The note on a round image area in this format (empty clip: call only when there is one).
+const char* roundAreaNote(FileFormat f);
 
 class OutputStage {
   public:
@@ -57,6 +61,7 @@ class OutputStage {
         std::filesystem::path output;
         SizeI outSize{};
         double dpiScale = 1.0;
+        int quarterTurns = 0; ///< the output is turned: an odd number swaps the horizontal and vertical dpi
         bool allowDepthReduction = false;
         /// UX-02 (U010): a round image area — outside it PNG/TIFF become transparent, JPEG is filled white,
         /// Linear DNG keeps the frame (no transparency); `outToScan` maps output pixels to the scan.
@@ -80,12 +85,13 @@ class OutputStage {
     Sha256 hash_;
     std::unique_ptr<SignatureAccumulator> sig_;
     AccountedBuffer outRow_;
-    AccountedBuffer colorRow_; ///< converted colour channels before the clip is applied
+    AccountedBuffer colorRow_; ///< converted channels before the clip is applied
     enum class Clip { none, alpha, white } clip_ = Clip::none;
     std::optional<Ellipse> ellipse_;
     Mat3 outToScan_{};
     double outPerScanPx_ = 1.0;
-    int colorCh_ = 0;
+    int convCh_ = 0;  ///< channels the converter writes: the colour, and the scan's own transparency
+    int colorCh_ = 0; ///< colour channels of these
     SizeI size_{};
     int64_t y_ = 0;
     bool open_ = false;

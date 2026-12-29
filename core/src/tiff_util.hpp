@@ -21,7 +21,9 @@ inline constexpr uint32_t kMaxTiffTileSide = 1u << 15;
 inline constexpr uint64_t kMaxTiffTileBytes = 256ull << 20;
 
 struct RawTiffLayout {
-    int spp = 0;
+    int spp = 0; ///< samples per pixel in the file (ImageInfo::channels is one less with dropExtra)
+    bool dropExtra = false;     ///< the last sample is no transparency (ExtraSamples 0 or missing): left out
+    bool premultiplied = false; ///< ExtraSamples 1: the colour is stored multiplied by the alpha
     bool minIsWhite = false;
     bool ycbcrJpeg = false;
     bool linearRaw = false; ///< Linear DNG (PhotometricInterpretation 34892), read as camera RGB (U067)

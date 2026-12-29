@@ -130,9 +130,23 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
     raw.spp = spp;
     info.width = w;
     info.height = h;
-    info.channels = spp;
     info.bitsPerSample = bps;
-    info.hasAlpha = (gray && spp == 2) || (!gray && spp == 4);
+    info.channels = spp;
+    if ((gray && spp == 2) || (!gray && spp == 4)) {
+        // one sample more than the colour needs: transparency only when the file says so. Scanners write an
+        // infrared channel there (ExtraSamples 0)
+        uint16_t extras = 0;
+        uint16_t* kinds = nullptr;
+        TIFFGetFieldDefaulted(t, TIFFTAG_EXTRASAMPLES, &extras, &kinds);
+        const uint16_t kind = extras > 0 && kinds ? kinds[extras - 1] : EXTRASAMPLE_UNSPECIFIED;
+        info.hasAlpha = kind == EXTRASAMPLE_ASSOCALPHA || kind == EXTRASAMPLE_UNASSALPHA;
+        raw.premultiplied = kind == EXTRASAMPLE_ASSOCALPHA;
+        if (!info.hasAlpha) {
+            raw.dropExtra = true;
+            info.extraChannelLeftOut = true;
+            info.channels = spp - 1;
+        }
+    }
     info.planarSeparate = planar == PLANARCONFIG_SEPARATE;
     info.predictor = pred;
     switch (comp) {

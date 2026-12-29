@@ -7,6 +7,9 @@ Status: Accepted · Module: `core/src/tiff_source.cpp`, `core/src/tiff_sink.cpp`
   delivering samples in the file's bit depth (8 or 16), interleaved, channels = samples per pixel
   (MinIsWhite inverted on read so 0 = black). Access paths per ADR-0002 (tiles / small strips / scanline
   cursor). Byte-bounded LRU for decoded strips/tiles (`setCacheBudget`). Read-only file handle.
+- A sample beyond the colour (4th of RGB, 2nd of grey) is transparency only when ExtraSamples says so: 2 (straight)
+  is kept, 1 (premultiplied) is divided by the alpha on read. 0 or a missing tag (a scanner's infrared channel) is
+  not delivered: `channels` is one less, `extraChannelLeftOut` is set and exports carry a note.
 - `integrityCheck()` validates header, IFD, offsets ⊂ file, decodes first and last rows.
 - `readImageFile(path)` decodes a whole TIFF/PNG/JPEG into `ImageBuffer` (used for graded files, which are
   print-sized), with ICC, DPI and XMP.

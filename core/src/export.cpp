@@ -105,21 +105,15 @@ Result<ExportPlan> planExport(const ImageSource& src, const ExportRequest& req) 
 Result<ExportPlan> planExport(const ImageInfo& in, const ExportRequest& req) {
     if (!isValid(req.region)) return makeError(Errc::invalid_argument, "The boundary is not a valid shape");
     ExportPlan plan;
-    auto lay = detail::computeOutputLayout(in, req.write, true); // consent is checked by the caller
+    auto lay =
+        detail::computeOutputLayout(in, req.write, req.color, true); // consent is checked by the caller
     if (!lay) return lay.error();
     plan.reducesDepth = lay->outBits < lay->srcBits;
     plan.notes = lay->notes;
-    if (req.target == ExportTarget::image_area && req.region.kind == ShapeKind::ellipse && !lay->srcAlpha) {
-        if (req.write.format == FileFormat::tiff || req.write.format == FileFormat::png) {
-            plan.notes.push_back("round image area: transparent outside the circle");
-            ++lay->outCh;
-        } else if (req.write.format == FileFormat::jpeg) {
-            plan.notes.push_back(
-                "round image area: filled white outside the circle (JPEG has no transparency)");
-        } else {
-            plan.notes.push_back(
-                "round image area: the corners keep the scanned frame (Linear DNG has no transparency)");
-        }
+    if (req.target == ExportTarget::image_area && req.region.kind == ShapeKind::ellipse) {
+        plan.notes.push_back(detail::roundAreaNote(req.write.format));
+        const bool transparent = req.write.format == FileFormat::tiff || req.write.format == FileFormat::png;
+        if (transparent && !lay->srcAlpha) ++lay->outCh;
     }
     plan.outChannels = lay->outCh;
     plan.outBits = lay->outBits;
@@ -211,6 +205,7 @@ Result<ExportReport> exportOnce(ImageSource& src, const ExportRequest& req, cons
     op.output = req.output;
     op.outSize = g.outSize;
     op.dpiScale = g.scale;
+    op.quarterTurns = g.upright;
     op.allowDepthReduction = req.allowDepthReduction;
     if (req.target == ExportTarget::image_area && req.region.kind == ShapeKind::ellipse) {
         op.clip = req.region.ellipse;

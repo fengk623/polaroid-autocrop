@@ -25,7 +25,9 @@ struct ImageInfo {
     int64_t height = 0;
     int channels = 0;      ///< samples per pixel delivered by readers (1–4)
     int bitsPerSample = 0; ///< 8 or 16
-    bool hasAlpha = false;
+    bool hasAlpha = false; ///< the last channel is transparency (straight: colour not multiplied by it)
+    /// The file has one more channel that is no transparency (a scanner's infrared channel); it is not read.
+    bool extraChannelLeftOut = false;
     Photometric photometric = Photometric::rgb;
     Compression compression = Compression::none;
     int predictor = 1;

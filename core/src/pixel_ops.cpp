@@ -278,7 +278,7 @@ void RowConverter::convert(const uint8_t* in, uint8_t* out, int64_t n) const {
     const bool outAlpha = oc_ == 2 || oc_ == 4;
     if (xf_) {
         // transform handles colour channels + depth; alpha (if kept) copied by lcms (COPY_ALPHA)
-        if (sc_ == oc_ || (!alpha_ && !outAlpha)) {
+        if (alpha_ == outAlpha) {
             xf_->apply(in, out, static_cast<size_t>(n));
             return;
         }

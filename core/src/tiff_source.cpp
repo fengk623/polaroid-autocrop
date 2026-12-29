@@ -308,6 +308,20 @@ class TiffSourceImpl final : public TiffSource {
                     size_t stride) override {
         if (y0 < 0 || rows < 0 || x0 < 0 || width < 0 || y0 + rows > info_.height || x0 + width > info_.width)
             return makeError(Errc::invalid_argument, "Row request outside the image");
+        if (raw_.dropExtra) {
+            FK_TRY(readWithoutExtra(y0, rows, x0, width, dst, stride));
+        } else {
+            FK_TRY(readSamples(y0, rows, x0, width, dst, stride));
+        }
+        if (raw_.premultiplied) divideByAlpha(rows, width, dst, stride);
+        if (raw_.minIsWhite) invertGray(rows, width, dst, stride);
+        if (rescale_) applyLevels(rows, width, dst, stride);
+        return {};
+    }
+
+  private:
+    /// Rows as the file stores them: raw_.spp samples per pixel.
+    Status readSamples(int64_t y0, int64_t rows, int64_t x0, int64_t width, uint8_t* dst, size_t stride) {
         ++requestId_;
         Status st;
         switch (path_kind_) {
@@ -321,12 +335,52 @@ class TiffSourceImpl final : public TiffSource {
             st = readScanlines(y0, rows, x0, width, dst, stride);
             break;
         }
-        if (!st) return st;
-        if (raw_.minIsWhite) invertGray(rows, width, dst, stride);
-        if (rescale_) applyLevels(rows, width, dst, stride);
+        return st;
+    }
+
+    /// Rows without the last sample of every pixel (raw_.dropExtra), a few at a time.
+    Status readWithoutExtra(int64_t y0, int64_t rows, int64_t x0, int64_t width, uint8_t* dst,
+                            size_t stride) {
+        constexpr int64_t kBand = 16;
+        const size_t in = static_cast<size_t>(raw_.spp) * info_.bytesPerSample();
+        const size_t out = info_.bytesPerPixel();
+        const size_t rowIn = in * static_cast<size_t>(width);
+        std::vector<uint8_t> band(rowIn * static_cast<size_t>(std::min(rows, kBand)));
+        for (int64_t y = 0; y < rows; y += kBand) {
+            const int64_t n = std::min(kBand, rows - y);
+            FK_TRY(readSamples(y0 + y, n, x0, width, band.data(), rowIn));
+            for (int64_t r = 0; r < n; ++r) {
+                const uint8_t* s = band.data() + static_cast<size_t>(r) * rowIn;
+                uint8_t* d = dst + static_cast<size_t>(y + r) * stride;
+                for (int64_t x = 0; x < width; ++x, s += in, d += out)
+                    std::memcpy(d, s, out);
+            }
+        }
         return {};
     }
 
+    /// Premultiplied alpha → straight: colour · full / alpha. A fully transparent pixel keeps its values.
+    void divideByAlpha(int64_t rows, int64_t width, uint8_t* dst, size_t stride) const {
+        const int ch = info_.channels;
+        auto run = [&]<class T>(T) {
+            constexpr uint32_t full = std::numeric_limits<T>::max();
+            for (int64_t y = 0; y < rows; ++y) {
+                auto* p = reinterpret_cast<T*>(dst + static_cast<size_t>(y) * stride);
+                for (int64_t x = 0; x < width; ++x, p += ch) {
+                    const uint32_t a = p[ch - 1];
+                    if (a == 0 || a == full) continue;
+                    for (int c = 0; c < ch - 1; ++c)
+                        p[c] = static_cast<T>(std::min<uint64_t>(full, (uint64_t{p[c]} * full + a / 2) / a));
+                }
+            }
+        };
+        if (info_.bitsPerSample == 16)
+            run(uint16_t{});
+        else
+            run(uint8_t{});
+    }
+
+  public:
     /// Parallel decoding (parallel_read.hpp): independent readers of the same file, opened only when the file
     /// still matches this reader's layout and first/last data blocks.
     std::vector<std::unique_ptr<ImageSource>> openSiblings(int extra) {
@@ -574,7 +628,7 @@ class TiffSourceImpl final : public TiffSource {
     }
 
     void invertGray(int64_t rows, int64_t width, uint8_t* dst, size_t stride) {
-        const int spp = raw_.spp;
+        const int spp = info_.channels;
         for (int64_t y = 0; y < rows; ++y) {
             uint8_t* r = dst + static_cast<size_t>(y) * stride;
             if (info_.bitsPerSample == 8) {

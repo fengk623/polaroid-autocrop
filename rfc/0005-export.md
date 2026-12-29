@@ -40,7 +40,11 @@ acceptable").
   who chose a mode keep it.
 - **Round image area** (an ellipse Inner): PNG and TIFF get an alpha channel — transparent outside the circle with a
   one-pixel edge ramp; JPEG is filled white outside; Linear DNG keeps the frame in the corners (no transparency). Each
-  case is stated in the plan's notes and the report. Compositing ignores the alpha (the Inner mask decides).
+  case is stated in the plan's notes and the report. A scan with its own transparency is cut out the same way (its
+  alpha times the circle). Compositing ignores the alpha (the Inner mask decides).
+- **Resolution of a turned export.** Turned by 90° or 270°, the horizontal and vertical dpi change places.
+- **Grey scans converted to an RGB profile** are written as RGB (untagged: read as grey gamma 2.2, as displayed).
+- **Cancel** is honoured up to the final move and leaves no file; after it the export is done.
 - Output size, interpolation and transform are recorded in the export record (geometry snapshot, U003).
 
 Tests: core `ExportPlan.*` ×3 (the matrix; consent; round area per format), self-test: default straightening

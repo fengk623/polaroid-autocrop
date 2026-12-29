@@ -800,3 +800,28 @@ TEST(CompositePreview, RenderStopsWhenCancelled) {
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().code, Errc::cancelled);
 }
+
+TEST(Composite, ATurnedFinalSwapsUnequalResolutions) {
+    auto f = makeFixture(fk::test::makePatternImage(320, 240, 3, 16, 9));
+    ImageInfo info = f->src->info();
+    info.dpiX = 600;
+    info.dpiY = 300;
+    auto src = makeBufferSource(f->scan, info);
+    const Shape outer = Shape::fromQuad(rectQuad(10, 10, 300, 230));
+    const Shape inner = Shape::fromQuad(rectQuad(40, 30, 260, 200));
+    auto edit = exportRegion(*src, exportReq(inner, outer.quad, f->dir / "edit.tif"), {}, {});
+    ASSERT_TRUE(edit.ok());
+    auto edited = readImageFile(edit->output);
+    ASSERT_TRUE(edited.ok());
+    for (int k = 0; k < 4; ++k) {
+        CompositeRequest c =
+            compositeReq(outer, inner, *edit, *edited, f->dir / ("final" + std::to_string(k) + ".tif"));
+        c.upright = k;
+        auto rep = compositeItem(*src, c, {}, {});
+        ASSERT_TRUE(rep.ok()) << rep.error().message;
+        ImageInfo ii;
+        ASSERT_TRUE(readImageFile(rep->output, &ii).ok());
+        EXPECT_NEAR(ii.dpiX, k % 2 ? 300 : 600, 0.5) << k;
+        EXPECT_NEAR(ii.dpiY, k % 2 ? 600 : 300, 0.5) << k;
+    }
+}

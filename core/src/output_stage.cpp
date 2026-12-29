@@ -9,17 +9,22 @@
 namespace fk::detail {
 
 Result<OutputLayout> computeOutputLayout(const ImageInfo& in, const WriteOptions& write,
-                                         bool allowDepthReduction) {
+                                         const ColorPolicy& color, bool allowDepthReduction) {
     OutputLayout l;
     l.srcCh = in.channels;
     l.srcBits = in.bitsPerSample;
     l.srcAlpha = in.hasAlpha;
     l.outCh = in.channels;
     l.outBits = write.bits > 0 ? write.bits : in.bitsPerSample;
+    if (in.extraChannelLeftOut) l.notes.push_back("extra channel left out (not transparency)");
+    if (color.kind == ColorPolicy::convert && write.format != FileFormat::dng &&
+        in.channels - (in.hasAlpha ? 1 : 0) == 1) {
+        if (auto target = Profile::fromIcc(color.icc); target && target->isRgb()) l.outCh += 2;
+    }
     if (write.format == FileFormat::jpeg) {
         l.outBits = 8;
         if (in.hasAlpha) {
-            l.outCh = in.channels - 1;
+            --l.outCh;
             l.notes.push_back("alpha channel dropped (JPEG has no alpha)");
         }
     }
@@ -36,6 +41,14 @@ Result<OutputLayout> computeOutputLayout(const ImageInfo& in, const WriteOptions
         return makeError(Errc::needs_confirmation, "This export would reduce 16-bit data to 8-bit",
                          "set allowDepthReduction after the user confirms");
     return l;
+}
+
+const char* roundAreaNote(FileFormat f) {
+    if (f == FileFormat::tiff || f == FileFormat::png)
+        return "round image area: transparent outside the circle";
+    if (f == FileFormat::jpeg)
+        return "round image area: filled white outside the circle (JPEG has no transparency)";
+    return "round image area: the corners keep the scanned frame (Linear DNG has no transparency)";
 }
 
 namespace {
@@ -111,7 +124,7 @@ OutputStage::~OutputStage() {
 
 Status OutputStage::open(const Params& p, ExportReport& rep) {
     const ImageInfo& in = *p.srcInfo;
-    auto lay = computeOutputLayout(in, p.write, p.allowDepthReduction);
+    auto lay = computeOutputLayout(in, p.write, p.color, p.allowDepthReduction);
     if (!lay) return lay.error();
     lay_ = *lay;
     size_ = p.outSize;
@@ -122,6 +135,7 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
     if (in.dpiX > 0) {
         w_.dpiX = in.dpiX * p.dpiScale;
         w_.dpiY = in.dpiY * p.dpiScale;
+        if (p.quarterTurns % 2 != 0) std::swap(w_.dpiX, w_.dpiY);
     }
     std::optional<Transform> xf;
     // F12: an untagged scan is read with the profile the user gave it (or the default); a tagged one with
@@ -158,14 +172,15 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
             w_.icc = p.color.icc;
             break;
         case ColorPolicy::convert: {
-            if (srcIcc.empty())
+            const int sColor = lay_.srcAlpha ? lay_.srcCh - 1 : lay_.srcCh;
+            if (srcIcc.empty() && sColor != 1)
                 return makeError(Errc::color_profile,
                                  "The scan has no ICC profile; assign one before converting");
-            auto sp = Profile::fromIcc(srcIcc);
+            // an untagged grey scan is read as it is displayed: grey, gamma 2.2
+            auto sp = srcIcc.empty() ? Result<Profile>(Profile::gray22()) : Profile::fromIcc(srcIcc);
             if (!sp) return sp.error();
             auto dp = Profile::fromIcc(p.color.icc);
             if (!dp) return dp.error();
-            const int sColor = lay_.srcAlpha ? lay_.srcCh - 1 : lay_.srcCh;
             const bool outAlpha = lay_.outCh == 2 || lay_.outCh == 4;
             auto t = Transform::create(
                 *sp, {sColor, lay_.srcBits, lay_.srcAlpha && outAlpha}, *dp,
@@ -179,24 +194,21 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
         }
     }
     // UX-02: round image area — what happens outside the circle is decided here and stated in the report
-    colorCh_ = lay_.outCh;
-    if (p.clip && !lay_.srcAlpha) {
+    convCh_ = lay_.outCh;
+    const bool keepsAlpha = lay_.srcAlpha && (lay_.outCh == 2 || lay_.outCh == 4);
+    colorCh_ = keepsAlpha ? convCh_ - 1 : convCh_;
+    if (p.clip) {
         ellipse_ = p.clip;
         outToScan_ = p.outToScan;
         outPerScanPx_ = p.outPerScanPx;
         if (p.write.format == FileFormat::tiff || p.write.format == FileFormat::png) {
             clip_ = Clip::alpha;
-            lay_.outCh += 1;
+            lay_.outCh = colorCh_ + 1; // the scan's own transparency, if any, is multiplied by the circle
             w_.hasAlpha = true;
-            lay_.notes.push_back("round image area: transparent outside the circle");
         } else if (p.write.format == FileFormat::jpeg) {
             clip_ = Clip::white;
-            lay_.notes.push_back(
-                "round image area: filled white outside the circle (JPEG has no transparency)");
-        } else {
-            lay_.notes.push_back(
-                "round image area: the corners keep the scanned frame (Linear DNG has no transparency)");
         }
+        lay_.notes.push_back(roundAreaNote(p.write.format));
     }
     if (p.write.format == FileFormat::png && !w_.icc.empty() && profileForPng(w_.icc, lay_.outCh).empty()) {
         w_.icc.clear();
@@ -212,10 +224,10 @@ Status OutputStage::open(const Params& p, ExportReport& rep) {
     rep.iccSha256 = w_.icc.empty() ? std::string() : sha256Hex(w_.icc.data(), w_.icc.size());
     rep.dpiX = w_.dpiX;
     rep.dpiY = w_.dpiY;
-    FK_TRY(conv_.init(lay_.srcCh, lay_.srcBits, colorCh_, lay_.outBits, xf, lay_.srcAlpha));
+    FK_TRY(conv_.init(lay_.srcCh, lay_.srcBits, convCh_, lay_.outBits, xf, lay_.srcAlpha));
     if (clip_ != Clip::none) {
         auto cr = AccountedBuffer::allocate(MemCategory::band,
-                                            static_cast<size_t>(p.outSize.w) * colorCh_ * (lay_.outBits / 8));
+                                            static_cast<size_t>(p.outSize.w) * convCh_ * (lay_.outBits / 8));
         if (!cr) return cr.error();
         colorRow_ = std::move(cr.value());
     }
@@ -255,7 +267,7 @@ Status OutputStage::writeRows(const uint8_t* rows, int64_t n, size_t stride) {
             for (int64_t u = 0; u < size_.w; ++u) {
                 const double cov = ellipseCoverage(*ellipse_, outToScan_, outPerScanPx_,
                                                    static_cast<double>(u), static_cast<double>(y_));
-                const uint8_t* in = colorRow_.data() + static_cast<size_t>(u) * colorCh_ * bs;
+                const uint8_t* in = colorRow_.data() + static_cast<size_t>(u) * convCh_ * bs;
                 uint8_t* out = outRow_.data() + static_cast<size_t>(u) * lay_.outCh * bs;
                 for (int c = 0; c < colorCh_; ++c) {
                     double v =
@@ -267,7 +279,10 @@ Status OutputStage::writeRows(const uint8_t* rows, int64_t n, size_t stride) {
                         reinterpret_cast<uint16_t*>(out)[c] = static_cast<uint16_t>(std::lround(v));
                 }
                 if (clip_ == Clip::alpha) {
-                    const double a = std::round(cov * maxV);
+                    double own = maxV; // the scan's own transparency
+                    if (convCh_ > colorCh_)
+                        own = bs == 1 ? in[colorCh_] : reinterpret_cast<const uint16_t*>(in)[colorCh_];
+                    const double a = std::round(cov * own);
                     if (bs == 1)
                         out[colorCh_] = static_cast<uint8_t>(a);
                     else
@@ -286,6 +301,11 @@ Status OutputStage::writeRows(const uint8_t* rows, int64_t n, size_t stride) {
 }
 
 Status OutputStage::finish(bool verify, const CancelToken& cancel, ExportReport& rep) {
+    // the last moment to stop: from here on the file is in place and the export is done
+    if (cancel.cancelled()) {
+        abort();
+        return cancelledError();
+    }
     FK_TRY(sink_->finish());
     open_ = false;
     rep.pixelSha256 = hash_.finishHex();
@@ -298,8 +318,12 @@ Status OutputStage::finish(bool verify, const CancelToken& cancel, ExportReport&
             return v.error();
         }
     }
-    auto fh = sha256File(rep.output, &cancel);
-    if (!fh) return fh.error();
+    auto fh = sha256File(rep.output);
+    if (!fh) {
+        std::error_code ec;
+        std::filesystem::remove(rep.output, ec); // a file nobody knows of is not left behind
+        return fh.error();
+    }
     rep.sha256 = *fh;
     return {};
 }

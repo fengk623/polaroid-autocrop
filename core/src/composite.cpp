@@ -348,6 +348,7 @@ Result<ExportReport> compositeOnce(ImageSource& scan, const CompositeRequest& re
     op.output = req.output;
     op.outSize = rd.outSize;
     op.dpiScale = 1.0;
+    op.quarterTurns = rd.g.upright;
     op.allowDepthReduction = req.allowOutputDepthReduction; // audit M1: not the relink's consent
     FK_TRY(out.open(op, rep));
     constexpr int64_t kBand = 128;
