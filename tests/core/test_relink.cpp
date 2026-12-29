@@ -136,3 +136,11 @@ TEST(EditFileName, SidecarStemCandidatesStripEditorSuffixes) {
     ASSERT_EQ(c.size(), 1u);
     EXPECT_EQ(c[0], "plain");
 }
+
+TEST(EditFileName, AVersionNumberTooLongToBeOneIsNoMatch) {
+    EXPECT_NO_THROW(EXPECT_FALSE(parseEditFileName("scan_P01_EDIT_v20261229120000").has_value()));
+    EXPECT_NO_THROW(EXPECT_FALSE(parseEditFileName("scan_P01_EDIT_v99999999999-Edit").has_value()));
+    auto e = parseEditFileName("scan_P01_EDIT_v999999999");
+    ASSERT_TRUE(e.has_value());
+    EXPECT_EQ(e->version, 999999999);
+}

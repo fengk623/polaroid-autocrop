@@ -9,7 +9,7 @@ Status: Accepted · Module: `core/src/relink.cpp`, `core/src/relink_assess.cpp` 
   sidecar (exact name, then stems with editor suffixes removed: `-Edit`, `_edit`, ` copy`, ` (1)`, `-1`…`-9`,
   then — N-1, #89 — the exported name when the stem starts with it and continues after a separator `-`, `_`,
   space, `.` or `(`: `<exported>-graded`, `<exported> final v2`) → file-name regex
-  `^(.*)_P(\d{2,3})_EDIT_v(\d{3,})` on those stems, then — N-1b, #89 round 4 — `<scan>_Pnn_EDIT` + a separator
+  `^(.*)_P(\d{2,3})_EDIT_v(\d{3,9})` on those stems, then — N-1b, #89 round 4 — `<scan>_Pnn_EDIT` + a separator
   (`-`, `_`, space, `.`, `(`) + anything without the `_vNNN` version (`<scan>_P01_EDIT-graded`), which names
   print Pnn of that scan and is taken as its latest export (a malformed version such as `_EDIT_v001graded` is
   not read as "no version") → none.

@@ -166,7 +166,7 @@ Result<Signature> decodeSignature(const std::string& b64) {
 }
 
 std::optional<EditFileName> parseEditFileName(const std::string& stem) {
-    static const std::regex re(R"re(^(.*)_P(\d{2,3})_EDIT_v(\d{3,})$)re");
+    static const std::regex re(R"re(^(.*)_P(\d{2,3})_EDIT_v(\d{3,9})$)re"); // 9 digits: fits an int
     for (const std::string& cand : sidecarStemCandidates(stem)) {
         std::smatch m;
         if (std::regex_match(cand, m, re)) {
