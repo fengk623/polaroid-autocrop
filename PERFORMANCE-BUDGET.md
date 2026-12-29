@@ -2707,5 +2707,19 @@ prints at 0.75: a fifth less time on the white lids, four types fewer.
 **Not covered.** At 900 px 32 of 140 prints on the dark ground still have no or a wrong type (below 0.80). On white
 lids three hint boxes (0.06, no type) of six went where the print beside them became sure.
 
+### 3.47 Two sure and wrong results in cut scans (U112, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-29. Before = U111 (§3.46), after = this unit.
+
+**A cut card typed by its shape, option on.** The public mosaic scan with 6 to 14 mm cut off one side, 2000 px, true
+tag, TIFF: 36 files. The wrong type on a cut Polaroid 600 (Instax Square at 0.55, in real scans on the Mac 0.80): 8 → 0
+files. The search at an angle knows no size, and a Polaroid 600 without a strip of its frame has an Instax Square's
+shape; the check against the file's resolution left out cards that the file cuts off. Two files keep an Instax Mini at
+0.30 there: a print split by guess, another cause.
+
+**The file as one print.** Two private scans of four Polaroid 600 were Instax Squares at 0.80. Their "picture" has
+opposite sides that differ by 3.7 and 4.6 %. Largest difference in 95 real pictures that are one print: 1.8 % (at 1000 px),
+in 497 made-up ones: 0.14 %, but for one round picture read as a Polaroid 600 (3.2 %). Above 3 % the result is 0.70 at
+most, and it asks for the narrow ground.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

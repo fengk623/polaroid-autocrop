@@ -159,6 +159,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- Sure and wrong results in cut scans (U112, #180): `Detection.ACardTheFileCutsOffIsNoLargerThanItsFilmType` reads
+  `mosaic-0001-right8-2000-tag205` with the option on and wants four Polaroid 600, two of them cut; made-up cards ask
+  when the type changes. `Detection.AFileWhosePictureIsNoRectangleIsNoSurePrint` reads
+  `synthetic-shape-no-rectangle-1000` (a dark shape on white, no print) and allows 0.7 at most.
 - Small JPEG copies without a resolution (U111, #167): `Detection.SmallJpegCopiesAreReadAgainWithAHigherWeakLimit`
   reads three made-up scans at 1080 and 1440 px, quality 75 (`synthetic-polaroid-round-blue-1080-notag`,
   `synthetic-instax-wide-three-1440-notag`, `synthetic-gold-four-1080-notag`) and wants the prints that were lost or

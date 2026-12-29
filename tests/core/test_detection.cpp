@@ -3955,6 +3955,63 @@ TEST(Detection, OnePrintOfTheFilesSizeIsNotReadAgainOnASettledGround) {
     EXPECT_GE(res.items[0].confidence, 0.8);
 }
 
+// U112 (#180): the public mosaic scan with 8 mm cut off at the right, perspective correction on. Both prints
+// there lose a strip of their frame. The search at an angle reads a cut card by its shape, which is an Instax
+// Square's; at the file's resolution, which the two whole prints confirm, it is far too large for one.
+TEST(Detection, ACardTheFileCutsOffIsNoLargerThanItsFilmType) {
+    const DetectionResult res = printsOfSample("mosaic-0001-right8-2000-tag205.jpg", true);
+    ASSERT_EQ(res.items.size(), 4u);
+    size_t cut = 0;
+    for (const DetectedItem& it : res.items) {
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        cut += std::count(it.reasons.begin(), it.reasons.end(), "frame_cut_off");
+    }
+    EXPECT_EQ(cut, 2u);
+
+    const auto card = [](double w, double h, double pictureW, double pictureH, const char* type,
+                         int upright = 0, const char* reason = "frame_cut_off") {
+        DetectedItem it; // in tenths of a mm (254 dpi)
+        const auto rect = [](double x, double y, double rw, double rh) {
+            return Shape::fromQuad(Quad{Vec2{x, y}, {x + rw, y}, {x + rw, y + rh}, {x, y + rh}});
+        };
+        it.outer = rect(0, 0, 10 * w, 10 * h);
+        it.inner = rect(50, 50, 10 * pictureW, 10 * pictureH);
+        it.filmTypeId = type;
+        it.upright = upright;
+        it.reasons = {reason};
+        return it;
+    };
+    const auto typed = [&](DetectedItem it, double dpi = 254) {
+        fk::detail::typeOfACutCard(it, dpi);
+        return it.filmTypeId;
+    };
+    EXPECT_EQ(typed(card(87, 107, 78, 78, "instax_square")), "polaroid_600");
+    EXPECT_EQ(typed(card(107, 87, 78, 78, "instax_square", 1)), "polaroid_600");
+    // what is left of it fits its type; the card is whole; no resolution; no type has such a picture
+    EXPECT_EQ(typed(card(70, 86, 62, 62, "instax_square")), "instax_square");
+    EXPECT_EQ(typed(card(87, 107, 78, 78, "instax_square", 0, "perspective")), "instax_square");
+    EXPECT_EQ(typed(card(87, 107, 78, 78, "instax_square"), 0), "instax_square");
+    EXPECT_EQ(typed(card(87, 107, 70, 70, "instax_square")), "instax_square");
+}
+
+// U112 (#180): two scans of four pale prints were read as one Instax Square of the file's size at 0.80, the
+// dark parts of their pictures as its picture. That "picture" was no rectangle.
+TEST(Detection, AFileWhosePictureIsNoRectangleIsNoSurePrint) {
+    for (const bool perspective : {false, true})
+        for (const DetectedItem& it :
+             printsOfSample("synthetic-shape-no-rectangle-1000.jpg", perspective).items)
+            EXPECT_LE(it.confidence, 0.7);
+
+    const auto picture = [](Quad q) {
+        DetectedItem it;
+        it.inner = Shape::fromQuad(q);
+        return fk::detail::pictureIsARectangle(it);
+    };
+    EXPECT_TRUE(picture(Quad{Vec2{0, 0}, {1000, 0}, {1000, 980}, {0, 1000}})); // 2 %
+    EXPECT_FALSE(picture(Quad{Vec2{0, 0}, {1000, 0}, {1000, 960}, {0, 1000}}));
+    EXPECT_FALSE(picture(Quad{Vec2{0, 0}, {1000, 0}, {1040, 1000}, {0, 1000}}));
+}
+
 // U111 (#167): copies without a resolution of made-up scans, reduced and saved at JPEG quality 75 as
 // messengers do. The ground is black and calm, and with the lowest weak limit the JPEG's marks around the
 // cards counted as pale frames.

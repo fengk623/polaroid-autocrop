@@ -297,6 +297,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Relink: a graded file with a very long version number in its name is skipped instead of stopping the search.
 - Detection speed (#188): a photo with very many small things and a resolution that is far too low (50 cards on a
   table, tagged 96 dpi) is read about five times faster again (6.7 s → 1.2 s), with the same result.
+- Detection (#180): with perspective correction on, a Polaroid 600 that the scan cuts off by a few millimetres is no longer
+  called an Instax Square, and a scan of several pale prints is no longer taken for one print with a high confidence.
 - Detection (#167): small JPEG copies of scans, as chat apps send them, keep their prints: clearly visible prints were
   missing or got the wrong film type at 900 to 2000 pixels.
 - Detection (#180): in a scan with a side cut off that was saved as a JPEG of middle or low quality, whole prints

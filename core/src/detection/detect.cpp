@@ -3302,6 +3302,9 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     // before they are compared: a part of a card must not keep out the reading of the whole one (#154)
     onlyCompletePictures(r.items, info);
     onlyCompletePictures(tilted, info);
+    if (scaleKnown)
+        for (DetectedItem& t : tilted)
+            detail::typeOfACutCard(t, r.dpiUsed);
     std::erase_if(tilted, [&](const DetectedItem& t) { return contradicted(t, r, scaleKnown); });
     for (auto& t : tilted) {
         if (std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
@@ -3619,12 +3622,16 @@ void doubtCutPrintsWithoutAPicture(DetectionResult& r) {
 /// #131: a file that is one print has its type from its shape when its resolution is not known. A white
 /// margin that cannot be told from the paper (1 or 2 levels) makes a Polaroid 600 the shape of an Instax
 /// Square; its picture is then a little small for that type.
+/// (U112, #180: or its picture is no rectangle. Two scans of four Polaroid 600 on a white lid, read as one
+/// print of the file's size, had an Instax Square's margins by chance; opposite sides of the "picture"
+/// differed by 4 and 5 %. In 95 real pictures of one print they differ by 1.8 % at most.)
 void doubtTheShapeOfTheFile(DetectionResult& r) {
     if (r.items.size() != 1 || std::none_of(r.warnings.begin(), r.warnings.end(),
                                             [](const std::string& w) { return w.rfind("dpi_", 0) == 0; }))
         return;
     DetectedItem& it = r.items[0];
-    if (it.confidence <= 0.7 || !gives(it, "print_fills_scan") || detail::pictureOfItsTypesSize(it, 0.05))
+    if (it.confidence <= 0.7 || !gives(it, "print_fills_scan") ||
+        (detail::pictureOfItsTypesSize(it, 0.05) && detail::pictureIsARectangle(it)))
         return;
     it.confidence = 0.7;
     if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
@@ -3774,7 +3781,8 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
             return gives(it, "frame_not_visible") ||
                    (gives(it, "print_fills_scan") &&
                     (gives(it, "inner_asymmetric") || missesAMargin(it, src.info()) ||
-                     !detail::pictureOfItsTypesSize(it) || farFromTheTag)) ||
+                     !detail::pictureOfItsTypesSize(it) || !detail::pictureIsARectangle(it) ||
+                     farFromTheTag)) ||
                    gives(it, "touching_split");
         };
         // (U103: pictures alone are several things. One thing of no film type and nothing else is the scan's

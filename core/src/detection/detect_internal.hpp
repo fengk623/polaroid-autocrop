@@ -224,6 +224,12 @@ Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, 
 constexpr double kPictureSizeOff = 0.08;
 /// Whether both sides of the picture found are within `off` of the film type's (true when there is none).
 bool pictureOfItsTypesSize(const DetectedItem& it, double off = kPictureSizeOff);
+/// U112 (#180): whether opposite sides of the picture found are equally long to `off` (true for a round one).
+bool pictureIsARectangle(const DetectedItem& it, double off = 0.03);
+/// U112 (#180): the film type of a card that runs out of the file (`frame_cut_off`) in a file of a known
+/// resolution. What is left of a card is no larger than its type: where it is, the type whose picture has the
+/// size of the one found (to 6 %) takes its place; without one nothing changes.
+void typeOfACutCard(DetectedItem& it, double dpi);
 
 /// Without a resolution, card sizes of nearly the same shape are told apart by where the picture sits in the
 /// card, once both are measured: another film type whose layout fits clearly better replaces the one found

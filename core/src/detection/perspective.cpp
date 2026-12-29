@@ -1028,6 +1028,40 @@ bool pictureOfItsTypesSize(const DetectedItem& it, double off) {
            std::abs(h * t->heightMm / t->imageHeightMm - 1.0) < off;
 }
 
+bool pictureIsARectangle(const DetectedItem& it, double off) {
+    if (it.inner.kind != ShapeKind::quad) return true;
+    const auto& p = it.inner.quad.p;
+    const auto differ = [](double a, double b) { return std::abs(a - b) / std::max(1.0, std::min(a, b)); };
+    return differ(norm(p[1] - p[0]), norm(p[2] - p[3])) < off &&
+           differ(norm(p[3] - p[0]), norm(p[2] - p[1])) < off;
+}
+
+void typeOfACutCard(DetectedItem& it, double dpi) {
+    if (std::find(it.reasons.begin(), it.reasons.end(), "frame_cut_off") == it.reasons.end() || dpi <= 0 ||
+        it.outer.kind != ShapeKind::quad || it.inner.kind != ShapeKind::quad)
+        return;
+    const auto sizeOf = [&](const Quad& q) {
+        const auto& p = q.p;
+        Vec2 mm{0.5 * (norm(p[1] - p[0]) + norm(p[2] - p[3])), 0.5 * (norm(p[3] - p[0]) + norm(p[2] - p[1]))};
+        if (it.upright % 2 != 0) std::swap(mm.x, mm.y);
+        return mm * (25.4 / dpi);
+    };
+    const Vec2 card = sizeOf(it.outer.quad), picture = sizeOf(it.inner.quad);
+    // how far the picture is from the type's, or more than any type may be when the card is larger than its
+    const auto off = [&](const FilmType& t) {
+        if (t.innerShape != ShapeKind::quad || card.x > 1.05 * t.widthMm || card.y > 1.05 * t.heightMm)
+            return 1.0;
+        return std::max(std::abs(picture.x / t.imageWidthMm - 1.0),
+                        std::abs(picture.y / t.imageHeightMm - 1.0));
+    };
+    const FilmType* now = findFilmType(it.filmTypeId);
+    if (!now || off(*now) < 1.0) return; // what is left of the card fits its type
+    const auto& types = builtinFilmTypes();
+    const auto best = std::min_element(types.begin(), types.end(),
+                                       [&](const FilmType& a, const FilmType& b) { return off(a) < off(b); });
+    if (best != types.end() && off(*best) < 0.06) it.filmTypeId = best->id;
+}
+
 Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, const DetectParams& params,
                          std::vector<DetectedItem>& items, const CancelToken& cancel) {
     const SizeI photo{src.info().width, src.info().height};

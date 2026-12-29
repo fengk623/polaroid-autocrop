@@ -263,6 +263,11 @@ merged; it only decides the `count_mismatch` warning.
   Square whose shape it has; an outline outside its card is not confirmed by the tag, one inside it is a print
   cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
+- **Known size of a cut card** (#180, U112): the search at an angle types a card by its shape and layout. In a file whose
+  resolution a sure print confirms, a card that the file cuts off (`frame_cut_off`) and that is over 5 % larger than
+  its type takes the type whose picture has the size found (to 6 %).
+- **A file as one print needs a rectangle as picture** (#180, U112): when opposite sides of its picture differ by 3 % or
+  more it is 0.7 at most, and it asks for the ground kept in reserve.
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its
