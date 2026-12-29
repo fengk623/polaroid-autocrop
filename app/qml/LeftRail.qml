@@ -301,14 +301,14 @@ Rectangle {
                             text: qsTr("Detect again")
                             iconName: "detect"
                             enabled: App.currentScanId.length > 0
-                            onClicked: cmd.detectAgain(App.currentScanId, methodCombo.currentValue)
+                            onClicked: cmd.detectChosen(methodCombo.currentValue)
                         }
                         FkButton {
                             objectName: "correctPerspectiveButton"
                             visible: App.currentScan.captureSource !== "phone" // there it is a switch, above
                             text: qsTr("Correct perspective")
                             enabled: App.currentScanId.length > 0 && App.currentScan.state !== "detecting"
-                            onClicked: cmd.correctPerspective(App.currentScanId)
+                            onClicked: cmd.correctChosen()
                             ToolTip.visible: hovered; ToolTip.delay: 600
                             ToolTip.text: qsTr("For photos of prints: finds prints at any angle and straightens them for export")
                         }

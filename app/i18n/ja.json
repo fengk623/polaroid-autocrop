@@ -767,6 +767,7 @@
   "Text labels (comma-separated)": "テキストラベル（カンマ区切り）",
   "Text labels belong to the print shown; stars, pick and color apply to all %n selected prints.": "テキストラベルは表示中のプリントにのみ設定されます。星、フラグ、カラーは選択中の %n 枚すべてに適用されます。",
   "That corner would make the outline non-convex.": "その角にすると輪郭が凸形でなくなります。",
+  "The %n selected scan(s) are detected again.": "選択した %n 件のスキャン画像を再検出します。",
   "The JPEG file is cut off or damaged": "JPEG ファイルが途中で切れているか、壊れています",
   "The boundary is not a valid shape": "境界が有効な形状ではありません",
   "The boundary lies outside the scan": "境界がスキャン画像の範囲外にあります",

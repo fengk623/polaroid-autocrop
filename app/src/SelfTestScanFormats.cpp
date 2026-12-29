@@ -13,6 +13,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QUrl>
 
 #include <algorithm>
@@ -675,6 +676,105 @@ void SelfTest::runCaptureSource() {
               made && notes(png).contains(said) && png.value(QStringLiteral("icc")).toString().isEmpty() &&
                   !notes(tif).contains(said),
               QStringLiteral("made %1; PNG: %2; TIFF: %3").arg(made).arg(notes(png), notes(tif)));
+    }
+    // #184, #185: two scans selected; the question of Detect Again, keys behind it, and one step for Undo
+    {
+        const QString second = QDir(dir_).filePath(QStringLiteral("second scan.tif"));
+        QFile::remove(second);
+        app_->newProject();
+        app_->waitIdle(300000);
+        const bool copied = QFile::copy(scan_, second);
+        app_->importScans({QUrl::fromLocalFile(scan_), QUrl::fromLocalFile(second)});
+        settle();
+        app_->setSetting(QStringLiteral("workspace"), QStringLiteral("edit"));
+        app_->selectAllItems();
+        settle();
+        const bool two = copied && app_->project().scans.size() == 2 && app_->selectedScanIds().size() == 2;
+        QObject* ask = window_->findChild<QObject*>(QStringLiteral("redetectConfirm"));
+        auto* commands = window_->property("commands").value<QObject*>();
+        const auto open = [&] { return ask && ask->property("visible").toBool(); };
+        const auto places = [&] {
+            std::vector<fk::Shape> q;
+            for (const auto& sc : app_->project().scans)
+                for (const auto& it : sc.items)
+                    q.push_back(it.outer);
+            return q;
+        };
+        const auto detected = places();
+        const auto excluded = [&] {
+            int n = 0;
+            for (const auto& sc : app_->project().scans)
+                n += static_cast<int>(std::count_if(sc.items.begin(), sc.items.end(),
+                                                    [](const fk::ItemRecord& it) { return it.excluded; }));
+            return n;
+        };
+        app_->toggleExcludedSelection();
+        settle();
+        const int before = excluded();
+        const bool canUndo = app_->canUndo();
+        if (two && commands)
+            QMetaObject::invokeMethod(commands, "detectChosen", Q_ARG(QVariant, QVariant(QString())));
+        settle();
+        const bool asked = open();
+        const QString message = ask ? ask->property("message").toString() : QString();
+        const QString workspace = app_->settings().value(QStringLiteral("workspace")).toString();
+        for (const int k : {Qt::Key_Z, Qt::Key_Y, Qt::Key_A}) {
+            key(k, Qt::ControlModifier, true);
+            key(k, Qt::ControlModifier, false);
+        }
+        for (const int k : {Qt::Key_G, Qt::Key_X}) {
+            key(k, Qt::NoModifier, true, QString(QChar(k)).toLower());
+            key(k, Qt::NoModifier, false);
+        }
+        settle();
+        const bool nothing = open() && before > 0 && canUndo && excluded() == before &&
+                             app_->settings().value(QStringLiteral("workspace")).toString() == workspace;
+        if (ask) QMetaObject::invokeMethod(ask, "close");
+        settle();
+        bool works =
+            true; // with the question gone the same key acts (the Mac's menu is not reached by key())
+        if (app_->platform() != QLatin1String("macos")) {
+            key(Qt::Key_Z, Qt::ControlModifier, true);
+            key(Qt::Key_Z, Qt::ControlModifier, false);
+            settle();
+            works = excluded() == 0;
+            app_->redo();
+            settle();
+        }
+        check(QStringLiteral("#184 no key changes the project behind an open question"),
+              two && asked && nothing && works,
+              QStringLiteral("two scans %1, asked %2, unchanged %3, the key works afterwards %4")
+                  .arg(two)
+                  .arg(asked)
+                  .arg(nothing)
+                  .arg(works));
+        // both scans are detected again, and one Undo takes both back
+        for (const auto& sc : app_->project().scans)
+            for (const auto& it : sc.items)
+                const_cast<fk::ItemRecord&>(it).outer =
+                    fk::Shape::fromQuad(fk::rectQuad(30, 30, 200, 240)); // not where a print is
+        const auto moved = places();
+        int started = 0;
+        app_->detectScans(app_->selectedScanIds());
+        settle();
+        while (!app_->redetectReview().isEmpty() && started++ < 4) {
+            app_->resolveRedetection(app_->redetectReview().value(QStringLiteral("scanId")).toString(),
+                                     QStringLiteral("remove"));
+            settle();
+        }
+        const auto after = places();
+        app_->undo();
+        settle();
+        const auto back = places();
+        check(QStringLiteral("#185 Detect Again takes all selected scans, as one undo step"),
+              message.contains(QLatin1Char('2')) && after.size() == detected.size() && !(after == moved) &&
+                  back == moved,
+              QStringLiteral("'%1'; %2 prints, %3 after it, %4 after one Undo, back %5")
+                  .arg(message)
+                  .arg(detected.size())
+                  .arg(after.size())
+                  .arg(back.size())
+                  .arg(back == moved));
     }
     app_->newProject();
     app_->waitIdle(300000);

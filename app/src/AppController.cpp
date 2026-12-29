@@ -3316,15 +3316,19 @@ QString AppController::dataLossText(const fk::ItemDataSummary& d) const {
 }
 
 QVariantMap AppController::scanDataInfo(const QString& scanId) const {
+    return scansDataInfo(scanId.isEmpty() ? QStringList() : QStringList{scanId});
+}
+
+QVariantMap AppController::scansDataInfo(const QStringList& scanIds) const {
     fk::ItemDataSummary d;
     int scans = 0, withPrints = 0;
     QString name;
     for (const auto& s : project_.scans) {
-        if (!scanId.isEmpty() && toQ(s.scanId) != scanId) continue;
+        if (!scanIds.isEmpty() && !scanIds.contains(toQ(s.scanId))) continue;
         ++scans;
         if (!s.items.empty()) ++withPrints;
         d += fk::summarizeItemData(s.items);
-        if (!scanId.isEmpty()) name = QFileInfo(toQ(s.path)).fileName();
+        if (scanIds.size() == 1) name = QFileInfo(toQ(s.path)).fileName();
     }
     return {{"name", name},
             {"scans", scans},
@@ -3561,11 +3565,24 @@ void AppController::setScanCount(const QString& scanId, bool autoCount, int expe
 
 void AppController::detectAllScans(const QString& templateName, bool replaceManual) {
     if (!canEdit()) return;
-    std::vector<std::string> ids;
+    QStringList ids;
     for (const auto& s : project_.scans)
-        ids.push_back(s.scanId);
-    for (const auto& id : ids)
-        detectScan(toQ(id), templateName, replaceManual);
+        ids << toQ(s.scanId);
+    detectScans(ids, templateName, replaceManual);
+}
+
+void AppController::detectScans(const QStringList& scanIds, const QString& templateName, bool replaceManual) {
+    if (!canEdit()) return;
+    const OneUndoStep step(*this);
+    for (const QString& id : scanIds)
+        detectScan(id, templateName, replaceManual);
+}
+
+void AppController::correctPerspectives(const QStringList& scanIds) {
+    if (!canEdit()) return;
+    const OneUndoStep step(*this);
+    for (const QString& id : scanIds)
+        correctPerspective(id);
 }
 
 // ---- selection

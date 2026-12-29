@@ -144,6 +144,7 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with 1 and 3: bit for bit the one reader's, and as many further readers opened as workers asked for).
 - Damaged color profile (#182): `Color.FromIccRefusesDamagedTables`; self-test `scanformats` "#182 a JPEG with a
   damaged color profile is opened once and shown" (import, and opening the saved project again).
+- No key acts behind an open question (#184), Detect Again on several scans is one undo step (#185): self-test `source`.
 - Undo just after a run without a change (#176): self-test `perspective`; Cancel of a new source (#171): `source`;
   recovery beside a running copy (FK-008): the full self-test.
 - What lies in the picture of a card cut by the photo (U105, #144):

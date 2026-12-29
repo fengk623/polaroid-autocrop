@@ -25,11 +25,12 @@ ApplicationWindow {
     // UX-05/06 (U019): "library" (home page) or "edit" (the canvas); remembered between sessions
     readonly property string workspace: App.settings.workspace === "library" ? "library" : "edit"
     // single-key editing shortcuts only act where their canvas is shown
-    readonly property bool editKeys: !typing && workspace === "edit"
+    // (#184: and not behind an open dialog, whose question they would answer with another change)
+    readonly property bool editKeys: !typing && !modalOpen && workspace === "edit"
     // U020: inside a library the Library workspace shows its prints; "All Libraries" goes back to the home page
     property bool homeShown: false
     readonly property bool showHome: !App.isLibrary || homeShown
-    readonly property bool libraryKeys: !typing && workspace === "library" && !showHome
+    readonly property bool libraryKeys: !typing && !modalOpen && workspace === "library" && !showHome
     // M1: the canvas takes the keys when Edit Photos is shown (the hidden library grid kept them: arrows changed
     // the print, Space did not pan); the library view takes them back when it is shown (LibraryView)
     onWorkspaceChanged: if (workspace === "edit") Qt.callLater(() => canvasArea.canvas.forceActiveFocus())
@@ -111,8 +112,23 @@ ApplicationWindow {
             if (info.prints > 0) redetectConfirm.ask({ scan: scanId, tmpl: tmpl || "", all: false, info: info })
             else App.detectScan(scanId, tmpl || "", false)
         }
+        // #185: the menu and the rail take the same scans as the photo source: all the selected ones
+        function chosenScans() {
+            return win.workspace === "library" && !win.showHome ? App.libraryScanIds(win.rateScope) : App.selectedScanIds()
+        }
+        function detectChosen(tmpl) {
+            const ids = chosenScans()
+            if (ids.length < 2) { detectAgain(ids.length ? ids[0] : App.currentScanId, tmpl); return }
+            const info = App.scansDataInfo(ids)
+            if (info.prints > 0) redetectConfirm.ask({ scan: "", scans: ids, tmpl: tmpl || "", all: false, info: info })
+            else App.detectScans(ids, tmpl || "", false)
+        }
         // one click: no question first (prints found again keep everything; ones that are not are asked about)
         function correctPerspective(scanId) { App.correctPerspective(scanId) }
+        function correctChosen() {
+            const ids = chosenScans()
+            App.correctPerspectives(ids.length ? ids : [App.currentScanId])
+        }
         function detectAll(tmpl) { redetectConfirm.ask({ scan: "", tmpl: tmpl || "", all: true, info: App.scanDataInfo("") }) }
         // F17 H4: removing a scan asks first and says what goes with it (refused read-only)
         function removeScan(scanId) {
@@ -223,7 +239,7 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Left"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(-1) }
     Shortcut { sequence: "Shift+Right"; enabled: win.editKeys && !canvasArea.canvas.handleActive; onActivated: App.stepScan(1) }
     // U036: not with a dialog open — Esc is its Cancel (window shortcuts are not blocked by Qt's modal popups)
-    Shortcut { sequence: "Escape"; enabled: win.editKeys && !win.modalOpen && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
+    Shortcut { sequence: "Escape"; enabled: win.editKeys && !(activeFocusItem && activeFocusItem.takesEscape === true); onActivated: canvasArea.canvas.tool = "select" }
     // F17 A22 (U036, spec §4.17): Tab hides / shows both side rails, Shift+Tab the rails and the filmstrip — only
     // while the canvas, the library grid or single view, or the filmstrip has the keyboard focus; anywhere else
     // (rails, dialogs, fields) Tab keeps moving the focus (accessibility)
@@ -258,13 +274,13 @@ ApplicationWindow {
     Shortcut { sequence: "Tab"; enabled: win.panelKeys; onActivated: win.workspace === "library" ? cmd.toggleLibraryRails() : cmd.toggleRails() }
     Shortcut { sequence: "Shift+Tab"; enabled: win.panelKeys; onActivated: win.workspace === "library" ? cmd.toggleLibraryRails() : cmd.toggleAll() }
     // UX-05/06 (U019): G = Library, D = Edit Photos (as in Lightroom)
-    Shortcut { sequence: "G"; enabled: !win.typing; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
-    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: App.setSetting("workspace", "edit") }
+    Shortcut { sequence: "G"; enabled: !win.typing && !win.modalOpen; onActivated: { App.setSetting("workspace", "library"); if (App.isLibrary) App.setLibraryView("mode", "grid") } }
+    Shortcut { sequence: "D"; enabled: !win.typing && !win.modalOpen; onActivated: App.setSetting("workspace", "edit") }
     // U020: in the library — E one at a time, 0–5 stars, 6–9 colour labels, P / X / U pick, reject, unflag.
     // F17 U033 (A11–A13): in the grid a key applies to every selected print, in the single view only to the print
     // shown; Shift + the same key applies and moves to the next one — also in Edit Photos, to the current print
     // (there the plain digits stay the canvas views and X excludes). A HUD on the image confirms each key.
-    Shortcut { sequence: "E"; enabled: !win.typing && App.isLibrary; onActivated: { App.setSetting("workspace", "library"); win.homeShown = false; App.setLibraryView("mode", "single") } }
+    Shortcut { sequence: "E"; enabled: !win.typing && !win.modalOpen && App.isLibrary; onActivated: { App.setSetting("workspace", "library"); win.homeShown = false; App.setLibraryView("mode", "single") } }
     readonly property string rateScope: workspace === "edit" ? "edit" : (App.libraryView.mode === "single" ? "current" : "selection")
     readonly property bool rateShiftKeys: libraryKeys || (editKeys && App.currentItemId.length > 0)
     function rateKey(values, advance) {
@@ -325,9 +341,9 @@ ApplicationWindow {
         return canvasArea.canvas.switchBoundary()
     }
     // modifier shortcuts are owned by the menu bar (native on macOS); these cover non-macOS
-    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; enabled: !win.isMac; onActivated: canvasArea.canvas.zoomStep(1) }
-    Shortcut { sequence: StandardKey.ZoomOut; enabled: !win.isMac; onActivated: canvasArea.canvas.zoomStep(-1) }
-    Shortcut { sequence: "Ctrl+Y"; enabled: !win.isMac && App.canRedo; onActivated: App.redo() }
+    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; enabled: !win.isMac && !win.modalOpen; onActivated: canvasArea.canvas.zoomStep(1) }
+    Shortcut { sequence: StandardKey.ZoomOut; enabled: !win.isMac && !win.modalOpen; onActivated: canvasArea.canvas.zoomStep(-1) }
+    Shortcut { sequence: "Ctrl+Y"; enabled: !win.isMac && !win.modalOpen && App.canRedo; onActivated: App.redo() }
 
     // ---------------------------------------------------------------- menus
     Loader {
@@ -637,6 +653,9 @@ ApplicationWindow {
             : (pending.all
                ? qsTr("All %n scan(s) of the project are detected again.", "", info.scans || 0) + " "
                  + qsTr("Prints found again keep their ratings, labels, exports and relinks; their detected boundaries are replaced.")
+               : pending.scans
+               ? qsTr("The %n selected scan(s) are detected again.", "", info.scans || 0) + " "
+                 + qsTr("Prints found again keep their ratings, labels, exports and relinks; their detected boundaries are replaced.")
                : qsTr("“%1” is detected again.").arg(info.name) + " "
                  + qsTr("Its %n print(s) keep their ratings, labels, exports and relinks when they are found again; their detected boundaries are replaced.", "", info.prints || 0))
               + " " + qsTr("If a print is not found again, you are asked before it is removed.")
@@ -668,6 +687,7 @@ ApplicationWindow {
                     const replace = replaceManualCheck.visible && replaceManualCheck.checked
                     redetectConfirm.close()
                     if (p.all) App.detectAllScans(p.tmpl, replace)
+                    else if (p.scans) App.detectScans(p.scans, p.tmpl, replace)
                     else App.detectScan(p.scan, p.tmpl, replace)
                 }
             }

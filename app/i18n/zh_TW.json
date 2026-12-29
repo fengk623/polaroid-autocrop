@@ -767,6 +767,7 @@
   "Text labels (comma-separated)": "文字標籤（以逗號分隔）",
   "Text labels belong to the print shown; stars, pick and color apply to all %n selected prints.": "文字標籤只屬於目前顯示的相片；星級、旗標和色彩標籤會套用到所選的 %n 張相片。",
   "That corner would make the outline non-convex.": "這個角點會使輪廓變成非凸形。",
+  "The %n selected scan(s) are detected again.": "所選的 %n 個掃描檔將重新偵測。",
   "The JPEG file is cut off or damaged": "JPEG 檔案不完整或已損毀",
   "The boundary is not a valid shape": "邊界不是有效的形狀",
   "The boundary lies outside the scan": "邊界超出掃描檔範圍",

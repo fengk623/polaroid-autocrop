@@ -110,8 +110,8 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Snap Outer to Edges"); onTriggered: App.snapOuter(App.currentItemId) }
         P.MenuItem { enabled: bar.idle; text: qsTr("Reset to Detected"); onTriggered: App.resetToDetected(App.currentItemId) }
         P.MenuSeparator {}
-        P.MenuItem { text: qsTr("Detect Again"); enabled: bar.idle && (App.currentScanId.length > 0); onTriggered: cmd.detectAgain(App.currentScanId, "") }
-        P.MenuItem { text: qsTr("Correct Perspective"); enabled: bar.idle && (App.currentScanId.length > 0); onTriggered: cmd.correctPerspective(App.currentScanId) }
+        P.MenuItem { text: qsTr("Detect Again"); enabled: bar.idle && (App.currentScanId.length > 0); onTriggered: cmd.detectChosen("") }
+        P.MenuItem { text: qsTr("Correct Perspective"); enabled: bar.idle && (App.currentScanId.length > 0); onTriggered: cmd.correctChosen() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Show Scan in Finder"); shortcut: "Ctrl+Alt+R"; onTriggered: App.revealInFileManager(App.currentScan.path) }
     }
     P.Menu {

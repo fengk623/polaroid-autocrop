@@ -256,7 +256,12 @@ class AppController : public QObject {
     /// `replaceManual`; prints not found again are removed only after resolveRedetection.
     Q_INVOKABLE void detectScan(const QString& scanId, const QString& templateName = {},
                                 bool replaceManual = false);
-    /// Every scan of the project.
+    /// The same for several scans: {name (empty), scans, …} of all of them together.
+    Q_INVOKABLE QVariantMap scansDataInfo(const QStringList& scanIds) const;
+    /// Several scans, as one undo step (#185).
+    Q_INVOKABLE void detectScans(const QStringList& scanIds, const QString& templateName = {},
+                                 bool replaceManual = false);
+    /// Every scan of the project, as one undo step.
     Q_INVOKABLE void detectAllScans(const QString& templateName = {}, bool replaceManual = false);
     /// F17 H2: the answer to redetectReview: "remove" (apply, the prints not found again are removed),
     /// "keep" (apply, they stay) or "cancel" (the scan keeps its prints as they were).
@@ -310,6 +315,8 @@ class AppController : public QObject {
     /// One click for a photo of prints: detects the scan's prints at any angle and corrects the perspective
     /// of those photographed at one, whatever the "autoPerspective" setting.
     Q_INVOKABLE void correctPerspective(const QString& scanId);
+    /// Several scans, as one undo step (#185).
+    Q_INVOKABLE void correctPerspectives(const QStringList& scanIds);
     Q_INVOKABLE void setPerspective(const QString& itemId, bool corrected);
     /// RFC-0019: where the files come from ("" not set, "scan", "copy", "phone"). To or from "phone" detects
     /// them again.
