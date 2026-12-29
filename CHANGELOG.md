@@ -291,6 +291,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Saving: a color profile or file whose name is no valid text no longer keeps a project from being saved, and a
   full disk no longer costs the earlier backup copy.
 - Relink: a graded file with a very long version number in its name is skipped instead of stopping the search.
+- Detection (#183): with Correct Perspective off, the dark half of a picture could come out as a small print of
+  its own (an Instax Mini in a Polaroid 600). When the whole print lies straight on, it is found instead. The
+  box that marks a picture whose frame cannot be seen no longer reaches outside the scan.
 - Correct Perspective (#144): a print whose picture runs out of the photo by a corner no longer gets a box, as
   other prints with a cut picture.
 - Detection (#180): in a small scan without a usable resolution whose border cuts off a print, two whole

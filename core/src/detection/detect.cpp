@@ -3219,6 +3219,26 @@ void dropPartsOfCutCards(std::vector<DetectedItem>& items, const ImageInfo& info
     std::erase_if(items, isPart);
 }
 
+/// The messages about the count speak of the prints there are now.
+void countAgain(DetectionResult& r, const DetectParams& params) {
+    auto& w = r.warnings;
+    w.erase(std::remove_if(w.begin(), w.end(),
+                           [](const std::string& x) {
+                               return x == "no_prints_found" || x.rfind("count_mismatch", 0) == 0;
+                           }),
+            w.end());
+    const int n = static_cast<int>(r.items.size());
+    const bool off = params.expectedCount > 0 && n != params.expectedCount;
+    for (auto& it : r.items) {
+        std::erase(it.reasons, "count_mismatch");
+        if (off) it.reasons.push_back("count_mismatch");
+    }
+    if (off)
+        w.push_back("count_mismatch: found " + std::to_string(n) + ", expected " +
+                    std::to_string(params.expectedCount));
+    if (n == 0) w.emplace_back("no_prints_found"); // #154
+}
+
 /// The prints found at an angle take the place of whatever the search for rectangles made of them.
 void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
                      const ImageInfo& info) {
@@ -3281,23 +3301,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
         r.items.resize(most);
     }
     orderReading(r.items);
-    // the messages about the count speak of the prints there are now
-    auto& w = r.warnings;
-    w.erase(std::remove_if(w.begin(), w.end(),
-                           [](const std::string& x) {
-                               return x == "no_prints_found" || x.rfind("count_mismatch", 0) == 0;
-                           }),
-            w.end());
-    const int n = static_cast<int>(r.items.size());
-    const bool off = params.expectedCount > 0 && n != params.expectedCount;
-    for (auto& it : r.items) {
-        std::erase(it.reasons, "count_mismatch");
-        if (off) it.reasons.push_back("count_mismatch");
-    }
-    if (off)
-        w.push_back("count_mismatch: found " + std::to_string(n) + ", expected " +
-                    std::to_string(params.expectedCount));
-    if (n == 0) w.emplace_back("no_prints_found"); // #154
+    countAgain(r, params);
 }
 } // namespace
 
@@ -3808,7 +3812,81 @@ Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, 
     params = low;
     return other;
 }
+/// #183: a thing of a film type whose picture was only placed, in a file without a trusted resolution: its
+/// type and the resolution rest on its outline alone, and the dark half of a picture has a card's shape too.
+/// (One that the scan's border cuts keeps its box: nothing here says what it is.)
+bool mayBePartOfAPicture(const DetectedItem& it) {
+    return !it.filmTypeId.empty() && it.confidence < 0.6 && it.outer.kind == ShapeKind::quad &&
+           gives(it, "inner_prior_fallback") && !gives(it, "frame_not_visible") &&
+           !gives(it, "touches_scan_edge") && !gives(it, "print_fills_scan");
+}
 } // namespace
+
+namespace detail {
+bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards) {
+    // (not one at an angle: that correction was not asked for, and without that card's box its place would be
+    // empty: a whole print split by guess, whose halves are the only hint of it)
+    std::vector<const DetectedItem*> whole;
+    for (const DetectedItem& c : cards)
+        if (c.confidence >= 0.6 && !gives(c, "perspective") && !c.filmTypeId.empty() &&
+            c.outer.kind == ShapeKind::quad && c.inner.kind == ShapeKind::quad &&
+            !gives(c, "inner_prior_fallback") && !gives(c, "inner_circle_prior") &&
+            !gives(c, "inner_asymmetric") && !gives(c, "refine_residual") &&
+            !holdsSeveralPrints(c, items, 0.3))
+            whole.push_back(&c);
+    const auto partOf = [&](const DetectedItem& it, const DetectedItem& card) {
+        return mayBePartOfAPicture(it) && contains(card.inner, centroid(it.outer)) &&
+               area(it.outer) < 0.85 * area(card.outer);
+    };
+    const size_t before = items.size();
+    std::erase_if(items, [&](const DetectedItem& it) {
+        return std::any_of(whole.begin(), whole.end(), [&](const DetectedItem* c) { return partOf(it, *c); });
+    });
+    if (items.size() == before) return false;
+    for (const DetectedItem* c : whole) {
+        const auto overlaps = [&](const DetectedItem& it) {
+            return contains(c->outer, centroid(it.outer)) || contains(it.outer, centroid(c->outer));
+        };
+        if (std::any_of(items.begin(), items.end(),
+                        [&](const DetectedItem& it) { return overlaps(it) && it.confidence >= 0.6; }))
+            continue;
+        std::erase_if(items, overlaps);
+        items.push_back(*c);
+    }
+    return true;
+}
+void keepHintsInsideTheScan(std::vector<DetectedItem>& items, SizeI scan) {
+    const double w = static_cast<double>(scan.w), h = static_cast<double>(scan.h);
+    for (DetectedItem& it : items) {
+        if (!gives(it, "frame_not_visible") || it.outer.kind != ShapeKind::quad) continue;
+        const std::array<Line, 4> border{Line{{0, 0}, {1, 0}}, Line{{w, 0}, {0, 1}}, Line{{w, h}, {-1, 0}},
+                                         Line{{0, h}, {0, -1}}};
+        const auto past = [&](size_t s, Vec2 p) { // beyond border s (top, right, bottom, left)
+            return s == 0 ? p.y < 0 : s == 1 ? p.x > w : s == 2 ? p.y > h : p.x < 0;
+        };
+        Quad q = it.outer.quad;
+        std::array<Line, 4> sides;
+        for (size_t s = 0; s < 4; ++s)
+            sides[s] = Line{q.p[s], normalized(q.p[(s + 1) % 4] - q.p[s])};
+        // (a side that becomes the border can move the end of the next one past another border)
+        std::array<bool, 4> cut{};
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t s = 0; s < 4; ++s)
+                if (!cut[s] && (past(s, q.p[s]) || past(s, q.p[(s + 1) % 4]))) {
+                    sides[s] = border[s];
+                    cut[s] = more = true;
+                }
+            for (size_t s = 0; more && s < 4; ++s)
+                if (const auto c = intersect(sides[(s + 3) % 4], sides[s])) q.p[s] = *c;
+        }
+        if (std::none_of(cut.begin(), cut.end(), [](bool c) { return c; })) continue;
+        for (Vec2& p : q.p)
+            p = {std::clamp(p.x, 0.0, w), std::clamp(p.y, 0.0, h)};
+        if (isValid(Shape::fromQuad(q))) it.outer = Shape::fromQuad(q);
+    }
+}
+} // namespace detail
 
 Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
                                      const CancelToken& cancel, const ProgressFn& progress) {
@@ -3891,6 +3969,21 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
                 FK_TRY(detail::readPicturesAgain(src, *ground.lab, seen.scale, params, again, cancel));
             }
             takeMissingMargins(*r, again, src.info());
+            if (!dpiTagTrusted(src.info()) &&
+                std::any_of(r->items.begin(), r->items.end(), mayBePartOfAPicture)) {
+                auto cards = atAnyAngle(seen, ground);
+                if (!cards) return cards.error();
+                onlyCompletePictures(*cards, src.info());
+                if (detail::replacePartsOfPictures(r->items, *cards)) {
+                    const SizeI scan{src.info().width, src.info().height};
+                    for (DetectedItem& it : r->items)
+                        detail::typeByLayout(it, scan);
+                    detail::oneTypeForOneSize(r->items, scan);
+                    orderReading(r->items);
+                    countAgain(*r, params);
+                }
+            }
+            detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
         }
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
