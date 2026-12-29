@@ -2614,5 +2614,51 @@ and took none. `readTheGround` returns the first reading in that case. The items
 **Not covered.** Without a tag nothing is found in that file, which is what the reserve is for, so its three readings
 stay (about 1 s here, 0.5 s on the laptop). Seed: rule off, red.
 
+### 3.45 Pale paper taken for ground in JPEG copies of a cut scan (U110, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-29. Before = 1520a5c (U109), after = this unit on c58182c, which has the
+same detection.
+
+The public mosaic scan (`img0001-mosaic`, four Polaroid 600 on a white lid) with 20 to 60 mm cut off at the bottom, two
+prints whole, at 1000 to 8000 px without a tag. Whole prints returned as Polaroid 600 at 0.6 or more:
+
+| JPEG quality | Copies | Before | After |
+|---|---|---|---|
+| 40 | 30 | 60 of 60 | 60 |
+| 50 | 19 | 16 of 38 | 38 |
+| 55 | 39 | 55 of 78 | 78 |
+| 70 | 19 | 25 of 38 | 38 |
+| 75 | 30 | 58 of 60 | 60 |
+| 90 | 10 | 20 of 20 | 20 |
+
+The uncut scan is right at every quality from 50 to 90, before and after (its narrow fit is calm).
+
+**Why.** The surface is fitted to the pixels within 6 (ΔE) of it, starting from the median colour along the border,
+in two rounds. The lid runs from 238 to 246 in grey and the paper is 6 to 8 from it, so the first rounds hold both.
+In `b40_3000_q70` the noise was 1.40 after two rounds (weak limit 6.4: parts of the paper count as ground) and is 0.61
+with the range at 5 and four rounds (weak limit 3.6). More rounds at 6 end at 0.6 in some files and at 2.1 in others.
+
+| Whole prints in 192 cuts of the public scan (278) | Before | After |
+|---|---|---|
+| option off: right (type, corners within 1.5 mm) | 245 | 250 |
+| lost | 5 | 1 |
+| wrong or no type below 0.8 | 2 | 0 |
+| box off | 26 | 27 |
+| option on: right / lost / box off | 271 / 1 / 6 | 270 / 0 / 8 |
+
+With the option off 27 of these files differ and 0 of the 4811 others; with it on 27 and 0 of 2496.
+
+**Time** (`secondsDetect`, better of two, idle): 12 of the copies above 35.3 → 39.8 s (not looked into),
+24 of the 1000 px cuts 15.6 → 12.5 s, six phone photos 6.4 → 6.8 s, 20 patterned scans 9.4 → 9.2 s,
+14 plain scans 4.1 → 3.9 s.
+
+**Tried first and dropped.** The new fit started from the first one instead of the border's colour: 5 of 19 copies of
+quality 50 stayed wrong. The new ground used for the first reading, or asked for by one sure print of the file's size:
+a made-up Instax Wide with a black margin was cut in two (0.80 → two halves at 0.30).
+
+**Not covered.** One cut (`L040_1000`, 106 dpi) has a print whose box goes from 0.8 to 1.6 mm off: the outline's
+bottom side has two edges to choose from near that resolution (known since U102). One whole print of the 278 stays lost
+with the option off. Seeds: no second fit, two rounds, range 6, the two other classes of ground, one untyped
+thing asks, one print of the file's size asks: 7, all red.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

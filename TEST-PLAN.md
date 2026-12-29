@@ -159,6 +159,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- Pale paper on a white lid in a JPEG (U110, #180): `Detection.PalePaperOnAWhiteLidInAJpegOfMiddleQualityIsNoGround`
+  reads three cuts of the public mosaic scan (`mosaic-0001-bottom20-1600-q50`, `-bottom25-1200-q70`,
+  `-bottom50-2000-q75`) and wants the two whole prints as Polaroid 600 at 0.8 or more, their corners within 6 px of
+  those of a copy of quality 95. `Detection.OnePrintOfTheFilesSizeIsNotReadAgainOnASettledGround` counts one
+  reading for a made-up Instax Wide with a black margin.
 - More things than prints (U109, #188): `Detection.MoreThingsThanPrintsDoNotAskForTheNarrowGround` reads
   `table-50-cards-tag36` (a made-up photo of 50 cards whose pictures are coarse colour fields) and counts two
   readings, one of the file's proxy and one of the smoothed one, without the three of the narrow ground each.

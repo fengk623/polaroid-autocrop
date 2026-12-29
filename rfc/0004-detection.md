@@ -263,6 +263,12 @@ merged; it only decides the `count_mismatch` warning.
   Square whose shape it has; an outline outside its card is not confirmed by the tag, one inside it is a print
   cropped inside its frame). A
   print that fills its file is round only when 35 % of the points of its picture's edge lie on the circle.
+- **Pale paper on a white lid in a JPEG** (#180, U110): the paper can be only 6 to 8 (ΔE) from the lid, and the narrow
+  fit (pixels within 6 of the surface, two rounds) can stop halfway between the two. When it shows no calm ground
+  (noise 1 to 3), the fit is made again with the range at 5 and four rounds. The result takes its place only when it
+  is calm and at most 0.75 as noisy. Such a ground is kept in reserve (see below): the wide fit is read first, and
+  the same marks ask for the narrow one as on a calm ground, except for one thing alone that has no film type or
+  is one print of the file's size.
 - **Pale prints cut off along the border** (#177, #180): when the narrow fit is not a calm ground, but less noisy
   than the wide one (noise below 3), it is kept in reserve. When the wide fit shows no print, a picture without
   its frame, one print of the file's size with its picture off its place, or leaves something out, the narrow one is read with the weak limit at 1, 1.2 and 1.4 times its

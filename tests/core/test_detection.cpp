@@ -3903,6 +3903,55 @@ TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
     EXPECT_LT(res->items[0].confidence, 0.5);
 }
 
+// U110: cuts of a real scan of four Polaroid 600 cards on a scanner's white lid, saved as JPEGs of middle
+// quality. The pale paper is only 6 to 8 (ΔE) from the lid, and the model of the ground stopped halfway
+// between the two: paper counted as ground, and whole prints came out as things of no type at 0.06 to 0.40,
+// or were missing.
+TEST(Detection, PalePaperOnAWhiteLidInAJpegOfMiddleQualityIsNoGround) {
+    struct Case {
+        const char* name;
+        Vec2 left[4], right[4]; // the two whole prints' corners, as in a copy of quality 90
+    };
+    const Case cases[] = {
+        // this one needs more than two rounds of the fit
+        {"mosaic-0001-bottom20-1600-q50.jpg",
+         {{54, 85}, {693, 62}, {719, 829}, {80, 851}},
+         {{766, 48}, {1401, 32}, {1422, 798}, {785, 818}}},
+        {"mosaic-0001-bottom25-1200-q70.jpg",
+         {{41, 65}, {532, 47}, {552, 636}, {61, 653}},
+         {{586, 37}, {1077, 23}, {1093, 612}, {601, 628}}},
+        // only this one shows that a ground which had to settle asks for the reserve as a calm one does
+        {"mosaic-0001-bottom50-2000-q75.jpg",
+         {{78, 125}, {959, 92}, {994, 1148}, {112, 1178}},
+         {{1062, 74}, {1940, 41}, {1968, 1104}, {1088, 1132}}},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        const DetectionResult res = printsOfSample(c.name);
+        for (const Vec2(*want)[4] : {&c.left, &c.right}) {
+            const auto found = std::find_if(res.items.begin(), res.items.end(), [&](const DetectedItem& it) {
+                for (int k = 0; k < 4; ++k)
+                    if (norm(it.outer.quad.p[k] - (*want)[k]) > 6) return false;
+                return true;
+            });
+            ASSERT_NE(found, res.items.end());
+            EXPECT_EQ(found->filmTypeId, "polaroid_600");
+            EXPECT_GE(found->confidence, 0.8);
+        }
+    }
+}
+
+// U110: one made-up Instax Wide with a thin black margin and a black picture, read as one sure print of the
+// file's size. It does not ask for the narrow ground, although that is found now.
+TEST(Detection, OnePrintOfTheFilesSizeIsNotReadAgainOnASettledGround) {
+    const detail::GroundWork before = detail::groundWork();
+    const DetectionResult res = printsOfSample("synthetic-instax-wide-black-margin-1400.jpg");
+    EXPECT_EQ(detail::groundWork().stages - before.stages, 1u);
+    ASSERT_EQ(res.items.size(), 1u);
+    EXPECT_EQ(res.items[0].filmTypeId, "instax_wide");
+    EXPECT_GE(res.items[0].confidence, 0.8);
+}
+
 // U109 (#188): a made-up photo of 50 cards on wood (their pictures are coarse colour fields), tagged far too
 // low: more things than a scan can hold prints. The narrow ground was read three times more, for nothing:
 // four to five times the time.

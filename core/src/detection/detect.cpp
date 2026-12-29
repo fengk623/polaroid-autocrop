@@ -235,8 +235,9 @@ struct Background {
 };
 
 /// `maxGate`: pixels that differ by more (ΔE) from the model so far are not ground, however noisy the ground
-/// is.
-Background modelBackground(const LabImage& lab, double maxGate = std::numeric_limits<double>::max()) {
+/// is. `rounds`: how often the pixels are chosen anew and the surface is fitted to them.
+Background modelBackground(const LabImage& lab, double maxGate = std::numeric_limits<double>::max(),
+                           int rounds = 2) {
     Background bg;
     bg.w = lab.w;
     bg.h = lab.h;
@@ -261,8 +262,8 @@ Background modelBackground(const LabImage& lab, double maxGate = std::numeric_li
     double sigma = std::max(0.5, cv::madSigma(d0, cv::median(d0)));
     for (int c = 0; c < 3; ++c)
         bg.poly[c] = {med[c], 0, 0, 0, 0, 0};
-    // Two iterations: classify background against the current model, refit the quadratic surface.
-    for (int iter = 0; iter < 2; ++iter) {
+    // Classify background against the current model, refit the quadratic surface.
+    for (int iter = 0; iter < rounds; ++iter) {
         const double gate = std::min(std::max(3.0 * sigma + 3.0, 6.0), maxGate);
         // U096: the three surfaces are fitted from sums made as the pixels go by (cv::Poly2Fit3), not from
         // three lists of them
@@ -2046,7 +2047,8 @@ double elapsed(std::chrono::steady_clock::time_point t0) {
 namespace {
 /// How the ground was read: only one way, or the narrower of two ways, which may be the wrong one, or the
 /// wider one because much of the file's border stands out from the narrower (`wideForTheBorder`).
-enum class Ground { plain, narrow, narrowUnclear, wideForTheBorder, wideWithReserve };
+/// U110: `wideSettled` is `wideForTheBorder` whose narrower range was calm only after more rounds.
+enum class Ground { plain, narrow, narrowUnclear, wideForTheBorder, wideWithReserve, wideSettled };
 /// The part of stage A that does not depend on the resolution (#95: computed once for every guess).
 enum class OneGround { no, unclear, yes }; ///< see isTheWholeGround
 /// U100: what stage A makes of a proxy however its ground is read: the Lab image, the ground's two models
@@ -2060,6 +2062,7 @@ struct ProxyGround {
     std::shared_ptr<const LabImage> lab;
     std::optional<Background> wide, strict; ///< modelBackground(lab) and modelBackground(lab, 6.0)
     std::optional<OneGround> one;           ///< isTheWholeGround(lab, *strict)
+    bool settled = false;                   ///< U110: `strict` shows a calm ground only since it was settled
 };
 struct StageA {
     std::shared_ptr<const LabImage> lab; ///< U100: shared with the other readings of its proxy
@@ -3714,7 +3717,8 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
     Ground ground = Ground::plain;
     auto r = detectUpright(src, proxy, params, cancel, progress, &ground, seen);
     if (!r || params.tmpl || ground == Ground::plain) return r;
-    if (ground == Ground::wideForTheBorder || ground == Ground::wideWithReserve) {
+    if (ground == Ground::wideForTheBorder || ground == Ground::wideWithReserve ||
+        ground == Ground::wideSettled) {
         // #177: what stands out along the border may be prints that the file cuts off, not a second ground:
         // tried when the wide reading shows none, an unsure one, leaves things out, or gives the whole file
         // as one print
@@ -3752,8 +3756,12 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
         const bool picturesAlone =
             r->items.size() >= 2 && std::all_of(r->items.begin(), r->items.end(),
                                                 [](const DetectedItem& it) { return it.filmTypeId.empty(); });
-        if (ground == Ground::wideWithReserve && !r->items.empty() && !leavesThingsOut(*r) &&
-            !picturesAlone && std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
+        // (U110: a ground that had to settle first asks as a calm one does, except for one thing alone that
+        // has no film type or is the whole file.)
+        const bool oneThing = r->items.size() == 1 && (wholeFile || r->items[0].filmTypeId.empty());
+        if ((ground == Ground::wideWithReserve || (ground == Ground::wideSettled && oneThing)) &&
+            !r->items.empty() && !leavesThingsOut(*r) && !picturesAlone &&
+            std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
             return r;
         if (!wholeFile && !leavesThingsOut(*r) && !r->items.empty() &&
             std::all_of(r->items.begin(), r->items.end(),
@@ -4364,6 +4372,9 @@ OneGround isTheWholeGround(const LabImage& lab, const Background& narrow) {
                                                                                : OneGround::yes;
 }
 
+/// The noise (ΔE) below which a ground is calm: a scanner's lid or a plain sheet, no wood, cloth or pattern.
+constexpr double kCalmGround = 1.0;
+
 StageA stageA(const Proxy& proxy, const DetectParams& params, ProxyGround* seen) {
     StageA a;
     // U100: what does not depend on the reading is made once a proxy (`seen`)
@@ -4391,14 +4402,27 @@ StageA stageA(const Proxy& proxy, const DetectParams& params, ProxyGround* seen)
         if (!known.strict) {
             known.strict = modelBackground(lab, 6.0);
             detail::g_groundWork.models.fetch_add(1, std::memory_order_relaxed);
+            // U110: with pale paper only 6 to 8 from the ground, the surface can stop halfway between the two
+            // (a scan saved as a JPEG of quality 70). A narrower range and more rounds let go of the paper.
+            // It counts only when it shows a calm ground, which one with a real texture does not become.
+            if (known.strict->noise >= kCalmGround && known.strict->noise < 3.0) {
+                const Background settled = modelBackground(lab, 5.0, 4);
+                if (settled.noise < kCalmGround && settled.noise < 0.75 * known.strict->noise) {
+                    known.strict = settled;
+                    known.settled = true;
+                }
+            }
         }
         const Background& strict = *known.strict;
-        if (strict.noise < 1.0 && strict.noise < 0.75 * a.bg.noise) {
-            if (!known.one) known.one = isTheWholeGround(lab, strict);
-            const OneGround one = *known.one;
+        if (strict.noise < kCalmGround && strict.noise < 0.75 * a.bg.noise) {
+            if (!known.one && !known.settled) known.one = isTheWholeGround(lab, strict);
+            // U110: a ground that had to settle first is read with the reserve only, so the wide reading
+            // stands unless the narrow one shows clearly more
+            const OneGround one = known.settled ? OneGround::no : *known.one;
             if (one != OneGround::no || params.narrowGround) a.bg = strict;
             a.ground = one == OneGround::yes       ? Ground::narrow
                        : one == OneGround::unclear ? Ground::narrowUnclear
+                       : known.settled             ? Ground::wideSettled
                                                    : Ground::wideForTheBorder;
         } else if (a.bg.noise < 3.0 && strict.noise < a.bg.noise) {
             // #180: no calm ground in either reading, but the narrow one leaves something out
