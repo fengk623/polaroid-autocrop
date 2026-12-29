@@ -118,10 +118,10 @@ int JobRunner::start(Lane lane, const QString& title, std::function<void(JobCont
                     JobDone result;
                     if (done) result = done(outcome);
                     const bool failed = outcome.failed || result.apply == JobApply::failed;
-                    const QString state = outcome.cancelled                    ? QStringLiteral("cancelled")
-                                          : failed                             ? QStringLiteral("failed")
-                                          : result.apply == JobApply::outdated ? QStringLiteral("outdated")
-                                                                               : QStringLiteral("succeeded");
+                    const QString state = outcome.cancelled && !result.complete ? QStringLiteral("cancelled")
+                                          : failed                              ? QStringLiteral("failed")
+                                          : result.apply == JobApply::outdated  ? QStringLiteral("outdated")
+                                                                                : QStringLiteral("succeeded");
                     const QString message = !outcome.message.isEmpty() ? outcome.message : result.message;
                     if (visible) self->model_->update(id, 1.0, QString(), state, message);
                     self->finished_.push_back({id, state});

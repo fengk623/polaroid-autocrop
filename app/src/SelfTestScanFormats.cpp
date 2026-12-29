@@ -977,6 +977,83 @@ void SelfTest::runChosenPrints() {
     check(QStringLiteral("#187 one Undo takes back a detection of several files, whatever was answered"),
           all187, runs.join(QStringLiteral("; ")));
 
+    // #193: the question names the scan its answer is for, also when another scan's question comes meanwhile
+    QObject* question = window_->findChild<QObject*>(QStringLiteral("redetectReviewDialog"));
+    const auto nameOf = [&](const QString& id) {
+        for (const auto& sc : scans())
+            if (toQ(sc.scanId) == id) return QFileInfo(toQ(sc.path)).fileName();
+        return QString();
+    };
+    std::vector<std::vector<fk::ItemRecord>> asDetected;
+    for (const auto& sc : scans()) {
+        asDetected.push_back(sc.items);
+        for (const auto& it : sc.items)
+            const_cast<fk::ItemRecord&>(it).outer = fk::Shape::fromQuad(fk::rectQuad(30, 30, 200, 240));
+    }
+    const QString later = std::max(one, two), earlier = std::min(one, two); // the order they are kept in
+    app_->detectScan(later);
+    settle();
+    const bool open193 = question && question->property("visible").toBool();
+    app_->detectScan(earlier);
+    settle();
+    const QString asks = question ? question->property("message").toString() : QString();
+    const QString about = question ? question->property("scanId").toString() : QString();
+    if (question) QMetaObject::invokeMethod(question, "answer", Q_ARG(QVariant, QStringLiteral("cancel")));
+    settle();
+    const QString asksNext = question ? question->property("message").toString() : QString();
+    if (question) QMetaObject::invokeMethod(question, "answer", Q_ARG(QVariant, QStringLiteral("cancel")));
+    settle();
+    check(QStringLiteral("#193 \"Some prints were not found again\" names the scan its answer is for"),
+          open193 && about == later && asks.contains(nameOf(later)) && !asks.contains(nameOf(earlier)) &&
+              asksNext.contains(nameOf(earlier)) && app_->redetectReview().isEmpty(),
+          asks + QStringLiteral(" | ") + asksNext);
+    for (size_t i = 0; i < scans().size(); ++i)
+        const_cast<fk::ScanRecord&>(scans()[i]).items = asDetected[i];
+
+    // #194: an export cancelled at any moment tells what is on the disk, and calls no print failed
+    {
+        const QString folderBefore = app_->settings().value(QStringLiteral("exportFolder")).toString();
+        QStringList ids;
+        for (const auto& sc : scans())
+            for (const auto& it : sc.items)
+                ids << toQ(it.itemId);
+        QStringList wrong, tried;
+        int partly = 0;
+        for (int i = 0; i <= 12; ++i) {
+            const QString out = QDir(base).filePath(QStringLiteral("out%1").arg(i));
+            QDir().mkpath(out);
+            app_->setExportFolder(QUrl::fromLocalFile(out));
+            int written = -1, failed = -1;
+            const auto done = connect(app_, &AppController::exportFinished, this,
+                                      [&](const QString&, int w, int f) { written = w, failed = f; });
+            app_->exportImageAreas(ids, true);
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 60000 && written < 0 &&
+                   app_->jobRunner()->model()->overallProgress() < i / 12.0 - 0.001)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+            app_->jobRunner()->cancelAll();
+            settle();
+            disconnect(done);
+            const int files = static_cast<int>(
+                QDir(out).entryList({QStringLiteral("*_EDIT*")}, QDir::Files | QDir::Hidden).size());
+            const int sidecars = static_cast<int>(
+                QDir(out).entryList({QStringLiteral("*.json")}, QDir::Files | QDir::Hidden).size());
+            tried << QString::number(written);
+            partly += written > 0 && written < ids.size() ? 1 : 0;
+            if (written != files - sidecars || failed != 0)
+                wrong << QStringLiteral("at %1/12: %2 written, %3 failed, %4 files")
+                             .arg(i)
+                             .arg(written)
+                             .arg(failed)
+                             .arg(files - sidecars);
+        }
+        app_->setExportFolder(QUrl::fromLocalFile(folderBefore));
+        check(QStringLiteral("#194 a cancelled export tells what is on the disk, and nothing as failed"),
+              wrong.isEmpty() && partly > 0,
+              tried.join(QLatin1Char(' ')) + QStringLiteral(" | ") + wrong.join(QStringLiteral("; ")));
+    }
+
     // #191: how the prints are counted, for all selected scans and as one step
     const auto counts = [&] {
         std::vector<std::pair<bool, int>> found;

@@ -713,11 +713,13 @@ ApplicationWindow {
         objectName: "redetectReviewDialog"
         property string scanId: ""
         property string choice: ""
-        readonly property var review: App.redetectReview
+        // #193: as it was when the question opened; another scan's result may come while it is open, and the
+        // answer is for the scan it names
+        property var review: ({})
         readonly property string message: review.message || ""
         function refresh() {
-            const r = App.redetectReview // read now: the binding above may update after this handler
-            if (r.scanId && !visible) { scanId = r.scanId; choice = ""; open() }
+            const r = App.redetectReview
+            if (r.scanId && !visible) { review = r; scanId = r.scanId; choice = ""; open() }
             else if (!r.scanId && visible) close() // answered elsewhere (or the project was replaced)
         }
         function answer(c) { choice = c; close() }
@@ -790,6 +792,7 @@ ApplicationWindow {
         function onLibraryLockStale(host, user, lastSeen) { staleLockDialog.show(host, user, lastSeen) }
         function onRelinkRowUpdated(row) { relinkDialog.updateRow(row) }
         function onExportFinished(folder, written, failed) {
+            if (written + failed === 0) return // canceled before the first file: that was said
             // M8: in the workspace that is shown (the library has an Export button too)
             (win.workspace === "library" ? libraryToasts : toasts).push(failed > 0 ? qsTr("%1 written, %2 failed.").arg(written).arg(failed) : qsTr("%n file(s) written.", "", written),
                         failed > 0 ? "warning" : "info", function() { App.revealInFileManager(folder) },

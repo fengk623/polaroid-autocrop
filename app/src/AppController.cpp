@@ -6028,6 +6028,10 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
             std::string openPath;
             std::unique_ptr<fk::TiffSource> src;
             ScanGuard guard;
+            // #194: what a cancel stops is neither written nor failed
+            const auto add = [&](const ExportOutcome& o) {
+                if (o.ok || !ctx.cancel.cancelled()) outcomes->push_back(o);
+            };
             for (size_t i = 0; i < work.size(); ++i) {
                 if (ctx.cancel.cancelled()) return;
                 const auto& w = work[i];
@@ -6035,7 +6039,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 o.itemId = w.item.itemId;
                 if (QString e = guard.verify(w.scan, ctx.cancel); !e.isEmpty()) {
                     o.error = e;
-                    outcomes->push_back(o);
+                    add(o);
                     openPath.clear();
                     continue;
                 }
@@ -6043,7 +6047,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                     auto s = fk::openScan(fk::pathFromUtf8(w.scan.path));
                     if (!s) {
                         o.error = errText(s.error());
-                        outcomes->push_back(o);
+                        add(o);
                         continue;
                     }
                     src = std::move(*s);
@@ -6065,14 +6069,14 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 });
                 if (!rep) {
                     o.error = errText(rep.error());
-                    outcomes->push_back(o);
+                    add(o);
                     continue;
                 }
                 if (!guard.unchanged(w.scan)) {
                     std::error_code ec;
                     std::filesystem::remove(rep->output, ec);
                     o.error = changedWhileReading();
-                    outcomes->push_back(o);
+                    add(o);
                     openPath.clear();
                     continue;
                 }
@@ -6097,10 +6101,11 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 o.record = sc;
                 o.label = w.item.label;
                 o.notes = rep->notes;
-                outcomes->push_back(o);
+                add(o);
             }
         },
-        [this, outcomes, folder, snap, skipped](const JobOutcome& jo) -> JobDone {
+        [this, outcomes, folder, snap, skipped, total = work.size()](const JobOutcome& jo) -> JobDone {
+            const bool stopped = jo.cancelled && outcomes->size() < total; // else the cancel came too late
             tellExportNotes(*outcomes);
             int ok = 0, failed = skipped, unrecorded = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
@@ -6131,8 +6136,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 notify(tr("%n file(s) written but not recorded: the project is open read-only.", nullptr,
                           readOnlyWritten),
                        QStringLiteral("warning"));
-            if (jo.cancelled)
-                notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
+            if (stopped) notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
             if (!sameProj) {
                 notify(
                     tr("An export of the previous project finished; its files were kept but not recorded."),
@@ -6144,7 +6148,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
             Q_EMIT exportFinished(folder, written, failed);
             if (failed)
                 return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(written + failed)};
-            return JobApply::applied;
+            return JobDone::ended(!stopped);
         },
         workBytes);
 }
@@ -6173,6 +6177,10 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
         Lane::exportJob, tr("Exporting %n full print(s)", nullptr, static_cast<int>(work.size())),
         [work, outcomes, dir, projectId](JobContext& ctx) {
             ScanGuard guard;
+            // #194: what a cancel stops is neither written nor failed
+            const auto add = [&](const ExportOutcome& o) {
+                if (o.ok || !ctx.cancel.cancelled()) outcomes->push_back(o);
+            };
             // U076: the last print's source stays open while the next print of the same scan opens, so it
             // takes the decoded pixels (a camera raw file is developed once, not once per print); released
             // before another scan opens, so memory is never higher than before
@@ -6186,13 +6194,13 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                 if (keptPath != w.scan.path) kept.reset();
                 if (QString e = guard.verify(w.scan, ctx.cancel); !e.isEmpty()) {
                     o.error = e;
-                    outcomes->push_back(o);
+                    add(o);
                     continue;
                 }
                 auto opened = fk::openScan(fk::pathFromUtf8(w.scan.path));
                 if (!opened) {
                     o.error = errText(opened.error());
-                    outcomes->push_back(o);
+                    add(o);
                     continue;
                 }
                 std::shared_ptr<fk::TiffSource> s = std::move(*opened);
@@ -6223,10 +6231,12 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
                     o.label = w.item.label;
                     o.notes = rep->notes;
                 }
-                outcomes->push_back(o);
+                add(o);
             }
         },
-        [this, outcomes, folder, snap, skipped](const JobOutcome&) -> JobDone {
+        [this, outcomes, folder, snap, skipped, total = work.size()](const JobOutcome& jo) -> JobDone {
+            const bool stopped = jo.cancelled && outcomes->size() < total;
+            if (stopped) notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
             tellExportNotes(*outcomes);
             int ok = 0, failed = skipped;
             for (const auto& o : *outcomes) {
@@ -6240,7 +6250,7 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
             if (!sameProject(snap)) return JobApply::outdated; // files kept; nothing to record
             Q_EMIT exportFinished(folder, ok, failed);
             if (failed) return {JobApply::failed, tr("%1 of %2 exports failed").arg(failed).arg(ok + failed)};
-            return JobApply::applied;
+            return JobDone::ended(!stopped);
         },
         workBytes);
 }
@@ -6933,6 +6943,10 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
          iccStore](JobContext& ctx) {
             const bool synthetic = st.value("finalMode").toString() == QLatin1String("synthetic");
             ScanGuard guard;
+            // #194: what a cancel stops is neither written nor failed
+            const auto add = [&](const ExportOutcome& o) {
+                if (o.ok || !ctx.cancel.cancelled()) outcomes->push_back(o);
+            };
             // U076: as in the full-print export, one development of a camera raw file for all its prints
             std::shared_ptr<fk::TiffSource> kept;
             std::string keptPath;
@@ -6943,7 +6957,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                 o.itemId = w.item.itemId;
                 auto fail = [&](const QString& e) {
                     o.error = toQ(w.item.label) + QStringLiteral(": ") + e;
-                    outcomes->push_back(o);
+                    add(o);
                 };
                 if (keptPath != w.scan.path) kept.reset();
                 if (QString e = guard.verify(w.scan, ctx.cancel); !e.isEmpty()) {
@@ -7133,10 +7147,12 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
                     o.fullPath = fk::pathToUtf8(out);
                 }
                 o.ok = true;
-                outcomes->push_back(o);
+                add(o);
             }
         },
-        [this, outcomes, folder, snap](const JobOutcome&) -> JobDone {
+        [this, outcomes, folder, snap, total = work.size()](const JobOutcome& jo) -> JobDone {
+            const bool stopped = jo.cancelled && outcomes->size() < total;
+            if (stopped) notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
             int ok = 0, failed = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {
@@ -7179,7 +7195,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
             if (failed)
                 return {JobApply::failed,
                         tr("%1 of %2 exports failed").arg(failed).arg(ok + readOnlyWritten + failed)};
-            return JobApply::applied;
+            return JobDone::ended(!stopped);
         },
         workBytes);
 }

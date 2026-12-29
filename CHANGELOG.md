@@ -274,6 +274,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   as it was, and whatever was answered to "Some prints were not found again" (#187).
 - A quick second Undo right after one that stopped a detection no longer takes back the step before (#176).
 - A scan removed while it is detected comes back with Undo and is detected; it stayed on "Detecting…".
+- "Some prints were not found again" names the scan its answer is for; when the result of another scan came
+  while the question was open, it could name that one (#193).
+- A canceled export tells what is on the disk: a print that was stopped is not counted as failed, and a cancel
+  that comes after the last file is no cancel any more (#194).
 - Undo (Ctrl+Z) also brings back a scan removed from the project, not only the button in the message (#189).
 - Detect Again on a scan where no print had been found can be undone (#190).
 - Counting prints automatically, and the number of prints per scan, are set for all selected scans and can be

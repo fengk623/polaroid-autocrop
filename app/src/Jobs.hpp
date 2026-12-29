@@ -60,6 +60,12 @@ enum class JobApply { applied, outdated, failed };
 struct JobDone {
     JobApply apply = JobApply::applied;
     QString message;
+    bool complete = false; ///< #194: everything was done before a cancel arrived: not "cancelled"
+    static JobDone ended(bool complete) {
+        JobDone d;
+        d.complete = complete;
+        return d;
+    }
     JobDone(JobApply a = JobApply::applied, QString m = {}) : apply(a), message(std::move(m)) {}
 };
 
