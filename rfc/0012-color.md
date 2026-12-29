@@ -3,7 +3,7 @@
 Status: Accepted · Module: `core/src/color.cpp` · ADR-0003 · PRD F12 · Tests: `tests/core/test_color.cpp`
 
 - `Profile` (RAII over `cmsHPROFILE`): `fromIcc(bytes)`, built-ins `sRGB()`, `adobeRGB1998()` (generated
-  from published primaries, γ 563/256), `proPhoto()` (D50, γ 1.8), `gray22()`, `linearRec709()`; `description()`, `sha256()`.
+  from published primaries, γ 563/256), `proPhoto()` (D50, γ 1.8), `gray22()`, `linearRec709()`; `description()` (UTF-8), `sha256()`.
 - `Transform` cached by (src hash, dst hash, format, intent, flags); formats RGB8/RGB16/Gray8/Gray16/RGBA*;
   default intent relative colorimetric + BPC; `apply(rows)` is thread-safe (cmsFLAGS_NOCACHE off, one transform per thread).
 - Policies: `AssignProfile`, `ConvertToProfile`, `KeepUntagged`. Logged with the operation name.

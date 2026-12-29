@@ -21,6 +21,11 @@ namespace fk {
 using json = nlohmann::ordered_json;
 
 namespace {
+/// JSON text whatever the strings hold: bytes that are no UTF-8 (a file name of another system, damaged
+/// metadata) become U+FFFD. The default handler throws, and a project that cannot be written is lost work.
+std::string jsonText(const json& j, int indent = -1) {
+    return j.dump(indent, ' ', false, json::error_handler_t::replace);
+}
 json sidecarJson(const Sidecar& s);
 Result<Sidecar> sidecarFromJson(const json& j);
 } // namespace
@@ -94,9 +99,15 @@ Status writeFileAtomic(const std::filesystem::path& path, const std::string& con
         return makeError(Errc::io_write, "The written file is incomplete", pathToUtf8(path));
     }
     if (keepBackup && std::filesystem::exists(path, ec)) {
+        // copied beside the earlier backup first: a copy that fails half-way (disk full) never costs that one
         auto bak = path;
         bak += ".bak";
-        std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
+        auto copy = bak;
+        copy += ".fk-tmp-" + randomToken(8);
+        std::filesystem::copy_file(path, copy, ec);
+        const bool copied = !ec && detail::syncFile(copy).ok();
+        if (copied) std::filesystem::rename(copy, bak, ec);
+        if (!copied || ec) std::filesystem::remove(copy, cleanup);
     }
     std::error_code moved;
     std::filesystem::rename(tmp, path, moved);
@@ -336,7 +347,7 @@ json unknownPart(const json& raw, const json& known) {
 }
 std::string unknownOf(const json& raw, const json& known) {
     const json u = unknownPart(raw, known);
-    return u.empty() ? std::string() : u.dump();
+    return u.empty() ? std::string() : jsonText(u);
 }
 // adds the keys this version did not read; a key this version writes keeps this version's value
 void mergeInto(json& j, const json& extra) {
@@ -722,7 +733,7 @@ std::string projectToJson(const Project& p) {
         } catch (...) {
         }
     }
-    return j.dump(2);
+    return jsonText(j, 2);
 }
 
 Result<Project> projectFromJson(const std::string& text, OpenMode* mode) {
@@ -757,7 +768,8 @@ Result<Project> projectFromJson(const std::string& text, OpenMode* mode) {
             p.settings.exportCompression = s.value("exportCompression", "lzw");
             p.settings.colorPolicy = s.value("colorPolicy", "keep");
             p.settings.privacy = s.value("privacy", "keep_all_safe");
-            if (s.contains("output") && s["output"].is_object()) p.settings.outputJson = s["output"].dump();
+            if (s.contains("output") && s["output"].is_object())
+                p.settings.outputJson = jsonText(s["output"]);
             p.settings.unknownJson = unknownOf(s, settingsJson(p.settings));
         }
         for (const auto& s : j.value("scans", json::array()))
@@ -767,7 +779,7 @@ Result<Project> projectFromJson(const std::string& text, OpenMode* mode) {
             if (rec)
                 p.exportRecords.push_back(std::move(*rec));
             else
-                p.unparsedExportRecords.push_back(r.dump()); // kept verbatim (e.g. a newer record schema)
+                p.unparsedExportRecords.push_back(jsonText(r)); // kept verbatim (e.g. a newer record schema)
         }
         for (const auto& e : j.value("iccProfiles", json::array())) {
             if (!e.is_object()) continue;
@@ -781,7 +793,7 @@ Result<Project> projectFromJson(const std::string& text, OpenMode* mode) {
             if (std::find(kKnownProjectKeys.begin(), kKnownProjectKeys.end(), it.key()) ==
                 kKnownProjectKeys.end())
                 extra[it.key()] = it.value();
-        if (!extra.empty()) p.unknownJson = extra.dump();
+        if (!extra.empty()) p.unknownJson = jsonText(extra);
         return p;
     } catch (const std::exception& e) {
         return makeError(Errc::parse_error, "The project file is damaged", e.what());
@@ -1156,7 +1168,7 @@ Result<Sidecar> sidecarFromJson(const json& j) {
 } // namespace
 
 Status saveSidecar(const Sidecar& s, const std::filesystem::path& path) {
-    return writeFileAtomic(path, sidecarJson(s).dump(2), false);
+    return writeFileAtomic(path, jsonText(sidecarJson(s), 2), false);
 }
 
 Result<Sidecar> loadSidecar(const std::filesystem::path& path) {
@@ -1320,7 +1332,7 @@ Status saveTemplate(const Template& t, const std::filesystem::path& path) {
         j["slots"].push_back(
             {{"index", s.index}, {"filmType", s.filmType}, {"outer", outer}, {"inner", shapeJson(s.inner)}});
     }
-    return writeFileAtomic(path, j.dump(2), false);
+    return writeFileAtomic(path, jsonText(j, 2), false);
 }
 
 Result<Template> loadTemplate(const std::filesystem::path& path, OpenMode* mode) {

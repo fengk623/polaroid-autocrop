@@ -1039,3 +1039,15 @@ TEST(Library, AHolderWhoseHeartbeatWasLateKeepsItsLockWhenItRenewsBeforeATakeove
     EXPECT_TRUE(readLibraryLock(lib->folder, a, plus(kT0, 320)).ours);
     EXPECT_TRUE(refreshLibraryLock(lib->folder, a, plus(kT0, 330)).ok());
 }
+
+TEST(Library, StringsThatAreNotUtf8NeverPreventASave) {
+    TempDir t;
+    auto lib = createLibrary(t.path(), "Names");
+    ASSERT_TRUE(lib.ok()) << lib.error().message;
+    lib->manifest.name = "caf\xE9";
+    lib->catalog.name = "caf\xE9";
+    ASSERT_NO_THROW(ASSERT_TRUE(saveLibrary(*lib).ok()));
+    auto back = openLibrary(lib->folder);
+    ASSERT_TRUE(back.ok()) << back.error().message;
+    EXPECT_EQ(back->manifest.name.rfind("caf", 0), 0u);
+}

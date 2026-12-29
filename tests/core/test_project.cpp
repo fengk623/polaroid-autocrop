@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "file_safety.hpp"
+#include "fk/color.hpp"
 #include "fk/project.hpp"
 #include "fk/util.hpp"
 #include "support/test_support.hpp"
@@ -14,6 +15,11 @@
 #include <fstream>
 #include <iterator>
 #include <regex>
+
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using namespace fk;
 using fk::test::TempDir;
@@ -1700,3 +1706,139 @@ TEST(Project, AForeignAbsolutePathIsNotResolvedAgainstTheCurrentFolderOrDrive) {
               normalizePathText(pathToUtf8(std::filesystem::weakly_canonical(t / "scans" / "a.tif"))))
         << "resolved through its relative path, not the file the foreign path names here";
 }
+
+// ---------------------------------------------------------------- project files whatever a string holds
+
+namespace {
+/// `icc` with its description replaced by `text` (a multi-language tag, "en-US").
+std::vector<uint8_t> withDescription(std::vector<uint8_t> icc, const std::u16string& text) {
+    auto rd = [&](size_t o) {
+        return uint32_t(icc[o]) << 24 | uint32_t(icc[o + 1]) << 16 | uint32_t(icc[o + 2]) << 8 | icc[o + 3];
+    };
+    auto be = [](std::vector<uint8_t>& v, uint32_t x) {
+        for (int s = 24; s >= 0; s -= 8)
+            v.push_back(static_cast<uint8_t>(x >> s));
+    };
+    auto put = [&](size_t o, uint32_t x) {
+        for (size_t i = 0; i < 4; ++i)
+            icc[o + i] = static_cast<uint8_t>(x >> (24 - 8 * i));
+    };
+    std::vector<uint8_t> tag;
+    be(tag, 0x6D6C7563); // 'mluc'
+    be(tag, 0);
+    be(tag, 1);
+    be(tag, 12);
+    be(tag, 0x656E5553); // en, US
+    be(tag, static_cast<uint32_t>(text.size() * 2));
+    be(tag, 28);
+    for (const char16_t c : text) {
+        tag.push_back(static_cast<uint8_t>(c >> 8));
+        tag.push_back(static_cast<uint8_t>(c));
+    }
+    while (tag.size() % 4 != 0)
+        tag.push_back(0);
+    for (uint32_t i = 0; i < rd(128); ++i) {
+        const size_t e = 132 + 12 * static_cast<size_t>(i);
+        if (rd(e) != 0x64657363) continue; // 'desc'
+        put(e + 4, static_cast<uint32_t>(icc.size()));
+        put(e + 8, static_cast<uint32_t>(tag.size()));
+        icc.insert(icc.end(), tag.begin(), tag.end());
+        break;
+    }
+    put(0, static_cast<uint32_t>(icc.size()));
+    return icc;
+}
+
+/// Whether `s` is well-formed UTF-8 (JSON text must be).
+bool isUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        const size_t n = c < 0x80 ? 1 : c >> 5 == 6 ? 2 : c >> 4 == 14 ? 3 : c >> 3 == 30 ? 4 : 0;
+        if (n == 0 || i + n > s.size()) return false;
+        for (size_t k = 1; k < n; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+        i += n;
+    }
+    return true;
+}
+} // namespace
+
+TEST(Project, AProfileNameWithLettersBeyondAsciiIsSavedAndReadBack) {
+    TempDir t;
+    // sRGB with its description replaced by a Unicode one (as scanner and monitor profiles have)
+    const std::vector<uint8_t> icc =
+        withDescription(Profile::sRGB().icc(), u"Scanner\u00AE Gr\u00F6\u00DFe \u626B");
+    const std::string want = "Scanner\xC2\xAE Gr\xC3\xB6\xC3\x9F"
+                             "e \xE6\x89\xAB";
+    EXPECT_EQ(iccDescription(icc), want);
+    auto prof = Profile::fromIcc(icc);
+    ASSERT_TRUE(prof.ok());
+    EXPECT_EQ(prof->description(), want);
+    Project p = sampleProject(t / "a.tif");
+    p.scans[0].info.iccDescription = iccDescription(icc);
+    const auto file = t / "a.fkproj";
+    ASSERT_TRUE(saveProject(p, file).ok());
+    auto back = loadProject(file);
+    ASSERT_TRUE(back.ok()) << back.error().message;
+    EXPECT_EQ(back->scans[0].info.iccDescription, want);
+}
+
+TEST(Project, StringsThatAreNotUtf8NeverPreventASave) {
+    TempDir t;
+    const std::string bad = "caf\xE9 \xFF";
+    Project p = sampleProject(t / "a.tif");
+    p.name = bad;
+    p.scans[0].info.iccDescription = bad;
+    p.scans[0].items[0].filmType = bad;
+    std::string text;
+    ASSERT_NO_THROW(text = projectToJson(p)); // also the text of a recovery snapshot
+    EXPECT_TRUE(isUtf8(text));
+    ASSERT_TRUE(saveProject(p, t / "a.fkproj").ok());
+    auto back = loadProject(t / "a.fkproj");
+    ASSERT_TRUE(back.ok()) << back.error().message;
+    ASSERT_EQ(back->scans.size(), 1u);
+    EXPECT_EQ(back->scans[0].items.size(), 2u);
+    EXPECT_EQ(back->name.rfind("caf", 0), 0u);
+
+    Sidecar sc;
+    sc.label = bad;
+    EXPECT_NO_THROW(EXPECT_TRUE(saveSidecar(sc, t / "a.fk.json").ok()));
+    Template tm;
+    tm.name = bad;
+    EXPECT_NO_THROW(EXPECT_TRUE(saveTemplate(tm, t / "a.fktemplate").ok()));
+}
+
+#if !defined(_WIN32)
+TEST(DataProtection, ABackupThatDoesNotFitLeavesTheEarlierOne) {
+    // a file size limit stands for a disk with room for the new project file but not for a copy of the
+    // previous one
+    TempDir t;
+    const auto file = t / "a.fkproj";
+    auto bak = file;
+    bak += ".bak";
+    Project p = newProject("small");
+    ASSERT_TRUE(saveProject(p, file).ok());
+    p.name = "large";
+    p.settings.exportFolder = std::string(400000, 'a');
+    ASSERT_TRUE(saveProject(p, file).ok()); // the backup is "small"
+    ASSERT_TRUE(usableBackup(file).has_value());
+    p.name = "small again";
+    p.settings.exportFolder.clear();
+    rlimit old{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &old), 0);
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit low = old;
+    low.rlim_cur = 100000;
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &low), 0);
+    const auto st = saveProject(p, file);
+    setrlimit(RLIMIT_FSIZE, &old);
+    std::signal(SIGXFSZ, handler);
+    ASSERT_TRUE(st.ok()) << st.error().message;
+    auto now = loadProject(file);
+    ASSERT_TRUE(now.ok());
+    EXPECT_EQ(now->name, "small again");
+    EXPECT_TRUE(usableBackup(file).has_value()) << "a cut-off copy replaced the good backup";
+    for (const auto& e : std::filesystem::directory_iterator(t.path()))
+        EXPECT_EQ(e.path().filename().string().find(".fk-tmp-"), std::string::npos) << e.path();
+}
+#endif

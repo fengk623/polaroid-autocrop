@@ -64,6 +64,11 @@ constexpr const char* kBackupDir = "backups";
 constexpr const char* kCacheDir = "cache";
 constexpr const char* kBackupPrefix = "catalog-";
 
+/// JSON text whatever the strings hold (as in project.cpp): bytes that are no UTF-8 become U+FFFD.
+std::string jsonText(const json& j, int indent = -1) {
+    return j.dump(indent, ' ', false, json::error_handler_t::replace);
+}
+
 std::string now(const std::string& nowUtc) {
     return nowUtc.empty() ? isoDateTimeNowUtc() : nowUtc;
 }
@@ -136,7 +141,7 @@ std::string manifestToJson(const LibraryManifest& m) {
         } catch (...) {
         }
     }
-    return j.dump(2);
+    return jsonText(j, 2);
 }
 
 Result<LibraryManifest> manifestFromJson(const std::string& text, OpenMode* mode) {
@@ -158,7 +163,8 @@ Result<LibraryManifest> manifestFromJson(const std::string& text, OpenMode* mode
         for (const auto& s : j.value("sources", json::array()))
             if (s.is_object())
                 m.sources.push_back({normalizePathText(s.value("path", "")), s.value("relPath", "")});
-        if (j.contains("sort") && j["sort"].is_object() && !j["sort"].empty()) m.sortJson = j["sort"].dump();
+        if (j.contains("sort") && j["sort"].is_object() && !j["sort"].empty())
+            m.sortJson = jsonText(j["sort"]);
         m.createdAt = j.value("createdAt", "");
         m.openedAt = j.value("openedAt", "");
         m.modifiedAt = j.value("modifiedAt", "");
@@ -174,7 +180,7 @@ Result<LibraryManifest> manifestFromJson(const std::string& text, OpenMode* mode
         for (auto it = j.begin(); it != j.end(); ++it)
             if (std::find(kManifestKeys.begin(), kManifestKeys.end(), it.key()) == kManifestKeys.end())
                 extra[it.key()] = it.value();
-        if (!extra.empty()) m.unknownJson = extra.dump();
+        if (!extra.empty()) m.unknownJson = jsonText(extra);
         return m;
     } catch (const std::exception& e) {
         return makeError(Errc::parse_error, "The library file is damaged", e.what());
@@ -304,7 +310,7 @@ std::string lockToJson(const LockOwner& o, const std::string& startedAt, const s
     json j{
         {"schema", "fk.lock/1"}, {"pid", o.pid},     {"host", o.host},         {"user", o.user},
         {"app", o.app},          {"token", o.token}, {"startedAt", startedAt}, {"heartbeatAt", heartbeatAt}};
-    return j.dump(2);
+    return jsonText(j, 2);
 }
 
 bool processAlive(int64_t pid) {

@@ -43,7 +43,8 @@ Status: Accepted (2026-10-30) · Unit U008 · Tickets FK-001, FK-008 (UX-05 late
 
 ## Atomic write (unchanged, recorded here)
 temp file `<name>.fk-tmp-<random>` → flush + fsync → copy the previous good file to `.bak` → rename over the
-project. An interruption before the rename leaves the old project untouched; a failed write removes the temp file and
+project. The `.bak` copy is itself made in a temp file and renamed: a copy that does not fit leaves the earlier backup.
+Text that is no UTF-8 is written with U+FFFD in place of the bad bytes; it never prevents a save. An interruption before the rename leaves the old project untouched; a failed write removes the temp file and
 reports "disk full" or "cannot write".
 
 ## Not in this unit

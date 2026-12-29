@@ -1,11 +1,13 @@
 #include "fk/color.hpp"
 #include "color_internal.hpp"
 #include "fk/hash.hpp"
+#include "fk/util.hpp"
 
 #include <lcms2.h>
 
 #include <atomic>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <vector>
@@ -23,10 +25,12 @@ std::vector<uint8_t> saveProfile(cmsHPROFILE h) {
 }
 
 std::string describe(cmsHPROFILE h) {
-    char buf[512] = {0};
-    const cmsUInt32Number n = cmsGetProfileInfoASCII(h, cmsInfoDescription, "en", "US", buf, sizeof(buf));
+    // not the ASCII variant: it returns letters such as ® and ö as single Latin-1 bytes, which are no UTF-8
+    wchar_t buf[512] = {0};
+    const cmsUInt32Number n = cmsGetProfileInfo(h, cmsInfoDescription, "en", "US", buf, sizeof(buf));
     if (n == 0) return {};
-    return std::string(buf);
+    buf[std::size(buf) - 1] = 0;
+    return wideToUtf8(buf);
 }
 
 cmsHPROFILE makeRgb(double wx, double wy, const double prim[6], double gamma, const char* desc) {
