@@ -2539,5 +2539,34 @@ U101's and U100's rules off).
 
 **Time.** One more look at one side's profile where nothing was found: not measurable.
 
+### 3.42 A picture with a corner outside the photo (U107, #144), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-29. Before = U106, after = this unit on it. Perspective correction on.
+
+The Mac round on a203eca cut all phone photos by 10, 22 and 35 % on each side and found three prints with a cut
+picture at 0.80, two of them public. They carry `frame_cut_off`, which says "the card runs out, its picture is
+complete", but a corner of the picture lies outside. How far the outermost corner of the picture is inside the
+photo (+) or outside (−), in card sizes, for the 39 marked cards in the six public photos and cuts of them:
+
+| Corner | Cards |
+|---|---|
+| −0.18 to −0.02 | 9 |
+| −0.02 to 0 | 0 |
+| 0.002 to 0.21 | 30 |
+
+**The rule:** a marked card goes when a corner is more than 0.01 outside (`onlyCompletePictures`).
+
+| 144 cuts (10, 22, 35 %; full size and 2000 px) | Before | After |
+|---|---|---|
+| whole cards found | 104 of 104 | 104 of 104 |
+| card cut, picture at least 97 % inside: returned | 54 of 64 | 44 of 64 |
+| picture cut: returned | 8 of 96 | 4 of 96 |
+
+The ten in the second row have 97.9 to 99.9 % of the picture inside and a corner outside. The rule asks for the
+complete picture, so they go too. None of the 2592 other files read with the option on differs (real scans 105,
+cuts of a real scan 192, fixture scans 668, table photos 141, crops of them 936, noise, cuts, photos without prints).
+With the option off the search at an angle does not run.
+
+Seeds: rule off, limit 0.05 outside, limit 0.05 inside: 3, all red. Time: a comparison of four points a card.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -4720,6 +4720,24 @@ TEST(Detection, APartOfACutPictureInWhichNoPictureIsFoundGetsNoBox) {
     EXPECT_LE(flat.items[0].confidence, 0.3);
 }
 
+// U107 (#144): the two photos of three Polaroid 600 on wood with 10 % cut off the left. The lower left card's
+// picture runs out of the photo by one corner (7 and 2 % of the card's size); the search at an angle marked
+// it as a card whose picture is complete and returned it at 0.80. The card at the right stays.
+TEST(Detection, ACardWhosePictureHasACornerOutsideThePhotoGetsNoBox) {
+    for (const char* name : {"phone-wood-3p-a-left10-1200.jpg", "phone-wood-3p-b-left10-1200.jpg"}) {
+        const DetectionResult res = printsOfSample(name, true);
+        ASSERT_EQ(res.items.size(), 1u) << name;
+        const DetectedItem& it = res.items[0];
+        EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
+        EXPECT_GE(it.confidence, 0.6) << name;
+        EXPECT_GT(centroid(it.outer).x, 500) << name;
+        for (const Vec2& p : it.inner.quad.p) {
+            EXPECT_GE(p.x, 0) << name;
+            EXPECT_GE(p.y, 0) << name;
+        }
+    }
+}
+
 // U105: the two rules with made-up items, for what the two photos above do not show.
 TEST(Detection, ThingsWithoutAPictureAndThingsFarTooSmall) {
     const auto item = [](const char* type, double confidence, double x, double y, double w, double h,

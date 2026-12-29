@@ -3077,9 +3077,13 @@ void onlyCompletePictures(std::vector<DetectedItem>& items, const ImageInfo& inf
                });
     };
     std::erase_if(items, [&](DetectedItem& it) {
-        if (gives(it, "print_fills_scan") || gives(it, "frame_cut_off") || it.outer.kind != ShapeKind::quad)
-            return false;
+        if (gives(it, "print_fills_scan") || it.outer.kind != ShapeKind::quad) return false;
         const double side = std::sqrt(area(it.outer));
+        // The search at an angle marks a card that runs out of the photo by the sides of its picture; their
+        // corner can lie outside as well, and then the picture is not complete. (Of 39 such cards in the six
+        // public phone photos and 150 cuts of them, nine had a corner 2 to 18 % of the card's size outside,
+        // up to 0.80; the pictures of the other thirty end inside.)
+        if (gives(it, "frame_cut_off")) return borderAt(it.inner, -0.01 * side);
         const FilmType* t = findFilmType(it.filmTypeId);
         const bool placed = !t || gives(it, "inner_prior_fallback") || gives(it, "inner_circle_prior");
         // (what the search at an angle takes for the end of the card can be a line across the picture)

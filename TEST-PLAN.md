@@ -159,6 +159,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- A picture with a corner outside the photo (U107, #144):
+  `Detection.ACardWhosePictureHasACornerOutsideThePhotoGetsNoBox` reads `phone-wood-3p-a-left10-1200` and
+  `phone-wood-3p-b-left10-1200` (the public photos of three Polaroid 600 with the left 10 % cut away) with the
+  option on: only the print at the right, with its picture inside the photo; the lower left one was there at 0.80.
 - A picture's edge a fraction of a pixel beyond its margin's window (U106, #180):
   `Detection.APicturesEdgeOnePixelBeyondTheMarginsWindowCounts` reads `mosaic-0001-left65-1000-notag` (two sure
   Instax Squares at 132 dpi before; now two sure Polaroid 600 at 106 dpi) and `mosaic-0001-top35-1000-tag120`
