@@ -2497,7 +2497,47 @@ takes its place: the same box within 4 px on the public copy; on the private ori
 9 mm out, a reading that was there before and lost to the flat one. Tried and dropped: keeping a border
 print as large as a sure print of its type (the #168 limit applies as well, and the tilted reading at 0.80
 is preferred to 0.70 anyway). Of 18 such cuts here (30, 35, 40 mm; three filters; two qualities) one shows
-it. Open.
+it. Solved with §3.41.
+
+### 3.41 A picture's edge a fraction of a pixel beyond its margin's window (U106, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-28 and 29. Before = a203eca (U105), after = this unit on it.
+For right results in small cuts without a usable resolution; whole prints may not be lost.
+
+**The defect.** The public cut of a real scan, 65 mm off the left, 1000 px, without its tag (or with 72 or 96):
+two Instax Squares at 0.80 at 132 dpi; true are two Polaroid 600 at 106 dpi. And §3.40's cut, 35 mm off the
+top: a print at 0.70 with its type in doubt. In both the print at the border has a right margin of 7.63 mm
+at the right guess; the window around the nominal 4.58 mm ends at 7.58. That is a fifth of a pixel (0.24 mm).
+Three of four edges found is a print without a picture, so the right guess did not end the search.
+
+**The rule.** Where a side has no edge in its window, one on the next pixel counts (`chooseType`), if
+`detail::scaleIsGuessed`: no trusted tag, and two things or more found.
+
+| Tried | Result |
+|---|---|
+| window ±3.2, 3.5, 4.0 mm; a second look 0.5 to 1.5 mm further | fixes the cuts; with 1.0 mm one full-size cut is measured at 425 instead of 346 dpi |
+| the next pixel, always | 3 of 110 files with a tag 20 % off (trusted): wrong types 0.70 → 1.00 |
+| the next pixel, without a trusted tag | a lone Instax Square cut at the top (0.80, right) → Polaroid 600 at 0.70 |
+| the next pixel, without a trusted tag, two things or more | taken |
+
+**Results.** The five public cuts (left 65 mm with no tag, 72 and 96; left 40 mm with 96; top 35 mm with 120): all right,
+every whole print sure. 192 cuts of the real scan, option off: 15 files differ; whole prints lost 5 before and
+after, none of a wrong type at 0.80 or more; prints at the border: three 0.70 → 0.80, one 0.55 → 0.60, one 0.60 → 0.55;
+one box measured off: 0.70 → 0.80. **Costs:** in two files the second print goes from 1.00 to 0.80, because its
+outline now reaches the scan's border by 1 to 2 pixels (another guess wins), and in one the outline's bottom
+side is 1.6 instead of 1.2 mm off. Option on: 10 files differ, whole prints right 271 of 278 before and after.
+
+Of all 5003 files with the option off 22 differ: the 15 cuts above; the public scan at 1200 px in four forms (the fourth
+print 0.70 → 0.80, right); two cuts of one fixture print (a print at the border 0.20 → 0.45, of the right type); a film
+photo without prints (one more doubt on a thing at 0.20). None of the 105 real scans, the 273 and 395 fixture
+scans and crops, the 1440 tagged crops, the 110 wrong tags, the 600 files on patterned grounds or the 432 noisy
+ones. With the option on 10 of 2592 differ, all cuts of the real scan.
+
+**Tests.** `Detection.APicturesEdgeOnePixelBeyondTheMarginsWindowCounts` (fails on a203eca) and
+`.TheNextPixelCountsOnlyWhereTheResolutionIsAGuess`; three older tests changed with the results (see
+TEST-PLAN). Seeds: 6, all red (no second look; found but not used; also at a trusted tag; also for one print;
+U101's and U100's rules off).
+
+**Time.** One more look at one side's profile where nothing was found: not measurable.
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -3661,26 +3661,26 @@ DetectionResult printsOfSample(const char* name, bool perspective = false) {
 // the reading as Instax Square (nearly the same shape, the scale 22 % off) won: by its score at the
 // outlines' scale, or because its guess of the scan's size came first. Together the prints do show it.
 TEST(Detection, PrintsOfOneScanShowTheirFilmTypeTogether) {
-    // 5 mm cut off at the bottom; 95 mm at the right (the left two prints are whole); 10 mm at the top
-    const std::array<std::tuple<const char*, size_t, double>, 3> scans{
+    // 5 mm cut off at the bottom; 95 mm at the right (the left two prints are whole); 10 mm at the top; the
+    // whole scan at 2400 px, JPEG quality 30
+    const std::array<std::tuple<const char*, size_t, double>, 4> scans{
         std::tuple{"mosaic-0001-bottom5-1000-q90.jpg", size_t{4}, 107.7},
         std::tuple{"mosaic-0001-right95-1000-q90.jpg", size_t{2}, 105.5},
-        std::tuple{"mosaic-0001-top10-1000-q90.jpg", size_t{4}, 110.0}};
+        std::tuple{"mosaic-0001-top10-1000-q90.jpg", size_t{4}, 110.0},
+        std::tuple{"mosaic-0001-2400-q30-tag247.jpg", size_t{4}, 250.0}};
     for (const auto& [name, prints, dpi] : scans) {
         const DetectionResult res = printsOfSample(name);
         ASSERT_EQ(res.items.size(), prints) << name;
         EXPECT_NEAR(res.dpiUsed, dpi, 0.03 * dpi) << name;
         for (const DetectedItem& it : res.items)
             EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
-        // a print that does not show the layout clearly by itself has the others' type, and is not sure of it
-        if (prints == 2) {
-            ASSERT_GE(res.items.size(), 2u);
-            const DetectedItem& it = res.items[1];
-            EXPECT_LE(it.confidence, 0.7) << name;
-            EXPECT_TRUE(std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") !=
-                        it.reasons.end())
-                << name;
-        }
+        // a print that does not show the layout by itself has the others' type, and is not sure of it (the
+        // second print of the right 95 mm cut was one until U106 found the fourth edge of its picture)
+        const auto unsure = std::count_if(res.items.begin(), res.items.end(), [](const DetectedItem& it) {
+            return it.confidence <= 0.7 &&
+                   std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") != it.reasons.end();
+        });
+        EXPECT_EQ(unsure, std::string(name) == "mosaic-0001-2400-q30-tag247.jpg" ? 1 : 0) << name;
     }
     // A reading as the other type still counts when its own prints turn it back into theirs: in these coarse
     // copies of the whole scan the fourth picture is found at the Instax Square's scale and not at their own.
@@ -3910,25 +3910,106 @@ TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
 // (U104: the file without its tag. With its true tag of 103 dpi the search no longer takes the guess at 132
 // dpi: `ATellingTagKeepsTheGuessNearIt`.)
 TEST(Detection, ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether) {
+    // that file: since U106 the guess at its own resolution is taken, and the cut prints are things without a
+    // type there
     const DetectionResult res = printsOfSample("mosaic-0001-left40-1000-notag.jpg");
-    const auto has = [](const DetectedItem& it, const char* why) {
-        return std::find(it.reasons.begin(), it.reasons.end(), why) != it.reasons.end();
-    };
     EXPECT_NEAR(res.dpiUsed, 105.9, 0.03 * 105.9);
-    int whole = 0, cut = 0;
+    int whole = 0;
     for (const DetectedItem& it : res.items) {
-        if (it.filmTypeId.empty()) continue;
-        EXPECT_EQ(it.filmTypeId, "polaroid_600");
-        if (has(it, "touches_scan_edge") && has(it, "inner_prior_fallback")) {
-            ++cut;
-            EXPECT_LE(it.confidence, 0.7);
-            EXPECT_TRUE(has(it, "film_type_uncertain"));
-        } else if (it.confidence >= 0.8) {
-            ++whole;
+        if (it.filmTypeId.empty()) {
+            EXPECT_LT(it.confidence, 0.5);
+            continue;
         }
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        if (it.confidence >= 0.8) ++whole;
     }
     EXPECT_EQ(whole, 2);
-    EXPECT_EQ(cut, 1);
+    // the rule itself, with the reading of that file before U106: two whole Polaroid 600 at 106 dpi, taken
+    // for Instax Squares at 132 dpi, and what is left of a third, 66 mm wide, taken for an Instax Mini
+    const auto card = [](const char* shownAs, double x, double y, double w) {
+        const FilmType& t = *findFilmType("polaroid_600");
+        const double k = 106 / 25.4;
+        const auto box = [&](double x0, double y0, double x1, double y1) {
+            return Shape::fromQuad(Quad{{Vec2{x + x0 * k, y + y0 * k}, Vec2{x + x1 * k, y + y0 * k},
+                                         Vec2{x + x1 * k, y + y1 * k}, Vec2{x + x0 * k, y + y1 * k}}});
+        };
+        DetectedItem it;
+        it.filmTypeId = shownAs;
+        it.confidence = 0.8;
+        it.outer = box(0, 0, w, t.heightMm);
+        it.inner = box(t.imageLeftMm, t.imageTopMm, std::min(w, t.imageLeftMm + t.imageWidthMm),
+                       t.imageTopMm + t.imageHeightMm);
+        return it;
+    };
+    const double width = findFilmType("polaroid_600")->widthMm;
+    DetectionResult made;
+    made.dpiUsed = 132;
+    made.warnings = {"dpi_measured: 132"};
+    made.items = {card("instax_mini", 0, 20, 54), card("instax_square", 300, 20, width),
+                  card("instax_square", 300, 510, width)};
+    made.items[0].reasons = {"touches_scan_edge", "inner_prior_fallback"};
+    ImageInfo info;
+    info.width = 700;
+    info.height = 1000;
+    DetectionResult found = made;
+    found.items[0].reasons = {"touches_scan_edge"}; // with its picture found it does have a say
+    fk::detail::typesTogether(found, info);
+    EXPECT_EQ(found.items[1].filmTypeId, "instax_square");
+    fk::detail::typesTogether(made, info);
+    EXPECT_NEAR(made.dpiUsed, 106, 2);
+    EXPECT_EQ(made.items[1].filmTypeId, "polaroid_600");
+    EXPECT_EQ(made.items[2].filmTypeId, "polaroid_600");
+    EXPECT_GE(made.items[1].confidence, 0.8);
+    EXPECT_EQ(made.items[0].filmTypeId, "polaroid_600");
+    EXPECT_LE(made.items[0].confidence, 0.7);
+    // a print whose picture sits halfway between the two layouts has the other's type too, and is not sure
+    const FilmType &p = *findFilmType("polaroid_600"), &q = *findFilmType("instax_square");
+    const double k = 0.5 * 106 / 25.4, z = p.widthMm / q.widthMm; // the square as large as the card it is not
+    const double x0 = 300 + k * (p.imageLeftMm + z * q.imageLeftMm),
+                 y0 = 510 + k * (p.imageTopMm + z * q.imageTopMm),
+                 x1 = x0 + k * (p.imageWidthMm + z * q.imageWidthMm),
+                 y1 = y0 + k * (p.imageHeightMm + z * q.imageHeightMm);
+    DetectionResult two;
+    two.dpiUsed = 132;
+    two.warnings = {"dpi_measured: 132"};
+    two.items = {card("instax_square", 300, 20, width), card("instax_square", 300, 510, width)};
+    two.items[1].inner = Shape::fromQuad(Quad{{Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}}});
+    fk::detail::typesTogether(two, info);
+    EXPECT_EQ(two.items[0].filmTypeId, "polaroid_600");
+    EXPECT_GE(two.items[0].confidence, 0.8);
+    EXPECT_EQ(two.items[1].filmTypeId, "polaroid_600");
+    EXPECT_LE(two.items[1].confidence, 0.7);
+}
+
+// U106 (#180): small cuts of the same scan, 0.2 mm a pixel. The print at the border has its picture's edge a
+// fifth of a pixel beyond the 3 mm in which a margin is looked for. Without a tag, 65 mm off the left: "no
+// picture" at 106 dpi, which is right, and two sure Instax Squares at 132 dpi. 35 mm off the top, tagged with
+// about its true resolution: the right one is taken, and the print at the border was at 0.70 with its type in
+// doubt. An edge on the next pixel counts now.
+TEST(Detection, APicturesEdgeOnePixelBeyondTheMarginsWindowCounts) {
+    for (const auto& [name, dpi] : {std::pair{"mosaic-0001-left65-1000-notag.jpg", 105.9},
+                                    std::pair{"mosaic-0001-top35-1000-tag120.jpg", 122.0}}) {
+        const DetectionResult res = printsOfSample(name);
+        EXPECT_NEAR(res.dpiUsed, dpi, 0.03 * dpi) << name;
+        ASSERT_EQ(res.items.size(), 2u) << name;
+        for (const DetectedItem& it : res.items) {
+            EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
+            EXPECT_GE(it.confidence, 0.8) << name;
+        }
+    }
+}
+
+// U106: that pixel counts only where the resolution is a guess and more than one thing is judged by it.
+TEST(Detection, TheNextPixelCountsOnlyWhereTheResolutionIsAGuess) {
+    ImageInfo info;
+    info.width = 1600;
+    info.height = 2300;
+    EXPECT_TRUE(fk::detail::scaleIsGuessed(info, 2)); // no tag
+    EXPECT_FALSE(fk::detail::scaleIsGuessed(info, 1));
+    info.dpiX = 72;
+    EXPECT_TRUE(fk::detail::scaleIsGuessed(info, 4));
+    info.dpiX = 200; // a scanner's tag
+    EXPECT_FALSE(fk::detail::scaleIsGuessed(info, 4));
 }
 
 // U101 (#180, the Mac's bottom cut of the same scan: 40 mm off, here at 5600 px): what is left of the lower

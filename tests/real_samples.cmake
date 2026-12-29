@@ -99,12 +99,18 @@
 # U104. (The left 40 mm cut with its tag and synthetic-instax-square-three-1000-tag86 are read by test_detection
 # alone: their first item is a thing of no film type, which this list cannot say.) mosaic-0001-bottom40-5600-q55
 # (40 mm off the bottom, 5600 px): the cut print, an Instax Square's size, is not sure of a type (0.7 at most).
+# U106 (#180): mosaic-0001-left65-1000-notag (that cut with its tag taken off) and mosaic-0001-top35-1000-tag120 (35 mm
+# off the top, tagged with about its true resolution): the picture's edge of the print at the border lies a fifth of a
+# pixel beyond the margin's window. mosaic-0001-2400-q30-tag247: the whole scan, one print unsure of its type (0.7).
+# (Since U106 the first item of mosaic-0001-left40-1000-notag is a thing of no film type; test_detection reads it.)
 set(cases
+  "mosaic-0001-left65-1000-notag.jpg|2|polaroid_600"
+  "mosaic-0001-top35-1000-tag120.jpg|2|polaroid_600"
+  "mosaic-0001-2400-q30-tag247.jpg|4|polaroid_600"
   "mosaic-0001-bottom25-1000-q90.jpg|2|polaroid_600"
   "mosaic-0001-left50-1000-q90.jpg|3|polaroid_600"
   "mosaic-0001-left55-1500-q88.jpg|2|polaroid_600"
   "synthetic-wood-ground-wide-150dpi.jpg|4|polaroid_600"
-  "mosaic-0001-left40-1000-notag.jpg|3|polaroid_600"
   "mosaic-0001-left65-1000-tag103.jpg|2|polaroid_600"
   "mosaic-0001-bottom40-5600-q55.jpg|4|polaroid_600"
   "mosaic-0001-bottom5-1000-q90.jpg|4|polaroid_600"
