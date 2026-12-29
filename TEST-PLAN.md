@@ -159,6 +159,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- More things than prints (U109, #188): `Detection.MoreThingsThanPrintsDoNotAskForTheNarrowGround` reads
+  `table-50-cards-tag36` (a made-up photo of 50 cards whose pictures are coarse colour fields) and counts two
+  readings, one of the file's proxy and one of the smoothed one, without the three of the narrow ground each.
 - Half a picture taken for a print, with the option off (U108, #183):
   `Detection.HalfAPictureInAPhotoIsNoPrintWithoutThePerspectiveOption` reads `phone-bed-2p-close-1200` (the public
   photo of two cards on a white cloth) and wants the upper card and the lower card's picture where they were

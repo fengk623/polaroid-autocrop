@@ -3719,6 +3719,12 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
         // tried when the wide reading shows none, an unsure one, leaves things out, or gives the whole file
         // as one print
         const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
+        // U109 (#188): nor where the wide reading holds more things than a scan can hold prints. They are the
+        // pieces of something else, or small pictures of prints (a photo of 50 cards tagged 96 dpi, where a
+        // card would fill half of it), and a lower limit makes more of them: three more readings took 5 s of
+        // 7 and none was ever taken.
+        if (std::find(r->warnings.begin(), r->warnings.end(), "too_many_candidates") != r->warnings.end())
+            return r;
         // the reserve is for pale frames taken for ground: nothing found, things left out, pictures alone, or
         // several prints read as one (its picture is not where it belongs)
         // (U100: also prints that touch and were split by guess: on patterned grounds the reserve reads them
