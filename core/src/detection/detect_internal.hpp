@@ -336,6 +336,16 @@ double tellingTag(const ImageInfo& info);
 /// Returns +1 when the new guess is taken whatever its score, -1 when it is not, 0 when the scores decide.
 int tagBetweenGuesses(double tagDpi, double bestDpi, double bestWhole, double dpi, double whole);
 
+/// U106 (#180): whether a picture's edge may lie one pixel of the proxy beyond the window of its margin: the
+/// resolution is a guess, and more than one of the `things` found is judged by it. With one print alone
+/// nothing refutes a wrong guess: a lone Instax Square cut at the top became a Polaroid 600 at 80 instead of
+/// 100 dpi.
+bool scaleIsGuessed(const ImageInfo& info, size_t things);
+
+/// #131, #180: the film types of a scan's prints, decided by where all their pictures sit (without a trusted
+/// resolution); what the scan's border cuts and shows no picture has no say (U101) and gets the others' type.
+void typesTogether(DetectionResult& r, const ImageInfo& info);
+
 /// U104 (#180): a result read more than 20 % from the file's telling tag `tagDpi` that shows no print of a
 /// film type lying whole in the scan and sure (0.8): its film types are at most 0.7 with
 /// `film_type_uncertain`. The file read as one print, or prints that the border cuts, do not outweigh a tag.

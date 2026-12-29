@@ -117,7 +117,13 @@ depth, the fraction of non-frame pixels and the line-averaged gradient |ΔE(d+1)
 60 % of the side. For every film type × 4 orientations within size tolerance, the predicted border per side
 selects the strongest real edge (peak/texture ≥ 2.5; ≥ 4 = strong) within ±max(3 mm, 50 % of the border),
 weighted by a Gaussian of the distance to the prediction; texture peaks are used only when no real edge
-exists. A real edge with picture already outside it (the lines 0.3–1 mm outside are mostly non-frame) lies
+exists. Where a side has no edge in that window, one on the next pixel of the proxy counts too, if the resolution
+is a guess (no trusted tag) and two things or more are judged by it (#180, U106): a 1000 px copy of a scan has 0.24 mm
+a pixel, and the picture's edge of a real Polaroid 600 at the border lay 0.05 mm beyond the 3 mm. The guess that was
+right then had a print without a picture, and one 24 % off, where an Instax Square's margins fit, ended the search.
+Not at a trusted tag, where the millimetres are known (with a tag 20 % off, wrong types went from 0.70 to 1.00), and
+not for one print alone, which refutes no wrong guess (an Instax Square cut at the top became a Polaroid 600).
+A real edge with picture already outside it (the lines 0.3–1 mm outside are mostly non-frame) lies
 inside the picture and is used only when no real edge in the window has frame outside it (since 1.0.0-rc.2,
 U055, W-11: a light strip along the frame, then a dark picture — the strip→dark edge is stronger than the
 frame→strip edge and lay nearer the prediction). Real Polaroid 600 prints measured 5.6 / 6.8 / 7.9 / ≈21 mm borders (left/right/top/bottom) against

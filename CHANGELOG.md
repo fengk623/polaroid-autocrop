@@ -267,6 +267,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Undo that comes just as a Detect Again ends without a change no longer takes back the step before (#176); Cancel in
   "Some prints were not found again" also takes the new photo source back (#171).
 - Unsaved work of another FrameKeeper window that still runs is no longer offered for recovery.
+- Detection (#180): in a small scan without a usable resolution whose border cuts off a print, two whole
+  Polaroid 600 could come out as Instax Square, marked sure: at the right resolution the picture's edge of the
+  print at the border lay a fraction of a pixel beyond the range in which it was looked for.
 - Detection (#180): a small copy of a scan that carries its true resolution below 150 dpi (a preview
   program divides the resolution when it makes a scan smaller) could still be measured a quarter off, and
   its Polaroid 600 prints came out as Instax Square or Instax Mini. Such a resolution, any but the 72 and 96

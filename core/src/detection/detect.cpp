@@ -605,6 +605,11 @@ double frameLikeFraction(const LabImage& lab, const cv::RotRect& r, const std::v
     return static_cast<double>(k) / localPts.size();
 }
 
+/// U106: how far beyond the window's inner end an edge still counts where none was found within, in samples
+/// of the profile (pixels of the proxy). Only where `scaleIsGuessed`: at a trusted tag the millimetres
+/// are known, and a tag 20 % off had its wrong types at 1.00 instead of 0.70 with it.
+constexpr double kOneSampleMore = 1.0;
+
 /// Search window around a predicted border: real prints deviate from nominal borders by up to ~2 mm
 /// (measured on Polaroid 600/i-Type scans); the peak choice is weighted towards the prediction.
 double borderTolMm(double border) {
@@ -657,7 +662,7 @@ double separation(const LabImage& lab, const cv::RotRect& r, double mmpp, const 
 
 TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                       const std::array<SideProfile, 4>& prof, const std::array<std::array<float, 3>, 4>& F,
-                      const std::array<float, 4>& tau) {
+                      const std::array<float, 4>& tau, bool guessedScale) {
     const double wmm = cand.rect.w * mmpp, hmm = cand.rect.h * mmpp;
     TypeChoice best, bestLikeFrameQuad;
     std::vector<TypeChoice> likeFrames;
@@ -690,7 +695,18 @@ TypeChoice chooseType(const LabImage& lab, Candidate& cand, double mmpp,
                     else
                         score += std::min(8.0, std::abs(prof[i].fracEdgeMm - pred));
                 } else {
-                    const EdgePick e = edgeNear(prof[i], b / mmpp, borderTolMm(b) / mmpp);
+                    const double tolPx = borderTolMm(b) / mmpp;
+                    EdgePick e = edgeNear(prof[i], b / mmpp, tolPx);
+                    // U106 (#180): the window ends on a sample of the profile, and an edge is read to a
+                    // pixel at best. Where nothing was found, an edge on the next sample inside counts: in a
+                    // 1000 px copy of a scan (0.24 mm a pixel) the picture's edge of a real Polaroid 600 lay
+                    // a fifth of a pixel beyond the 3 mm, the print had "no picture", and the guess of the
+                    // resolution 24 % off, where the Instax Square's margins fit, was the clean one.
+                    if (!e.found && guessedScale) {
+                        const EdgePick next =
+                            edgeNear(prof[i], b / mmpp + tolPx + 0.5 * kOneSampleMore, 0.5 * kOneSampleMore);
+                        if (next.found) e = next;
+                    }
                     tc.edges[i] = e;
                     const double img = imageInBorderMm(prof[i], mmpp, e.found ? e.depthPx * mmpp : b);
                     score += std::min(6.0, 0.5 * img);
@@ -969,12 +985,12 @@ bool roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double 
 }
 
 /// Film type, orientation and picture area of a print by the colour of its frame: detectInner without the
-/// search for a round picture area in a patterned frame.
-void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp) {
+/// search for a round picture area in a patterned frame. `guessedScale`: `mmpp` was measured, not tagged.
+void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp, bool guessedScale) {
     std::array<std::array<float, 3>, 4> F{};
     std::array<float, 4> tau{};
     const auto prof = sideProfiles(lab, cand.rect, mmpp, F, tau);
-    const TypeChoice tc = chooseType(lab, cand, mmpp, prof, F, tau);
+    const TypeChoice tc = chooseType(lab, cand, mmpp, prof, F, tau, guessedScale);
     const double wmm = cand.rect.w * mmpp, hmm = cand.rect.h * mmpp;
     std::array<double, 4> depth{};
     if (!tc.type) {
@@ -1048,8 +1064,9 @@ void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp) {
     }
 }
 
-void detectInner(const LabImage& lab, Candidate& cand, double mmpp, double roundCell = 0.5) {
-    innerByFrame(lab, cand, mmpp);
+void detectInner(const LabImage& lab, Candidate& cand, double mmpp, bool guessedScale,
+                 double roundCell = 0.5) {
+    innerByFrame(lab, cand, mmpp, guessedScale);
     roundFrameByStep(lab, cand, mmpp, roundCell);
 }
 
@@ -2112,6 +2129,10 @@ double probeScore(const DetectionResult& r) {
 } // namespace
 
 namespace detail {
+bool scaleIsGuessed(const ImageInfo& info, size_t things) {
+    return things >= 2 && !dpiTagTrusted(info);
+}
+
 double evidenceAgainst(const DetectionResult& d, const DetectionResult& against) {
     const auto split = [](const DetectedItem& it) {
         return std::find(it.reasons.begin(), it.reasons.end(), "touching_split") != it.reasons.end();
@@ -3277,6 +3298,9 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
 } // namespace
 
 namespace detail {
+void typesTogether(DetectionResult& r, const ImageInfo& info) {
+    typeAllByLayout(r, info);
+}
 /// #143: prints on one table are at about the same distance from the camera. What would be a print more than
 /// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth), and so is an
 /// unsure one more than 4 times smaller than a single sure one (keys of a laptop beside it, #158).
@@ -4586,6 +4610,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             }
         }
         // Inner detection, film type and orientation per candidate.
+        const bool guessedScale = detail::scaleIsGuessed(info, cands.size());
         for (auto& c : cands) {
             if (c.touchesEdge && !c.fillsScan && !c.imageOnly && !c.split) trimBorderBand(lab, c, mmpp, tol);
             // expand by one proxy pixel: partially covered edge pixels may have been below the threshold
@@ -4593,7 +4618,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 c.rect.w += 2.0;
                 c.rect.h += 2.0;
             }
-            detectInner(lab, c, mmpp);
+            detectInner(lab, c, mmpp, guessedScale);
             if (cancel.cancelled()) return cancelledError();
         }
         report(progress, 0.3, "detect");
@@ -4601,7 +4626,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
     if (params.tmpl) {
         const LabImage lab = detail::toLab(proxy);
         for (auto& c : cands)
-            detectInner(lab, c, mmpp);
+            detectInner(lab, c, mmpp, detail::scaleIsGuessed(info, cands.size()));
     }
 
     for (const auto& c : cands)
@@ -4839,14 +4864,14 @@ CardReading readingOf(Candidate&& c, const cv::RotRect& card) {
 CardReading readCard(const LabImage& lab, const cv::RotRect& card, double mmpp, double roundCell) {
     Candidate c;
     c.rect = card;
-    detectInner(lab, c, mmpp, roundCell);
+    detectInner(lab, c, mmpp, false, roundCell);
     return readingOf(std::move(c), card);
 }
 
 CardReading readCardStart(const LabImage& lab, const cv::RotRect& card, double mmpp) {
     Candidate c;
     c.rect = card;
-    innerByFrame(lab, c, mmpp);
+    innerByFrame(lab, c, mmpp, false);
     const FilmType* round = roundTypeToLookFor(c);
     CardReading r = readingOf(std::move(c), card);
     if (round) r.roundTypeId = round->id;

@@ -157,6 +157,14 @@ are not built — the contract test runs under `core`, the app is tested by its 
   with made-up items: which things go where no picture was found (not a typed print, the file as one
   thing, a picture without its frame, a reading at an angle, a thing elsewhere), and how many sure prints
   beside it make a thing far too small.
+- A picture's edge a fraction of a pixel beyond its margin's window (U106, #180):
+  `Detection.APicturesEdgeOnePixelBeyondTheMarginsWindowCounts` reads `mosaic-0001-left65-1000-notag` (two sure
+  Instax Squares at 132 dpi before; now two sure Polaroid 600 at 106 dpi) and `mosaic-0001-top35-1000-tag120`
+  (the print at the border was 0.70 with its type in doubt since U104). Both are in the samples list too.
+  `Detection.TheNextPixelCountsOnlyWhereTheResolutionIsAGuess` asks the condition: no trusted tag, two things or
+  more. `Detection.ACutPrintDoesNotKeepTheOthersFromShowingTheirTypeTogether` (U101) now pins its rule with made-up
+  prints, for no public file needs it any more, and `Detection.PrintsOfOneScanShowTheirFilmTypeTogether` (U100)
+  reads `mosaic-0001-2400-q30-tag247` for a print that is unsure of the others' type.
 - A tag below 150 dpi that still says something (U104, #180):
   `Detection.AGuessNearATellingTagGoesBeforeOneAwayFromIt` reads `synthetic-instax-square-three-1000-tag86`
   (three fixture Instax Squares, a 200 dpi scan made 1000 px high, tagged with its true 86 dpi; read at 75 dpi
