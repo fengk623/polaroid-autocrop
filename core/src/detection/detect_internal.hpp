@@ -265,6 +265,11 @@ std::optional<double> typeByASquarePicture(DetectedItem& it);
 /// U120: an Instax Square whose picture is more than 2 % off a square is not sure (0.70): its type or one
 /// side of its picture is wrong.
 void doubtASquareWithoutASquarePicture(DetectedItem& it);
+/// U127 (#167): a print that is the whole file (`print_fills_scan`) and whose picture's box has not the shape
+/// of its film type's picture (4 % off; for a Polaroid 600, whose real pictures are 2 to 3 % higher than
+/// wide, wider than high by 1.2 % or higher by 5.5 %) is not sure (0.70, `inner_asymmetric`): a side of that
+/// box is wrong, or the type.
+void doubtAPictureOfAnotherShape(DetectedItem& it);
 /// U117: how far the picture's sides are from the ratio of the type's (log); -1: nothing to compare.
 double pictureShapeOff(const DetectedItem& it);
 /// typeByLayout's measure for every film type with a rectangular picture whose shape the print's outline can

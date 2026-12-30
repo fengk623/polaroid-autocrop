@@ -998,7 +998,7 @@ bool followPictureOut(const LabImage& lab, const Candidate& cand, double mmpp,
                       const std::array<std::array<float, 3>, 4>& F, const std::array<float, 4>& tau,
                       std::array<double, 4>& depth, std::array<bool, 4>& found) {
     constexpr double kLeastMm = 1.5; // the picture goes on for at least this much
-    constexpr double kAlikeDeltaE = 8.0;
+    constexpr double kAlikeDeltaE = 8.0, kShadesDeltaE = 25.0;
     bool any = false;
     for (int side = 0; side < 4; ++side) {
         std::array<float, 3> paper{};
@@ -1010,13 +1010,17 @@ bool followPictureOut(const LabImage& lab, const Candidate& cand, double mmpp,
             std::sort(of.begin(), of.end());
             paper[c] = of[1];
         }
-        bool alike = true;
+        double apart = 0;
         for (size_t k = 1; k < 4; ++k) {
             const size_t other = (static_cast<size_t>(side) + k) % 4;
-            alike = alike && detail::deltaE(F[other].data(), paper.data()) <= kAlikeDeltaE;
+            apart = std::max<double>(apart, detail::deltaE(F[other].data(), paper.data()));
             t = std::max(t, tau[other]);
         }
-        if (!alike) continue;
+        const bool alike = apart <= kAlikeDeltaE;
+        // U127: a scanner's light falls off towards a side, so its margin is a shade darker. A picture far
+        // darker than all three margins is told from paper of any of these shades.
+        if (apart > kShadesDeltaE) continue;
+        if (!alike) t += static_cast<float>(apart);
         const bool horiz = side == 0 || side == 2;
         const double len = horiz ? cand.rect.w : cand.rect.h;
         const double first = 1.0;
@@ -1028,7 +1032,7 @@ bool followPictureOut(const LabImage& lab, const Candidate& cand, double mmpp,
         // U123: a pale picture (a sky) is of the paper's colour a few lines on, and then no edge is found.
         // The first line across the margin that is not of it, after paper up to the file's border, is the
         // picture's edge all the same.
-        if (!found[static_cast<size_t>(side)]) {
+        if (alike && !found[static_cast<size_t>(side)]) {
             const detail::EdgeLines finer =
                 detail::edgeLines(lab, cand.rect, side, 0.2 * len, std::max(1, static_cast<int>(0.6 * len)),
                                   first, n, paper.data(), 0.6F * t);
@@ -3951,6 +3955,8 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     doubtTheShapeOfTheFile(r);
     doubtAFileLargerThanItsCard(r);
     detail::doubtTypesFarFromTheTag(r, detail::tellingTag(src.info()));
+    for (DetectedItem& it : r.items)
+        detail::doubtAPictureOfAnotherShape(it);
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).

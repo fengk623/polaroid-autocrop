@@ -354,6 +354,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection (#145), with perspective correction on: in a photo of several prints, the prints whose film type is known give the
   size of the others. An Instax Square beside Polaroid 600 is no longer taken for one of them, or the other way round, and a
   white print on a white cloth of which only the picture was found gets its whole frame, marked for a look.
+- Detection (#167): a cropped print whose image box does not have the shape of its film type's image is marked for a look
+  instead of counted as sure, and the box more often ends at the paper when the margins are unevenly lit.
 - Detection (#115, #116): with perspective correction off, a white print on a pale cloth, a print with a colored border and
   photos of many prints on a table are found where before only a picture, a wrong film type or nothing was. A photo in which
   nothing clear is found takes up to about twice as long.

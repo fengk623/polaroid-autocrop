@@ -192,6 +192,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ASquarePictureInCroppedMarginsIsAnInstaxSquares` (U122) asks made-up prints for the rule of the square picture:
   not for a whole Polaroid 600 or an evenly
   cropped one, a picture higher than wide, or a margin wider than an Instax Square's.
+- A cropped print's picture (U127, #167): `Detection.ThePictureEndsAtThePaperAlsoWithMarginsOfThreeShades` reads
+  `made-top-cropped-shades-1000` (made from a public print without people: 0.4 mm of paper left at the top, a bright line across the
+  picture, margins of three shades; before: an Instax Square with the upper side 4.6 mm too low) and wants the picture within 4 px.
+  `Detection.APictureOfAnotherShapeThanItsTypesIsNotSure` asks the rule with made-up items.
 - Whole cards with the perspective correction off (U126, #115, #116):
   `Detection.AWholeCardSeenStraightOnTakesThePlaceOfAnUnclearReading` reads `made-white-card-on-cloth-1500` (before: the picture alone,
   no type, 0.30) and `made-coloured-card-1600` (before: Instax Square, 0.70) with the option off and on and wants a Polaroid 600 with its

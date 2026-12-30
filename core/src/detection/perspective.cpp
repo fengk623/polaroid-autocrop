@@ -1066,6 +1066,25 @@ void doubtASquareWithoutASquarePicture(DetectedItem& it) {
     if (it.filmTypeId == "instax_square" && pictureShapeOff(it) > 0.02) doubtType(it);
 }
 
+void doubtAPictureOfAnotherShape(DetectedItem& it) {
+    const auto says = [&](const char* x) {
+        return std::find(it.reasons.begin(), it.reasons.end(), x) != it.reasons.end();
+    };
+    const double off = pictureShapeOff(it);
+    if (it.confidence <= 0.7 || off < 0 || !says("print_fills_scan")) return;
+    if (it.filmTypeId == "polaroid_600") {
+        const auto& q = it.inner.quad.p;
+        double across = (norm(q[1] - q[0]) + norm(q[2] - q[3])) /
+                        (norm(q[2] - q[1]) + norm(q[3] - q[0])); // width / height
+        if (it.upright % 2 != 0) across = 1 / across;
+        if (across > 0.945 && across < 1.012) return;
+    } else if (off < 0.04) {
+        return;
+    }
+    it.confidence = 0.7;
+    if (!says("inner_asymmetric")) it.reasons.emplace_back("inner_asymmetric");
+}
+
 std::optional<double> typeByMargins(DetectedItem& it, SizeI photo) {
     const FilmType* own = findFilmType(it.filmTypeId);
     if (!own) return std::nullopt;

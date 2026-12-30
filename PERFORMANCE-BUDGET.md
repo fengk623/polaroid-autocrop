@@ -3101,5 +3101,19 @@ Not found yet: a table photo in which some cards are clear and the others are no
 
 Time: one more reading for a file in which nothing clear was found. 36 such files: median 1.11 s → 1.43 s, longest 3.3 s → 5.7 s. The photo of 42 cards: 2.7 s → 5.2 s. 517 tests.
 
+### 3.61 A cropped print's picture with margins of different shades (U127, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U126, after = this unit. Option off.
+
+A real Polaroid 600 with 4 mm cropped off its top was sure at 0.80 with the picture's upper side 5 mm too low, on a bright line inside the picture. That scan is private; it was rebuilt from
+its measured sizes and brightness with the public prints (114 files of 1000 px, 0.4 mm of paper left at the top, the other margins up to 35 levels darker, at random).
+
+| | Before | After |
+|---|---|---|
+| Picture's box within 1 mm | 82 | 98 |
+| Type right | 79 | 90 |
+| Sure (0.80) with a wrong box | 1 | 0 |
+
+Of 2240 cropped prints one differs: its right side is 22 px askew and it is now marked for a look (0.70). Of 745 other local files none differs. 519 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

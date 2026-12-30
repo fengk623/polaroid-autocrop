@@ -4234,6 +4234,49 @@ TEST(Detection, ThePictureOfAPrintCroppedAtTheTopEndsAtThePaper) {
     }
 }
 
+// U127 (#167): 0.4 mm of paper left at the top and margins of three shades, 5 to 10 levels (dE) apart. They
+// were not taken for one paper, and the picture's upper side was put on the bright line inside it, 4.6 mm too
+// low.
+TEST(Detection, ThePictureEndsAtThePaperAlsoWithMarginsOfThreeShades) {
+    const DetectionResult res = printsOfSample("made-top-cropped-shades-1000.jpg");
+    ASSERT_EQ(res.items.size(), 1u);
+    EXPECT_EQ(res.items[0].filmTypeId, "polaroid_600");
+    const auto box = boundsOf(res.items[0].inner);
+    EXPECT_NEAR(box.x0, 53.5, 4);
+    EXPECT_NEAR(box.y0, 4.0, 4);
+    EXPECT_NEAR(box.x1, 818.5, 4);
+    EXPECT_NEAR(box.y1, 795.5, 4);
+}
+
+// U127 (#167): a real Polaroid 600 with its top cropped was sure at 0.80 with its picture's upper side 5 mm
+// too low: the box was 5 % wider than high.
+TEST(Detection, APictureOfAnotherShapeThanItsTypesIsNotSure) {
+    const auto confidence = [](const char* type, double w, double h, int upright = 0,
+                               const char* reason = "print_fills_scan") {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = 0.8;
+        it.upright = upright;
+        it.outer = Shape::fromQuad(Quad{Vec2{0, 0}, {1200, 0}, {1200, 1200}, {0, 1200}});
+        it.inner = Shape::fromQuad(
+            Quad{Vec2{50, 60}, {50 + 10 * w, 60}, {50 + 10 * w, 60 + 10 * h}, {50, 60 + 10 * h}});
+        it.reasons = {reason};
+        fk::detail::doubtAPictureOfAnotherShape(it);
+        EXPECT_EQ(it.confidence < 0.8, it.reasons.back() == "inner_asymmetric");
+        return it.confidence;
+    };
+    EXPECT_EQ(confidence("polaroid_600", 76.8, 78.94), 0.8);
+    EXPECT_EQ(confidence("polaroid_600", 78.94, 76.8, 1), 0.8); // lying on its side
+    EXPECT_EQ(confidence("polaroid_600", 79, 79), 0.8);         // the type table's square
+    EXPECT_EQ(confidence("polaroid_600", 76.8, 73.2), 0.7);     // the real one: 5.7 mm missing at the top
+    EXPECT_EQ(confidence("polaroid_600", 76.8, 74.3), 0.7);     // ... and 4.6 mm
+    EXPECT_EQ(confidence("polaroid_600", 72, 78.94), 0.7);      // a side missing
+    EXPECT_EQ(confidence("instax_mini", 46, 62), 0.8);
+    EXPECT_EQ(confidence("instax_mini", 46, 58), 0.7);
+    // only a print that is the whole file
+    EXPECT_EQ(confidence("polaroid_600", 76.8, 73.2, 0, "touching_neighbour"), 0.8);
+}
+
 // U114 (#167): cropping makes a margin narrower, never wider.
 TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
     // a print in 10 px a mm: its picture and the margins left, top, right, bottom
