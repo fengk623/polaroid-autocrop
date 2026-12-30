@@ -368,6 +368,12 @@ void doubtTypesFarFromTheTag(DetectionResult& r, double tagDpi);
 /// U104: whether `dpi` is more than 20 % from the telling tag `tagDpi` (false without one).
 bool farFromTheTag(double tagDpi, double dpi);
 
+/// U113 (#180): leaves out what the search at an angle found at the file's border where the search for
+/// rectangles found a sure print inside the file that is a little smaller: the strip of ground between the
+/// print and the border was taken for a part of the card.
+void dropCardsLargerThanTheFlatPrint(std::vector<DetectedItem>& atAnAngle,
+                                     const std::vector<DetectedItem>& flat, SizeI file);
+
 /// #143, #158: takes out what would be a print far smaller than the sure ones (0.6) beside it: more than 2.5
 /// times smaller than two or more of them, or, below 0.5, more than 4 times smaller than a single one.
 /// (U105: the thing itself is not one of the two.)

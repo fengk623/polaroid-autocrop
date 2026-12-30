@@ -4012,6 +4012,53 @@ TEST(Detection, AFileWhosePictureIsNoRectangleIsNoSurePrint) {
     EXPECT_FALSE(picture(Quad{Vec2{0, 0}, {1000, 0}, {1040, 1000}, {0, 1000}}));
 }
 
+// U113 (#180): the public mosaic scan with 55 mm cut off at the right. Two prints are whole, two are cut by
+// the border. One of the whole ones was found at 0.80, and nothing asked for the other.
+TEST(Detection, OnePrintInAPartOfTheFileAsksForTheOthers) {
+    const DetectionResult res = printsOfSample("mosaic-0001-right55-1000-q90.jpg");
+    ASSERT_GE(res.items.size(), 2u);
+    for (size_t i = 0; i < 2; ++i) {
+        EXPECT_EQ(res.items[i].filmTypeId, "polaroid_600");
+        EXPECT_GE(res.items[i].confidence, 0.8);
+    }
+}
+
+// U113 (#180): the same scan with 115 mm cut off at the bottom, perspective correction on. The search at an
+// angle took the ground above the right print, up to the file's border, for a part of its card.
+TEST(Detection, TheGroundBesideASurePrintIsNoPartOfItsCard) {
+    const DetectionResult flat = printsOfSample("mosaic-0001-bottom115-1000-q90.jpg");
+    const DetectionResult res = printsOfSample("mosaic-0001-bottom115-1000-q90.jpg", true);
+    ASSERT_EQ(flat.items.size(), 2u);
+    ASSERT_EQ(res.items.size(), 2u);
+    const DetectedItem& right = res.items[1];
+    EXPECT_GE(right.confidence, 0.8);
+    EXPECT_NEAR(boundsOf(right.outer).y0, boundsOf(flat.items[1].outer).y0,
+                5.0); // 1 mm; it was 4 to 8 mm off
+
+    const auto item = [](double x, double y, double w, double h, double confidence = 1.0,
+                         std::vector<std::string> reasons = {}) {
+        DetectedItem it;
+        it.filmTypeId = "polaroid_600";
+        it.confidence = confidence;
+        it.outer = Shape::fromQuad(Quad{{Vec2{x, y}, Vec2{x + w, y}, Vec2{x + w, y + h}, Vec2{x, y + h}}});
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    const auto left = [](DetectedItem atAnAngle, const DetectedItem& print) {
+        std::vector<DetectedItem> items{std::move(atAnAngle)};
+        fk::detail::dropCardsLargerThanTheFlatPrint(items, {print}, {2000, 3000});
+        return items.size();
+    };
+    EXPECT_EQ(left(item(100, 0, 880, 1130), item(100, 60, 880, 1070)), 0u);
+    // not at the border; much larger; smaller; the print is unsure, has a mark or is at the border itself
+    EXPECT_EQ(left(item(100, 40, 880, 1130), item(100, 100, 880, 1070)), 1u);
+    EXPECT_EQ(left(item(100, 0, 880, 1400), item(100, 330, 880, 1070)), 1u);
+    EXPECT_EQ(left(item(100, 0, 880, 1000), item(100, 60, 880, 1070)), 1u);
+    EXPECT_EQ(left(item(100, 0, 880, 1130), item(100, 60, 880, 1070, 0.75)), 1u);
+    EXPECT_EQ(left(item(100, 0, 880, 1130), item(100, 60, 880, 1070, 0.8, {"touches_scan_edge"})), 1u);
+    EXPECT_EQ(left(item(100, 0, 880, 1080), item(100, 2, 880, 1070)), 1u);
+}
+
 // U111 (#167): copies without a resolution of made-up scans, reduced and saved at JPEG quality 75 as
 // messengers do. The ground is black and calm, and with the lowest weak limit the JPEG's marks around the
 // cards counted as pale frames.
