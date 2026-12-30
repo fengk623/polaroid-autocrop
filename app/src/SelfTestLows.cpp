@@ -665,24 +665,29 @@ void SelfTest::runLowsThumbRevision(const QString& base) {
         return QString();
     };
     if (list) list->setProperty("contentX", 0);
-    const bool shownAtStart = spin(
-        [&] {
-            int ready = 0;
-            for (QQuickItem* img : thumbs())
-                if (img->property("status").toInt() == 1) ++ready;
-            return ready >= 3;
-        },
-        20000);
     QSet<QString> firstKeys;
     QHash<QString, QString> urlsAtStart;
-    const QRectF listRect = sceneRect(list);
-    for (QQuickItem* img : thumbs())
-        // not the current print: a list view keeps the current item's delegate however far it scrolls
-        if (img->property("status").toInt() == 1 && listRect.intersects(sceneRect(img)) &&
-            cellScan(img) == firstScan && cellOf(img) && !cellOf(img)->property("current").toBool()) {
-            firstKeys.insert(keyOf(img));
-            urlsAtStart.insert(keyOf(img), img->property("source").toUrl().toString());
-        }
+    // (until a print of that scan is there: on a busy machine three thumbnails of the first scan, or the
+    // cells before the strip had its place, were ready long before)
+    const bool shownAtStart = spin(
+        [&] {
+            firstKeys.clear();
+            urlsAtStart.clear();
+            int ready = 0;
+            const QRectF listRect = sceneRect(list);
+            for (QQuickItem* img : thumbs()) {
+                if (img->property("status").toInt() != 1) continue;
+                ++ready;
+                // not the current print: a list view keeps the current item's delegate however far it scrolls
+                if (listRect.intersects(sceneRect(img)) && cellScan(img) == firstScan && cellOf(img) &&
+                    !cellOf(img)->property("current").toBool()) {
+                    firstKeys.insert(keyOf(img));
+                    urlsAtStart.insert(keyOf(img), img->property("source").toUrl().toString());
+                }
+            }
+            return ready >= 3 && !firstKeys.isEmpty();
+        },
+        20000);
     // to the end: the first cells' delegates go (AGENTS.md T22: deleted as the running event loop would)
     auto flushDeletes = [] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); };
     if (list) {
