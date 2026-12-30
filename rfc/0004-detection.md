@@ -232,6 +232,11 @@ a thing of a film type below 0.6 whose picture was only placed, and that does no
 dark half of a card's picture. It is left out when its centre lies in the picture of a card that search sees straight
 on (no `perspective`), with the picture found, at least 0.6, and it covers less than 85 % of that card. Such cards
 then take the place of the unsure things they overlap, `frame_cut_off` included. A card at an angle changes nothing.
+The search is asked for more since U126 (#115, #116). A thing of no film type and no print's size (`size_implausible`) counts as
+such a part too: the picture of a white card on a pale cloth. When nothing at 0.5 or more was found, the whole cards seen straight on are
+taken without any part to replace, unless one card (0.5 or more) is seen at an angle: such a photo needs the perspective correction. A print
+below 0.8 whose type is in doubt becomes the card of the same outline (area within 5 %, centre within 2 %) that is sure of its type. Cards
+whose proportions are off (a page of text, #166) are doubted before.
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6

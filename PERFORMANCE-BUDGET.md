@@ -3077,5 +3077,29 @@ right outline and type (four of them 0.70 instead of 0.80: their resolution tag 
 
 Time: the search for the margin takes 0.6 ms and ends at the first rows of most files. A file that has one and is not sure is read a second time: 0.74 s → 0.98 s and 0.71 s → 0.87 s for two samples of 1400 px. 515 tests.
 
+### 3.60 Whole cards with the perspective correction off (U126, #115, #116), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U125, after = this unit. All rows with the option off.
+
+Three private real pictures (two cards with patterned borders, a camera photo of a white card on a pale cloth) were right with the perspective correction on and wrong with it off,
+though each card is seen straight on. The search at any angle now also runs when nothing clear was found, when a thing has no print's size, or when a type is in doubt, and its whole
+straight cards are used. The pictures of the made-up photos are the 19 public prints and, in the photos of many cards, real scans that stay private.
+
+| Option off | Before | After |
+|---|---|---|
+| 56 made-up camera photos, one white card on pale cloth: outline within 2 % and type right | 28 | 48 |
+| the same: right and sure (0.80) / sure and wrong | 27 / 1 | 38 / 1 |
+| 57 made-up pictures of a coloured or patterned card on a blurred ground: outline and type right | 50 | 54 |
+| the same: right and sure / sure and wrong | 50 / 1 | 54 / 1 |
+| 9 made-up photos of 12 to 42 cards on a table (228 cards): found at 0.60 or more, outline within 2 % | 0 | 220 |
+| 20 made-up photos of 9 white cards on a pale quilt (180 cards): the same | 0 | 176 |
+| 192 ordinary pictures that hold no print: files that differ | | 0 |
+
+Of 624 mixed local files 3 differ, all for the better, and of 2881 made-up photos and cuts 35: the photos of many cards above, five others with more or surer cards, and one card whose
+outline moves by 5 px of 1248 (0.80 before and after). In one of them a card's corner is 3 % of its width off, marked for a look (0.60). With the option on this path is not taken.
+
+Not found yet: a table photo in which some cards are clear and the others are not (three sure, the rest hints) keeps its hints, as the search runs only when nothing is clear.
+
+Time: one more reading for a file in which nothing clear was found. 36 such files: median 1.11 s → 1.43 s, longest 3.3 s → 5.7 s. The photo of 42 cards: 2.7 s → 5.2 s. 517 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

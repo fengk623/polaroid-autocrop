@@ -449,7 +449,11 @@ void dropThingsWithoutAPicture(std::vector<DetectedItem>& items, const std::vect
 /// #183: takes out what is a part of a card's picture: a thing of a film type, unsure and with its picture
 /// only placed, whose centre lies in the picture of a clearly larger card among `cards` (what the search at
 /// an angle found) that is seen straight on with its picture found. Such cards then take its place and that
-/// of the unsure things they overlap. False: nothing was taken out, `items` is unchanged.
+/// of the unsure things they overlap.
+/// U126 (#115, #116): the cards are also taken when `items` holds nothing at 0.5 or more, unless one of them
+/// is seen at an angle (that needs the perspective correction); a thing of no print's size
+/// (`size_implausible`) counts as such a part; and a print whose type is in doubt takes the type of a card
+/// with the same outline that is sure of it. False: `items` is unchanged.
 bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards);
 
 /// #183: the box around a picture seen without its frame (`frame_not_visible`) is that picture and the widest

@@ -3898,8 +3898,9 @@ TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
     const uint64_t guessesBefore = detail::guessesTaken();
     auto res = detectPrints(**src, *proxy, params, cancel, {});
     ASSERT_TRUE(res.ok());
-    // one reading of the file's proxy and one of the smoothed one (the file is small), 16 guesses each
-    EXPECT_EQ(detail::groundWork().stages - before.stages, 2u);
+    // one reading of the file's proxy and one of the smoothed one (the file is small), 16 guesses each, and
+    // since U126 one at any angle, as nothing clear was found
+    EXPECT_EQ(detail::groundWork().stages - before.stages, 3u);
     EXPECT_EQ(detail::guessesTaken() - guessesBefore, 32u);
     // the result is the one of the eight readings
     ASSERT_EQ(res->items.size(), 1u);
@@ -4518,7 +4519,7 @@ TEST(Detection, MoreThingsThanPrintsDoNotAskForTheNarrowGround) {
     ASSERT_TRUE(res.ok());
     EXPECT_NE(std::find(res->warnings.begin(), res->warnings.end(), "too_many_candidates"),
               res->warnings.end());
-    EXPECT_EQ(detail::groundWork().stages - before.stages, 2u);
+    EXPECT_EQ(detail::groundWork().stages - before.stages, 3u); // (the third at any angle, U126)
 }
 
 // U101 (#180, the Mac's cut of the scan of `mosaic-0001-*`: 40 mm off the left, 1000 px). At 132 dpi its two
@@ -5403,8 +5404,26 @@ TEST(Detection, PartsOfPicturesAndHintsPastTheScan) {
     const auto both = after({half, hint}, card);
     ASSERT_EQ(both.size(), 1u);
     EXPECT_EQ(both[0].outer, card.outer);
-    // kept as they were: without a half; a surer thing; one the scan's border cuts; one beside the picture
-    EXPECT_EQ(after({hint}, card)[0].outer, hint.outer);
+    // U126: so it does of the hint alone, where nothing clear was found, and of the picture of no print's
+    // size
+    EXPECT_EQ(after({hint}, card)[0].outer, card.outer);
+    const DetectedItem picture = item("", 0.3, 170, 190, 740, 760, {"size_implausible"});
+    EXPECT_EQ(after({picture}, card)[0].outer, card.outer);
+    // ... but not where one of the cards is seen at an angle: that needs the perspective correction
+    {
+        std::vector<DetectedItem> items{hint};
+        EXPECT_FALSE(detail::replacePartsOfPictures(
+            items, {card, item("polaroid_600", 0.6, 1200, 100, 880, 1070, {"perspective"})}));
+        EXPECT_EQ(items[0].outer, hint.outer);
+    }
+    // U126: a type in doubt is settled by a sure card with the same outline, not by an unsure or another one
+    const DetectedItem doubtful = item("instax_square", 0.7, 98, 98, 884, 1074, {"film_type_uncertain"});
+    EXPECT_EQ(after({doubtful}, item("polaroid_600", 0.8, 100, 100, 880, 1070, {}))[0].filmTypeId,
+              "polaroid_600");
+    EXPECT_EQ(after({doubtful}, card)[0].filmTypeId, "instax_square");
+    EXPECT_EQ(after({doubtful}, item("polaroid_600", 0.8, 100, 100, 820, 1000, {}))[0].filmTypeId,
+              "instax_square");
+    // kept as they were: a surer thing; one the scan's border cuts; one beside the picture
     EXPECT_EQ(
         after({item("instax_mini", 0.6, 170, 190, 400, 700, {"inner_prior_fallback"})}, card)[0].filmTypeId,
         "instax_mini");
@@ -5707,4 +5726,68 @@ TEST(Detection, APrintInAnEvenMarginIsFoundWithoutIt) {
             EXPECT_NEAR(box.x1, c.card[2], 2.0);
             EXPECT_NEAR(box.y1, c.card[3], 2.0);
         }
+}
+
+// #115, #116 (U126): what the search at any angle sees straight on is used with the perspective correction
+// off too: a white card on a white cloth, of which only the picture was found, and a card of one colour on a
+// blurred ground, whose margins the first reading could not tell apart (an Instax Square then, at 0.70).
+TEST(Detection, AWholeCardSeenStraightOnTakesThePlaceOfAnUnclearReading) {
+    struct Case {
+        const char* file;
+        double confidence;
+        std::array<Vec2, 4> card;
+    };
+    for (const Case& c : {Case{"made-white-card-on-cloth-1500.jpg",
+                               0.6,
+                               {Vec2{181.9, 435.2}, {1281.5, 440.8}, {1271.5, 1772.8}, {178.2, 1767.1}}},
+                          Case{"made-coloured-card-1600.jpg",
+                               0.8,
+                               {Vec2{141.7, 165.3}, {1181.7, 170.7}, {1175.0, 1434.7}, {135.0, 1429.3}}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(c.file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            const DetectedItem& it = r.items[0];
+            EXPECT_EQ(it.filmTypeId, "polaroid_600");
+            EXPECT_GE(it.confidence, c.confidence);
+            ASSERT_EQ(it.outer.kind, ShapeKind::quad);
+            for (const Vec2& corner : c.card) {
+                double off = 1e9;
+                for (const Vec2& p : it.outer.quad.p)
+                    off = std::min(off, norm(p - corner));
+                EXPECT_LE(off, 10.0) << corner.x << ", " << corner.y; // 1 % of the card's width
+            }
+        }
+}
+
+// U126: twelve white cards on a table, turned by up to 9 degrees: the first reading runs their shadows and
+// the grain of the wood together and gave eight things without a frame, none above 0.40. Each card is seen
+// straight on.
+TEST(Detection, ManyCardsOnATableAreFoundWithoutThePerspectiveOption) {
+    const std::vector<std::array<Vec2, 4>> cards{
+        {Vec2{98.2, 67.7}, {395.2, 92.4}, {365.2, 453.1}, {68.2, 428.5}},
+        {Vec2{585.9, 71.3}, {883.9, 66.5}, {889.6, 428.5}, {591.6, 433.2}},
+        {Vec2{1086.8, 98.1}, {1382.3, 60.2}, {1428.4, 419.2}, {1132.8, 457.2}},
+        {Vec2{73.6, 582.3}, {371.6, 576.0}, {379.2, 937.9}, {81.3, 944.2}},
+        {Vec2{611.0, 556.6}, {909.0, 551.5}, {915.2, 913.5}, {617.2, 918.6}},
+        {Vec2{1138.8, 541.9}, {1433.9, 583.4}, {1383.4, 941.9}, {1088.3, 900.3}},
+        {Vec2{95.8, 1079.1}, {390.5, 1034.8}, {444.3, 1392.8}, {149.6, 1437.0}},
+        {Vec2{596.4, 1087.9}, {894.2, 1076.7}, {907.7, 1438.5}, {609.9, 1449.6}},
+        {Vec2{1061.8, 1090.6}, {1356.5, 1046.7}, {1409.9, 1404.7}, {1115.1, 1448.7}},
+        {Vec2{86.8, 1567.3}, {384.8, 1566.9}, {385.3, 1928.9}, {87.3, 1929.3}},
+        {Vec2{572.3, 1574.8}, {869.1, 1548.5}, {901.0, 1909.1}, {604.2, 1935.4}},
+        {Vec2{1073.6, 1587.0}, {1368.2, 1542.4}, {1422.4, 1900.3}, {1127.8, 1945.0}}};
+    const auto r = printsOfSample("made-table-12-cards-2000.jpg");
+    EXPECT_EQ(r.items.size(), cards.size());
+    for (const auto& card : cards) {
+        const auto close = [&](const DetectedItem& it) {
+            return it.filmTypeId == "polaroid_600" && it.confidence >= 0.8 &&
+                   it.outer.kind == ShapeKind::quad &&
+                   std::all_of(card.begin(), card.end(), [&](const Vec2& corner) {
+                       return std::any_of(it.outer.quad.p.begin(), it.outer.quad.p.end(),
+                                          [&](const Vec2& p) { return norm(p - corner) < 6.0; });
+                   });
+        };
+        EXPECT_EQ(std::count_if(r.items.begin(), r.items.end(), close), 1) << card[0].x << ", " << card[0].y;
+    }
 }

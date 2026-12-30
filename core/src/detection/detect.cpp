@@ -4094,10 +4094,23 @@ Result<DetectionResult> detectOnTheGround(ImageSource& src, const Proxy& proxy, 
 /// #183: a thing of a film type whose picture was only placed, in a file without a trusted resolution: its
 /// type and the resolution rest on its outline alone, and the dark half of a picture has a card's shape too.
 /// (One that the scan's border cuts keeps its box: nothing here says what it is.)
+/// U126 (#115): so is a thing of no print's size (`size_implausible`): the picture of a white card on a white
+/// cloth, whose paper was taken for the cloth.
 bool mayBePartOfAPicture(const DetectedItem& it) {
-    return !it.filmTypeId.empty() && it.confidence < 0.6 && it.outer.kind == ShapeKind::quad &&
-           gives(it, "inner_prior_fallback") && !gives(it, "frame_not_visible") &&
+    return (it.filmTypeId.empty() ? gives(it, "size_implausible") : gives(it, "inner_prior_fallback")) &&
+           it.confidence < 0.6 && it.outer.kind == ShapeKind::quad && !gives(it, "frame_not_visible") &&
            !gives(it, "touches_scan_edge") && !gives(it, "print_fills_scan");
+}
+/// U126 (#116): a print whose type is in doubt between two cards of nearly the same shape.
+bool typeInDoubt(const DetectedItem& it) {
+    return !it.filmTypeId.empty() && it.confidence < 0.8 && gives(it, "film_type_uncertain") &&
+           it.outer.kind == ShapeKind::quad && !gives(it, "print_fills_scan") &&
+           !gives(it, "touches_scan_edge");
+}
+/// U126 (#116): no print was found, or none that says more than that something is there.
+bool nothingClear(const std::vector<DetectedItem>& items) {
+    return std::all_of(items.begin(), items.end(),
+                       [](const DetectedItem& it) { return it.confidence < 0.5; });
 }
 } // namespace
 
@@ -4117,11 +4130,26 @@ bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<
         return mayBePartOfAPicture(it) && contains(card.inner, centroid(it.outer)) &&
                area(it.outer) < 0.85 * area(card.outer);
     };
+    // the same outline, seen as another type without any doubt: the straightened card shows its margins
+    size_t settled = 0;
+    for (DetectedItem& it : items)
+        for (const DetectedItem* c : whole)
+            if (typeInDoubt(it) && c->confidence >= 0.8 && c->reasons.empty() &&
+                std::abs(area(c->outer) / area(it.outer) - 1.0) < 0.05 &&
+                norm(centroid(c->outer) - centroid(it.outer)) < 0.02 * std::sqrt(area(it.outer))) {
+                it = *c;
+                ++settled;
+            }
     const size_t before = items.size();
+    // (a photo taken at an angle needs the perspective correction, also for a print that looks straight in
+    // it)
+    const bool unclear = nothingClear(items) && std::none_of(cards.begin(), cards.end(), [](const auto& c) {
+                             return c.confidence >= 0.5 && gives(c, "perspective");
+                         });
     std::erase_if(items, [&](const DetectedItem& it) {
         return std::any_of(whole.begin(), whole.end(), [&](const DetectedItem* c) { return partOf(it, *c); });
     });
-    if (items.size() == before) return false;
+    if (items.size() == before && (!unclear || whole.empty())) return settled > 0;
     for (const DetectedItem* c : whole) {
         const auto overlaps = [&](const DetectedItem& it) {
             return contains(c->outer, centroid(it.outer)) || contains(it.outer, centroid(c->outer));
@@ -4132,6 +4160,7 @@ bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<
         std::erase_if(items, overlaps);
         items.push_back(*c);
     }
+    dropFarTooSmall(items);
     return true;
 }
 void keepHintsInsideTheScan(std::vector<DetectedItem>& items, SizeI scan) {
@@ -4260,10 +4289,14 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             }
             takeMissingMargins(*r, again, src.info());
             if (!dpiTagTrusted(src.info()) &&
-                std::any_of(r->items.begin(), r->items.end(), mayBePartOfAPicture)) {
+                (nothingClear(r->items) ||
+                 std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
+                     return mayBePartOfAPicture(it) || typeInDoubt(it);
+                 }))) {
                 auto cards = atAnyAngle(seen, ground);
                 if (!cards) return cards.error();
                 onlyCompletePictures(*cards, src.info());
+                doubtWrongShapes(*cards); // (a page of text, #166)
                 if (detail::replacePartsOfPictures(r->items, *cards)) {
                     const SizeI scan{src.info().width, src.info().height};
                     for (DetectedItem& it : r->items)

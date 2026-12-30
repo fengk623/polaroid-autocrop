@@ -192,6 +192,12 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ASquarePictureInCroppedMarginsIsAnInstaxSquares` (U122) asks made-up prints for the rule of the square picture:
   not for a whole Polaroid 600 or an evenly
   cropped one, a picture higher than wide, or a margin wider than an Instax Square's.
+- Whole cards with the perspective correction off (U126, #115, #116):
+  `Detection.AWholeCardSeenStraightOnTakesThePlaceOfAnUnclearReading` reads `made-white-card-on-cloth-1500` (before: the picture alone,
+  no type, 0.30) and `made-coloured-card-1600` (before: Instax Square, 0.70) with the option off and on and wants a Polaroid 600 with its
+  corners within 10 px. `Detection.ManyCardsOnATableAreFoundWithoutThePerspectiveOption` reads `made-table-12-cards-2000` (before: no
+  card) and wants all twelve at 0.80 within 6 px. All three are made from public prints that show no people.
+  `Detection.PartsOfPicturesAndHintsPastTheScan` has the rules with made-up items.
 - A margin added around a print (U125, #131): `Detection.AnEvenMarginEndsWhereThePaperBegins` makes paper two levels away from a
   margin of 245, with noise, and wants all four widths within 1 px, both answers when one side's paper has the margin's colour, and no
   margin on a file without one or with a ground that changes. `Detection.APrintInAnEvenMarginIsFoundWithoutIt` reads
@@ -218,8 +224,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   those of a copy of quality 95. `Detection.OnePrintOfTheFilesSizeIsNotReadAgainOnASettledGround` counts one
   reading for a made-up Instax Wide with a black margin.
 - More things than prints (U109, #188): `Detection.MoreThingsThanPrintsDoNotAskForTheNarrowGround` reads
-  `table-50-cards-tag36` (a made-up photo of 50 cards whose pictures are coarse colour fields) and counts two
-  readings, one of the file's proxy and one of the smoothed one, without the three of the narrow ground each.
+  `table-50-cards-tag36` (a made-up photo of 50 cards whose pictures are coarse colour fields) and counts three
+  readings, one of the file's proxy, one of the smoothed one and one at any angle (U126), without the three of the narrow ground each.
 - Half a picture taken for a print, with the option off (U108, #183):
   `Detection.HalfAPictureInAPhotoIsNoPrintWithoutThePerspectiveOption` reads `phone-bed-2p-close-1200` (the public
   photo of two cards on a white cloth) and wants the upper card and the lower card's picture where they were
@@ -259,7 +265,7 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround` reads `mosaic-0001-bottom130-1000-q90` (the
   scan of `mosaic-0001-*` with 130 mm cut off the bottom, 1000 px: every print is cut, the first reading
   shows one thing of no film type, as it does for a private phone photo of one print that the Mac round
-  found three times slower since U101) and counts the work: two stage A and 32 guesses of the resolution
+  found three times slower since U101) and counts the work: three stage A (one of them at any angle, U126) and 32 guesses of the resolution
   (before: eight and 128), one item of no film type below 0.5 as before. The cuts with several pictures
   alone keep their reserve (`Detection.PicturesAloneAndAFileReadAsOnePrintAskForTheNarrowGround`).
 - A side beside the scan's border in a small file (U102, #180):
