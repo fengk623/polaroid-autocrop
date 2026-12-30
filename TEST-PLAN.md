@@ -174,9 +174,12 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins` (U115) reads `synthetic-instax-square-black-320`, a
   black picture in a black frame, and wants Instax Square below 0.80.
   `Detection.APrintCroppedAtOneSideKeepsItsFilmType` (U117) reads one print of the mosaic scan with 4 mm cropped off its
-  top (`mosaic-0001-print-top4-1000-q88`) or its bottom (`mosaic-0001-print-bottom4-1000-q88`) and wants Polaroid 600 below 0.80.
+  top (`mosaic-0001-print-top4-1000-q88`) or its bottom (`mosaic-0001-print-bottom4-1000-q88`) and wants Polaroid 600.
   `Detection.ThePictureOfAPrintCroppedAtTheTopEndsAtThePaper` (U119) reads the same print with 4 and 5 mm cropped off its top
   (`mosaic-0001-print-top5-1000-q88`) and wants the upper side of the picture within 4 px of the edge read off the files.
+  `Detection.ThePicturesShapeTellsAPolaroidFromAnInstaxSquare` (U120) asks made-up prints for the rule of the picture's
+  shape: 76.8 × 78.9 mm is a Polaroid 600 with three sides cropped too, upright and upside down; a square, a picture wider
+  than high and one in margins too wide for a Polaroid give no answer; an Instax Square more than 2 % off a square is at 0.70.
 - A shade as light as the paper (U116, #180): `Detection.AShadeAsLightAsThePaperIsNoPartOfThePrint` reads
   `mosaic-0001-3300-q90-tag1200` and wants the lower right corner of its lower right print within 1.2 mm of the corner read
   off the picture, and not inside it. `Detection.TheHueSaysWhereAShadeBegins` asks made-up profiles: a grey shade ends the

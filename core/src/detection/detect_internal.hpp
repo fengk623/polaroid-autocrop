@@ -244,12 +244,22 @@ struct MarginFit {
     double narrowerMm = 0; ///< the most by which one is narrower
     double pxPerMm = 0;    ///< 0: the picture has not the type's shape (3.5 %)
     std::array<double, 4> moreMm{}; ///< each side's margin (left, top, right, bottom) less the type's
+    size_t turns = 0;               ///< quarter turns clockwise from upright at which it fits best
 };
 MarginFit marginFit(const DetectedItem& it, const FilmType& t);
 /// U114 (#167): one print that fills a file of unknown resolution, its picture found: when a margin is wider
 /// than its film type's, and another type has all of them as wide or wider, the print is of that type, with a
 /// few millimetres cropped off. Returns the resolution as that type, or nothing when the type stays.
 std::optional<double> typeByMargins(DetectedItem& it, SizeI photo);
+/// U120 (#167): one print that fills a file of unknown resolution, its picture found. A Polaroid 600's
+/// picture is 76.8 mm wide and 78.9 mm high (the maker's sizes; the type table has the older 79 x 79), an
+/// Instax Square's is a square. A picture of that shape in margins no wider than a Polaroid's is a
+/// Polaroid's, whatever is cropped off the card. Returns the resolution as that type (0: it was of that type
+/// already), or nothing when the shape does not say so.
+std::optional<double> typeByPictureShape(DetectedItem& it);
+/// U120: an Instax Square whose picture is more than 2 % off a square is not sure (0.70): its type or one
+/// side of its picture is wrong.
+void doubtASquareWithoutASquarePicture(DetectedItem& it);
 /// U117: how far the picture's sides are from the ratio of the type's (log); -1: nothing to compare.
 double pictureShapeOff(const DetectedItem& it);
 /// typeByLayout's measure for every film type with a rectangular picture whose shape the print's outline can

@@ -3026,6 +3026,11 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
     };
     if (r.items.size() == 1 && says(r.items[0], "print_fills_scan") &&
         !says(r.items[0], "inner_prior_fallback") && !says(r.items[0], "inner_circle_prior")) {
+        if (const auto dpi = detail::typeByPictureShape(r.items[0])) {
+            if (*dpi > 0) measuredAt(*dpi);
+            return;
+        }
+        detail::doubtASquareWithoutASquarePicture(r.items[0]);
         if (const auto dpi = detail::typeByMargins(r.items[0], photo)) {
             measuredAt(*dpi);
             return;

@@ -294,6 +294,11 @@ merged; it only decides the `count_mismatch` warning.
   other three margins, when alike, give the paper's colour. Where at least 1.5 mm outside the edge taken is not of that colour,
   the side goes out to the first line of paper. A guess of the resolution that needed this counts as one whose picture was placed. The
   margin opposite the cropped one may be up to 1.6 mm narrower than the type's (a real Polaroid 600's picture is 81 mm high).
+- **The picture's shape** (#167, U120): the same single print, its picture found. A Polaroid 600's picture is 76.8 × 78.9 mm
+  by the maker (0.973 as wide as high; 40 real prints: 0.968 to 0.980), an Instax Square's is a square (six real prints on the
+  flatbed: 0.993 to 1.000, two photos of one: 0.999 and 1.002). A print of either type whose picture is 0.963 to 0.984 as wide as high, in margins at most 1.6 mm wider than a
+  Polaroid's, is a Polaroid 600, and the rules for margins are not asked. An Instax Square whose picture is more than 2 % off a
+  square is at 0.70. A square picture says nothing against a Polaroid 600: the type table still has 79 × 79 mm.
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its

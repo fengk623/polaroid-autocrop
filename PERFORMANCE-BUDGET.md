@@ -2931,5 +2931,41 @@ sky of the paper's colour hides the edge (the one left at 0.80).
 **Tried first and dropped.** The new edge counting as found among the guesses: seven more made-up Polaroid 600 with all sides
 cropped became Instax Squares, because their file has that card's shape and the reading as that card now had a picture too.
 
+### 3.54 The shape of the picture (U120, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = dcc2986 (U119), after = this unit.
+
+A Polaroid 600 with a few millimetres cropped off has the shape of an Instax Square's card, and its margins alone leave the type
+open. Its picture is not cropped, and has another shape: 76.8 × 78.9 mm by the maker (0.973 as wide as high), an Instax Square's is a
+square. Real prints agree:
+
+| Whole real prints | Number | Picture's width / height |
+|---|---|---|
+| Polaroid 600, scans and photos, here | about 40 | 0.968 to 0.980 |
+| Polaroid 600, flatbed scans, measured by the Mac thread | 29 | 0.9692 to 0.9790, median 0.972 |
+| Instax Square, flatbed scans, measured by the Mac thread | 6 | 0.9927 to 0.9996, median 0.995 |
+
+One print reads 0.003 to 0.005 higher on one scan than on another, so 0.984 to 0.990 stays undecided.
+
+| 19 real Polaroid 600, one side cropped, no tag | Before | After |
+|---|---|---|
+| all 456 crops: right type at 0.80 | 142 | 230 |
+| all 456 crops: right type below 0.80 | 184 | 96 |
+| all 456 crops: wrong type at 0.80 | 1 | 0 |
+| all 456 crops: wrong type below 0.80; no type or several boxes | 45; 84 | 46; 84 |
+| left or right, 1 to 3 mm: right type at 0.80 | 45 of 114 | 111 of 114 |
+| top or bottom, 1 to 3 mm: right type at 0.80 | 97 of 114 | 108 of 114 |
+
+| Other cropped copies | Before | After |
+|---|---|---|
+| 4 prints of the public mosaic, one side (112): right type at 0.80 | 38 | 79 |
+| 152 copies of real Polaroid 600 cropped at all sides: right type at 0.80; wrong type | 73; 14 | 99; 7 |
+| 400 made-up Instax Squares, 400 made-up Polaroid 600 (square picture), all sides; 55 crops of a real Instax Square | | no change |
+
+All sets were run, those with several prints and those with perspective correction too: none of 7571 readings differs. 508 tests pass.
+
+Left: 6 mm off the top leaves no paper there, the picture is placed (17 of 19 are Instax Squares, all below 0.80); 4 to 6 mm off the left or
+right (83 of 114 have no type: the file has no card's shape). An Instax Square with a square picture that its margins make a Polaroid 600
+stays one, because the type table and the made-up prints have a square picture for that too.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -984,7 +984,7 @@ MarginFit marginFit(const DetectedItem& it, const FilmType& t) {
             off[k] = more;
         }
         if (best.pxPerMm > 0 && wider + narrower >= best.widerMm + best.narrowerMm) continue;
-        best = {wider, narrower, pxPerMm, off};
+        best = {wider, narrower, pxPerMm, off, turns};
     }
     return best;
 }
@@ -1023,6 +1023,29 @@ bool oneSideCropped(const MarginFit& f) {
     return std::min(a, b) >= -0.6 && std::max(a, b) <= 1.0 && std::abs(a - b) <= 0.4;
 }
 } // namespace
+
+// 40 real Polaroid 600 (scans and photos): 0.968 to 0.980; three real Instax Squares: 0.993 to 1.002.
+std::optional<double> typeByPictureShape(DetectedItem& it) {
+    const FilmType* polaroid = findFilmType("polaroid_600");
+    if (!polaroid || (it.filmTypeId != "instax_square" && it.filmTypeId != "polaroid_600"))
+        return std::nullopt;
+    const MarginFit fit = marginFit(it, *polaroid);
+    if (fit.pxPerMm <= 0 || fit.widerMm > 1.6) return std::nullopt;
+    const auto& q = it.inner.quad.p;
+    const double w = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                 h = 0.5 * (norm(q[2] - q[1]) + norm(q[3] - q[0]));
+    const double across = fit.turns % 2 != 0 ? h / w : w / h; // its width / its height, the card upright
+    if (across < 0.963 || across > 0.984) return std::nullopt;
+    if (it.filmTypeId == polaroid->id) return 0.0;
+    it.filmTypeId = polaroid->id;
+    it.upright = static_cast<int>((4 - fit.turns) % 4);
+    // from the picture's true size: the outline is cropped
+    return 25.4 * std::sqrt(w * h / (76.8 * 78.94));
+}
+
+void doubtASquareWithoutASquarePicture(DetectedItem& it) {
+    if (it.filmTypeId == "instax_square" && pictureShapeOff(it) > 0.02) doubtType(it);
+}
 
 std::optional<double> typeByMargins(DetectedItem& it, SizeI photo) {
     const FilmType* own = findFilmType(it.filmTypeId);

@@ -4111,7 +4111,60 @@ TEST(Detection, APrintCroppedAtOneSideKeepsItsFilmType) {
         const DetectionResult res = printsOfSample(name);
         ASSERT_EQ(res.items.size(), 1u) << name;
         EXPECT_EQ(res.items[0].filmTypeId, "polaroid_600") << name;
-        EXPECT_LT(res.items[0].confidence, 0.8) << name; // it stays marked for a look
+    }
+}
+
+// U120 (#167): a Polaroid 600's picture is higher than wide by the maker's sizes, an Instax Square's is not.
+TEST(Detection, ThePicturesShapeTellsAPolaroidFromAnInstaxSquare) {
+    // a print in 10 px a mm: its type, its picture and the margins left, top, right, bottom
+    struct Typed {
+        std::string type;
+        int upright = 0;
+        std::optional<double> dpi;
+    };
+    const auto typed = [](const char* type, double w, double h, std::array<double, 4> margin) {
+        const auto rect = [](double x, double y, double rw, double rh) {
+            return Shape::fromQuad(Quad{Vec2{x, y}, {x + rw, y}, {x + rw, y + rh}, {x, y + rh}});
+        };
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = 0.8;
+        it.outer = rect(0, 0, 10 * (margin[0] + w + margin[2]), 10 * (margin[1] + h + margin[3]));
+        it.inner = rect(10 * margin[0], 10 * margin[1], 10 * w, 10 * h);
+        const auto dpi = fk::detail::typeByPictureShape(it);
+        EXPECT_EQ(it.confidence, 0.8);
+        return Typed{it.filmTypeId, it.upright, dpi};
+    };
+    // whole
+    const Typed whole = typed("polaroid_600", 76.8, 78.94, {5.8, 7, 5.8, 21});
+    EXPECT_EQ(whole.type, "polaroid_600");
+    EXPECT_EQ(whole.dpi, 0.0);
+    // cropped at three sides, upright and upside down
+    for (const bool turned : {false, true}) {
+        const Typed t = turned ? typed("instax_square", 76.8, 78.94, {2, 21, 4.5, 2})
+                               : typed("instax_square", 76.8, 78.94, {4.5, 2, 2, 21});
+        EXPECT_EQ(t.type, "polaroid_600");
+        EXPECT_EQ(t.upright, turned ? 2 : 0);
+        ASSERT_TRUE(t.dpi.has_value());
+        EXPECT_NEAR(*t.dpi, 254, 0.1);
+    }
+    // a square picture, one wider than high, and one in margins too wide for a Polaroid: no answer
+    for (const Typed& t :
+         {typed("instax_square", 62, 62, {4, 5, 4, 15}), typed("instax_square", 63.7, 62, {4, 5, 4, 15}),
+          typed("instax_square", 60.3, 62, {5, 8, 5, 16.6})}) {
+        EXPECT_EQ(t.type, "instax_square");
+        EXPECT_FALSE(t.dpi.has_value());
+    }
+    // an Instax Square whose picture is no square is not sure
+    for (const auto& [w, confidence] :
+         {std::pair{62.0, 0.8}, {61.0, 0.8}, {63.0, 0.8}, {60.0, 0.7}, {63.6, 0.7}}) {
+        DetectedItem it;
+        it.filmTypeId = "instax_square";
+        it.confidence = 0.8;
+        it.outer = Shape::fromQuad(Quad{Vec2{0, 0}, {720, 0}, {720, 856}, {0, 856}});
+        it.inner = Shape::fromQuad(Quad{Vec2{50, 70}, {50 + 10 * w, 70}, {50 + 10 * w, 690}, {50, 690}});
+        fk::detail::doubtASquareWithoutASquarePicture(it);
+        EXPECT_EQ(it.confidence, confidence) << w;
     }
 }
 
@@ -4127,7 +4180,6 @@ TEST(Detection, ThePictureOfAPrintCroppedAtTheTopEndsAtThePaper) {
         ASSERT_EQ(res.items.size(), 1u) << name;
         const DetectedItem& it = res.items[0];
         EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
-        EXPECT_LT(it.confidence, 0.8) << name; // it stays marked for a look
         ASSERT_EQ(it.inner.kind, ShapeKind::quad) << name;
         for (size_t k = 0; k < 2; ++k)
             EXPECT_NEAR(it.inner.quad.p[k].y, top, 4) << name;

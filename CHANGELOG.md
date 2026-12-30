@@ -350,7 +350,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   color conversion and the model of the ground are made once a scan. A noisy four-print scan needs 14 %
   fewer instructions, a phone photo with perspective correction 9 % fewer; results and peak memory are the same.
 - Detection (#167): a Polaroid 600 scan or photo with a few millimetres cropped off its top or bottom, without a
-  resolution, is less often taken for an Instax Square. Such prints stay marked for a look.
+  resolution, is less often taken for an Instax Square.
+- Detection (#167): the shape of the picture now helps to tell a Polaroid 600 (a little higher than wide) from an Instax
+  Square (a square). Cropped Polaroid 600 without a resolution get the right type more often, and far fewer of them are
+  marked for a look. An Instax Square whose picture is not a square is always marked for a look.
 - Detection (#167): the picture's box of a print with a few millimetres cropped off one side goes up to the paper that is
   left there. Before, its side was often 2 to 5 mm inside the picture, and the print could be taken for another film type.
 - Detection (#180): where the border of a scan cuts a print, that side of the box stays at the border. In some files it
