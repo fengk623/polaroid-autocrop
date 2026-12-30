@@ -4529,6 +4529,40 @@ Result<DetectionResult> detectWithEveryLimit(ImageSource& src, const Proxy& prox
     return r;
 }
 
+/// Whether the corners of this outline are those of the upright rectangle, within 1 % of its longer side.
+bool cornersAreAt(const Shape& outline, double x0, double y0, double x1, double y1) {
+    if (outline.kind != ShapeKind::quad) return true;
+    const double most = 0.01 * std::max(x1 - x0, y1 - y0);
+    for (const Vec2 c : {Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}})
+        if (std::none_of(outline.quad.p.begin(), outline.quad.p.end(),
+                         [&](const Vec2& p) { return norm(p - c) <= most; }))
+            return false;
+    return true;
+}
+
+/// How far the sides of this print are from its type's proportions (0.04 = 4 %).
+double offItsTypesShape(const DetectedItem& it) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    if (!t || it.outer.kind != ShapeKind::quad) return 0;
+    const auto& q = it.outer.quad.p;
+    const double a = norm(q[1] - q[0]) + norm(q[2] - q[3]), b = norm(q[2] - q[1]) + norm(q[3] - q[0]);
+    if (a <= 0 || b <= 0) return 0;
+    return std::abs(std::max(a, b) / std::min(a, b) * std::min(t->widthMm, t->heightMm) /
+                        std::max(t->widthMm, t->heightMm) -
+                    1.0);
+}
+
+/// Whether every side of this outline is upright or level within 0.3 % of its length.
+bool isUpright(const Shape& outline) {
+    if (outline.kind != ShapeKind::quad) return false;
+    for (size_t k = 0; k < 4; ++k) {
+        const Vec2 along = outline.quad.p[(k + 1) % 4] - outline.quad.p[k];
+        const double x = std::abs(along.x), y = std::abs(along.y);
+        if (std::min(x, y) > 0.003 * std::max(x, y)) return false;
+    }
+    return true;
+}
+
 /// U125 (#131): one print in a margin that an editor added. White paper in a margin of 245 or 255 differs
 /// from it by one to ten levels: the outline was the whole file (sure, or of another type), or the print was
 /// found and marked for its faint frame. The margin's end can be measured (`detail::evenMargins`), and what
@@ -4544,12 +4578,21 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
     double before = 0; // (U130: more than one thing too, when none is sure: a print and its own margin)
     for (const DetectedItem& it : r.items)
         if (!it.filmTypeId.empty()) before = std::max(before, it.confidence);
-    if (!wholeFile && before >= 0.8) return std::optional<DetectionResult>{};
+    // U131 (#131): a sure print gives way only when the margin's ends lie elsewhere (its corner was out in
+    // the margin, or the print was seen at an angle): to plain and straight ends, or, when it is upright,
+    // also to faint ones that show a sure print.
+    const bool sure = !wholeFile && before >= 0.8;
+    if (sure && r.items.size() != 1) return std::optional<DetectionResult>{};
+    auto margins = detail::evenMargins(proxy, sure);
+    if (sure && margins.empty() && isUpright(r.items[0].outer)) margins = detail::evenMargins(proxy);
+    // (0.7 is enough beside an outline that cannot be its type's card. A photo of a print that lies turned,
+    // with a margin around the photo, has the right outline already.)
+    const double leastInside = sure && offItsTypesShape(r.items[0]) <= 0.04 ? 0.8 : 0.7;
     const auto isAPrint = [&](const DetectionResult& d, SizeI part) {
         if (d.items.size() != 1) return false;
         const DetectedItem& it = d.items[0];
-        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") || it.confidence < 0.7 ||
-            (!wholeFile && it.confidence <= before))
+        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") || it.confidence < leastInside ||
+            (!wholeFile && !sure && it.confidence <= before))
             return false;
         const RectD picture = boundsOf(it.inner);
         const double least = 0.015 * static_cast<double>(std::min(part.w, part.h));
@@ -4557,11 +4600,14 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
                static_cast<double>(part.w) - picture.x1 >= least &&
                static_cast<double>(part.h) - picture.y1 >= least;
     };
-    for (const auto& [top, right, bottom, left] : detail::evenMargins(proxy)) {
+    for (const auto& [top, right, bottom, left] : margins) {
         const int64_t s = proxy.scale;
         const int64_t x0 = left * s, y0 = top * s, x1 = std::min(src.info().width, (proxy.width - right) * s),
                       y1 = std::min(src.info().height, (proxy.height - bottom) * s);
         const SizeI size{x1 - x0, y1 - y0};
+        if (sure && cornersAreAt(r.items[0].outer, static_cast<double>(x0), static_cast<double>(y0),
+                                 static_cast<double>(x1), static_cast<double>(y1)))
+            break;
         detail::PartOfScan part(src, x0, y0, size.w, size.h);
         auto d = detectWithEveryLimit(part, detail::partOf(proxy, left, top, size), asked, cancel, {});
         if (!d && d.error().code == Errc::cancelled) return d.error();

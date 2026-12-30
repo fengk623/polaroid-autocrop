@@ -3171,5 +3171,24 @@ And the end of such a margin has to run straight along the side: the ground arou
 
 Time: one more reading in files with such a margin, 20 of them one at a time: median 0.24 s -> 0.41 s, longest 0.90 s -> 1.13 s. Looking for the margin takes about 1 ms. 520 tests.
 
+### 3.65 A sure print beside its margin (U131, #131), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U130, after = this unit. Perspective correction on, unless said.
+
+A print that was already sure was not compared with the added margin. In the files below the margin was measured right each time, and the outline was
+somewhere else: its lower side at an angle (up to 19 mm off), a side 3 to 4 mm out in the margin, or, once, the outline of an Instax Square with a wrong shape.
+
+| Files | Right and sure before | After | Sure and wrong before | After |
+|---|---|---|---|---|
+| 600 from ten real prints (Polaroid 600, Instax Mini, Instax Square), margin of 3 to 30 % on one to four sides, 1000 and 2000 px, with and without a tag | 595 | 600 | 5 | 0 |
+| 360 from the four public Polaroid 600, margin of 2 to 32 %, six colours, 800 to 1400 px | 344 | 348 | 5 | 0 |
+
+"Right" is the right type with every corner within 2 mm. The other 12 of the 360 are not sure.
+
+Of 1831 older files with a measurable margin (option off) 13 change, all from an outline 0.3 to 3 mm off to the card. A first version also took a reading of 0.70 from inside
+the margin and cut the corners of six photos of a print that lies turned; such a reading now only counts beside an outline that is more than 4 % off its type's proportions.
+330 of these files with the option on: 5 change, the same way.
+
+Time: one more reading in the files that change, 16 of them: median 0.19 s -> 0.26 s, longest 0.50 s -> 2.47 s. Others only have their margin measured (about 1 ms). 521 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

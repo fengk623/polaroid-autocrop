@@ -536,8 +536,9 @@ using EvenMargin = std::array<int64_t, 4>;
 /// step of less than one level shows, where no single pixel tells the margin from white paper. Three sides
 /// must show it; one whose paper has nearly the margin's colour is as wide as those that show it well. When
 /// one side is wider than three equal ones, a second answer has it as wide as these. Empty: the file has no
-/// such margin.
-std::vector<EvenMargin> evenMargins(const Proxy& p);
+/// such margin. `plainOnly` (U131): only a margin whose every end is a step of 6 levels or more that runs
+/// straight along its side.
+std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly = false);
 
 /// A part of a scan, read as a file of its own.
 class PartOfScan final : public ImageSource {

@@ -142,10 +142,11 @@ bool isStraight(Side& s, int64_t at, const Colour& margin) {
 }
 
 /// Where a margin ends on the sides `on` (at least one), whose outermost rows have these colours; 0 on the
-/// others. `clearOnly`: each end has to be a clear step, or as far in as the clear ones.
+/// others. `clearOnly`: each end has to be a clear step, or as far in as the clear ones; `plainOnly`: a plain
+/// one, straight along the side.
 std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
                                  const std::array<Colour, 4>& margin, int64_t least,
-                                 const std::array<int64_t, 4>& deepest, bool clearOnly) {
+                                 const std::array<int64_t, 4>& deepest, bool clearOnly, bool plainOnly) {
     // (a JPEG's blocks carry a trace of the paper up to 16 px out into the margin)
     const int64_t reach = std::clamp<int64_t>(least * 3 / 125, 4, 19);
     EvenMargin out{};
@@ -166,8 +167,11 @@ std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
         }
     }
     for (const size_t side : on)
-        if (clearOnly && steps[side] >= kPlain && !isStraight(sides[side], out[side], margin[side]))
+        if ((clearOnly || plainOnly) && steps[side] >= kPlain &&
+            !isStraight(sides[side], out[side], margin[side]))
             return {};
+    if (plainOnly && std::any_of(on.begin(), on.end(), [&](size_t side) { return steps[side] < kPlain; }))
+        return {};
     const auto notSeen = std::count_if(on.begin(), on.end(), [&](size_t side) { return out[side] == 0; });
     if (notSeen > (on.size() > 2 ? 1 : 0)) return {};
     // An editor's margin is mostly as wide on all sides. Where the paper has nearly the margin's colour, the
@@ -199,7 +203,7 @@ std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
 }
 } // namespace
 
-std::vector<EvenMargin> evenMargins(const Proxy& p) {
+std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly) {
     const int64_t least = std::min(p.width, p.height);
     if (least < 100) return {};
     Sides sides{Side(p, 0), Side(p, 1), Side(p, 2), Side(p, 3)};
@@ -212,7 +216,7 @@ std::vector<EvenMargin> evenMargins(const Proxy& p) {
     }
     if (std::all_of(sides.begin(), sides.end(), [&](Side& s) { return beginsWith(s, around); }))
         return marginOn(sides, {0, 1, 2, 3}, {around, around, around, around}, least,
-                        {least / 4, least / 4, least / 4, least / 4}, false);
+                        {least / 4, least / 4, least / 4, least / 4}, false, plainOnly);
     // U130 (#131): a margin on some sides only. The others show the print's paper, which can be as even (a
     // print drawn by an app): each colour is tried, the one of the most sides first. Real paper is nearly
     // even, too, and has steps of less than a level: only a clear step counts.
@@ -247,7 +251,7 @@ std::vector<EvenMargin> evenMargins(const Proxy& p) {
                    between(colours[on[0]], colours[side]) >= kOther;
         });
         if (!alone) continue;
-        for (const EvenMargin& m : marginOn(sides, on, colours, least, deepest, true))
+        for (const EvenMargin& m : marginOn(sides, on, colours, least, deepest, true, plainOnly))
             all.push_back(m);
     }
     return all;

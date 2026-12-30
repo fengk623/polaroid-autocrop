@@ -209,6 +209,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- A sure print beside its margin (U131, #131): `Detection.ASurePrintEndsWhereItsMarginDoes` reads three files made from public prints
+  (`margin-all-polaroid-600-800`: lower side 19 mm off with the option on; `-b`: an Instax Square before; `-c`: a side 4 mm out in the margin),
+  option off and on. It also wants the turned outline of `raf-7435-margin-grey-1000`, a photo of a turned print in a margin, to stay.
 - A margin on some sides only (U130, #131): the same two tests as below, with a margin at the top and in a corner of the made-up paper (3 levels away is needed), and
   with three files made from the public samples of the next point (`margin-top-polaroid-600-1000`: 30 % at the top, before an Instax Mini
   at 0.55; `margin-corner-polaroid-600-1000`: 8 % on two sides, before an Instax Square at 0.70; `margin-right-instax-mini-1000`: 30 % at

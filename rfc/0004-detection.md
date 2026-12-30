@@ -80,6 +80,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    When all four sides are even but not of one colour (a scanner's lid), they are tried together first. More than one
    thing found is no obstacle when none is sure. The outline's shape is measured then: more than 2 % off its type's and within 1 % of
    another type's, the type is in doubt (0.70).
+   Since U131 one print that is already sure is compared with the margin, too. When its corners are more than 1 % away from the margin's
+   ends, the part inside is read, if these ends are plain steps (6 levels) and straight, or if the outline is upright. That reading is taken at 0.8 or more; at 0.7 only
+   when the outline is more than 4 % off its type's proportions (a photo of a turned print, with a margin around the photo, is right already).
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

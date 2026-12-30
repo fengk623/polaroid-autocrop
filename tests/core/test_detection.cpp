@@ -5806,6 +5806,40 @@ TEST(Detection, APrintInAnEvenMarginIsFoundWithoutIt) {
         }
 }
 
+// #131 (U131): a print that was sure although its outline did not end where the added margin does: the lower
+// side seen at an angle, 19 mm off, with the perspective correction on; an Instax Square whose sides had no
+// Instax Square's proportions; a side 4 mm out in the margin.
+TEST(Detection, ASurePrintEndsWhereItsMarginDoes) {
+    struct Case {
+        const char* file;
+        double confidence;
+        std::array<double, 4> card; // left, top, right, bottom
+    };
+    for (const Case& c : {Case{"margin-all-polaroid-600-800.jpg", 0.8, {117.8, 117.8, 682.2, 582.4}},
+                          Case{"margin-all-polaroid-600-800-b.jpg", 0.7, {138.3, 138.3, 565.8, 661.7}},
+                          Case{"margin-all-polaroid-600-800-c.jpg", 0.8, {69.8, 69.8, 608.0, 730.2}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(c.file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600");
+            EXPECT_GE(r.items[0].confidence, c.confidence);
+            const auto box = boundsOf(r.items[0].outer);
+            EXPECT_NEAR(box.x0, c.card[0], 5.0);
+            EXPECT_NEAR(box.y0, c.card[1], 5.0);
+            EXPECT_NEAR(box.x1, c.card[2], 5.0);
+            EXPECT_NEAR(box.y1, c.card[3], 5.0);
+        }
+    // the margin is around a photo in which the print lies turned: its own outline stays
+    const auto turned = printsOfSample("raf-7435-margin-grey-1000.jpg");
+    ASSERT_EQ(turned.items.size(), 1u);
+    for (const Vec2 c : {Vec2{103, 79}, Vec2{821, 99}, Vec2{797, 943}, Vec2{79, 923}}) {
+        const auto& q = turned.items[0].outer.quad.p;
+        EXPECT_TRUE(std::any_of(q.begin(), q.end(), [&](const Vec2& v) { return norm(v - c) < 5; }))
+            << c.x << ", " << c.y;
+    }
+}
+
 // #115, #116 (U126): what the search at any angle sees straight on is used with the perspective correction
 // off too: a white card on a white cloth, of which only the picture was found, and a card of one colour on a
 // blurred ground, whose margins the first reading could not tell apart (an Instax Square then, at 0.70).
