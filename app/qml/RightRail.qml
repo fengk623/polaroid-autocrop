@@ -242,23 +242,40 @@ Rectangle {
                         Repeater {
                             model: 4
                             FieldRow {
+                                id: cornerRow
                                 required property int index
+                                // #196: the rows name and place the corners as the canvas shows the scan; the
+                                // boundaries stay in file coordinates (RFC-0011 §Whole-scan rotation)
+                                readonly property int turns: (App.currentScan.rotation || 0) / 90
+                                readonly property int corner: (index - turns + 4) % 4
+                                readonly property real scanW: App.currentScan.width || 0
+                                readonly property real scanH: App.currentScan.height || 0
+                                readonly property real shownX: [pt[0], scanH - pt[1], scanW - pt[0], pt[1]][turns]
+                                readonly property real shownY: [pt[1], pt[0], scanH - pt[1], scanW - pt[0]][turns]
+                                function moveX(v) {
+                                    if (turns % 2 === 0) App.setOuterNumeric(rail.it.id, corner, turns === 0 ? v : scanW - v, pt[1])
+                                    else App.setOuterNumeric(rail.it.id, corner, pt[0], turns === 1 ? scanH - v : v)
+                                }
+                                function moveY(v) {
+                                    if (turns % 2 === 0) App.setOuterNumeric(rail.it.id, corner, pt[0], turns === 0 ? v : scanH - v)
+                                    else App.setOuterNumeric(rail.it.id, corner, turns === 1 ? v : scanW - v, pt[1])
+                                }
                                 label: [qsTr("Top left"), qsTr("Top right"), qsTr("Bottom right"), qsTr("Bottom left")][index]
                                 labelWidth: rail.lw
-                                readonly property var pt: rail.hasItem && rail.it.outer && rail.it.outer.points ? rail.it.outer.points[index] : [0, 0]
+                                readonly property var pt: rail.hasItem && rail.it.outer && rail.it.outer.points ? rail.it.outer.points[corner] : [0, 0]
                                 // W-6 (#76): as every other value row — double-click the label puts this corner back where
                                 // it was detected (one undo step); the dot shows it was moved
                                 readonly property var dpt: rail.hasItem && rail.it.detectedOuter && rail.it.detectedOuter.points
-                                                           ? rail.it.detectedOuter.points[index] : null
+                                                           ? rail.it.detectedOuter.points[corner] : null
                                 objectName: "cornerRow" + index
                                 // #147: the outline of a card that runs out of the photo is an estimate: with the Outer tool only
                                 visible: rail.it.outlineEstimated !== true || canvas.tool === "outer"
                                 resettable: dpt !== null
                                 modified: dpt !== null && (Math.abs(pt[0] - dpt[0]) > 1e-6 || Math.abs(pt[1] - dpt[1]) > 1e-6)
-                                onReset: App.resetOuterCorner(rail.it.id, index)
+                                onReset: App.resetOuterCorner(rail.it.id, corner)
                                 // A23: drag to adjust (the corner moves on release: one undo step), click to type (W-5)
-                                NumField { objectName: "cornerX" + index; unit: "x"; decimals: 1; scrubbable: true; value: pt[0]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, v, pt[1]) }
-                                NumField { objectName: "cornerY" + index; unit: "y"; decimals: 1; scrubbable: true; value: pt[1]; onCommitted: (v) => App.setOuterNumeric(rail.it.id, index, pt[0], v) }
+                                NumField { objectName: "cornerX" + index; unit: "x"; decimals: 1; scrubbable: true; value: cornerRow.shownX; onCommitted: (v) => cornerRow.moveX(v) }
+                                NumField { objectName: "cornerY" + index; unit: "y"; decimals: 1; scrubbable: true; value: cornerRow.shownY; onCommitted: (v) => cornerRow.moveY(v) }
                             }
                         }
                         RowLayout {

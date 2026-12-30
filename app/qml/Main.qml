@@ -685,7 +685,7 @@ ApplicationWindow {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontBody
                 color: Theme.textPrimary
-                text: redetectConfirm.message
+                text: Theme.sentences(redetectConfirm.message)
             }
             FkCheck {
                 id: replaceManualCheck
@@ -769,7 +769,7 @@ ApplicationWindow {
             spacing: 10
             Text {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
-                text: removeScanConfirm.message
+                text: Theme.sentences(removeScanConfirm.message)
             }
             FkButtonRow {
                 Layout.fillWidth: true
@@ -868,7 +868,7 @@ ApplicationWindow {
             spacing: 10
             Text {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontBody; color: Theme.textPrimary
-                text: !win.pendingReplace ? ""
+                text: Theme.sentences(!win.pendingReplace ? ""
                       // M-7: a library is not a project (the Mac acceptance saw "保存工程" with a library open)
                       : (win.pendingReplace.unsaved ? (App.isLibrary
                                                        ? (win.pendingReplace.action === "quit" ? qsTr("Save the library before quitting?")
@@ -876,7 +876,7 @@ ApplicationWindow {
                                                        : (win.pendingReplace.action === "quit" ? qsTr("Save the project before quitting?")
                                                                                               : qsTr("Save the project before closing it?")))
                                                     : qsTr("Continue?"))
-                        + (win.pendingReplace.jobs > 0 ? " " + qsTr("%n background task(s) will be canceled.", "", win.pendingReplace.jobs) : "")
+                        + (win.pendingReplace.jobs > 0 ? " " + qsTr("%n background task(s) will be canceled.", "", win.pendingReplace.jobs) : ""))
             }
             // unsaved: Save (default) · Don't Save · Cancel; only jobs running: Continue (default) · Cancel
             FkButtonRow {

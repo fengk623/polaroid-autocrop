@@ -35,6 +35,10 @@ QtObject {
         return id === "srgb" ? "sRGB" : id === "display_p3" ? "Display P3" : id === "adobe_rgb" ? "Adobe RGB (1998)"
              : id === "prophoto" ? "ProPhoto RGB" : qsTr("follow the scan")
     }
+    // Sentences joined with a space: Chinese and Japanese ones have none after their full stop
+    function sentences(text) {
+        return text.replace(/([。！？；]) +/g, "$1")
+    }
     function readAsName(id) {
         return id === "none" ? qsTr("no profile") : workingSpaceName(id || "srgb")
     }

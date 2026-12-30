@@ -72,6 +72,7 @@ Status: Accepted, implemented in U014.
   (proxy pyramid, full-resolution patch, composite preview) are drawn in scan coordinates under that painter
   transform, overlays through `mapFromScan`. Fit, pan limits, zoom anchors and the navigator work in display
   coordinates; labels sit at the corner that is top-left on screen; arrow-key nudges move in screen directions.
+  The corner fields of the right rail name and place the corners as on screen, too (#196); what is saved is not.
   A turn re-fits the view; the current print and tool stay.
 - **Thumbnails.** Scan thumbnails (scan list, navigator) are turned losslessly; print thumbnails keep showing each
   print upright (their own upright, RFC-0005 §Orientation).

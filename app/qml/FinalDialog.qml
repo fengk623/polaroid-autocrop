@@ -24,9 +24,9 @@ FkDialog {
             wrapMode: Text.WordWrap
             font.pixelSize: Theme.fontBody
             color: Theme.textPrimary
-            text: (App.settings.finalMode === "real" ? qsTr("Graded images placed into the real scanned frame.")
+            text: Theme.sentences((App.settings.finalMode === "real" ? qsTr("Graded images placed into the real scanned frame.")
                                                     : qsTr("Graded images with a synthetic frame."))
-                  + " " + qsTr("%n print(s) ready.", "", (d.plan.ready || []).length)
+                  + " " + qsTr("%n print(s) ready.", "", (d.plan.ready || []).length))
         }
         Text {
             objectName: "finalSkipped"

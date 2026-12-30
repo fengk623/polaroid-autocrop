@@ -292,7 +292,7 @@
   "Export Selected Image Areas…": "選択した画像部分を書き出し…",
   "Export all finals…": "すべての最終出力を書き出し…",
   "Export all image areas…": "すべての画像部分を書き出し…",
-  "Export canceled; finished files were kept.": "書き出しをキャンセルしました。完了したファイルは残しています。",
+  "Export canceled: %n print(s) not exported. Finished files were kept.": "書き出しをキャンセルしました。%n 枚のプリントは書き出していません。完了したファイルは残しています。",
   "Export final": "最終書き出し",
   "Export final prints": "最終プリントを書き出し",
   "Export folder": "書き出し先フォルダ",

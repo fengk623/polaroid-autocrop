@@ -1024,6 +1024,9 @@ void SelfTest::runChosenPrints() {
             QDir().mkpath(out);
             app_->setExportFolder(QUrl::fromLocalFile(out));
             int written = -1, failed = -1;
+            QString said;
+            const auto told = connect(app_, &AppController::notification, this,
+                                      [&](const QString& text, const QString&) { said += text; });
             const auto done = connect(app_, &AppController::exportFinished, this,
                                       [&](const QString&, int w, int f) { written = w, failed = f; });
             app_->exportImageAreas(ids, true);
@@ -1035,13 +1038,17 @@ void SelfTest::runChosenPrints() {
             app_->jobRunner()->cancelAll();
             settle();
             disconnect(done);
+            disconnect(told);
             const int files = static_cast<int>(
                 QDir(out).entryList({QStringLiteral("*_EDIT*")}, QDir::Files | QDir::Hidden).size());
             const int sidecars = static_cast<int>(
                 QDir(out).entryList({QStringLiteral("*.json")}, QDir::Files | QDir::Hidden).size());
             tried << QString::number(written);
             partly += written > 0 && written < ids.size() ? 1 : 0;
-            if (written != files - sidecars || failed != 0)
+            const int left = static_cast<int>(ids.size()) - (files - sidecars);
+            const QString canceled = app_->tr(
+                "Export canceled: %n print(s) not exported. Finished files were kept.", nullptr, left);
+            if (written != files - sidecars || failed != 0 || said.contains(canceled) != (left > 0))
                 wrong << QStringLiteral("at %1/12: %2 written, %3 failed, %4 files")
                              .arg(i)
                              .arg(written)
@@ -1052,6 +1059,65 @@ void SelfTest::runChosenPrints() {
         check(QStringLiteral("#194 a cancelled export tells what is on the disk, and nothing as failed"),
               wrong.isEmpty() && partly > 0,
               tried.join(QLatin1Char(' ')) + QStringLiteral(" | ") + wrong.join(QStringLiteral("; ")));
+    }
+
+    // #196: on a turned scan the corner fields name and place the corners as the canvas shows them
+    {
+        const fk::ScanRecord& sc = scans()[0];
+        const QString id = toQ(sc.items.front().itemId);
+        const QVariant tab = app_->settings().value(QStringLiteral("rightTab"));
+        app_->setSetting(QStringLiteral("rightTab"), 0);
+        app_->selectItem(id);
+        settle();
+        QStringList wrong;
+        const auto w = static_cast<double>(sc.info.width), h = static_cast<double>(sc.info.height);
+        for (int turns = 0; turns < 4; ++turns) {
+            const fk::Shape was = sc.items.front().outer;
+            const fk::Mat3 toScreen = fk::quarterTurnMatrix(turns, w, h);
+            for (int row = 0; row < 4; ++row) {
+                // the corner nearest to that corner of the screen: the row's name
+                const double sx = row == 1 || row == 2 ? 1 : -1, sy = row >= 2 ? 1 : -1;
+                int k = 0;
+                const auto toward = [&](int i) {
+                    const fk::Vec2 p = toScreen.apply(was.quad.p[i]);
+                    return sx * p.x + sy * p.y;
+                };
+                for (int i = 1; i < 4; ++i)
+                    if (toward(i) > toward(k)) k = i;
+                const fk::Vec2 at = toScreen.apply(was.quad.p[k]);
+                for (const bool isX : {true, false}) {
+                    QQuickItem* f = findItem(
+                        QStringLiteral("corner%1%2").arg(isX ? QLatin1Char('X') : QLatin1Char('Y')).arg(row));
+                    const double shown = f ? f->property("value").toDouble() : -1;
+                    if (f) {
+                        QMetaObject::invokeMethod(f, "startEditing");
+                        f->setProperty("text",
+                                       QString::number((isX ? at.x : at.y) - 6 * (isX ? sx : sy), 'f', 1));
+                        QMetaObject::invokeMethod(f, "editingFinished");
+                    }
+                    spin(30);
+                    const fk::Vec2 moved = toScreen.apply(sc.items.front().outer.quad.p[k]) - at;
+                    app_->undo();
+                    spin(30);
+                    const fk::Vec2 want{isX ? -6 * sx : 0, isX ? 0 : -6 * sy};
+                    if (std::abs(shown - (isX ? at.x : at.y)) > 1e-6 || fk::norm(moved - want) > 0.06 ||
+                        !(sc.items.front().outer == was))
+                        wrong << QStringLiteral("%1° row %2 %3: shows %4 for %5, moved %6 %7")
+                                     .arg(90 * turns)
+                                     .arg(row)
+                                     .arg(isX ? QLatin1Char('x') : QLatin1Char('y'))
+                                     .arg(shown)
+                                     .arg(isX ? at.x : at.y)
+                                     .arg(moved.x)
+                                     .arg(moved.y);
+                }
+            }
+            app_->rotateScan(one, 1); // the fourth turn is the first view again
+            settle();
+        }
+        app_->setSetting(QStringLiteral("rightTab"), tab);
+        check(QStringLiteral("#196 the corner fields of a turned scan follow what is on the screen"),
+              wrong.isEmpty() && sc.rotation == 0, wrong.mid(0, 6).join(QStringLiteral("; ")));
     }
 
     // #191: how the prints are counted, for all selected scans and as one step

@@ -5971,6 +5971,12 @@ struct ExportOutcome {
     std::vector<std::string> notes; ///< ExportReport::notes
 };
 
+void AppController::tellExportCanceled(size_t left) {
+    notify(tr("Export canceled: %n print(s) not exported. Finished files were kept.", nullptr,
+              static_cast<int>(left)),
+           QStringLiteral("warning"));
+}
+
 void AppController::tellExportNotes(const std::vector<ExportOutcome>& outcomes) {
     // what only the export itself can tell; the rest is in the plan shown before it
     const std::pair<const char*, QString> told[] = {
@@ -6136,7 +6142,7 @@ void AppController::exportImageAreas(const QStringList& itemIds, bool allowDepth
                 notify(tr("%n file(s) written but not recorded: the project is open read-only.", nullptr,
                           readOnlyWritten),
                        QStringLiteral("warning"));
-            if (stopped) notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
+            if (stopped) tellExportCanceled(total - outcomes->size());
             if (!sameProj) {
                 notify(
                     tr("An export of the previous project finished; its files were kept but not recorded."),
@@ -6236,7 +6242,7 @@ void AppController::exportFullPrints(const QStringList& itemIds, bool allowDepth
         },
         [this, outcomes, folder, snap, skipped, total = work.size()](const JobOutcome& jo) -> JobDone {
             const bool stopped = jo.cancelled && outcomes->size() < total;
-            if (stopped) notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
+            if (stopped) tellExportCanceled(total - outcomes->size());
             tellExportNotes(*outcomes);
             int ok = 0, failed = skipped;
             for (const auto& o : *outcomes) {
@@ -7152,7 +7158,7 @@ void AppController::exportFinal(const QStringList& itemIds, const QVariantMap& c
         },
         [this, outcomes, folder, snap, total = work.size()](const JobOutcome& jo) -> JobDone {
             const bool stopped = jo.cancelled && outcomes->size() < total;
-            if (stopped) notify(tr("Export canceled; finished files were kept."), QStringLiteral("warning"));
+            if (stopped) tellExportCanceled(total - outcomes->size());
             int ok = 0, failed = 0, readOnlyWritten = 0;
             const bool sameProj = sameProject(snap);
             for (const auto& o : *outcomes) {

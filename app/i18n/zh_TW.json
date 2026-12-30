@@ -292,7 +292,7 @@
   "Export Selected Image Areas…": "匯出所選畫面…",
   "Export all finals…": "匯出所有成品…",
   "Export all image areas…": "匯出所有畫面…",
-  "Export canceled; finished files were kept.": "已取消匯出；已完成的檔案已保留。",
+  "Export canceled: %n print(s) not exported. Finished files were kept.": "已取消匯出：%n 張相片未匯出，已完成的檔案已保留。",
   "Export final": "最終匯出",
   "Export final prints": "匯出成品相片",
   "Export folder": "匯出資料夾",
