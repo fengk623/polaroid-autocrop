@@ -4012,6 +4012,73 @@ TEST(Detection, AFileWhosePictureIsNoRectangleIsNoSurePrint) {
     EXPECT_FALSE(picture(Quad{Vec2{0, 0}, {1000, 0}, {1040, 1000}, {0, 1000}}));
 }
 
+// U114 (#167): one made-up print fills each file, up to 3 mm are cropped off every side, and the file has no
+// resolution. The Instax Square was a Polaroid 600 at 0.80 (the file has a Polaroid's shape), the Polaroid
+// 600 an Instax Square at 0.70 whose picture was placed, not found.
+TEST(Detection, ACroppedPrintKeepsItsFilmType) {
+    for (const auto& [name, type] : {std::pair{"synthetic-instax-square-cropped-500.jpg", "instax_square"},
+                                     std::pair{"synthetic-polaroid-600-cropped-800.jpg", "polaroid_600"}}) {
+        const DetectionResult res = printsOfSample(name);
+        ASSERT_EQ(res.items.size(), 1u) << name;
+        EXPECT_EQ(res.items[0].filmTypeId, type) << name;
+        EXPECT_GE(res.items[0].confidence, 0.8) << name;
+    }
+    // a pale round picture on a pale card, whole: placed, and still the best reading
+    const DetectionResult round = printsOfSample("synthetic-polaroid-round-pale-500.jpg");
+    ASSERT_EQ(round.items.size(), 1u);
+    EXPECT_EQ(round.items[0].filmTypeId, "polaroid_round");
+}
+
+// U114 (#167): cropping makes a margin narrower, never wider.
+TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
+    // a print in 10 px a mm: its picture and the margins left, top, right, bottom
+    const auto print = [](const char* type, double w, double h, std::array<double, 4> margin) {
+        const auto rect = [](double x, double y, double rw, double rh) {
+            return Shape::fromQuad(Quad{Vec2{x, y}, {x + rw, y}, {x + rw, y + rh}, {x, y + rh}});
+        };
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = 0.8;
+        it.outer = rect(0, 0, 10 * (margin[0] + w + margin[2]), 10 * (margin[1] + h + margin[3]));
+        it.inner = rect(10 * margin[0], 10 * margin[1], 10 * w, 10 * h);
+        return it;
+    };
+    const FilmType& polaroid = *findFilmType("polaroid_600");
+    const FilmType& square = *findFilmType("instax_square");
+    const DetectedItem whole = print("polaroid_600", 79, 79, {4.5, 6, 4.5, 22});
+    const auto fit = fk::detail::marginFit(whole, polaroid);
+    EXPECT_NEAR(fit.widerMm, 0, 0.01);
+    EXPECT_NEAR(fit.narrowerMm, 0, 0.01);
+    EXPECT_NEAR(fit.pxPerMm, 10, 0.01);
+    // its picture is not square
+    EXPECT_EQ(fk::detail::marginFit(print("polaroid_600", 79, 74, {4.5, 6, 4.5, 22}), polaroid).pxPerMm, 0);
+
+    const auto typed = [](DetectedItem it) {
+        const auto dpi = fk::detail::typeByMargins(it, {4000, 4000});
+        return std::tuple{it.filmTypeId, it.confidence, it.upright, dpi.value_or(0)};
+    };
+    // an Instax Square with 1 to 2.5 mm cropped off, also upside down: a margin 2.4 mm wider than a
+    // Polaroid's
+    for (const bool turned : {false, true}) {
+        DetectedItem it = print("polaroid_600", 62, 62, {3.5, 6.6, 3.5, 14.1});
+        if (turned) it = print("polaroid_600", 62, 62, {3.5, 14.1, 3.5, 6.6});
+        const auto [type, confidence, upright, dpi] = typed(it);
+        EXPECT_EQ(type, "instax_square");
+        EXPECT_EQ(confidence, 0.8);
+        EXPECT_EQ(upright, turned ? 2 : 0);
+        EXPECT_NEAR(dpi, 254, 0.5);
+    }
+    // 1.2 mm wider: the other type, but not sure of it
+    const auto [type, confidence, upright, dpi] = typed(print("polaroid_600", 62, 62, {3, 5.65, 3, 13}));
+    EXPECT_EQ(type, "instax_square");
+    EXPECT_EQ(confidence, 0.7);
+    // whole and cropped Polaroids stay; so does a print whose margins are too wide for both types
+    EXPECT_EQ(std::get<0>(typed(whole)), "polaroid_600");
+    EXPECT_EQ(std::get<0>(typed(print("polaroid_600", 79, 79, {3, 3.5, 2, 20}))), "polaroid_600");
+    EXPECT_EQ(std::get<0>(typed(print("polaroid_600", 62, 62, {7, 9, 7, 19}))), "polaroid_600");
+    EXPECT_GT(fk::detail::marginFit(print("instax_square", 62, 62, {7, 9, 7, 19}), square).widerMm, 1.9);
+}
+
 // U113 (#180): the public mosaic scan with 55 mm cut off at the right. Two prints are whole, two are cut by
 // the border. One of the whole ones was found at 0.80, and nothing asked for the other.
 TEST(Detection, OnePrintInAPartOfTheFileAsksForTheOthers) {

@@ -237,6 +237,18 @@ void typeOfACutCard(DetectedItem& it, double dpi);
 /// `within`: how badly the type taken may fit (mm); it must be 1 mm better than the next, 3 mm when it does
 /// not fit well (2 mm). `inPhoto`: also compare with the margins measured on phone photos.
 void typeByLayout(DetectedItem& it, SizeI photo, double within = 3.0, bool inPhoto = true);
+/// U114 (#167): how the margins around a print's picture compare with a film type's, in mm at the scale that
+/// the picture's size gives. Cropping a file makes a margin narrower, never wider.
+struct MarginFit {
+    double widerMm = 0;    ///< the most by which a margin is wider than the type's (negative: none is)
+    double narrowerMm = 0; ///< the most by which one is narrower
+    double pxPerMm = 0;    ///< 0: the picture has not the type's shape (3.5 %)
+};
+MarginFit marginFit(const DetectedItem& it, const FilmType& t);
+/// U114 (#167): one print that fills a file of unknown resolution, its picture found: when a margin is wider
+/// than its film type's, and another type has all of them as wide or wider, the print is of that type, with a
+/// few millimetres cropped off. Returns the resolution as that type, or nothing when the type stays.
+std::optional<double> typeByMargins(DetectedItem& it, SizeI photo);
 /// typeByLayout's measure for every film type with a rectangular picture whose shape the print's outline can
 /// have: how far the outline and the picture's place are from that type's (mm), and the quarter turns at
 /// which they are nearest. Empty when the print cannot be measured.

@@ -950,6 +950,61 @@ std::vector<LayoutOff> layoutOffs(const DetectedItem& it, SizeI photo, bool inPh
     return offs;
 }
 
+MarginFit marginFit(const DetectedItem& it, const FilmType& t) {
+    MarginFit best;
+    if (t.innerShape != ShapeKind::quad || it.outer.kind != ShapeKind::quad ||
+        it.inner.kind != ShapeKind::quad)
+        return best;
+    const auto unit = squareToQuad(it.outer.quad);
+    const auto back = unit ? unit->inverse() : std::nullopt;
+    if (!back) return best;
+    std::array<Vec2, 4> p;
+    for (size_t k = 0; k < 4; ++k)
+        p[k] = back->apply(it.inner.quad.p[k]);
+    const auto& o = it.outer.quad.p;
+    const double w = 0.5 * (norm(o[1] - o[0]) + norm(o[2] - o[3])),
+                 h = 0.5 * (norm(o[2] - o[1]) + norm(o[3] - o[0]));
+    const std::array<double, 4> seen{0.5 * (p[0].x + p[3].x) * w, 0.5 * (p[0].y + p[1].y) * h,
+                                     (1 - 0.5 * (p[1].x + p[2].x)) * w, (1 - 0.5 * (p[2].y + p[3].y)) * h};
+    const double pictureW = w - seen[0] - seen[2], pictureH = h - seen[1] - seen[3];
+    if (pictureW <= 0 || pictureH <= 0) return best;
+    const std::array<double, 4> its{t.imageLeftMm, t.imageTopMm, t.widthMm - t.imageLeftMm - t.imageWidthMm,
+                                    t.heightMm - t.imageTopMm - t.imageHeightMm};
+    const double pxPerMm = std::sqrt(pictureW * pictureH / (t.imageWidthMm * t.imageHeightMm));
+    for (size_t turns = 0; turns < 4; ++turns) {
+        const double asTheType =
+            turns % 2 != 0 ? t.imageHeightMm / t.imageWidthMm : t.imageWidthMm / t.imageHeightMm;
+        if (std::abs(pictureW / pictureH / asTheType - 1.0) > 0.035) continue;
+        double wider = -1e9, narrower = -1e9;
+        for (size_t k = 0; k < 4; ++k) {
+            const double more = seen[k] / pxPerMm - its[(k + 4 - turns) % 4];
+            wider = std::max(wider, more);
+            narrower = std::max(narrower, -more);
+        }
+        if (best.pxPerMm > 0 && wider + narrower >= best.widerMm + best.narrowerMm) continue;
+        best = {wider, narrower, pxPerMm};
+    }
+    return best;
+}
+
+std::optional<double> typeByMargins(DetectedItem& it, SizeI photo) {
+    const FilmType* own = findFilmType(it.filmTypeId);
+    if (!own) return std::nullopt;
+    const MarginFit mine = marginFit(it, *own);
+    // Real Polaroid 600 cards, whole, have margins up to 0.7 mm wider than the type's.
+    if (mine.pxPerMm <= 0 || mine.widerMm < 1.0) return std::nullopt;
+    for (const LayoutOff& o : layoutOffs(it, photo, false)) {
+        if (o.type->id == own->id) continue;
+        const MarginFit fit = marginFit(it, *o.type);
+        if (fit.pxPerMm <= 0 || fit.widerMm > 0.5) continue;
+        it.filmTypeId = o.type->id;
+        it.upright = (4 - o.quarterTurns) % 4;
+        if (mine.widerMm < 1.5) doubtType(it);
+        return fit.pxPerMm * 25.4;
+    }
+    return std::nullopt;
+}
+
 void typeByLayout(DetectedItem& it, SizeI photo, double within, bool inPhoto) {
     constexpr double clearly = 1.0;
     const FilmType* type = nullptr;

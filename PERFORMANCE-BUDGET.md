@@ -2747,5 +2747,40 @@ without a change of the prints. Beside the mosaic: a made-up scan whose Instax S
 **Time.** 45 real pictures one after the other: 25.0 and 23.2 s before, 24.4 and 22.6 s after. A file that asks is read up to
 three times more: the scan with the two pale prints takes 3.4 s instead of 0.5 s.
 
+### 3.49 Single prints with a few millimetres cropped off (U114, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = 150f2a9 (U113), after = this unit.
+
+One print fills the file, a random strip is cropped off each side, half of the files are turned by 180°, 500 to 1600 px long, JPEG 60 or
+85, no resolution. The limits were set on the first group; the second was made afterwards with other random numbers.
+
+| Group | Prints | Right type: before | After | Wrong at 0.80 or more: before | After |
+|---|---|---|---|---|---|
+| First (0 to 3 mm a side) | 160 made-up Instax Square | 48 | 93 | 39 | 24 |
+| | 160 made-up Polaroid 600 | 134 | 145 | 0 | 0 |
+| | 76 copies of 19 real Polaroid 600 | 60 | 63 | 1 | 1 |
+| Second (0 to 2.5 mm) | 240 made-up Instax Square | 101 | 183 | 63 | 20 |
+| | 240 made-up Polaroid 600 | 213 | 229 | 0 | 0 |
+| | 76 copies of 19 real Polaroid 600 | 65 | 65 | 0 | 0 |
+
+No print that was right got wrong. (In 22 and 14 of the Instax Squares nothing is to be seen: white on white.) The real Instax
+Square of #131 without its resolution is right at 320 to 900 px; it was a Polaroid 600 at 0.70 to 0.80. Whole prints
+reduced to 800, 500 and 320 px (the other 267 copies): the same types as before.
+
+**Why.** Both cards are 1 : 1.2. In the scale that its picture gives, an Instax Square's margins are 2.8 mm wider than a
+Polaroid's at one end and 1.9 mm at the sides, so it takes some cropping before they pass for a Polaroid's. Whole real Polaroid 600
+cards have margins up to 0.7 mm wider than the type's. The limit is 1.0 mm.
+
+**Tried first and dropped.** 0.5 mm where another margin is over 1.2 mm narrower: ten more Instax Squares right in the second
+group, but a real, whole Polaroid 600 became an Instax Square at 0.70, in all its copies. A found picture before a placed one also
+beside round pictures: three small copies of pale round prints became Instax Squares.
+
+**Not covered.** An Instax Square cropped evenly by 2 to 3 mm has the margins of a Polaroid 600 and stays one, at 0.80. A
+cap for all cropped prints was worked out on the first group: it would leave 4 or 5 of 15 such results sure and take the
+certainty from 51 to 87 of 90 right Polaroids.
+
+All sets against 150f2a9: 2 of 5003 files differ with the option off (a black print on a white margin, 1400 px: its box moves by
+2 px and the resolution from 304 to 302 dpi; still 0.45), 0 of 2688 with it on. The sets of several prints were run with the
+0.5 mm limit, the ones with single prints with the final one. Nothing is read once more, so the time stays.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

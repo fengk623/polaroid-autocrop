@@ -2946,6 +2946,24 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
         if (std::abs(alongLong / alongShort - 1.0) >= 0.03) return std::nullopt;
         return 0.5 * (alongLong + alongShort) * 25.4;
     };
+    const auto measuredAt = [&](double dpi) {
+        r.dpiUsed = dpi;
+        char buf[96];
+        if (measured->rfind("dpi_untrusted", 0) == 0)
+            std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX, dpi);
+        else if (measured->rfind("dpi_rescaled", 0) == 0)
+            std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", info.dpiX, dpi);
+        else
+            std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", dpi);
+        *measured = buf;
+    };
+    if (r.items.size() == 1 && says(r.items[0], "print_fills_scan") &&
+        !says(r.items[0], "inner_prior_fallback") && !says(r.items[0], "inner_circle_prior")) {
+        if (const auto dpi = detail::typeByMargins(r.items[0], photo)) {
+            measuredAt(*dpi);
+            return;
+        }
+    }
     for (size_t i = 0; i < r.items.size(); ++i) {
         const DetectedItem& it = r.items[i];
         if (it.filmTypeId.empty()) continue;
@@ -3020,15 +3038,7 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
             if (!says(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
         }
     }
-    r.dpiUsed = cv::median(dpis);
-    char buf[96];
-    if (measured->rfind("dpi_untrusted", 0) == 0)
-        std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX, r.dpiUsed);
-    else if (measured->rfind("dpi_rescaled", 0) == 0)
-        std::snprintf(buf, sizeof buf, "dpi_rescaled: tagged %.0f, measured %.0f", info.dpiX, r.dpiUsed);
-    else
-        std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", r.dpiUsed);
-    *measured = buf;
+    measuredAt(cv::median(dpis));
 }
 /// Whether the print `t`, found at an angle, is a better reading than `it`, which the search for rectangles
 /// found in the same place: the surer one, or as sure with the same outline and its picture area found. The
@@ -4215,6 +4225,8 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     // whose card has the scan's shape (#99 left this no score, so 72-dpi single-print scans fell back to the
     // tag)
     double fillsDpi = 0, fillsConf = 0, fillsDev = 1;
+    bool fillsPlaced = true; // its picture was placed by the film type, not found
+    bool fillsRound = false; // a round one was placed
     // #178: the rectangles of a card's shape that a guess leaves as no card (written by the guess's own pass)
     std::vector<int> cardShapedLeft(plan.size(), 0);
     bool held = false; // a guess with every print sure left such a rectangle: see below
@@ -4283,9 +4295,19 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                     const double cardAspect =
                         std::max(t.widthMm, t.heightMm) / std::min(t.widthMm, t.heightMm);
                     const double dev = std::abs((longPx / shortPx) / cardAspect - 1.0);
-                    // the card whose shape the scan has most closely (Polaroid 0.82 vs Instax Square 0.84)
-                    if (dev <= 0.05 &&
-                        (dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf))) {
+                    // the card whose shape the scan has most closely (Polaroid 0.82 vs Instax Square 0.84);
+                    // U114 (#167): first the card in which the picture was found. A few millimetres cropped
+                    // off a side make an Instax Square's file a Polaroid's shape, not its picture.
+                    // (Not beside a round picture that was placed: in a pale one a rectangle is found
+                    // easily.)
+                    const bool placed = gives(it, "inner_prior_fallback");
+                    const bool round = gives(it, "inner_circle_prior");
+                    const bool nearer =
+                        dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf);
+                    const bool alike = placed == fillsPlaced || round || fillsRound;
+                    if (dev <= 0.05 && (alike ? nearer : fillsPlaced)) {
+                        fillsRound = round;
+                        fillsPlaced = placed;
                         fillsDev = dev;
                         fillsConf = it.confidence;
                         fillsDpi = r->dpiUsed;
