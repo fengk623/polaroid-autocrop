@@ -257,6 +257,11 @@ std::optional<double> typeByMargins(DetectedItem& it, SizeI photo);
 /// Polaroid's, whatever is cropped off the card. Returns the resolution as that type (0: it was of that type
 /// already), or nothing when the shape does not say so.
 std::optional<double> typeByPictureShape(DetectedItem& it);
+/// U122 (#167): the same print as a Polaroid 600 with a square picture whose margins are not a whole
+/// Polaroid's: not sure (0.70), and an Instax Square where as that type the sides are cropped more alike.
+/// (The data sheet of Polaroid's older film gives 79 x 79 mm: a square alone does not settle it.) Returns the
+/// resolution as an Instax Square, or nothing when the type stays.
+std::optional<double> typeByASquarePicture(DetectedItem& it);
 /// U120: an Instax Square whose picture is more than 2 % off a square is not sure (0.70): its type or one
 /// side of its picture is wrong.
 void doubtASquareWithoutASquarePicture(DetectedItem& it);

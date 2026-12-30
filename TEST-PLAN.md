@@ -168,7 +168,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.TheGroundBesideASurePrintIsNoPartOfItsCard` reads `mosaic-0001-bottom115-1000-q90` with the option on and
   wants the right print's upper edge where the reading without it has it; made-up cards ask when a card is left out.
 - Cropped single prints without a resolution (U114, #167): `Detection.ACroppedPrintKeepsItsFilmType` reads
-  `synthetic-instax-square-cropped-500` and `synthetic-polaroid-600-cropped-800` and wants their types at 0.80 or more;
+  `synthetic-instax-square-cropped-500` and `synthetic-polaroid-600-cropped-1000` and wants their types at 0.80 or more;
+  `synthetic-instax-square-cropped-uneven-500` and `synthetic-polaroid-600-cropped-800` (a square picture of 79 × 79 mm)
+  keep theirs below 0.80 (U122);
   `synthetic-polaroid-round-pale-500` stays a round print.
   `Detection.AMarginWiderThanTheTypesSaysAnotherType` asks made-up prints for the margin rule itself.
   `Detection.APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins` (U115) reads `synthetic-instax-square-black-320`, a
@@ -180,6 +182,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ThePicturesShapeTellsAPolaroidFromAnInstaxSquare` (U120) asks made-up prints for the rule of the picture's
   shape: 76.8 × 78.9 mm is a Polaroid 600 with three sides cropped too, upright and upside down; a square, a picture wider
   than high and one in margins too wide for a Polaroid give no answer; an Instax Square more than 2 % off a square is at 0.70.
+  `Detection.ASquarePictureInCroppedMarginsIsAnInstaxSquares` (U122) asks made-up prints for the rule of the square picture:
+  not for a whole Polaroid 600 or an evenly
+  cropped one, a picture higher than wide, or a margin wider than an Instax Square's.
 - The whole file taken for a card (U121, #180): `Detection.TheWholeFileAsACardDoesNotMakeAPrintItsPicture` has the boxes of a
   real scan (12 mm of ground around the print, perspective correction on). The sure print is not the picture of the unsure card; it is
   when the card is surer, known to be the whole file or lies inside it, or the print is unsure or has no picture of its own.

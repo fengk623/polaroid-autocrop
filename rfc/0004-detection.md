@@ -298,7 +298,11 @@ merged; it only decides the `count_mismatch` warning.
   by the maker (0.973 as wide as high; 40 real prints: 0.968 to 0.980), an Instax Square's is a square (six real prints on the
   flatbed: 0.993 to 1.000, two photos of one: 0.999 and 1.002). A print of either type whose picture is 0.963 to 0.984 as wide as high, in margins at most 1.6 mm wider than a
   Polaroid's, is a Polaroid 600, and the rules for margins are not asked. An Instax Square whose picture is more than 2 % off a
-  square is at 0.70. A square picture says nothing against a Polaroid 600: the type table still has 79 × 79 mm.
+  square is at 0.70. The type table still has 79 × 79 mm.
+- **A square picture** (#167, U122): the same print, still a Polaroid 600 after the rules for margins, with a picture within 1 % of a
+  square. Unless all its margins are within 1 mm of a whole Polaroid's, it is at 0.70, and where no margin is more than 1.2 mm wider than an
+  Instax Square's, it is of the type as which the sides are cropped more alike (the most less the least cropped off a side). The two
+  cards have one shape, and a square picture alone does not settle it: the data sheet of Polaroid's older 779 film gives 7.9 × 7.9 cm.
 - **The whole file as a card** (#180, U121): with the option on, what the search at an angle finds is left out where a flat reading at
   0.20 or more has its picture there. Not where that reading is the whole file (97 % of its area), below 0.5 and not known to be one
   card, and the print at an angle is at 0.80 or more with its own picture found.

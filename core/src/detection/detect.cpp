@@ -3035,6 +3035,10 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
             measuredAt(*dpi);
             return;
         }
+        if (const auto dpi = detail::typeByASquarePicture(r.items[0])) {
+            measuredAt(*dpi);
+            return;
+        }
     }
     for (size_t i = 0; i < r.items.size(); ++i) {
         const DetectedItem& it = r.items[i];

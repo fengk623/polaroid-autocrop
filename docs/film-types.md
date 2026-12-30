@@ -14,7 +14,8 @@ detection measures every print; a mismatch is reported, never forced.
 The maker gives 76.8 × 78.94 mm for the picture and 88.47 × 107.52 mm for the card of 600, i-Type and SX-70 film
 ([Polaroid support](https://support.polaroid.com/hc/en-us/articles/115012363647-What-are-Polaroid-photo-dimensions), accessed
 2026-12-30). 40 real prints agree with that shape (width / height 0.968 to 0.980; six real Instax Squares: 0.993 to 1.000). It is used to tell a cropped Polaroid 600 from an
-Instax Square (#167); the table above keeps the retailer's 79 × 79 mm.
+Instax Square (#167); the table above keeps the retailer's 79 × 79 mm. The data sheet of the older 779 film also gives 7.9 × 7.9 cm
+([Polaroid 779](https://juneleung.github.io/filmdoc/polaroid/779fds.pdf), accessed 2026-12-30); no print of that film has been measured.
 
 Real prints differ from the published picture sizes. Margins measured on scans, as shares of the card's width (left,
 right) and height (top, bottom), which the choice of the film type also accepts (`kMeasuredLayouts`):

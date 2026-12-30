@@ -1043,6 +1043,25 @@ std::optional<double> typeByPictureShape(DetectedItem& it) {
     return 25.4 * std::sqrt(w * h / (76.8 * 78.94));
 }
 
+std::optional<double> typeByASquarePicture(DetectedItem& it) {
+    const FilmType* polaroid = findFilmType("polaroid_600");
+    const FilmType* square = findFilmType("instax_square");
+    if (!polaroid || !square || it.filmTypeId != polaroid->id) return std::nullopt;
+    const MarginFit asPolaroid = marginFit(it, *polaroid), asSquare = marginFit(it, *square);
+    if (asPolaroid.pxPerMm <= 0 || asSquare.pxPerMm <= 0 || asSquare.widerMm > 1.2) return std::nullopt;
+    const auto& q = it.inner.quad.p;
+    const double w = norm(q[1] - q[0]) + norm(q[2] - q[3]), h = norm(q[2] - q[1]) + norm(q[3] - q[0]);
+    if (std::abs(std::log(w / h)) > 0.01) return std::nullopt;
+    if (asPolaroid.widerMm <= 1.0 && asPolaroid.narrowerMm <= 1.0) return std::nullopt; // a whole one
+    doubtType(it);
+    // the type as which about the same is cropped off every side
+    if (asPolaroid.widerMm + asPolaroid.narrowerMm < asSquare.widerMm + asSquare.narrowerMm)
+        return std::nullopt;
+    it.filmTypeId = square->id;
+    it.upright = static_cast<int>((4 - asSquare.turns) % 4);
+    return asSquare.pxPerMm * 25.4;
+}
+
 void doubtASquareWithoutASquarePicture(DetectedItem& it) {
     if (it.filmTypeId == "instax_square" && pictureShapeOff(it) > 0.02) doubtType(it);
 }

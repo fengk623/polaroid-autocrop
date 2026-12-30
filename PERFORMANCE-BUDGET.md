@@ -2982,5 +2982,29 @@ Sets with the option on (1826 readings, tables, cut scans and the mosaic): none 
 Left, option off: the same scan still gets the box around the whole file. And `fkcli detect --dpi N` (the app has no such field) skips the
 second readings: all nine copies of patterned prints that are right with N as the file's tag are wrong with it.
 
+### 3.56 A square picture (U122, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = 3e19f26 (U121), after = this unit. Files are single prints without a resolution.
+
+An Instax Square with a few millimetres cropped off has the shape and nearly the margins of a cropped Polaroid 600. After U120 only a
+square picture is left to tell them apart. Such a print is now at 0.70, and of the type as which about the same is cropped off every side.
+
+| Cropped at all sides, up to 3 mm each | Before | After |
+|---|---|---|
+| 400 made-up Instax Squares: right type (at 0.80) | 270 (112) | 301 (112) |
+| the same: wrong type at 0.80; below 0.80 | 43; 44 | 11; 45 |
+| 55 crops of one real Instax Square: right type; Polaroid 600 | 24; 9 | 27; 6 |
+| 152 copies of real Polaroid 600 | | no change |
+| 400 made-up Polaroid 600 with the maker's picture shape: right type (at 0.80) | 397 (383) | 397 (383) |
+| 400 made-up Polaroid 600 of the fixtures, square picture: right type (at 0.80) | 386 (241) | 358 (20) |
+
+**The price** is in the last row. The fixtures' Polaroid 600 have a picture of 79 × 79 mm, which no print measured so far has. For the row above it
+their pictures were made 76.9 mm wide.
+
+**Tried first and dropped.** Every such print an Instax Square: 309 of the 400 Instax Squares right, but nearly all of the fixtures' Polaroid
+600 wrong.
+
+All sets were run together with the next unit (§3.57): 7571 readings, 101 differ. Of these 40 come from this unit: the fixtures' Polaroid 600 with 1.5 mm cropped
+off every side keep box and type and fall from 0.80 to 0.70. 510 tests pass.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

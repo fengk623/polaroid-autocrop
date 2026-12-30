@@ -4057,11 +4057,22 @@ TEST(Detection, TheHueSaysWhereAShadeBegins) {
 // 600 an Instax Square at 0.70 whose picture was placed, not found.
 TEST(Detection, ACroppedPrintKeepsItsFilmType) {
     for (const auto& [name, type] : {std::pair{"synthetic-instax-square-cropped-500.jpg", "instax_square"},
-                                     std::pair{"synthetic-polaroid-600-cropped-800.jpg", "polaroid_600"}}) {
+                                     std::pair{"synthetic-polaroid-600-cropped-1000.jpg", "polaroid_600"}}) {
         const DetectionResult res = printsOfSample(name);
         ASSERT_EQ(res.items.size(), 1u) << name;
         EXPECT_EQ(res.items[0].filmTypeId, type) << name;
         EXPECT_GE(res.items[0].confidence, 0.8) << name;
+    }
+    // U122: with a square picture and margins that are not a whole Polaroid's, never sure: the type as which
+    // the sides are cropped more alike. The first was a Polaroid 600 at 0.80. The second is a made-up
+    // Polaroid 600 whose picture is 79 x 79 mm; real ones are higher than wide.
+    for (const auto& [name, type] :
+         {std::pair{"synthetic-instax-square-cropped-uneven-500.jpg", "instax_square"},
+          std::pair{"synthetic-polaroid-600-cropped-800.jpg", "polaroid_600"}}) {
+        const DetectionResult res = printsOfSample(name);
+        ASSERT_EQ(res.items.size(), 1u) << name;
+        EXPECT_EQ(res.items[0].filmTypeId, type) << name;
+        EXPECT_LT(res.items[0].confidence, 0.8) << name;
     }
     // a pale round picture on a pale card, whole: placed, and still the best reading
     const DetectionResult round = printsOfSample("synthetic-polaroid-round-pale-500.jpg");
@@ -4112,6 +4123,39 @@ TEST(Detection, APrintCroppedAtOneSideKeepsItsFilmType) {
         ASSERT_EQ(res.items.size(), 1u) << name;
         EXPECT_EQ(res.items[0].filmTypeId, "polaroid_600") << name;
     }
+}
+
+// U122 (#167): a print in 10 px a mm that was read as a Polaroid 600, by its picture and the margins left,
+// top, right, bottom.
+TEST(Detection, ASquarePictureInCroppedMarginsIsAnInstaxSquares) {
+    const auto read = [](double w, double h, std::array<double, 4> margin,
+                         const char* type = "polaroid_600") {
+        const auto rect = [](double x, double y, double rw, double rh) {
+            return Shape::fromQuad(Quad{Vec2{x, y}, {x + rw, y}, {x + rw, y + rh}, {x, y + rh}});
+        };
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = 0.8;
+        it.outer = rect(0, 0, 10 * (margin[0] + w + margin[2]), 10 * (margin[1] + h + margin[3]));
+        it.inner = rect(10 * margin[0], 10 * margin[1], 10 * w, 10 * h);
+        const auto dpi = fk::detail::typeByASquarePicture(it);
+        if (dpi) {
+            EXPECT_NEAR(*dpi, 254, 1.5);
+            EXPECT_EQ(it.confidence, 0.7);
+            EXPECT_EQ(it.filmTypeId, "instax_square");
+        } else {
+            EXPECT_EQ(it.filmTypeId, type);
+        }
+        return dpi ? it.upright : it.confidence < 0.8 ? -2 : -1; // -1: nothing changed, -2: not sure
+    };
+    EXPECT_EQ(read(62, 62, {3, 5, 3, 14.6}), 0);     // 2 mm off every side
+    EXPECT_EQ(read(62, 62, {3, 14.6, 3, 5}), 2);     // upside down
+    EXPECT_EQ(read(62.3, 61.8, {3, 5, 3, 14.6}), 0); // the picture's sides a little off
+    EXPECT_EQ(read(79, 79, {4.5, 6, 4.5, 22}), -1);  // a whole Polaroid 600 with a square picture
+    EXPECT_EQ(read(79, 79, {2.5, 4, 2.5, 20}), -2);  // the same with 2 mm off every side
+    EXPECT_EQ(read(76.8, 78.94, {3, 4, 3, 19}), -1); // the picture is higher than wide
+    EXPECT_EQ(read(62, 62, {3, 9, 3, 14.6}), -1);    // a margin that an Instax Square has not
+    EXPECT_EQ(read(62, 62, {3, 5, 3, 14.6}, "instax_mini"), -1);
 }
 
 // U120 (#167): a Polaroid 600's picture is higher than wide by the maker's sizes, an Instax Square's is not.

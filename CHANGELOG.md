@@ -354,6 +354,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection (#167): the shape of the picture now helps to tell a Polaroid 600 (a little higher than wide) from an Instax
   Square (a square). Cropped Polaroid 600 without a resolution get the right type more often, and far fewer of them are
   marked for a look. An Instax Square whose picture is not a square is always marked for a look.
+- Detection (#167): a cropped Instax Square without a resolution is less often called a Polaroid 600. A square picture in
+  margins that are not a whole print's gives the type as which its sides are cropped more alike, marked for a look.
 - Detection (#167): the picture's box of a print with a few millimetres cropped off one side goes up to the paper that is
   left there. Before, its side was often 2 to 5 mm inside the picture, and the print could be taken for another film type.
 - Detection (#180): with perspective correction on, a whole print inside a scan of nearly a card's shape is no longer given
