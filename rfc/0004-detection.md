@@ -274,8 +274,9 @@ merged; it only decides the `count_mismatch` warning.
   the search for rectangles has a sure print without a mark inside the file that is up to 20 % smaller.
 - **Margins of a cropped print** (#167, U114): one print that fills a file of unknown resolution. Its picture's size gives a
   scale for each film type of its shape. Cropping makes a margin narrower, never wider: when a margin is 1 mm wider than
-  the type's and another type has all of them, the print is of that type (0.70 at most below 1.5 mm). Among the guesses that make the file one card, one whose picture was found goes before one
-  whose picture was placed (not beside a round picture that was placed).
+  the type's and another type has all of them, the print is of that type (0.70 at most below 1.5 mm). Among the
+  guesses that make the file one card, one whose picture was found goes before one whose picture was placed (not
+  beside a round picture that was placed, and not when it was found with doubt and its margins say another type: U115).
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its

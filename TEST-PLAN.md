@@ -171,6 +171,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `synthetic-instax-square-cropped-500` and `synthetic-polaroid-600-cropped-800` and wants their types at 0.80 or more;
   `synthetic-polaroid-round-pale-500` stays a round print.
   `Detection.AMarginWiderThanTheTypesSaysAnotherType` asks made-up prints for the margin rule itself.
+  `Detection.APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins` (U115) reads `synthetic-instax-square-black-320`, a
+  black picture in a black frame, and wants Instax Square below 0.80.
 - Small JPEG copies without a resolution (U111, #167): `Detection.SmallJpegCopiesAreReadAgainWithAHigherWeakLimit`
   reads three made-up scans at 1080 and 1440 px, quality 75 (`synthetic-polaroid-round-blue-1080-notag`,
   `synthetic-instax-wide-three-1440-notag`, `synthetic-gold-four-1080-notag`) and wants the prints that were lost or

@@ -2782,5 +2782,13 @@ All sets against 150f2a9: 2 of 5003 files differ with the option off (a black pr
 2 px and the resolution from 304 to 302 dpi; still 0.45), 0 of 2688 with it on. The sets of several prints were run with the
 0.5 mm limit, the ones with single prints with the final one. Nothing is read once more, so the time stays.
 
+**U115, a side effect of the second rule.** 432 copies (500, 320 and 240 px) of made-up crops: two black Instax Squares in
+black frames had become Polaroid 600 (0.55 before and after). The guess as a Polaroid 600 had found the picture at 0.68,
+with a margin 1.2 mm too wide; the guess as an Instax Square missed one side in the black. Now a found picture that is not
+sure (below 0.80) and whose margins say another type does not go first: both are right again, the other 430 and the 476
+cropped copies above keep type and confidence. Without the 0.80, two Instax Squares of the held-out group became Polaroid
+600 at 0.80 and some 30 right ones fell to 0.70.
+The sets with single prints and the real files (1943 off, 526 with the option on) do not change.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

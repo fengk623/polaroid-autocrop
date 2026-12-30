@@ -4300,7 +4300,13 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                     // off a side make an Instax Square's file a Polaroid's shape, not its picture.
                     // (Not beside a round picture that was placed: in a pale one a rectangle is found
                     // easily.)
-                    const bool placed = gives(it, "inner_prior_fallback");
+                    // U115: nor does a picture found with doubt speak for a card whose margins say another
+                    // type (a black picture in a black frame).
+                    DetectedItem byMargins = it;
+                    const bool placed =
+                        gives(it, "inner_prior_fallback") ||
+                        (it.confidence < 0.795 &&
+                         detail::typeByMargins(byMargins, {src.info().width, src.info().height}).has_value());
                     const bool round = gives(it, "inner_circle_prior");
                     const bool nearer =
                         dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf);

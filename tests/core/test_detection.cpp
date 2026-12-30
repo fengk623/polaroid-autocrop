@@ -4029,6 +4029,15 @@ TEST(Detection, ACroppedPrintKeepsItsFilmType) {
     EXPECT_EQ(round.items[0].filmTypeId, "polaroid_round");
 }
 
+// U115: a black picture in a black frame, 320 px. The guess as a Polaroid 600 finds the picture, with doubt,
+// and its margins say Instax Square; the guess as an Instax Square misses one side and has it placed.
+TEST(Detection, APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins) {
+    const DetectionResult res = printsOfSample("synthetic-instax-square-black-320.jpg");
+    ASSERT_EQ(res.items.size(), 1u);
+    EXPECT_EQ(res.items[0].filmTypeId, "instax_square");
+    EXPECT_LT(res.items[0].confidence, 0.8); // it stays marked for a look
+}
+
 // U114 (#167): cropping makes a margin narrower, never wider.
 TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
     // a print in 10 px a mm: its picture and the margins left, top, right, bottom
