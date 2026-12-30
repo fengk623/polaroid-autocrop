@@ -9,6 +9,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -3377,7 +3378,8 @@ void countAgain(DetectionResult& r, const DetectParams& params) {
 }
 
 /// The prints found at an angle take the place of whatever the search for rectangles made of them.
-void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
+/// Returns whether the scale of the photo is known.
+bool replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
                      const ImageInfo& info) {
     const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {
         return contains(a.outer, centroid(b.outer)) || contains(b.outer, centroid(a.outer));
@@ -3445,6 +3447,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     }
     orderReading(r.items);
     countAgain(r, params);
+    return scaleKnown;
 }
 } // namespace
 
@@ -3716,6 +3719,82 @@ void doubtTypesOfOneSize(DetectionResult& r) {
         if (std::find(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") == it.reasons.end())
             it.reasons.emplace_back("film_type_uncertain");
     }
+}
+
+/// U124 (#145): a photo of several prints on a table. The prints whose types are known give the size of the
+/// others in millimetres (detail::sizesOnTheTable), which tells an Instax Square (72 x 86 mm) from a Polaroid
+/// 600 (88 x 107 mm) at any angle, while their proportions and margins are nearly the same. A print of
+/// another type's size is read as that type inside its outline; an outline of no type's size is wrong
+/// somewhere, so not sure. An outline of a picture's size is the picture of a card that cannot be seen (white
+/// paper on white cloth): the card is placed around it.
+Status typesOnTheTable(ImageSource& src, int proxyScale, const DetectParams& params,
+                       const CancelToken& cancel, DetectionResult& r,
+                       const std::function<const LabImage&()>& lab) {
+    const auto without = [](DetectedItem& it, const char* reason) {
+        std::erase_if(it.reasons, [&](const std::string& x) { return x == reason; });
+    };
+    const auto placed = [](const DetectedItem& it) {
+        return gives(it, "inner_prior_fallback") || gives(it, "inner_circle_prior");
+    };
+    const SizeI photo{src.info().width, src.info().height};
+    for (const detail::OnTheTable& o : detail::sizesOnTheTable(r.items, photo)) {
+        DetectedItem& it = r.items[o.item];
+        if (!o.type) {
+            if (it.confidence <= 0.55) continue;
+            it.confidence = 0.55;
+            if (!gives(it, "size_implausible")) it.reasons.emplace_back("size_implausible");
+            continue;
+        }
+        const bool typeOnly = it.confidence == 0.7 && gives(it, "film_type_uncertain");
+        if (!o.picture && o.type->id == it.filmTypeId && o.onItsSide == (it.upright % 2 != 0)) {
+            if (!typeOnly || !o.scaleSure || o.types > 1 || placed(it)) continue;
+            it.confidence = std::min({0.8, it.outerConfidence, it.innerConfidence});
+            without(it, "film_type_uncertain");
+            continue;
+        }
+        std::vector<DetectedItem> again{it};
+        DetectedItem& now = again[0];
+        now.filmTypeId = o.type->id;
+        without(now, "film_type_uncertain");
+        if (o.picture) {
+            if (it.confidence >= 0.8 || !o.card) continue;
+            now.outer = Shape::fromQuad(*o.card);
+            now.upright = o.upright;
+            const double side = std::sqrt(area(now.outer));
+            const Shape within = expandShape(now.outer, -0.04 * side);
+            const bool free =
+                std::all_of(o.card->p.begin(), o.card->p.end(),
+                            [&](Vec2 p) {
+                                return p.x >= 0 && p.y >= 0 && p.x <= static_cast<double>(photo.w) &&
+                                       p.y <= static_cast<double>(photo.h);
+                            }) &&
+                std::none_of(r.items.begin(), r.items.end(), [&](const DetectedItem& other) {
+                    if (&other == &it) return false;
+                    const auto& a = other.outer.quad.p;
+                    return contains(now.outer, centroid(other.outer)) ||
+                           contains(other.outer, centroid(now.outer)) ||
+                           std::any_of(within.quad.p.begin(), within.quad.p.end(),
+                                       [&](Vec2 p) { return contains(other.outer, p); }) ||
+                           (other.outer.kind == ShapeKind::quad &&
+                            std::any_of(a.begin(), a.end(), [&](Vec2 p) { return contains(within, p); }));
+                });
+            if (!free) continue;
+        }
+        const double was = it.confidence;
+        FK_TRY(detail::readPicturesAgain(src, lab(), proxyScale, params, again, cancel, true));
+        if (again.empty() || now.filmTypeId != o.type->id) continue;
+        if (o.picture) {
+            if (placed(now)) continue;
+            now.confidence = std::min(now.confidence, 0.55); // only placed: always review
+            if (!gives(now, "low_frame_contrast")) now.reasons.emplace_back("low_frame_contrast");
+        } else if (!typeOnly || !o.scaleSure || o.types > 1) {
+            // its own picture said another type than its size
+            now.confidence = std::min({now.confidence, 0.7, placed(now) ? was : 0.7});
+            now.reasons.emplace_back("film_type_uncertain");
+        }
+        it = std::move(now);
+    }
+    return {};
 }
 
 /// Whether a side of the picture found lies on the card's own edge: every film type leaves a margin there, so
@@ -4149,8 +4228,22 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
         }
         r = checked(src, soft ? *soft : proxy, params, cancel, std::move(*r), ground);
         if (!r) return r;
+        const auto labOf = [&](const Proxy& seen) -> const LabImage& {
+            if (ground.of != &seen || !ground.lab || !detail::g_groundReuse.load(std::memory_order_relaxed)) {
+                ground = ProxyGround{};
+                ground.of = &seen;
+                ground.lab = std::make_shared<const LabImage>(detail::toLab(seen));
+                detail::g_groundWork.labs.fetch_add(1, std::memory_order_relaxed);
+            }
+            return *ground.lab;
+        };
         if (params.perspective) {
-            replaceByTilted(*r, std::move(tilted), params, src.info());
+            const bool scaleKnown = replaceByTilted(*r, std::move(tilted), params, src.info());
+            if (!scaleKnown && params.dpiOverride <= 0) {
+                const Proxy& seen = soft ? *soft : proxy;
+                FK_TRY(typesOnTheTable(src, seen.scale, params, cancel, *r,
+                                       [&]() -> const LabImage& { return labOf(seen); }));
+            }
             doubtMisplacedPictures(*r, src.info());
             doubtTypesOfOneSize(*r);
         } else {
@@ -4163,14 +4256,7 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                 if (!found) return found.error();
                 again = std::move(*found);
             } else if (!again.empty()) {
-                if (ground.of != &seen || !ground.lab ||
-                    !detail::g_groundReuse.load(std::memory_order_relaxed)) {
-                    ground = ProxyGround{};
-                    ground.of = &seen;
-                    ground.lab = std::make_shared<const LabImage>(detail::toLab(seen));
-                    detail::g_groundWork.labs.fetch_add(1, std::memory_order_relaxed);
-                }
-                FK_TRY(detail::readPicturesAgain(src, *ground.lab, seen.scale, params, again, cancel));
+                FK_TRY(detail::readPicturesAgain(src, labOf(seen), seen.scale, params, again, cancel));
             }
             takeMissingMargins(*r, again, src.info());
             if (!dpiTagTrusted(src.info()) &&

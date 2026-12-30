@@ -3026,5 +3026,30 @@ margin of ground, tagged 7 to 15 % wrong. The picture's box lies on the card's e
 
 Left: two of the 95, where a line inside a pale sky is taken for the edge. 6 mm off the top leaves no paper.
 
+### 3.58 Prints on one table give each other's size (U124, #145), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U123, after = this unit. Only with perspective correction on; off, 60 files of the general set
+give the same results as before.
+
+Equal cards on one phone photo came out with different types (#145): the margins of one were read a little wrong, or its frame was the picture's edge (white cards on
+a white cloth). The existing rule for equal cards compares their areas and margins in the photo, and neither helps there. Cards on one table lie in one plane, though, so the known
+ones give every other one's size in millimetres: 72 × 86 and 88 × 107 mm are 20 % apart, where the proportions are 2 % and the margins 1 mm apart.
+
+| With the option on | Before | After |
+|---|---|---|
+| 48 new photos, 216 prints, seen at 0.3 to 0.7 of the tilt scale: wrong type | 16 | 3 |
+| the same: right type and frame, at 0.80 | 138 | 144 |
+| 62 photos of the table sets with 4 or 9 prints or 4 of one type: wrong type | 11 | 6 |
+| the same: right type and frame | 287 | 291 |
+
+Sizes measured from the corners alone, in a trial of the same fit: for all 607 prints of these photos and the smaller table sets whose frame was right, the size nearest was the right one (corners 0.1 to 1.2 mm off).
+
+All sets with the option on (2568 readings): 18 differ, all for the better. An Instax Square beside other cards gets its type in eight files that
+show the same made-up scan cut in different ways, three Instax Wide in two photos and four cut Polaroid 600 get theirs; three pictures whose cards have the colour of the
+ground get the whole card; one frame of no print's size falls from 0.70 to 0.55.
+
+One plane through one other card alone is not enough: real cards are not quite flat, and the error grows with the distance. All corners are fitted together for that reason. Time: photos of 20 and 30 cards take as long as before (4.7 and 5.7 s; differences below the noise). 513 tests pass.
+
+Left: a frame that is neither a card's nor a picture's size stays as it is (0.55). Prints of less than 290 px are not used as measures, so photos of 40 and more cards do not change.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

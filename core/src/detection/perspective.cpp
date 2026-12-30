@@ -1217,13 +1217,14 @@ void typeOfACutCard(DetectedItem& it, double dpi) {
 }
 
 Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, const DetectParams& params,
-                         std::vector<DetectedItem>& items, const CancelToken& cancel) {
+                         std::vector<DetectedItem>& items, const CancelToken& cancel, bool asGiven) {
     const SizeI photo{src.info().width, src.info().height};
     const std::vector<DetectedItem> asked = items;
     items.clear();
     for (const DetectedItem& was : asked) {
         DetectedItem it = was;
-        if (it.outer.kind != ShapeKind::quad || !readTilted(lab, proxyScale, photo, nullptr, it)) continue;
+        const FilmType* known = asGiven ? findFilmType(it.filmTypeId) : nullptr;
+        if (it.outer.kind != ShapeKind::quad || !readTilted(lab, proxyScale, photo, known, it)) continue;
         for (const std::string& x : was.reasons) // what was said about the outline still holds
             if (x.rfind("inner_", 0) != 0 &&
                 std::find(it.reasons.begin(), it.reasons.end(), x) == it.reasons.end())

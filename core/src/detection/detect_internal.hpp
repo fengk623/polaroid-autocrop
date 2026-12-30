@@ -218,9 +218,9 @@ Result<std::vector<DetectedItem>> detectTilted(ImageSource& src, const LabImage&
                                                const DetectParams& params, const CancelToken& cancel);
 
 /// Reads film type, turn and picture area of `items` again inside their outlines, which stay. An item that
-/// cannot be read is left out.
+/// cannot be read is left out. `asGiven`: each is read as the film type it has.
 Status readPicturesAgain(ImageSource& src, const LabImage& lab, int proxyScale, const DetectParams& params,
-                         std::vector<DetectedItem>& items, const CancelToken& cancel);
+                         std::vector<DetectedItem>& items, const CancelToken& cancel, bool asGiven = false);
 constexpr double kPictureSizeOff = 0.08;
 /// Whether both sides of the picture found are within `off` of the film type's (true when there is none).
 bool pictureOfItsTypesSize(const DetectedItem& it, double off = kPictureSizeOff);
@@ -279,6 +279,24 @@ std::vector<LayoutOff> layoutOffs(const DetectedItem& it, SizeI photo, bool inPh
 /// Equally large prints of one photo (sides within 8 %, 15 % from an unsure one to a sure one) with different
 /// film types take the type whose layout fits all of them best; one that changes is unsure of its type (0.7).
 void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo);
+/// U124 (#145): prints on one table lie in one plane, so the prints whose types are known give the size of
+/// every other one in millimetres, at any angle.
+struct OnTheTable {
+    size_t item = 0;
+    /// The type whose size the outline has, the one it was given if that fits. None: it has no type's size.
+    const FilmType* type = nullptr;
+    bool onItsSide = false;   ///< whether the card's width lies along the outline's second side
+    bool picture = false;     ///< the outline has the size of that type's picture, not of its card
+    std::optional<Quad> card; ///< then the card around it, lying the same way up as the others
+    int upright = 0;          ///< and how it lies
+    double offMm = 0;         ///< how far its corners are from that size, on average
+    size_t types = 0;         ///< how many film types have this size
+    bool scaleSure = false;   ///< the others are of different sizes, which only the right types explain
+};
+/// One entry for every print whose size is clearly that of one card or picture, or clearly not that of the
+/// type it was given; at least two others whose types agree must be there. Not for those others, unless their
+/// type is in doubt.
+std::vector<OnTheTable> sizesOnTheTable(const std::vector<DetectedItem>& items, SizeI photo);
 
 /// A row of pixels across an edge that the refinement reads: `count` positions, the k-th at
 /// `base + n * (first + k)`.

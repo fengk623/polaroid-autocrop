@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -5508,4 +5509,114 @@ TEST(Detection, ThingsWithoutAPictureAndThingsFarTooSmall) {
     EXPECT_EQ(left({a, print("instax_wide", 0.45, 3, 4000)}), 2u);
     EXPECT_EQ(left({a, print("instax_wide", 0.45, 2, 4000)}), 1u);
     EXPECT_EQ(left({a, print("instax_wide", 0.55, 2, 4000)}), 2u);
+}
+
+// U124 (#145): cards on one table lie in one plane. Two whose types are known give the size of the others in
+// millimetres at any angle: a card of another type's size, and a picture whose card was not seen.
+TEST(Detection, PrintsOnOneTableGiveEachOthersSize) {
+    const SizeI photo{3000, 4000};
+    // the photo of a table seen from the side: `x`, `y` mm on the table, a card turned by `angle`
+    const auto seen = [](double x, double y, double angle) {
+        return [=](Vec2 mm) {
+            const double c = std::cos(angle), s = std::sin(angle);
+            const Vec2 u{x + c * mm.x - s * mm.y, y + s * mm.x + c * mm.y};
+            const double tilt = 0.5, away = 420 + u.y * -std::sin(tilt);
+            return Vec2{1500 + 3000 * u.x / away, 2000 + 3000 * u.y * std::cos(tilt) / away};
+        };
+    };
+    const auto print = [](const auto& at, const char* size, const char* type, double confidence,
+                          bool picture) {
+        const FilmType& t = *findFilmType(size);
+        const auto box = [&](double l, double top, double w, double h) {
+            Quad q;
+            q.p = {at(Vec2{l, top}), at(Vec2{l + w, top}), at(Vec2{l + w, top + h}), at(Vec2{l, top + h})};
+            return Shape::fromQuad(q);
+        };
+        DetectedItem it;
+        const Shape image = box(t.imageLeftMm, t.imageTopMm, t.imageWidthMm, t.imageHeightMm);
+        it.outer = picture ? image : box(0, 0, t.widthMm, t.heightMm);
+        it.inner = picture ? expandShape(image, -40) : image;
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        return it;
+    };
+    std::vector<DetectedItem> items{
+        print(seen(-140, -130, 0.1), "polaroid_600", "polaroid_600", 0.8, false),
+        print(seen(20, -110, -0.2), "polaroid_600", "polaroid_600", 0.8, false),
+        print(seen(-130, 40, 0.15), "instax_square", "polaroid_600", 0.6, false), // the wrong type
+        print(seen(30, 40, -0.05), "polaroid_600", "instax_square", 0.4, true)};  // only its picture
+    const auto of = [&](size_t item) -> std::optional<detail::OnTheTable> {
+        for (const detail::OnTheTable& o : detail::sizesOnTheTable(items, photo))
+            if (o.item == item) return o;
+        return std::nullopt;
+    };
+    const auto square = of(2), picture = of(3);
+    ASSERT_TRUE(square && square->type);
+    EXPECT_EQ(square->type->id, "instax_square");
+    EXPECT_FALSE(square->picture);
+    ASSERT_TRUE(picture && picture->type);
+    EXPECT_EQ(picture->type->id, "polaroid_600");
+    EXPECT_TRUE(picture->picture);
+    // its card is where it lies
+    ASSERT_TRUE(picture->card);
+    const Quad card = print(seen(30, 40, -0.05), "polaroid_600", "polaroid_600", 0.8, false).outer.quad;
+    EXPECT_EQ(picture->upright, 0);
+    for (size_t k = 0; k < 4; ++k)
+        EXPECT_LT(norm(picture->card->p[k] - card.p[k]), 8.0) << k; // 1 mm
+    // an outline that ends a sixth too early (88 x 89 mm) has no print's size; three others are needed for
+    // that
+    items[2] = print(seen(-130, 40, 0.15), "polaroid_600", "polaroid_600", 0.8, false);
+    items[3] = print(seen(30, 40, -0.05), "polaroid_600", "polaroid_600", 0.8, false);
+    Quad& cut = items[3].outer.quad;
+    cut.p[2] = cut.p[1] + (cut.p[2] - cut.p[1]) * (5.0 / 6);
+    cut.p[3] = cut.p[0] + (cut.p[3] - cut.p[0]) * (5.0 / 6);
+    const auto wrong = of(3);
+    ASSERT_TRUE(wrong);
+    EXPECT_EQ(wrong->type, nullptr);
+    EXPECT_GT(wrong->offMm, 4.0);
+    // one other print says nothing: its own type may be the wrong one
+    items.resize(2);
+    EXPECT_TRUE(detail::sizesOnTheTable(items, photo).empty());
+}
+
+// The same in whole photos: six prints of four types on a wooden table, among them an Instax Square that was
+// a Polaroid 600 at 0.70, and nine white cards on a white cloth, one of which was an Instax Square whose
+// frame was the picture's edge.
+TEST(Detection, PhotosOfSeveralPrintsTellTheirFilmTypes) {
+    CancelToken cancel;
+    const auto read = [&](const char* name) {
+        auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
+        EXPECT_TRUE(src.ok()) << name;
+        auto proxy = buildProxy(**src, 3000, cancel, {});
+        EXPECT_TRUE(proxy.ok());
+        DetectParams params;
+        params.expectedCount = 0;
+        params.perspective = true;
+        const auto r = detectPrints(**src, *proxy, params, cancel, {});
+        EXPECT_TRUE(r.ok());
+        return r->items;
+    };
+    std::map<std::string, int> types;
+    const auto mixed = read("synthetic-table-mixed-1536.jpg");
+    for (const DetectedItem& it : mixed) {
+        ++types[it.filmTypeId];
+        if (it.filmTypeId == "instax_square") {
+            const Vec2 c = centroid(it.outer);
+            EXPECT_NEAR(c.x, 1045, 20);
+            EXPECT_NEAR(c.y, 1028, 20);
+        }
+    }
+    EXPECT_EQ(types, (std::map<std::string, int>{
+                         {"instax_mini", 1}, {"instax_square", 1}, {"instax_wide", 1}, {"polaroid_600", 3}}));
+
+    const auto nine = read("synthetic-table-white-nine-1815.jpg");
+    ASSERT_EQ(nine.size(), 9u);
+    double least = std::numeric_limits<double>::max(), most = 0;
+    for (const DetectedItem& it : nine) {
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+        EXPECT_LT(it.confidence, 0.8); // white on white: always for a look
+        least = std::min(least, std::sqrt(area(it.outer)));
+        most = std::max(most, std::sqrt(area(it.outer)));
+    }
+    EXPECT_LT(most / least, 1.15) << "all nine frames are whole cards";
 }

@@ -181,6 +181,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   (`mosaic-0001-print-top5-1000-q88`) and wants the upper side of the picture within 4 px of the edge read off the files.
   `Detection.APaleSkyEndsWhereThePaperBegins` (U123) reads `synthetic-polaroid-600-sky-top4-1000`, whose sky has the paper's
   colour 3 mm below its edge, and wants the picture's upper side within 2.5 px.
+  `Detection.PrintsOnOneTableGiveEachOthersSize` (U124) projects made-up cards on a table seen at an angle and wants the size of
+  one with the wrong type, of a picture whose card was not seen (and that card within 1 mm), and none for an outline that ends too early
+  or beside one print only. `Detection.PhotosOfSeveralPrintsTellTheirFilmTypes` reads `synthetic-table-mixed-1536` (six cards of
+  four types; the Instax Square was a Polaroid 600) and `synthetic-table-white-nine-1815` (nine white cards on white; one frame was
+  the picture's edge) and wants the right types and nine whole cards.
   `Detection.ThePicturesShapeTellsAPolaroidFromAnInstaxSquare` (U120) asks made-up prints for the rule of the picture's
   shape: 76.8 × 78.9 mm is a Polaroid 600 with three sides cropped too, upright and upside down; a square, a picture wider
   than high and one in margins too wide for a Polaroid give no answer; an Instax Square more than 2 % off a square is at 0.70.

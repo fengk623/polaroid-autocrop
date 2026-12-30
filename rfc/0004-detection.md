@@ -180,6 +180,15 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    Equally large prints of one photo (sides within 8 %; 15 % between an unsure print and sure ones, for cards seen
    at a steep angle, #145) with different types take the one that fits all of them best; a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
    an angle: 28 changed, all to the right type (#167).
+   **One table** (#145, U124, `table_plane.cpp`): prints on one table lie in one plane, so prints whose types agree with each
+   other's sizes (0.6 or more, picture found; within 5 % when one measures the other, or sure prints of one type) give the size of every other one in
+   millimetres. Two tilts, the focal length (a phone's unless the prints say otherwise) and one scale are fitted to the corners
+   of these prints and of the one in question, as each card and as each picture in turn, lying either way. A size counts when the print's own corners are within 2.5 mm, all within
+   3 mm, and the next size fits 1.8 times worse. Then: another card's size → read again as that type inside its outline, 0.7 at most with
+   `film_type_uncertain` (0.8 when only the type was in doubt and the others are of different sizes); a picture's size → the outline is a
+   picture whose white card was not seen on white: the card is placed around it the way up the others lie, if it is free there and the picture
+   is found again, 0.55 with `low_frame_contrast`; no type's size, with three others → 0.55 with `size_implausible`. An Instax Wide has the size of a
+   Polaroid 600 on its side: the type more of the others have. Not when the scale is known.
 4. **Merging.** A print replaces what the passes above found in its place only when it is surer, or as sure with
    the same outline, up to 60 prints. Opposite sides 1° or more apart → reason `perspective`. Confidence ≤ 0.8; an outline known
    only from averages, or cut off with a side that shows an edge on less than 95 %, 0.6 (`low_frame_contrast`).
