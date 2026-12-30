@@ -3139,7 +3139,7 @@ bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it, bool tagged) 
 /// #141: what was found at an angle and cannot be a print beside what the search for rectangles found: an
 /// outline around several prints, the picture of a flat print, and, where the file's resolution is right for
 /// a sure print, a card of another size than its film type has.
-bool contradicted(const DetectedItem& t, const DetectionResult& r, bool scaleKnown) {
+bool contradicted(const DetectedItem& t, const DetectionResult& r, bool scaleKnown, SizeI file) {
     // halves of a cluster that was cut without finding a picture in them do not outweigh a print whose
     // picture was found (#154)
     std::vector<DetectedItem> parts = r.items;
@@ -3148,13 +3148,9 @@ bool contradicted(const DetectedItem& t, const DetectionResult& r, bool scaleKno
             return gives(it, "touching_split") && gives(it, "inner_prior_fallback");
         });
     if (detail::holdsSeveralPrints(t, parts, 0.1)) return true;
-    for (const DetectedItem& it : r.items) {
-        if (it.filmTypeId.empty() || it.confidence < 0.2 || it.inner.kind != ShapeKind::quad) continue;
-        const double ratio = area(t.outer) / area(it.inner);
-        if (ratio > 0.85 && ratio < 1.15 && area(t.outer) < 0.85 * area(it.outer) &&
-            norm(centroid(t.outer) - centroid(it.inner)) < 0.05 * std::sqrt(area(it.inner)))
-            return true;
-    }
+    if (std::any_of(r.items.begin(), r.items.end(),
+                    [&](const DetectedItem& it) { return detail::isThePictureOf(t, it, file); }))
+        return true;
     const FilmType* type = findFilmType(t.filmTypeId);
     if (!scaleKnown || !type || gives(t, "frame_cut_off")) return false;
     const double mm2 = area(t.outer) * 25.4 * 25.4 / (r.dpiUsed * r.dpiUsed);
@@ -3388,7 +3384,9 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     if (scaleKnown)
         for (DetectedItem& t : tilted)
             detail::typeOfACutCard(t, r.dpiUsed);
-    std::erase_if(tilted, [&](const DetectedItem& t) { return contradicted(t, r, scaleKnown); });
+    std::erase_if(tilted, [&](const DetectedItem& t) {
+        return contradicted(t, r, scaleKnown, {info.width, info.height});
+    });
     for (auto& t : tilted) {
         if (std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
                 return overlap(t, it) && !tiltedIsBetter(t, it, dpiTagTrusted(info));
@@ -3425,6 +3423,21 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
 namespace detail {
 void typesTogether(DetectionResult& r, const ImageInfo& info) {
     typeAllByLayout(r, info);
+}
+bool isThePictureOf(const DetectedItem& t, const DetectedItem& flat, SizeI file) {
+    if (flat.filmTypeId.empty() || flat.confidence < 0.2 || flat.inner.kind != ShapeKind::quad) return false;
+    // U121 (#180): the whole file taken for a card is no evidence of one, and a sure print with a picture of
+    // its own is not that card's picture
+    const auto says = [](const DetectedItem& it, const char* reason) {
+        return std::find(it.reasons.begin(), it.reasons.end(), reason) != it.reasons.end();
+    };
+    const bool theFile = area(flat.outer) > 0.97 * static_cast<double>(file.w) * static_cast<double>(file.h);
+    if (theFile && flat.confidence < 0.5 && !says(flat, "print_fills_scan") && t.confidence >= 0.8 &&
+        !says(t, "inner_prior_fallback") && !says(t, "inner_circle_prior") && !says(t, "refine_residual"))
+        return false;
+    const double ratio = area(t.outer) / area(flat.inner);
+    return ratio > 0.85 && ratio < 1.15 && area(t.outer) < 0.85 * area(flat.outer) &&
+           norm(centroid(t.outer) - centroid(flat.inner)) < 0.05 * std::sqrt(area(flat.inner));
 }
 void dropCardsLargerThanTheFlatPrint(std::vector<DetectedItem>& atAnAngle,
                                      const std::vector<DetectedItem>& flat, SizeI file) {

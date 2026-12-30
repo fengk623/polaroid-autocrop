@@ -4304,6 +4304,40 @@ TEST(Detection, TheGroundBesideASurePrintIsNoPartOfItsCard) {
     EXPECT_EQ(left(item(100, 0, 880, 1080), item(100, 2, 880, 1070)), 1u);
 }
 
+// U121 (#180): a friend's scan, a print 12 mm inside the file, whose own shape is nearly a card's. The flat
+// search took the file for the card and the print for its picture, at 0.22; that must not keep out the print.
+TEST(Detection, TheWholeFileAsACardDoesNotMakeAPrintItsPicture) {
+    const auto rect = [](double l, double t, double r, double b) {
+        return Shape::fromQuad(Quad{Vec2{l, t}, {r, t}, {r, b}, {l, b}});
+    };
+    const SizeI file{2385, 2886};
+    DetectedItem print, whole;
+    print.filmTypeId = "polaroid_600";
+    print.confidence = 0.8;
+    print.outer = rect(258, 309, 2127, 2577);
+    print.inner = rect(374, 424, 2008, 2102);
+    whole.filmTypeId = "instax_square";
+    whole.confidence = 0.22;
+    whole.reasons = {"touches_scan_edge", "refine_residual"};
+    whole.outer = rect(-2.5, -2.5, 2387.5, 2888.5);
+    whole.inner = rect(258, 309, 2126, 2577);
+    EXPECT_FALSE(fk::detail::isThePictureOf(print, whole, file));
+    // each of these says that it is the picture after all
+    DetectedItem other = whole;
+    other.confidence = 0.6;
+    EXPECT_TRUE(fk::detail::isThePictureOf(print, other, file)) << "a surer card";
+    other = whole;
+    other.reasons.emplace_back("print_fills_scan");
+    EXPECT_TRUE(fk::detail::isThePictureOf(print, other, file)) << "a file known to be one card";
+    EXPECT_TRUE(fk::detail::isThePictureOf(print, whole, {2700, 3200})) << "a card inside the file";
+    other = print;
+    other.confidence = 0.6;
+    EXPECT_TRUE(fk::detail::isThePictureOf(other, whole, file)) << "an unsure print";
+    other = print;
+    other.reasons = {"inner_prior_fallback"};
+    EXPECT_TRUE(fk::detail::isThePictureOf(other, whole, file)) << "no picture found in it";
+}
+
 // U111 (#167): copies without a resolution of made-up scans, reduced and saved at JPEG quality 75 as
 // messengers do. The ground is black and calm, and with the lowest weak limit the JPEG's marks around the
 // cards counted as pale frames.

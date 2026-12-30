@@ -2967,5 +2967,20 @@ Left: 6 mm off the top leaves no paper there, the picture is placed (17 of 19 ar
 right (83 of 114 have no type: the file has no card's shape). An Instax Square with a square picture that its margins make a Polaroid 600
 stays one, because the type table and the made-up prints have a square picture for that too.
 
+### 3.55 The whole file as a card (U121, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U120, after = this unit.
+
+The Mac thread's round on U118: with the option on, one real scan (one print, 12 mm of ground around it, the file nearly of a card's shape)
+got a box around the whole file, Instax Square at 0.22, instead of the print's, Polaroid 600 at 0.80. The flat search takes the
+file for the card and the print for its picture in every build. A flat reading at 0.20 or more keeps out what the search at an angle finds
+where its picture is; U118 keeps the sides at the border steady, and the reading went from 0.17 to 0.22.
+
+An unsure reading (below 0.5) that is the whole file no longer keeps out a sure print (0.80) with a picture of its own. The scan is not in
+the cloud and 36 look-alikes from the public scans do not fail, so the test has the scan's boxes; the Mac has to confirm the file.
+Sets with the option on (1826 readings, tables, cut scans and the mosaic): none differs.
+
+Left, option off: the same scan still gets the box around the whole file. And `fkcli detect --dpi N` (the app has no such field) skips the
+second readings: all nine copies of patterned prints that are right with N as the file's tag are wrong with it.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

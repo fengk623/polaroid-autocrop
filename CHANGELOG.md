@@ -356,6 +356,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   marked for a look. An Instax Square whose picture is not a square is always marked for a look.
 - Detection (#167): the picture's box of a print with a few millimetres cropped off one side goes up to the paper that is
   left there. Before, its side was often 2 to 5 mm inside the picture, and the print could be taken for another film type.
+- Detection (#180): with perspective correction on, a whole print inside a scan of nearly a card's shape is no longer given
+  up for a box around the whole file.
 - Detection (#180): where the border of a scan cuts a print, that side of the box stays at the border. In some files it
   was slanted and cut up to 3.6 mm into the paper.
 - Detection (#180): the box of a pale print no longer takes in a shade that is as light as the paper. Beside the

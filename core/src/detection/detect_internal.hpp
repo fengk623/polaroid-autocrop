@@ -399,6 +399,9 @@ void doubtTypesFarFromTheTag(DetectionResult& r, double tagDpi);
 /// U104: whether `dpi` is more than 20 % from the telling tag `tagDpi` (false without one).
 bool farFromTheTag(double tagDpi, double dpi);
 
+/// #141: whether `t`, found at an angle, is the picture of the flat reading `flat` and no print. U121: not
+/// where that is the whole file, unsure, and `t` is sure with a picture of its own.
+bool isThePictureOf(const DetectedItem& t, const DetectedItem& flat, SizeI file);
 /// U113 (#180): leaves out what the search at an angle found at the file's border where the search for
 /// rectangles found a sure print inside the file that is a little smaller: the strip of ground between the
 /// print and the border was taken for a part of the card.

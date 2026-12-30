@@ -299,6 +299,9 @@ merged; it only decides the `count_mismatch` warning.
   flatbed: 0.993 to 1.000, two photos of one: 0.999 and 1.002). A print of either type whose picture is 0.963 to 0.984 as wide as high, in margins at most 1.6 mm wider than a
   Polaroid's, is a Polaroid 600, and the rules for margins are not asked. An Instax Square whose picture is more than 2 % off a
   square is at 0.70. A square picture says nothing against a Polaroid 600: the type table still has 79 × 79 mm.
+- **The whole file as a card** (#180, U121): with the option on, what the search at an angle finds is left out where a flat reading at
+  0.20 or more has its picture there. Not where that reading is the whole file (97 % of its area), below 0.5 and not known to be one
+  card, and the print at an angle is at 0.80 or more with its own picture found.
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its

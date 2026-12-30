@@ -180,6 +180,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ThePicturesShapeTellsAPolaroidFromAnInstaxSquare` (U120) asks made-up prints for the rule of the picture's
   shape: 76.8 × 78.9 mm is a Polaroid 600 with three sides cropped too, upright and upside down; a square, a picture wider
   than high and one in margins too wide for a Polaroid give no answer; an Instax Square more than 2 % off a square is at 0.70.
+- The whole file taken for a card (U121, #180): `Detection.TheWholeFileAsACardDoesNotMakeAPrintItsPicture` has the boxes of a
+  real scan (12 mm of ground around the print, perspective correction on). The sure print is not the picture of the unsure card; it is
+  when the card is surer, known to be the whole file or lies inside it, or the print is unsure or has no picture of its own.
 - A shade as light as the paper (U116, #180): `Detection.AShadeAsLightAsThePaperIsNoPartOfThePrint` reads
   `mosaic-0001-3300-q90-tag1200` and wants the lower right corner of its lower right print within 1.2 mm of the corner read
   off the picture, and not inside it. `Detection.TheHueSaysWhereAShadeBegins` asks made-up profiles: a grey shade ends the
