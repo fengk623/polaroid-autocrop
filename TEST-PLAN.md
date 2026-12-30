@@ -179,6 +179,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   top (`mosaic-0001-print-top4-1000-q88`) or its bottom (`mosaic-0001-print-bottom4-1000-q88`) and wants Polaroid 600.
   `Detection.ThePictureOfAPrintCroppedAtTheTopEndsAtThePaper` (U119) reads the same print with 4 and 5 mm cropped off its top
   (`mosaic-0001-print-top5-1000-q88`) and wants the upper side of the picture within 4 px of the edge read off the files.
+  `Detection.APaleSkyEndsWhereThePaperBegins` (U123) reads `synthetic-polaroid-600-sky-top4-1000`, whose sky has the paper's
+  colour 3 mm below its edge, and wants the picture's upper side within 2.5 px.
   `Detection.ThePicturesShapeTellsAPolaroidFromAnInstaxSquare` (U120) asks made-up prints for the rule of the picture's
   shape: 76.8 × 78.9 mm is a Polaroid 600 with three sides cropped too, upright and upside down; a square, a picture wider
   than high and one in margins too wide for a Polaroid give no answer; an Instax Square more than 2 % off a square is at 0.70.

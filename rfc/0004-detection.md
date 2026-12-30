@@ -294,6 +294,10 @@ merged; it only decides the `count_mismatch` warning.
   other three margins, when alike, give the paper's colour. Where at least 1.5 mm outside the edge taken is not of that colour,
   the side goes out to the first line of paper. A guess of the resolution that needed this counts as one whose picture was placed. The
   margin opposite the cropped one may be up to 1.6 mm narrower than the type's (a real Polaroid 600's picture is 81 mm high).
+- **A pale sky** (#167, U123): the same single print, a side where no edge was found. The picture can have the paper's colour a few
+  millimetres in, so its edge is looked for from the file's border: paper for at least 0.2 mm, then within 0.6 mm a line of which half
+  is more than 0.6 of the usual limit off the paper's colour, at least 1.5 mm outside the place where the type has the picture.
+  The paper is looked for from the first pixel on now, not from 0.3 mm on, for U119's rule too.
 - **The picture's shape** (#167, U120): the same single print, its picture found. A Polaroid 600's picture is 76.8 × 78.9 mm
   by the maker (0.973 as wide as high; 40 real prints: 0.968 to 0.980), an Instax Square's is a square (six real prints on the
   flatbed: 0.993 to 1.000, two photos of one: 0.999 and 1.002). A print of either type whose picture is 0.963 to 0.984 as wide as high, in margins at most 1.6 mm wider than a

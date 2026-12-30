@@ -4348,6 +4348,20 @@ TEST(Detection, TheGroundBesideASurePrintIsNoPartOfItsCard) {
     EXPECT_EQ(left(item(100, 0, 880, 1080), item(100, 2, 880, 1070)), 1u);
 }
 
+// U123 (#167): a made-up Polaroid 600 with 4 mm cropped off its top, 2 mm of paper left there. Its sky is
+// darker than the paper at the edge only; 3 mm further down it has the paper's colour. The edge was not
+// found, and the picture's upper side was placed 26 px too low.
+TEST(Detection, APaleSkyEndsWhereThePaperBegins) {
+    const DetectionResult res = printsOfSample("synthetic-polaroid-600-sky-top4-1000.jpg");
+    ASSERT_EQ(res.items.size(), 1u);
+    const DetectedItem& it = res.items[0];
+    EXPECT_EQ(it.filmTypeId, "polaroid_600");
+    ASSERT_EQ(it.inner.kind, ShapeKind::quad);
+    EXPECT_NEAR(it.inner.quad.p[0].y, 19.4, 2.5);
+    EXPECT_NEAR(it.inner.quad.p[1].y, 19.4, 2.5);
+    EXPECT_NEAR(it.inner.quad.p[2].y, 785.8, 2.5);
+}
+
 // U121 (#180): a friend's scan, a print 12 mm inside the file, whose own shape is nearly a card's. The flat
 // search took the file for the card and the print for its picture, at 0.22; that must not keep out the print.
 TEST(Detection, TheWholeFileAsACardDoesNotMakeAPrintItsPicture) {

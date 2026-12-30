@@ -1018,12 +1018,36 @@ bool followPictureOut(const LabImage& lab, const Candidate& cand, double mmpp,
         if (!alike) continue;
         const bool horiz = side == 0 || side == 2;
         const double len = horiz ? cand.rect.w : cand.rect.h;
-        const double first = std::max(1.0, 0.3 / mmpp);
+        const double first = 1.0;
         const int n = static_cast<int>(depth[static_cast<size_t>(side)] / mmpp - first);
         if (n < 3) continue;
         const detail::EdgeLines lines =
             detail::edgeLines(lab, cand.rect, side, 0.2 * len, std::max(1, static_cast<int>(0.6 * len)),
                               first, n, paper.data(), t);
+        // U123: a pale picture (a sky) is of the paper's colour a few lines on, and then no edge is found.
+        // The first line across the margin that is not of it, after paper up to the file's border, is the
+        // picture's edge all the same.
+        if (!found[static_cast<size_t>(side)]) {
+            const detail::EdgeLines finer =
+                detail::edgeLines(lab, cand.rect, side, 0.2 * len, std::max(1, static_cast<int>(0.6 * len)),
+                                  first, n, paper.data(), 0.6F * t);
+            const auto frac = [&](size_t k) { return finer.frac[k]; };
+            size_t at = 0;
+            while (at < finer.frac.size() && frac(at) < 0.5)
+                ++at;
+            size_t rise = at; // where the lines begin to leave the paper
+            while (rise > 0 && frac(rise - 1) > 0.1)
+                --rise;
+            const double end = (first + static_cast<double>(at)) * mmpp;
+            if (at < finer.frac.size() && rise >= 2 && static_cast<double>(rise) * mmpp >= 0.2 &&
+                static_cast<double>(at - rise) * mmpp <= 0.6 &&
+                depth[static_cast<size_t>(side)] - end >= kLeastMm) {
+                depth[static_cast<size_t>(side)] = end;
+                found[static_cast<size_t>(side)] = true;
+                any = true;
+                continue;
+            }
+        }
         // the two lines at the edge itself may show either side of it
         int i = static_cast<int>(lines.frac.size()) - 3;
         const int from = i;

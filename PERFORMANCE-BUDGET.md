@@ -3006,5 +3006,25 @@ their pictures were made 76.9 mm wide.
 All sets were run together with the next unit (§3.57): 7571 readings, 101 differ. Of these 40 come from this unit: the fixtures' Polaroid 600 with 1.5 mm cropped
 off every side keep box and type and fall from 0.80 to 0.70. 510 tests pass.
 
+### 3.57 The edge of a pale sky (U123, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U122, after = this unit.
+
+The Mac thread's round on U119: with 4 mm off the top the picture's upper side was still wrong in 61 of 92 crops, with paper left above all of
+them. A sky is darker than the paper at the picture's edge, and has the paper's colour a few millimetres further down. Seen from the place where
+the type has its picture, everything up to the border is paper, and no edge is found. Now such a side is read from the border inwards.
+
+| 19 real Polaroid 600, no tag | Before | After |
+|---|---|---|
+| 1 to 5 mm off the top: picture's height more than 1 mm off | 23 of 95 | 2 of 95 |
+| 5 mm off the top: right type | 13 of 19 | 18 of 19 |
+| 4 mm off the top: right type at 0.80 | 0 of 19 | 3 of 19 |
+| 152 copies cropped at all sides: right type (at 0.80); wrong type | 142 (99); 7 | 145 (100); 4 |
+
+Cropped Instax Squares (400 made up, 55 of a real one) differ in one. All sets (7571 readings, §3.56): 61 differ through this unit, all a made-up card inside an even 5 %
+margin of ground, tagged 7 to 15 % wrong. The picture's box lies on the card's edges there, as before at 0.55 in 49 of them; 12 come to it from
+0.70. 511 tests pass.
+
+Left: two of the 95, where a line inside a pale sky is taken for the edge. 6 mm off the top leaves no paper.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
