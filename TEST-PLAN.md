@@ -192,6 +192,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ASquarePictureInCroppedMarginsIsAnInstaxSquares` (U122) asks made-up prints for the rule of the square picture:
   not for a whole Polaroid 600 or an evenly
   cropped one, a picture higher than wide, or a margin wider than an Instax Square's.
+- One wrong outline among equal cards (U128, #145): `Detection.EquallyLargePrintsAgreeOnOneFilmType` adds to three Polaroid 600, two of them
+  called Instax Squares, a print whose outline is nearly a square, and wants the three as Polaroid 600 (before: three Instax Squares).
 - A cropped print's picture (U127, #167): `Detection.ThePictureEndsAtThePaperAlsoWithMarginsOfThreeShades` reads
   `made-top-cropped-shades-1000` (made from a public print without people: 0.4 mm of paper left at the top, a bright line across the
   picture, margins of three shades; before: an Instax Square with the upper side 4.6 mm too low) and wants the picture within 4 px.

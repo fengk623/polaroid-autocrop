@@ -184,7 +184,8 @@ Off = the results above, unchanged. On, after the passes above (`core/src/detect
    for Polaroid 600 and Instax Square, with those measured on real prints (`docs/film-types.md`), whichever are nearer.
    One set of margins comes from phone photos and is compared only here, not on scans (#145).
    Equally large prints of one photo (sides within 8 %; 15 % between an unsure print and sure ones, for cards seen
-   at a steep angle, #145) with different types take the one that fits all of them best; a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
+   at a steep angle, #145) with different types take the one that fits all of them best (a print counts at most 10 against a type, so one with a
+   wrong outline does not rule the right type out, U128); a print that changes gives 0.7 at most and `film_type_uncertain`. Measured on 310 photos and scans searched at
    an angle: 28 changed, all to the right type (#167).
    **One table** (#145, U124, `table_plane.cpp`): prints on one table lie in one plane, so prints whose types agree with each
    other's sizes (0.6 or more, picture found; within 5 % when one measures the other, or sure prints of one type) give the size of every other one in

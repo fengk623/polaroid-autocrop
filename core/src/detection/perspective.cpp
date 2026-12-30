@@ -1150,6 +1150,7 @@ void typeByLayout(DetectedItem& it, SizeI photo, double within, bool inPhoto) {
 }
 
 void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo) {
+    constexpr double kFarthestOff = 10.0;
     const std::vector<DetectedItem> before = items;
     for (size_t i = 0; i < items.size(); ++i) {
         std::vector<LayoutFit> sum;
@@ -1161,8 +1162,12 @@ void oneTypeForOneSize(std::vector<DetectedItem>& items, SizeI photo) {
             // ones)
             const bool follows = before[i].confidence < 0.6 && before[k].confidence >= 0.8;
             if (std::abs(sides - 1.0) > (follows ? 0.15 : 0.08)) continue;
-            const auto fits = layoutFits(before[k], photo);
+            auto fits = layoutFits(before[k], photo);
             if (fits.empty()) continue;
+            // U128 (#145): an outline with a wrong side has the shape of no card, or of another type's only.
+            // It speaks against the type of all others, but must not rule that type out.
+            for (LayoutFit& f : fits)
+                f.off = std::min(f.off, kFarthestOff);
             mixed = mixed || before[k].filmTypeId != before[i].filmTypeId;
             if (k == i) own = fits;
             if (sum.empty()) {

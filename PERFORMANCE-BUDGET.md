@@ -3115,5 +3115,15 @@ its measured sizes and brightness with the public prints (114 files of 1000 px, 
 
 Of 2240 cropped prints one differs: its right side is 22 px askew and it is now marked for a look (0.70). Of 745 other local files none differs. 519 tests.
 
+### 3.62 One wrong outline among equal cards (U128, #145), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U127, after = this unit. Perspective correction on.
+
+Cards that look equally large in a photo get one type: how far each is from every type's layout is added up. An outline with a wrong side can have the shape of no Polaroid 600 at all, and that
+one print ruled the type out for all others. A private photo of 13 prints was given 13 Instax Squares. An outline now counts at most 10 against a type (a right one: 1 to 3).
+
+On the outlines of that photo, as the search gave them, 12 of the 13 prints become Polaroid 600 and the one with the wrong outline is of no card's size. Of 551 photos (made-up tables and the public
+samples) 5 differ, none for the worse: in a photo of 50 cards 38 types are right instead of 35, and in two photos an Instax Square is sure (0.80) that was marked for a look. With the option off 40 photos of
+tables are the same. 519 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

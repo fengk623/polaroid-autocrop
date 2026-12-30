@@ -5323,6 +5323,18 @@ TEST(Detection, EquallyLargePrintsAgreeOnOneFilmType) {
     detail::oneTypeForOneSize(items, photo);
     EXPECT_EQ(items[2].filmTypeId, "polaroid_600");
     EXPECT_EQ(items[2].confidence, 0.45);
+    // U128 (#145): one with a wrong outline, nearly a square, can only be an Instax Square. That ruled the
+    // Polaroid 600 out for all: a photo of 13 of them was given 13 Instax Squares.
+    DetectedItem wrong = card(3000, 0, 0.92, "instax_square");
+    wrong.outer = Shape::fromQuad(rectQuad(3000, 100, 3000 + 0.99 * 0.92 * 1070, 100 + 0.92 * 1070));
+    wrong.confidence = 0.55;
+    items = {card(50, 0, 1, "instax_square"), card(1000, 0, 1, "instax_square"),
+             card(2000, 0, 1, "polaroid_600"), wrong};
+    detail::oneTypeForOneSize(items, photo);
+    for (size_t i = 0; i < 3; ++i)
+        EXPECT_EQ(items[i].filmTypeId, "polaroid_600") << i;
+    EXPECT_EQ(items[3].filmTypeId, "instax_square");
+    EXPECT_EQ(items[3].confidence, 0.55);
 }
 
 // A picture 6 mm longer than its film type's is not that type's picture; one 4 mm smaller (real Polaroid 600)
