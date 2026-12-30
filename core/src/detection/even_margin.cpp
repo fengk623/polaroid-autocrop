@@ -12,6 +12,8 @@ constexpr int kParts = 10;               ///< a side is looked at in this many p
 constexpr float kEven = 0.7f / 255.0f;   ///< a part's row that differs less from the margin is margin
 constexpr float kStep = 0.6f / 255.0f;   ///< the least step from the margin to the paper
 constexpr float kClear = 1.5f / 255.0f;  ///< a step whose place is measured well
+constexpr float kPlain = 6.0f / 255.0f;  ///< a step whose place is measured in each part by itself
+constexpr float kOther = 3.0f / 255.0f;  ///< a side of another colour than the margin differs by this much
 constexpr int64_t kLeast = 3, kRows = 4; ///< the thinnest margin; rows compared before and after a step
 
 float largest(const Colour& c) {
@@ -86,37 +88,74 @@ float stepAt(Side& s, int64_t d) {
 }
 } // namespace
 
-std::vector<EvenMargin> evenMargins(const Proxy& p) {
-    const int64_t least = std::min(p.width, p.height);
-    if (least < 100) return {};
-    std::array<Side, 4> sides{Side(p, 0), Side(p, 1), Side(p, 2), Side(p, 3)};
-    // the margin's colour, the same all around the file's border
-    Colour margin{};
-    for (Side& s : sides)
-        for (int64_t d = 0; d < kLeast; ++d)
-            for (const Colour& c : s.row(d))
-                for (size_t q = 0; q < 3; ++q)
-                    margin[q] += c[q] / static_cast<float>(4 * kLeast * kParts);
-    const auto off = [&](const Colour& c) {
-        return largest({c[0] - margin[0], c[1] - margin[1], c[2] - margin[2]});
-    };
-    for (Side& s : sides)
-        for (int64_t d = 0; d < kLeast; ++d)
-            if (std::count_if(s.row(d).begin(), s.row(d).end(),
-                              [&](const Colour& c) { return off(c) > kEven; }) > 2)
-                return {};
-    const int64_t deepest = least / 4;
+namespace {
+using Sides = std::array<Side, 4>;
+/// The colour of the `kLeast` outermost rows of side `s`.
+Colour colourOf(Side& s) {
+    Colour mean{};
+    for (int64_t d = 0; d < kLeast; ++d)
+        for (const Colour& c : s.row(d))
+            for (size_t q = 0; q < 3; ++q)
+                mean[q] += c[q] / static_cast<float>(kLeast * kParts);
+    return mean;
+}
+float between(const Colour& a, const Colour& b) {
+    return largest({a[0] - b[0], a[1] - b[1], a[2] - b[2]});
+}
+/// Whether row `d` of side `s` is margin of this colour (up to two of its parts may hold something else).
+bool isMargin(Side& s, int64_t d, const Colour& margin) {
+    return std::count_if(s.row(d).begin(), s.row(d).end(),
+                         [&](const Colour& c) { return between(c, margin) > kEven; }) <= 2;
+}
+bool beginsWith(Side& s, const Colour& margin) {
+    for (int64_t d = 0; d < kLeast; ++d)
+        if (!isMargin(s, d, margin)) return false;
+    return true;
+}
+
+/// Whether the step at row `at` runs along the side: an editor's margin does. The ground around a print that
+/// lies a little turned (half a degree is 6 px of 700) ends in the same few rows, but nearer at one end.
+bool isStraight(Side& s, int64_t at, const Colour& margin) {
+    const auto away = [&](size_t part, int64_t d) { return between(s.row(d)[part], margin); };
+    std::array<float, kParts> full{}; // how far each part gets from the margin
+    for (size_t k = 0; k < full.size(); ++k)
+        for (int64_t d = at; d <= at + 7; ++d)
+            full[k] = std::max(full[k], away(k, d));
+    auto sorted = full;
+    std::sort(sorted.begin(), sorted.end());
+    std::vector<double> row; // where each part is half way there
+    for (size_t k = 1; k + 1 < full.size(); ++k) {
+        const float half = std::min(full[k], 1.4f * sorted[sorted.size() / 2]) / 2;
+        int64_t d = std::max<int64_t>(at - 7, 1);
+        while (d < at + 7 && away(k, d) < half)
+            ++d;
+        const float a = away(k, d - 1), b = away(k, d);
+        row.push_back(static_cast<double>(d) - (b > a ? std::clamp((b - half) / (b - a), 0.0f, 1.0f) : 0));
+    }
+    std::vector<double> slopes; // (the middle one: single parts may hold something else)
+    for (size_t a = 0; a < row.size(); ++a)
+        for (size_t b = a + 1; b < row.size(); ++b)
+            slopes.push_back((row[b] - row[a]) / static_cast<double>(b - a));
+    std::nth_element(slopes.begin(), slopes.begin() + static_cast<std::ptrdiff_t>(slopes.size() / 2),
+                     slopes.end());
+    return std::abs(slopes[slopes.size() / 2]) * kParts <= 1.5;
+}
+
+/// Where a margin ends on the sides `on` (at least one), whose outermost rows have these colours; 0 on the
+/// others. `clearOnly`: each end has to be a clear step, or as far in as the clear ones.
+std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
+                                 const std::array<Colour, 4>& margin, int64_t least,
+                                 const std::array<int64_t, 4>& deepest, bool clearOnly) {
     // (a JPEG's blocks carry a trace of the paper up to 16 px out into the margin)
     const int64_t reach = std::clamp<int64_t>(least * 3 / 125, 4, 19);
     EvenMargin out{};
     std::array<float, 4> steps{};
-    for (size_t side = 0; side < 4; ++side) {
+    for (const size_t side : on) {
         Side& s = sides[side];
         int64_t calm = kLeast; // so many rows are margin all along the side
-        while (calm < deepest && std::count_if(s.row(calm).begin(), s.row(calm).end(),
-                                               [&](const Colour& c) { return off(c) > kEven; }) <= 2)
+        while (calm < deepest[side] && isMargin(s, calm, margin[side]))
             ++calm;
-        for (int64_t d = kLeast; d < std::min(calm + reach, deepest); ++d) {
+        for (int64_t d = kLeast; d < std::min(calm + reach, deepest[side]); ++d) {
             const float g = stepAt(s, d);
             // the steepest place of the first step; a later one only when the first is no more than a trace
             if (g > 0 &&
@@ -126,30 +165,90 @@ std::vector<EvenMargin> evenMargins(const Proxy& p) {
             }
         }
     }
-    if (std::count(out.begin(), out.end(), 0) > 1) return {};
+    for (const size_t side : on)
+        if (clearOnly && steps[side] >= kPlain && !isStraight(sides[side], out[side], margin[side]))
+            return {};
+    const auto notSeen = std::count_if(on.begin(), on.end(), [&](size_t side) { return out[side] == 0; });
+    if (notSeen > (on.size() > 2 ? 1 : 0)) return {};
     // An editor's margin is mostly as wide on all sides. Where the paper has nearly the margin's colour, the
     // step is seen a few px off, or not at all: such a side has the width of those that are seen well.
     std::vector<int64_t> well;
-    for (size_t side = 0; side < 4; ++side)
+    for (const size_t side : on)
         if (steps[side] >= kClear) well.push_back(out[side]);
     std::sort(well.begin(), well.end());
     const bool alike = well.size() >= 2 && well.back() - well.front() <= 2;
-    for (size_t side = 0; side < 4; ++side) {
+    for (const size_t side : on) {
         if (steps[side] >= kClear) continue;
         const bool seen = out[side] > 0;
         if (alike && (!seen || std::abs(out[side] - well[well.size() / 2]) <= reach))
             out[side] = well[well.size() / 2];
-        else if (!seen)
+        else if (!seen || clearOnly)
             return {};
     }
     // Three sides alike and one wider: a margin that is wider there, or paper of the margin's colour, whose
     // step is not to be seen; what was found is then the picture's edge.
     std::vector<EvenMargin> all{out};
+    if (on.size() < 4) return all;
     std::array<size_t, 4> by{0, 1, 2, 3};
     std::sort(by.begin(), by.end(), [&](size_t a, size_t b) { return out[a] < out[b]; });
     if (out[by[2]] - out[by[0]] <= 2 && out[by[3]] - out[by[1]] > 2) {
         all.push_back(out);
         all[1][by[3]] = out[by[1]];
+    }
+    return all;
+}
+} // namespace
+
+std::vector<EvenMargin> evenMargins(const Proxy& p) {
+    const int64_t least = std::min(p.width, p.height);
+    if (least < 100) return {};
+    Sides sides{Side(p, 0), Side(p, 1), Side(p, 2), Side(p, 3)};
+    std::array<Colour, 4> colours{};
+    Colour around{};
+    for (size_t side = 0; side < 4; ++side) {
+        colours[side] = colourOf(sides[side]);
+        for (size_t q = 0; q < 3; ++q)
+            around[q] += colours[side][q] / 4;
+    }
+    if (std::all_of(sides.begin(), sides.end(), [&](Side& s) { return beginsWith(s, around); }))
+        return marginOn(sides, {0, 1, 2, 3}, {around, around, around, around}, least,
+                        {least / 4, least / 4, least / 4, least / 4}, false);
+    // U130 (#131): a margin on some sides only. The others show the print's paper, which can be as even (a
+    // print drawn by an app): each colour is tried, the one of the most sides first. Real paper is nearly
+    // even, too, and has steps of less than a level: only a clear step counts.
+    std::vector<std::vector<size_t>> groups;
+    for (size_t side = 0; side < 4; ++side) {
+        if (!beginsWith(sides[side], colours[side])) continue;
+        const auto same = std::find_if(groups.begin(), groups.end(), [&](const std::vector<size_t>& g) {
+            return between(colours[g[0]], colours[side]) <= kEven;
+        });
+        if (same == groups.end())
+            groups.push_back({side});
+        else
+            same->push_back(side);
+    }
+    std::stable_sort(groups.begin(), groups.end(),
+                     [](const auto& a, const auto& b) { return a.size() > b.size(); });
+    // (a third of a card's length beside an Instax Mini is a third of the file)
+    const int64_t down = p.height * 2 / 5, across = p.width * 2 / 5;
+    const std::array<int64_t, 4> deepest{down, across, down, across};
+    // (a margin that is a little brighter on one side than on the other, as a scanner's lid: all sides at
+    // once)
+    size_t even = 0;
+    for (const std::vector<size_t>& on : groups)
+        even += on.size();
+    if (even == 4) groups.insert(groups.begin(), {0, 1, 2, 3});
+    std::vector<EvenMargin> all;
+    for (const std::vector<size_t>& on : groups) {
+        // (a side of nearly this colour: a margin all around that is not quite even, or simply the paper)
+        const bool alone = std::all_of(sides.begin(), sides.end(), [&](const Side& s) {
+            const auto side = static_cast<size_t>(&s - sides.data());
+            return std::find(on.begin(), on.end(), side) != on.end() ||
+                   between(colours[on[0]], colours[side]) >= kOther;
+        });
+        if (!alone) continue;
+        for (const EvenMargin& m : marginOn(sides, on, colours, least, deepest, true))
+            all.push_back(m);
     }
     return all;
 }

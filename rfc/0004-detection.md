@@ -72,6 +72,14 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    JPEG's blocks carry a trace of the paper that far). A side whose step is below 1.5 levels has the width of the others when these agree; one
    side wider than three equal ones is tried as found, then as wide as these. The part inside is read as a file of its own and taken when it is
    one print of a known type that fills it (0.7 or more) with paper on all sides of its picture. Its outline is then a measured one.
+   Since U130 the margin may be on some sides only: the sides whose outermost rows are even are put together by colour (0.7 levels),
+   and each colour is tried as the margin of its sides, the one of the most sides first, up to 0.4 of the file deep. Even paper up to the
+   border (a print drawn by an app) is such a colour too; what is inside it is a picture without paper and is not taken. The other sides
+   differ from the margin by 3 levels or more, and every step is a clear one (1.5 levels), because real paper has small steps of its own. From 6 levels on, the step also has to
+   run along the side within 1.5 px: the ground around a print that lies a little turned does not.
+   When all four sides are even but not of one colour (a scanner's lid), they are tried together first. More than one
+   thing found is no obstacle when none is sure. The outline's shape is measured then: more than 2 % off its type's and within 1 % of
+   another type's, the type is in doubt (0.70).
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

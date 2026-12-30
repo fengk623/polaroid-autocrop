@@ -5742,9 +5742,27 @@ TEST(Detection, AnEvenMarginEndsWhereThePaperBegins) {
     ASSERT_EQ(unseen.size(), 2u);
     near(unseen[0], {20, 20, 60, 20});
     near(unseen[1], {20, 20, 20, 20});
-    // no margin: paper up to the border; a ground whose brightness changes along the file, as a lid's does
-    EXPECT_TRUE(detail::evenMargins(file({0, 0, 0, 0}, {243, 247, 242, 248})).empty());
-    EXPECT_TRUE(detail::evenMargins(file({20, 20, 20, 20}, {235, 235, 235, 235}, 6)).empty());
+    // U130: on some sides only, the others are the paper's. Real paper has steps of a level or two itself
+    // (JPEG blocks), so its colour has to differ by three
+    const auto top = detail::evenMargins(file({20, 0, 0, 0}, {240, 240, 240, 240}));
+    ASSERT_FALSE(top.empty());
+    EXPECT_TRUE(std::any_of(top.begin(), top.end(), [](const Margin& m) {
+        return std::abs(m[0] - 20) <= 1 && m[1] == 0 && m[2] == 0 && m[3] == 0;
+    }));
+    const auto corner = detail::evenMargins(file({0, 170, 55, 0}, {240, 240, 240, 240}));
+    ASSERT_FALSE(corner.empty());
+    EXPECT_TRUE(std::any_of(corner.begin(), corner.end(), [](const Margin& m) {
+        return m[0] == 0 && std::abs(m[1] - 170) <= 1 && std::abs(m[2] - 55) <= 1 && m[3] == 0;
+    }));
+    for (const Margin& m : detail::evenMargins(file({20, 0, 0, 0}, {243, 243, 243, 243})))
+        EXPECT_GE(*std::max_element(m.begin(), m.end()), 39);
+    // no margin: paper up to the border, where the first thing to be seen is the picture's edge (what is
+    // inside has no paper around it and is not taken for a print); a ground whose brightness changes along
+    // the file, as a lid's does
+    for (const Margin& m : detail::evenMargins(file({0, 0, 0, 0}, {243, 247, 242, 248})))
+        EXPECT_GE(*std::max_element(m.begin(), m.end()), 39);
+    for (const Margin& m : detail::evenMargins(file({20, 20, 20, 20}, {235, 235, 235, 235}, 6)))
+        EXPECT_TRUE(m[0] == 0 && m[2] == 0) << "it changes from left to right";
 }
 
 // The owner's scans of an Instax Mini and a Polaroid 600 in an added margin of 245, 8 and 5 % wide. The whole
@@ -5758,7 +5776,12 @@ TEST(Detection, APrintInAnEvenMarginIsFoundWithoutIt) {
     };
     for (const Case& c :
          {Case{"margin-245-polaroid-600-1400.jpg", "polaroid_600", {53.5, 53.5, 1128.2, 1346.5}},
-          Case{"margin-245-instax-mini-1400.jpg", "instax_mini", {64.5, 64.5, 873.8, 1335.5}}})
+          Case{"margin-245-instax-mini-1400.jpg", "instax_mini", {64.5, 64.5, 873.8, 1335.5}},
+          // U130: the same prints, a margin of 255 on some sides only. The file was an Instax Mini at 0.55,
+          // an Instax Square at 0.70, a thing of no print's size at 0.30.
+          Case{"margin-top-polaroid-600-1000.jpg", "polaroid_600", {0, 231, 639.3, 1000}},
+          Case{"margin-corner-polaroid-600-1000.jpg", "polaroid_600", {73.8, 73.8, 843.7, 1000}},
+          Case{"margin-right-instax-mini-1000.jpg", "instax_mini", {0, 0, 636.2, 1000}}})
         for (const bool perspective : {false, true}) {
             SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
             auto src = openScan(std::filesystem::path(FK_REAL_DIR) / c.file);

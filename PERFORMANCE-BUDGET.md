@@ -3145,5 +3145,31 @@ with the option on.
 
 Time: one more search in files with a hint or a doubt. 21 of the files that differ, one at a time: median 1.40 s -> 2.17 s, longest 7.9 s -> 10.3 s. 520 tests.
 
+### 3.64 A margin on some sides only (U130, #131), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U129, after = this unit. Option off, unless said.
+
+An added margin was only measured when it was on all four sides. With white on one, two or three sides the whole file was the card.
+285 made-up files: 19 crops of real Polaroid 600 prints, a margin of 1, 3, 8, 15 or 30 % on one to three sides, white to light grey, 900, 1600 or 2600 px.
+"Right" is a Polaroid 600 with every side within 1.5 mm.
+
+| 285 files | Right and sure | Right, unsure | Wrong, unsure | Wrong and sure | None |
+|---|---|---|---|---|---|
+| Before | 107 | 85 | 63 | 8 | 22 |
+| After | 281 | 1 | 2 | 0 | 1 |
+| After, option on | 279 | 2 | 2 | 1 | 1 |
+
+The one that is wrong and sure with the option on is so before this unit too (its lower side is seen at an angle, 11 mm off).
+
+About 19 800 other local files were measured for a margin. The answer changed for 637; 117 of these are read differently. 58 go from a wrong type or a doubt
+to right and sure, 51 were right and sure and lose the margin from their box, 6 stay right with a box that was 12 to 19 px too large, at 0.70 instead of 0.80. None got worse. Of 400 files whose margin
+is the same, 3 differ: in each, one print that was read as two halves is one again.
+
+A first version also took steps of 1.5 levels inside the even paper of cropped prints for a margin and cut 1 to 2 mm off about 30 of them. So a side without a margin has to
+differ from the margin by 3 levels. White paper within 3 levels of the margin is read as before.
+And the end of such a margin has to run straight along the side: the ground around a print turned by half a degree was cut off with up to 5 px of its paper
+(`Detection.SinglePrintLeavingTheScanIsContained`).
+
+Time: one more reading in files with such a margin, 20 of them one at a time: median 0.24 s -> 0.41 s, longest 0.90 s -> 1.13 s. Looking for the margin takes about 1 ms. 520 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

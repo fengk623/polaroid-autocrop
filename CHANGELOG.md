@@ -355,6 +355,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   size of the others. An Instax Square beside Polaroid 600 is no longer taken for one of them, or the other way round, and a
   white print on a white cloth of which only the picture was found gets its whole frame, marked for a look.
 - Detection (#115, #145): in a photo of several prints on a table, prints that were only hinted at beside clear ones are now found without perspective correction, and prints that all got the wrong film type get the right one.
+- Detection (#131): a white or grey margin that was added on one, two or three sides of a scanned print is no longer part of the print; it was recognized on all four sides only.
 - Detection (#145): in a photo of many equal prints, one badly seen print no longer gives all the others a wrong film type.
 - Detection (#167): a cropped print whose image box does not have the shape of its film type's image is marked for a look
   instead of counted as sure, and the box more often ends at the paper when the margins are unevenly lit.

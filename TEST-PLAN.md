@@ -209,6 +209,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- A margin on some sides only (U130, #131): the same two tests as below, with a margin at the top and in a corner of the made-up paper (3 levels away is needed), and
+  with three files made from the public samples of the next point (`margin-top-polaroid-600-1000`: 30 % at the top, before an Instax Mini
+  at 0.55; `margin-corner-polaroid-600-1000`: 8 % on two sides, before an Instax Square at 0.70; `margin-right-instax-mini-1000`: 30 % at
+  the right, before a thing of no print's size), option off and on.
 - A margin added around a print (U125, #131): `Detection.AnEvenMarginEndsWhereThePaperBegins` makes paper two levels away from a
   margin of 245, with noise, and wants all four widths within 1 px, both answers when one side's paper has the margin's colour, and no
   margin on a file without one or with a ground that changes. `Detection.APrintInAnEvenMarginIsFoundWithoutIt` reads

@@ -4540,9 +4540,10 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
                                                            const DetectParams& asked,
                                                            const CancelToken& cancel,
                                                            const DetectionResult& r) {
-    if (r.items.size() > 1) return std::optional<DetectionResult>{};
-    const bool wholeFile = !r.items.empty() && gives(r.items[0], "print_fills_scan");
-    const double before = r.items.empty() || r.items[0].filmTypeId.empty() ? 0.0 : r.items[0].confidence;
+    const bool wholeFile = r.items.size() == 1 && gives(r.items[0], "print_fills_scan");
+    double before = 0; // (U130: more than one thing too, when none is sure: a print and its own margin)
+    for (const DetectedItem& it : r.items)
+        if (!it.filmTypeId.empty()) before = std::max(before, it.confidence);
     if (!wholeFile && before >= 0.8) return std::optional<DetectionResult>{};
     const auto isAPrint = [&](const DetectionResult& d, SizeI part) {
         if (d.items.size() != 1) return false;
@@ -4567,6 +4568,23 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         if (!d || !isAPrint(*d, size)) continue;
         DetectedItem& it = d->items[0];
         std::erase(it.reasons, "print_fills_scan"); // (its sides were measured)
+        // U130: so was its shape. That of another card says that the resolution, and with it the type, is
+        // wrong (an Instax Square with a tag that makes it nearly as large as a Polaroid 600).
+        double own = 0, other = 1;
+        const auto longer = static_cast<double>(std::max(size.w, size.h)),
+                   shorter = static_cast<double>(std::min(size.w, size.h));
+        for (const FilmType& t : builtinFilmTypes()) {
+            const double off = std::abs(
+                longer / shorter * std::min(t.widthMm, t.heightMm) / std::max(t.widthMm, t.heightMm) - 1.0);
+            if (t.id == it.filmTypeId)
+                own = off;
+            else
+                other = std::min(other, off);
+        }
+        if (own > 0.02 && other < 0.01 && it.confidence > 0.7) {
+            it.confidence = 0.7;
+            if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+        }
         const Mat3 shift = Mat3::translate(static_cast<double>(x0), static_cast<double>(y0));
         it.outer = transformShape(it.outer, shift);
         it.inner = transformShape(it.inner, shift);
