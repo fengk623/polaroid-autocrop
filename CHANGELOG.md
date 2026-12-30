@@ -351,6 +351,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   fewer instructions, a phone photo with perspective correction 9 % fewer; results and peak memory are the same.
 - Detection (#167): a Polaroid 600 scan or photo with a few millimetres cropped off its top or bottom, without a
   resolution, is less often taken for an Instax Square. Such prints stay marked for a look.
+- Detection (#180): where the border of a scan cuts a print, that side of the box stays at the border. In some files it
+  was slanted and cut up to 3.6 mm into the paper.
 - Detection (#180): the box of a pale print no longer takes in a shade that is as light as the paper. Beside the
   border of a scan one side was up to 2 mm outside the print.
 - Detection (#181): prints with a white or cream frame and a bright picture are found on a white ground also when

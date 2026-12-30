@@ -89,6 +89,9 @@ fifth, backing = median of the outer fifth. Walking from the paper end outward, 
   side's line is fitted first; for the points more than max(2 px, 0.15 mm) outside it, the paper ends where everything
   further out has a hue nearer to the backing's than to the paper's. Only where that moves the point by max(4 px, 0.3 mm)
   to 2.5 mm, the backing is lighter by 4 % or more, and the two hues are apart. The line is then fitted again.
+- *cut by the border* (U118, #180): a side whose middle lies on or beyond the scan's border and of whose profiles fewer
+  than half see an edge is not measured. It stays where the pass saw it. The few edges found there are the picture's or a
+  shade's and would turn the side into the paper.
 The previous rule crossed from the backing side and landed on the outer end of that band: on the owner's
 826 dpi white-on-white scan 0.9–1.9 mm outside the paper. Lines whose inner end is not this side's paper
 (colour ≠ the side's median paper by > max(0.25 C, 4σ)) are dropped — near the corners they run into the

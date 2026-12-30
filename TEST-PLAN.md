@@ -179,6 +179,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `mosaic-0001-3300-q90-tag1200` and wants the lower right corner of its lower right print within 1.2 mm of the corner read
   off the picture, and not inside it. `Detection.TheHueSaysWhereAShadeBegins` asks made-up profiles: a grey shade ends the
   paper, also with stray pixels in it; a yellowed edge and a dark lid do not.
+- A side that the scan's border cuts (U118, #180): `Detection.ASideTheBorderCutsStaysAtTheBorder` reads
+  `mosaic-0001-right10-1000-q90` and `mosaic-0001-left15-1000-q90` and wants that side of the upper cut print at the file's border.
 - Small JPEG copies without a resolution (U111, #167): `Detection.SmallJpegCopiesAreReadAgainWithAHigherWeakLimit`
   reads three made-up scans at 1080 and 1440 px, quality 75 (`synthetic-polaroid-round-blue-1080-notag`,
   `synthetic-instax-wide-three-1440-notag`, `synthetic-gold-four-1080-notag`) and wants the prints that were lost or

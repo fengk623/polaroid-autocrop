@@ -3646,8 +3646,8 @@ void doubtMisplacedPictures(DetectionResult& r, const ImageInfo& info) {
 /// length is the size of an Instax Square.
 void doubtCutPrintsWithoutAPicture(DetectionResult& r) {
     for (DetectedItem& it : r.items)
-        if (it.confidence > 0.7 && cutWithoutAPicture(it)) {
-            it.confidence = 0.7;
+        if (cutWithoutAPicture(it)) {
+            it.confidence = std::min(it.confidence, 0.7);
             if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
         }
 }

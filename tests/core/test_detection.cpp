@@ -4078,6 +4078,30 @@ TEST(Detection, APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins) {
     EXPECT_LT(res.items[0].confidence, 0.8); // it stays marked for a look
 }
 
+// U118 (#180): the public mosaic scan with 10 mm cut off at the right, and with 15 mm cut off at the left.
+// The upper print there goes on past the file's border. A few profiles of that side saw an edge (the
+// picture's end, a shade) and turned the side up to 3.6 mm into the paper.
+TEST(Detection, ASideTheBorderCutsStaysAtTheBorder) {
+    const auto upper = [](const char* name, bool right) {
+        const DetectionResult res = printsOfSample(name);
+        const DetectedItem* cut = nullptr;
+        for (const auto& it : res.items) {
+            const auto& q = it.outer.quad.p;
+            const double x = 0.25 * (q[0].x + q[1].x + q[2].x + q[3].x);
+            if (q[0].y < 200 && (right ? x > 500 : x < 300)) cut = &it;
+        }
+        return cut ? std::optional<Quad>(cut->outer.quad) : std::nullopt;
+    };
+    const auto atRight = upper("mosaic-0001-right10-1000-q90.jpg", true); // 788 px wide
+    ASSERT_TRUE(atRight);
+    EXPECT_GE(atRight->p[1].x, 787);
+    EXPECT_GE(atRight->p[2].x, 787);
+    const auto atLeft = upper("mosaic-0001-left15-1000-q90.jpg", false);
+    ASSERT_TRUE(atLeft);
+    EXPECT_LE(atLeft->p[0].x, 1);
+    EXPECT_LE(atLeft->p[3].x, 3); // was 11; the paper's corner is at 1
+}
+
 // U117 (#167): one print of the public mosaic scan, 4 mm cropped off its top or its bottom, no tag. The file
 // has an Instax Square's shape. At the top its picture, read as that card, was 6 % wider than high; at the
 // bottom three margins are a Polaroid 600's.

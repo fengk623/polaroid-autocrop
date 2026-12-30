@@ -806,7 +806,14 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 of.push_back(&h);
                 if (inFit(l.along) && !h.atBorder) fitPts.push_back(p);
             }
-            if (fitPts.size() < 6) {
+            // U118 (#180): a side that the scan's border cuts. Most of its profiles see no edge; the few that
+            // do see something else (the picture's edge, a shade) and would turn the side into the paper.
+            const Vec2 middle = (a + b) * 0.5;
+            const double toEdge =
+                std::min({middle.x, middle.y, static_cast<double>(src.info().width) - middle.x,
+                          static_cast<double>(src.info().height) - middle.y});
+            const bool cutByTheBorder = 2 * pts.size() < hits.size() && toEdge <= 0;
+            if (fitPts.size() < 6 || cutByTheBorder) {
                 // cannot refine this side: keep the (outward) proxy estimate, or where it was when snapping
                 finalLines[s] = keptLine;
                 st.sidesKept++;

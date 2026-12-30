@@ -2862,5 +2862,37 @@ were not run: both rules ask only for a print that fills its file.
 
 **Not covered.** 5 to 6 mm off the top: the file is then more than 5 % from the Polaroid's shape and is not read as one.
 
+### 3.52 A side that the scan's border cuts (U118, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = ba16bd5 (U117), after = this unit.
+
+The Mac thread's round on U116 showed two sides that cut into the paper, both of prints cut by the file's border: the paper goes on to
+the border, 10 of 100 profiles see some edge (the picture's end, a shade), and three of them had been moved by U116's rule. The line through
+the rest was slanted. Both show in the public mosaic cuts (left 15 mm at 1000 px, right 10 mm at full size), and so do older cases without
+U116: right 10 mm at 1000 px, 3.6 mm into the paper at 0.80.
+
+Now such a side is not measured and stays where the pass saw it. It is one whose middle lies on or beyond the border and of whose
+profiles fewer than half see an edge.
+
+| 192 mosaic cuts, option off, all prints, 1976 sides | U115 | U117 | After |
+|---|---|---|---|
+| more than 1 mm of visible paper outside a side | 45 | 47 | 34 |
+
+No side got worse. The 34 left belong to boxes of the wrong type or to strips taken for a print, all below 0.80. Of the 370 whole
+prints three boxes move, by 0.05 mm or less, to the better. Cut prints at 0.80 fall to 0.60, as others
+cut the same way had.
+
+Made-up table photos, option on: two cards cut by the photo's border keep their box side at the border and get a wrong type
+(Polaroid 600 at 0.75 → Instax Square at 0.60).
+
+All sets were run, those with several prints too (which U117 had left out). Files that differ from U117: 20 of the 192 mosaic cuts with the
+option off, all in prints that the border cuts and three whole ones by 0.05 mm; up to 20 with it on; 4 of 936 cut cards in the
+table photos; none elsewhere.
+
+A print that the border cuts and whose picture was placed, not found, now has the reason `film_type_uncertain` at any
+confidence. Before it came only with the cap at 0.70. This was changed after the sets; in the 192 cuts nothing else moves by it.
+
+**Tried first and dropped.** The same for sides up to 1 mm inside the border: a whole print 1.4 mm from the border fell from 0.80 to
+0.60 in two JPEG 50 copies.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
