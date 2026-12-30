@@ -25,6 +25,7 @@ set(FK_CORE_SOURCES
   src/platform_decode.cpp
   src/detection/cv.cpp
   src/detection/proxy.cpp
+  src/detection/even_margin.cpp
   src/detection/film_types.cpp
   src/detection/detect.cpp
   src/detection/refine.cpp

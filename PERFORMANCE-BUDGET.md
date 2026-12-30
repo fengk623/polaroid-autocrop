@@ -3051,5 +3051,31 @@ One plane through one other card alone is not enough: real cards are not quite f
 
 Left: a frame that is neither a card's nor a picture's size stays as it is (0.55). Prints of less than 290 px are not used as measures, so photos of 40 and more cards do not change.
 
+### 3.59 One print in an added margin (U125, #131), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U124, after = this unit.
+
+A scan of one print to which an editor added a white or pale margin: white paper differs from a margin of 245 or 255 by one to ten levels. The whole file became the
+print's outline, at 0.90 with a right resolution tag, or an Instax Square's; other files had the right outline marked for its faint frame. No pixel tells such a margin from the
+paper, but it has one even colour, so the mean over a tenth of a side shows a step of 0.6 levels at the pixel where the paper begins.
+
+| Option off | Before | After |
+|---|---|---|
+| Public samples, margin 245 (30 files): right type | 16 | 30 |
+| the same: outline within 5 px / whole file as the outline | 6 / 23 | 30 / 0 |
+| the same: right and sure (0.80) | 6 | 30 |
+| Public samples, margin 255 (30 files): right type | 28 | 30 |
+| the same: outline within 5 px / right and sure | 20 / 8 | 30 / 30 |
+| Public samples of one white print, margin 255 (12 files): right type | 6 | 12 |
+| 190 new files (19 real prints, margins of 5 colours, 1000 and 2600 px): right type / outline within 1 mm | 189 / 184 | 190 / 189 |
+| the same: right and sure / sure and wrong | 161 / 3 | 188 / 1 |
+| 74 new files that hold no print (ordinary pictures in such a margin): sure prints | 0 | 0 |
+
+19 prints whose paper is burnt out to 255, so that paper and margin are one, keep their results. The one that stays wrong was sure before and is not read again.
+
+Of about 19 000 local files, 4 900 have such a margin, nearly all of them made-up margin sets. Of the other files none is read differently, as the rule is not reached. 1065 of the 4 900 were read with both versions: 106 differ, all with the
+right outline and type (four of them 0.70 instead of 0.80: their resolution tag is a little off). With perspective correction on, 68 of 453 differ in the same way.
+
+Time: the search for the margin takes 0.6 ms and ends at the first rows of most files. A file that has one and is not sure is read a second time: 0.74 s → 0.98 s and 0.71 s → 0.87 s for two samples of 1400 px. 515 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

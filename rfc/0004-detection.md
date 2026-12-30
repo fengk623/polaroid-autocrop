@@ -66,6 +66,12 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    lost its 3 mm side and bottom frame from the outer). Sides on the scan border are locked (not refined, not counted in refinement statistics) and the
    outer is clamped to the scan; confidence ≤ 0.8 (check recommended), since the frame may continue beyond
    the scan.
+   **An added margin** (#131, U125, `even_margin.cpp`): when at most one print was found, and it is the whole file or not sure, the file's
+   border is checked for a margin of one even colour (tenths of a side, averaged row by row, within 0.7 levels all around). Its end on
+   each side is the steepest step of at least 0.6 levels that lies straight across the side, up to 19 px beyond the last even row (a
+   JPEG's blocks carry a trace of the paper that far). A side whose step is below 1.5 levels has the width of the others when these agree; one
+   side wider than three equal ones is tried as found, then as wide as these. The part inside is read as a file of its own and taken when it is
+   one print of a known type that fills it (0.7 or more) with paper on all sides of its picture. Its outline is then a measured one.
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

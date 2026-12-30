@@ -521,4 +521,30 @@ RefineWork refineWork();
 Status refineBySize(ImageSource& src, std::vector<DetectedItem>& items, int proxyScale, double safetyPx,
                     std::vector<RefineStats>& stats, const CancelToken& cancel);
 
+/// How wide a margin is on each side of a file: top, right, bottom, left; proxy px.
+using EvenMargin = std::array<int64_t, 4>;
+/// U125 (#131): the margin of one even colour around the file, as an editor adds it. Averaged along a side, a
+/// step of less than one level shows, where no single pixel tells the margin from white paper. Three sides
+/// must show it; one whose paper has nearly the margin's colour is as wide as those that show it well. When
+/// one side is wider than three equal ones, a second answer has it as wide as these. Empty: the file has no
+/// such margin.
+std::vector<EvenMargin> evenMargins(const Proxy& p);
+
+/// A part of a scan, read as a file of its own.
+class PartOfScan final : public ImageSource {
+  public:
+    PartOfScan(ImageSource& whole, int64_t x0, int64_t y0, int64_t width, int64_t height);
+    const ImageInfo& info() const override { return info_; }
+    const MetadataSet& metadata() const override { return whole_.metadata(); }
+    Status readRows(int64_t y0, int64_t rows, int64_t x0, int64_t width, uint8_t* dst,
+                    size_t dstStride) override;
+
+  private:
+    ImageSource& whole_;
+    ImageInfo info_;
+    int64_t x0_, y0_;
+};
+/// The proxy of the part of `part` (scan px) that begins at proxy pixel x0, y0.
+Proxy partOf(const Proxy& p, int64_t x0, int64_t y0, SizeI part);
+
 } // namespace fk::detail

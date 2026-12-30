@@ -192,6 +192,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ASquarePictureInCroppedMarginsIsAnInstaxSquares` (U122) asks made-up prints for the rule of the square picture:
   not for a whole Polaroid 600 or an evenly
   cropped one, a picture higher than wide, or a margin wider than an Instax Square's.
+- A margin added around a print (U125, #131): `Detection.AnEvenMarginEndsWhereThePaperBegins` makes paper two levels away from a
+  margin of 245, with noise, and wants all four widths within 1 px, both answers when one side's paper has the margin's colour, and no
+  margin on a file without one or with a ground that changes. `Detection.APrintInAnEvenMarginIsFoundWithoutIt` reads
+  `margin-245-polaroid-600-1400` and `margin-245-instax-mini-1400` (public samples of the issue; before: the whole file as an
+  Instax Square, and a Polaroid Round) with the option off and on and wants the type at 0.80 and the card within 2 px.
 - The whole file taken for a card (U121, #180): `Detection.TheWholeFileAsACardDoesNotMakeAPrintItsPicture` has the boxes of a
   real scan (12 mm of ground around the print, perspective correction on). The sure print is not the picture of the unsure card; it is
   when the card is surer, known to be the whole file or lies inside it, or the print is unsure or has no picture of its own.

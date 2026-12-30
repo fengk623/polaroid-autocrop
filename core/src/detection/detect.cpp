@@ -4279,11 +4279,10 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
     }
     return r;
 }
-} // namespace
 
-Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
-                                     const CancelToken& cancel, const ProgressFn& progress) {
-    const auto t0 = std::chrono::steady_clock::now();
+/// The search over a file as it is, once more with a higher weak limit where that may help.
+Result<DetectionResult> detectWithEveryLimit(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
+                                             const CancelToken& cancel, const ProgressFn& progress) {
     ProxyGround ground;
     bool calm = false;
     auto r = detectOnce(src, proxy, asked, cancel, progress, ground, calm);
@@ -4322,6 +4321,65 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
             if (dpiTagTrusted(src.info()) && std::abs(other->dpiUsed / r->dpiUsed - 1.0) > 0.06) continue;
             if (detail::showsMoreAndLosesNothing(*other, *r)) r = std::move(other);
         }
+    }
+    return r;
+}
+
+/// U125 (#131): one print in a margin that an editor added. White paper in a margin of 245 or 255 differs
+/// from it by one to ten levels: the outline was the whole file (sure, or of another type), or the print was
+/// found and marked for its faint frame. The margin's end can be measured (`detail::evenMargins`), and what
+/// lies inside is a file that is one print, whose type is told by its picture and its margins. Taken when
+/// that reading is one print of a known type that fills the part, with paper on all sides of its picture
+/// (else the "margin" is the print's own white paper, or a part of it). Returns no result when nothing
+/// changes.
+Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, const Proxy& proxy,
+                                                           const DetectParams& asked,
+                                                           const CancelToken& cancel,
+                                                           const DetectionResult& r) {
+    if (r.items.size() > 1) return std::optional<DetectionResult>{};
+    const bool wholeFile = !r.items.empty() && gives(r.items[0], "print_fills_scan");
+    const double before = r.items.empty() || r.items[0].filmTypeId.empty() ? 0.0 : r.items[0].confidence;
+    if (!wholeFile && before >= 0.8) return std::optional<DetectionResult>{};
+    const auto isAPrint = [&](const DetectionResult& d, SizeI part) {
+        if (d.items.size() != 1) return false;
+        const DetectedItem& it = d.items[0];
+        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") || it.confidence < 0.7 ||
+            (!wholeFile && it.confidence <= before))
+            return false;
+        const RectD picture = boundsOf(it.inner);
+        const double least = 0.015 * static_cast<double>(std::min(part.w, part.h));
+        return picture.x0 >= least && picture.y0 >= least &&
+               static_cast<double>(part.w) - picture.x1 >= least &&
+               static_cast<double>(part.h) - picture.y1 >= least;
+    };
+    for (const auto& [top, right, bottom, left] : detail::evenMargins(proxy)) {
+        const int64_t s = proxy.scale;
+        const int64_t x0 = left * s, y0 = top * s, x1 = std::min(src.info().width, (proxy.width - right) * s),
+                      y1 = std::min(src.info().height, (proxy.height - bottom) * s);
+        const SizeI size{x1 - x0, y1 - y0};
+        detail::PartOfScan part(src, x0, y0, size.w, size.h);
+        auto d = detectWithEveryLimit(part, detail::partOf(proxy, left, top, size), asked, cancel, {});
+        if (!d && d.error().code == Errc::cancelled) return d.error();
+        if (!d || !isAPrint(*d, size)) continue;
+        DetectedItem& it = d->items[0];
+        std::erase(it.reasons, "print_fills_scan"); // (its sides were measured)
+        const Mat3 shift = Mat3::translate(static_cast<double>(x0), static_cast<double>(y0));
+        it.outer = transformShape(it.outer, shift);
+        it.inner = transformShape(it.inner, shift);
+        return std::optional<DetectionResult>{std::move(*d)};
+    }
+    return std::optional<DetectionResult>{};
+}
+} // namespace
+
+Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
+                                     const CancelToken& cancel, const ProgressFn& progress) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = detectWithEveryLimit(src, proxy, asked, cancel, progress);
+    if (r && !asked.tmpl) {
+        auto inside = insideTheEvenMargin(src, proxy, asked, cancel, *r);
+        if (!inside) return inside.error();
+        if (*inside) r = std::move(**inside);
     }
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).

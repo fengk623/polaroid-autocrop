@@ -354,6 +354,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection (#145), with perspective correction on: in a photo of several prints, the prints whose film type is known give the
   size of the others. An Instax Square beside Polaroid 600 is no longer taken for one of them, or the other way round, and a
   white print on a white cloth of which only the picture was found gets its whole frame, marked for a look.
+- Detection (#131): a scan of one print with a white or pale margin added around it gets the print's own outline and film
+  type, also where the paper is hardly told from the margin. Before, the whole file was often taken for the print, or the
+  print was marked for a look.
 - Detection (#167): the shape of the picture now helps to tell a Polaroid 600 (a little higher than wide) from an Instax
   Square (a square). Cropped Polaroid 600 without a resolution get the right type more often, and far fewer of them are
   marked for a look. An Instax Square whose picture is not a square is always marked for a look.

@@ -3946,14 +3946,16 @@ TEST(Detection, PalePaperOnAWhiteLidInAJpegOfMiddleQualityIsNoGround) {
 }
 
 // U110: one made-up Instax Wide with a thin black margin and a black picture, read as one sure print of the
-// file's size. It does not ask for the narrow ground, although that is found now.
+// file's size. It does not ask for the narrow ground, although that is found now. (The file is read once, and
+// since U125 the part inside its margin once: a reading on the narrow ground would be one more for each.)
 TEST(Detection, OnePrintOfTheFilesSizeIsNotReadAgainOnASettledGround) {
     const detail::GroundWork before = detail::groundWork();
     const DetectionResult res = printsOfSample("synthetic-instax-wide-black-margin-1400.jpg");
-    EXPECT_EQ(detail::groundWork().stages - before.stages, 1u);
+    EXPECT_EQ(detail::groundWork().stages - before.stages, 2u);
     ASSERT_EQ(res.items.size(), 1u);
     EXPECT_EQ(res.items[0].filmTypeId, "instax_wide");
     EXPECT_GE(res.items[0].confidence, 0.8);
+    EXPECT_NEAR(boundsOf(res.items[0].outer).x0, 27, 3); // the margin is not part of it
 }
 
 // U112 (#180): the public mosaic scan with 8 mm cut off at the right, perspective correction on. Both prints
@@ -5619,4 +5621,90 @@ TEST(Detection, PhotosOfSeveralPrintsTellTheirFilmTypes) {
         most = std::max(most, std::sqrt(area(it.outer)));
     }
     EXPECT_LT(most / least, 1.15) << "all nine frames are whole cards";
+}
+
+// #131: a margin of one even colour that an editor added around a print (U125). White paper differs from it
+// by one level or two; averaged along a side, that step is measured to the pixel.
+TEST(Detection, AnEvenMarginEndsWhereThePaperBegins) {
+    using Margin = detail::EvenMargin; // top, right, bottom, left
+    // paper inside a margin of 245, with noise of about one level on both
+    const auto file = [](const Margin& m, std::array<float, 4> paper, float marginNoise = 0) {
+        Proxy p;
+        p.width = p.sourceWidth = 500;
+        p.height = p.sourceHeight = 600;
+        p.rgb.resize(static_cast<size_t>(p.width * p.height) * 3);
+        std::mt19937 rng(7);
+        std::normal_distribution<float> noise(0, 1.2f);
+        for (int64_t y = 0; y < p.height; ++y)
+            for (int64_t x = 0; x < p.width; ++x) {
+                const std::array<int64_t, 4> in{y - m[0], p.width - 1 - m[1] - x, p.height - 1 - m[2] - y,
+                                                x - m[3]}; // how far inside each side
+                float v = 245;
+                if (*std::min_element(in.begin(), in.end()) >= 0) {
+                    const auto near = std::min_element(in.begin(), in.end()) - in.begin();
+                    v = in[static_cast<size_t>(near)] < 40 ? paper[static_cast<size_t>(near)] : 90;
+                } else {
+                    v += marginNoise * static_cast<float>(x) / static_cast<float>(p.width);
+                }
+                for (int q = 0; q < 3; ++q)
+                    p.rgb[static_cast<size_t>(y * p.width + x) * 3 + static_cast<size_t>(q)] =
+                        std::round(v + noise(rng)) / 255.0f;
+            }
+        return p;
+    };
+    const auto near = [](const Margin& got, const Margin& want) {
+        for (size_t k = 0; k < 4; ++k)
+            EXPECT_NEAR(static_cast<double>(got[k]), static_cast<double>(want[k]), 1.0) << "side " << k;
+    };
+    const auto even = detail::evenMargins(file({20, 20, 20, 20}, {243, 243, 243, 243}));
+    ASSERT_EQ(even.size(), 1u);
+    near(even[0], {20, 20, 20, 20});
+    const auto uneven = detail::evenMargins(file({12, 30, 44, 21}, {243, 247, 242, 248}));
+    ASSERT_EQ(uneven.size(), 1u);
+    near(uneven[0], {12, 30, 44, 21});
+    // paper of the margin's colour on one side, where the picture's edge is the first to be seen: that, or as
+    // wide as the three others
+    const auto unseen = detail::evenMargins(file({20, 20, 20, 20}, {243, 243, 245, 243}));
+    ASSERT_EQ(unseen.size(), 2u);
+    near(unseen[0], {20, 20, 60, 20});
+    near(unseen[1], {20, 20, 20, 20});
+    // no margin: paper up to the border; a ground whose brightness changes along the file, as a lid's does
+    EXPECT_TRUE(detail::evenMargins(file({0, 0, 0, 0}, {243, 247, 242, 248})).empty());
+    EXPECT_TRUE(detail::evenMargins(file({20, 20, 20, 20}, {235, 235, 235, 235}, 6)).empty());
+}
+
+// The owner's scans of an Instax Mini and a Polaroid 600 in an added margin of 245, 8 and 5 % wide. The whole
+// file was the print, an Instax Square at 0.70, and the Mini's picture was the picture of a Polaroid Round.
+TEST(Detection, APrintInAnEvenMarginIsFoundWithoutIt) {
+    CancelToken cancel;
+    struct Case {
+        const char* file;
+        const char* type;
+        std::array<double, 4> card; // left, top, right, bottom
+    };
+    for (const Case& c :
+         {Case{"margin-245-polaroid-600-1400.jpg", "polaroid_600", {53.5, 53.5, 1128.2, 1346.5}},
+          Case{"margin-245-instax-mini-1400.jpg", "instax_mini", {64.5, 64.5, 873.8, 1335.5}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            auto src = openScan(std::filesystem::path(FK_REAL_DIR) / c.file);
+            ASSERT_TRUE(src.ok());
+            auto proxy = buildProxy(**src, 3000, cancel, {});
+            ASSERT_TRUE(proxy.ok());
+            DetectParams params;
+            params.expectedCount = 0;
+            params.perspective = perspective;
+            const auto r = detectPrints(**src, *proxy, params, cancel, {});
+            ASSERT_TRUE(r.ok());
+            ASSERT_EQ(r->items.size(), 1u);
+            const DetectedItem& it = r->items[0];
+            EXPECT_EQ(it.filmTypeId, c.type);
+            EXPECT_GE(it.confidence, 0.8);
+            EXPECT_EQ(std::count(it.reasons.begin(), it.reasons.end(), "print_fills_scan"), 0);
+            const auto box = boundsOf(it.outer);
+            EXPECT_NEAR(box.x0, c.card[0], 2.0);
+            EXPECT_NEAR(box.y0, c.card[1], 2.0);
+            EXPECT_NEAR(box.x1, c.card[2], 2.0);
+            EXPECT_NEAR(box.y1, c.card[3], 2.0);
+        }
 }
