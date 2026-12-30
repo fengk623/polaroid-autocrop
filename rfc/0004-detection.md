@@ -84,6 +84,11 @@ fifth, backing = median of the outer fifth. Walking from the paper end outward, 
   backing–paper luminance difference (persist samples; two samples when the drop reaches 1.5× that) — the
   shadow band (≈ 0.5–2 mm, darker than paper and lid) and the dark edge line of a white print on a white lid.
   A colour shift without darkening (yellowed paper) stays paper.
+- *of the backing's hue* (U116, #180): a shade can be as light as a pale paper, and then neither rule sees where it
+  begins; the profile ends at its far side. A shade darkens and does not colour, so it keeps the backing's hue. The
+  side's line is fitted first; for the points more than max(2 px, 0.15 mm) outside it, the paper ends where everything
+  further out has a hue nearer to the backing's than to the paper's. Only where that moves the point by max(4 px, 0.3 mm)
+  to 2.5 mm, the backing is lighter by 4 % or more, and the two hues are apart. The line is then fitted again.
 The previous rule crossed from the backing side and landed on the outer end of that band: on the owner's
 826 dpi white-on-white scan 0.9–1.9 mm outside the paper. Lines whose inner end is not this side's paper
 (colour ≠ the side's median paper by > max(0.25 C, 4σ)) are dropped — near the corners they run into the

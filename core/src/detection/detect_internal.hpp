@@ -293,6 +293,12 @@ struct ProfileSample {
 /// linearEncoded says of the source (it opens the profile, so it is asked once for all spans).
 void samplesOfSpan(const ProfileSpan& span, const uint16_t* numbers, const ImageInfo& info, bool linear,
                    std::vector<ProfileSample>& out);
+/// U116 (#180): beside a pale card the shade on a lighter lid can be as light as the paper, and only its hue
+/// tells it: it is the lid's, for a shade darkens and does not colour. `edge` is the end of the paper by
+/// lightness on a profile across a side (positions grow towards the paper), `paper` the paper's colour. Where
+/// everything from there inwards to some position has a hue nearer to the lid's than to the paper's, the
+/// paper ends at that position. Returns `edge` when nothing says so.
+double endOfThePapersHue(const ProfileSample* s, int n, double edge, const std::array<double, 3>& paper);
 
 /// The line through two of up to 40 of the points `near` (every k-th of them, at least 0.3 `len` apart and
 /// within 26° of `side`) that has the most points within 1.5 px; of lines with as many, the first; `side`

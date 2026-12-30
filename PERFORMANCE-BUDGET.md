@@ -2790,5 +2790,41 @@ cropped copies above keep type and confidence. Without the 0.80, two Instax Squa
 600 at 0.80 and some 30 right ones fell to 0.70.
 The sets with single prints and the real files (1943 off, 526 with the option on) do not change.
 
+### 3.50 A shade as light as the paper (U116, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = 79e6f4b (U115), after = this unit.
+
+**A correction first.** The corners of the four prints of the public mosaic scan were noted in U103 from the detector's own
+boxes. Read off the picture at three times its size they lie 0.6 mm further in, the lower right one 2.1 mm. With the old
+corner that print lay outside the file and was never counted. "Right" (within 1.5 mm) in §3.38 to §3.48 is therefore measured
+against corners that were too far out; types and found prints there are not affected.
+
+**What was wrong.** Beside the pale lower right print lies a strip of shade up to the scan's border, 87 to 90 in
+lightness where the paper has 86 and the lid 93. Its hue is the lid's. The measurement of the side at full size goes by
+lightness and took the far end of the strip, or the scan's border, for the end of the paper. The points there pulled the
+whole side out. In the full-size scan the right side was 1.3 mm (top) and 2.1 mm (bottom) outside; now 1.2 and 0.4 mm.
+
+| Furthest corner of the box, 370 whole prints in the 192 cuts | Off: before | after | On: before | after |
+|---|---|---|---|---|
+| more than 1.5 mm off | 226 | 185 | 165 | 126 |
+| more than 2 mm off | 95 | 13 | 67 | 4 |
+| median (mm) | 1.63 | 1.51 | 1.22 | 1.15 |
+
+Types, found prints and confidences are the same. One file is worse: 5 mm cut off at the bottom, 1000 px, option on. There the
+flat reading takes the place of the tilted one for two prints (1.4 → 2.7 and 2.5 → 3.4 mm).
+
+The Mac's case was rebuilt by widening the mosaic at the right (90 files, 210 whole prints): more than 2 mm off 79 → 8.
+
+**Is paper cut off?** 59 made-up scans with white or patterned lids differ. In the 73 prints whose box moved, none
+loses more than 0.02 mm of paper that it did not lose before. A first version cut 0.29 mm off a white
+print on a lid hardly lighter than it (JPEG 30); hence the 4 %. Moving every point by its hue, not only those outside the
+fitted line, made points of two kinds in a side and cost sure prints their confidence (dropped).
+
+**Made-up table photos**, option on: of 37 boxes that moved in 24 photos, 14 are more than 0.1 better (sum 5.7 better), 5
+worse; the largest loss is a print on a floral cloth at 0.24 (0.7 → 2.6).
+
+All sets, run with a version without the two last conditions (4 % and 2.5 mm); the files that differed were repeated with
+the final one, except the last two. Option off: 0 of 1943 single-print, corpus and real files beyond 0.1 px, 1 of 162 fixture cuts, 0 of 432 noise files.
+On: 0 of 105 real files, 2 of 273 corpus files, 0 of 162 cuts, 1 of 216 noise files, 0 of 936 cut photos.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

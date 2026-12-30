@@ -498,6 +498,60 @@ std::atomic<uint64_t> g_outerLines{0}, g_outerLinesAgain{0};
 
 } // namespace
 
+double endOfThePapersHue(const Sample* s, int n, double edge, const std::array<double, 3>& paper) {
+    if (std::isnan(edge)) return edge;
+    const auto hue = [](double r, double g, double b) {
+        const double m = (r + g + b) / 3.0;
+        return std::array<double, 3>{(r - m) * 100.0, (g - m) * 100.0, (b - m) * 100.0};
+    };
+    // the lid: the samples of the outer fifth that lie in the scan
+    int k0 = 0;
+    while (k0 < n && s[k0].outside)
+        ++k0;
+    const int q = std::max(3, n / 5);
+    if (k0 >= n - 2 * q) return edge;
+    std::array<double, 3> lid{};
+    for (int c = 0; c < 3; ++c) {
+        std::vector<double> v;
+        for (int i = k0; i < k0 + q; ++i)
+            v.push_back(s[i].v[c]);
+        lid[c] = medianOf(std::move(v));
+    }
+    // a lid hardly lighter than the paper has no shade as light as it: the edge by lightness stands
+    if (lid[0] + lid[1] + lid[2] < paper[0] + paper[1] + paper[2] + 3 * 0.04) return edge;
+    const auto hp = hue(paper[0], paper[1], paper[2]), hl = hue(lid[0], lid[1], lid[2]);
+    double d2 = 0;
+    for (int c = 0; c < 3; ++c)
+        d2 += (hl[c] - hp[c]) * (hl[c] - hp[c]);
+    if (d2 < 1.5 * 1.5) return edge; // paper and lid of one hue
+    // 0 = the paper's hue, 1 = the lid's
+    const auto towardLid = [&](int i) {
+        const auto h = hue(s[i].v[0], s[i].v[1], s[i].v[2]);
+        double along = 0;
+        for (int c = 0; c < 3; ++c)
+            along += (h[c] - hp[c]) * (hl[c] - hp[c]);
+        return along / d2;
+    };
+    std::vector<double> tail;
+    for (int i = n - q; i < n; ++i)
+        tail.push_back(towardLid(i));
+    if (cv::madSigma(tail, cv::median(tail)) > 0.25) return edge; // lost in the paper's own colour noise
+    int i = k0;
+    while (i < n && s[i].tau < edge)
+        ++i;
+    // a sample or two of the other hue (a JPEG's blocks, a speck) do not end the shade
+    double end = edge;
+    for (int paperInARow = 0; i < n && paperInARow < 3; ++i) {
+        if (towardLid(i) < 0.5) {
+            ++paperInARow;
+        } else {
+            paperInARow = 0;
+            end = s[i].tau;
+        }
+    }
+    return end;
+}
+
 void setRefineAsBefore(bool on) {
     g_refineAsBefore.store(on, std::memory_order_relaxed);
 }
@@ -732,7 +786,11 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             }
             std::vector<Vec2> pts, fitPts;
             std::vector<double> alongs;
-            std::vector<bool> toBorder; // the profile saw paper up to the scan border
+            std::vector<bool> toBorder;      // the profile saw paper up to the scan border
+            std::vector<const OuterHit*> of; // whose point it is
+            const auto inFit = [&](double along) {
+                return along * len > cornerZone && along * len < len - cornerZone;
+            };
             for (const auto& h : hits) {
                 if (std::isnan(h.tau)) continue;
                 double d2 = 0;
@@ -745,8 +803,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 pts.push_back(p);
                 alongs.push_back(l.along);
                 toBorder.push_back(h.atBorder);
-                const double along = l.along * len;
-                if (along > cornerZone && along < len - cornerZone && !h.atBorder) fitPts.push_back(p);
+                of.push_back(&h);
+                if (inFit(l.along) && !h.atBorder) fitPts.push_back(p);
             }
             if (fitPts.size() < 6) {
                 // cannot refine this side: keep the (outward) proxy estimate, or where it was when snapping
@@ -757,6 +815,32 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             auto fit = cv::fitLineRobust(fitPts);
             Line L = fit ? *fit : startLine;
             if (dot(L.d, startLine.d) < 0) L.d = L.d * -1.0;
+            // U116 (#180): a point outside the side's line may be the far end of a shade as light as the
+            // paper. Where the hue says so, the paper ends where the shade begins, and the line is fitted
+            // again.
+            for (int round = 0; round < 3; ++round) {
+                bool moved = false;
+                for (size_t k = 0; k < pts.size(); ++k) {
+                    if (!of[k] || -signedDistance(L, pts[k]) < std::max(2.0, 0.15 * pxPerMm)) continue;
+                    const OuterHit& h = *of[k];
+                    of[k] = nullptr; // asked once
+                    const double end =
+                        endOfThePapersHue(samplesOf(*h.l), 2 * h.l->half + 1 + h.l->extraIn, h.tau, h.paper);
+                    if (end - h.tau < std::max(4.0, 0.3 * pxPerMm) || end - h.tau > 2.5 * pxPerMm)
+                        continue; // no shade is wider
+                    pts[k] = h.l->base + h.l->n * end;
+                    toBorder[k] = false;
+                    moved = true;
+                }
+                if (!moved) break;
+                fitPts.clear();
+                for (size_t k = 0; k < pts.size(); ++k)
+                    if (inFit(alongs[k]) && !toBorder[k]) fitPts.push_back(pts[k]);
+                fit = cv::fitLineRobust(fitPts);
+                if (!fit) break;
+                L = *fit;
+                if (dot(L.d, startLine.d) < 0) L.d = L.d * -1.0;
+            }
             // residual spread
             std::vector<double> res;
             for (const Vec2& p : fitPts)

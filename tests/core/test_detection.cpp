@@ -4012,6 +4012,46 @@ TEST(Detection, AFileWhosePictureIsNoRectangleIsNoSurePrint) {
     EXPECT_FALSE(picture(Quad{Vec2{0, 0}, {1000, 0}, {1040, 1000}, {0, 1000}}));
 }
 
+// U116 (#180): the lower right print of this scan lies 1.4 mm from the scan's border, and its shade there is
+// as light as the paper. The box's right side took it in and was 2.1 mm outside the print at the lower
+// corner.
+TEST(Detection, AShadeAsLightAsThePaperIsNoPartOfThePrint) {
+    const DetectionResult res = printsOfSample("mosaic-0001-3300-q90-tag1200.jpg");
+    const double pxPerMm = 342.0 / 25.4; // the card's 88 mm in this copy
+    int found = 0;
+    for (const DetectedItem& it : res.items) {
+        const Quad& q = it.outer.quad;
+        if (q.p[0].x < 1300 || q.p[0].y < 1500) continue;
+        ++found;
+        EXPECT_NEAR(q.p[2].x, 2719, 1.2 * pxPerMm); // its lower right corner, read off the picture
+        EXPECT_NEAR(q.p[2].y, 3140, 1.2 * pxPerMm);
+        EXPECT_GT(q.p[2].x, 2716); // and nothing of the print is cut off
+    }
+    EXPECT_EQ(found, 1);
+}
+
+TEST(Detection, TheHueSaysWhereAShadeBegins) {
+    using fk::detail::ProfileSample;
+    const std::array<float, 3> lid{0.93f, 0.93f, 0.95f}, paper{0.83f, 0.85f, 0.82f},
+        shade{0.84f, 0.84f, 0.86f}, yellowed{0.85f, 0.84f, 0.76f};
+    // 60 positions from the lid (0) to the paper: the lid to 20, then `strip` to 32, then the paper
+    const auto end = [&](std::array<float, 3> strip, std::array<float, 3> beyond, int specks = 0) {
+        std::vector<ProfileSample> s;
+        for (int i = 0; i < 60; ++i) {
+            const auto& c = i < 20 ? beyond : i < 32 ? strip : paper;
+            s.push_back({{c[0], c[1], c[2]}, static_cast<float>(i), false});
+        }
+        for (int i = 0; i < specks; ++i)
+            std::copy(paper.begin(), paper.end(), s[static_cast<size_t>(24 + 4 * i)].v);
+        return fk::detail::endOfThePapersHue(s.data(), 60, 20.0, {paper[0], paper[1], paper[2]});
+    };
+    EXPECT_DOUBLE_EQ(end(shade, lid), 31.0);
+    EXPECT_DOUBLE_EQ(end(shade, lid, 2), 31.0);              // stray pixels of the paper's hue do not end it
+    EXPECT_DOUBLE_EQ(end(yellowed, lid), 20.0);              // a yellowed edge is paper
+    EXPECT_DOUBLE_EQ(end(paper, lid), 20.0);                 // no strip at all
+    EXPECT_DOUBLE_EQ(end(shade, {0.1f, 0.1f, 0.12f}), 20.0); // on a dark lid a shade is not lighter
+}
+
 // U114 (#167): one made-up print fills each file, up to 3 mm are cropped off every side, and the file has no
 // resolution. The Instax Square was a Polaroid 600 at 0.80 (the file has a Polaroid's shape), the Polaroid
 // 600 an Instax Square at 0.70 whose picture was placed, not found.
