@@ -2894,5 +2894,42 @@ confidence. Before it came only with the cap at 0.70. This was changed after the
 **Tried first and dropped.** The same for sides up to 1 mm inside the border: a whole print 1.4 mm from the border fell from 0.80 to
 0.60 in two JPEG 50 copies.
 
+### 3.53 The picture of a print with one side cropped (U119, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = 5554528 (U118), after = this unit.
+
+The Mac thread's round on U117 left 14 Polaroid 600 called Instax Square at 0.80. In the six it measured, the upper side of the
+picture lay 2.7 to 5.7 mm inside the picture and the other three sides were right. The picture's edge is looked for where the film type has it.
+With a few millimetres cropped off the top it lies further out, and a line inside the picture is taken for it.
+
+Now the other three margins, when alike (ΔE 8), give the paper's colour. Where at least 1.5 mm outside the edge taken is not of
+that colour, the side goes out to the first line of paper. Among the guesses of the resolution such a reading counts as one whose picture
+was placed. The margin opposite the cropped one may be up to 1.6 mm narrower than the type's.
+
+| 19 real Polaroid 600, one side cropped, no tag | Before | After |
+|---|---|---|
+| top 3 to 5 mm: picture's height more than 1 mm off | 49 of 57 | 22 of 57 |
+| top 3 to 5 mm: right type | 41 of 57 | 48 of 57 |
+| bottom 4 to 6 mm: right type | 52 of 57 | 57 of 57 |
+| all 456 crops: wrong type at 0.80 | 3 | 1 |
+
+| Other cropped copies | Before | After |
+|---|---|---|
+| 4 prints of the public mosaic, top 3 to 5 mm: height off | 9 of 12 | 0 of 12 |
+| the same, top 5 mm: right type | 0 of 4 | 4 of 4 |
+
+Copies cropped at all sides: 552 of Polaroid 600, made up and real, wrong type 33 → 25; 400 of Instax Square, no change (87).
+
+All sets were run, those with several prints too: 7571 readings, 54 differ, all of made-up single prints. Real
+scans and photos do not change. In 48 of the 54 (a card inside an even 5 % margin of ground, tagged 7 to 15 % wrong) the picture's box
+had three sides on the card's edges and the print was shown at 0.90. Its fourth side now lies there too, and the print is at 0.55.
+Of six black frames whose picture is as dark, two pictures lie nearer (3.9 → 1.5 mm off), one further off (1.5 → 4.0 mm, at 0.45), and
+three wrong types fall from 0.70 or 0.64 to 0.55.
+
+Left: a top cropped by 6 mm leaves no paper there, and the picture is still placed (17 of 19 are Instax Squares, all below 0.80). A pale
+sky of the paper's colour hides the edge (the one left at 0.80).
+
+**Tried first and dropped.** The new edge counting as found among the guesses: seven more made-up Polaroid 600 with all sides
+cropped became Instax Squares, because their file has that card's shape and the reading as that card now had a picture too.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

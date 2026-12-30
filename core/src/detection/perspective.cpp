@@ -1010,14 +1010,17 @@ int asTheType(const MarginFit& f) {
 }
 /// Three margins are the type's, the fourth is narrower. Real Polaroid 600 cards have up to 1 mm more beside
 /// the picture than the type (a picture of 77 mm): that much counts when the two sides beside the cropped one
-/// are alike, as they are on a card and seldom on one cropped all round.
+/// are alike, as they are on a card and seldom on one cropped all round. Their picture is also 81 mm high,
+/// not 79, which leaves the margin opposite the cropped one up to 1.6 mm less (U119).
 bool oneSideCropped(const MarginFit& f) {
     if (asTheType(f) == 3 && f.widerMm <= 0.6) return true;
     const auto least =
         static_cast<size_t>(std::min_element(f.moreMm.begin(), f.moreMm.end()) - f.moreMm.begin());
-    for (size_t k = 0; k < 4; ++k)
-        if (k != least && (f.moreMm[k] < -0.6 || f.moreMm[k] > 1.0)) return false;
-    return f.moreMm[least] < -0.6 && std::abs(f.moreMm[(least + 1) % 4] - f.moreMm[(least + 3) % 4]) <= 0.4;
+    const double a = f.moreMm[(least + 1) % 4], b = f.moreMm[(least + 3) % 4],
+                 opposite = f.moreMm[(least + 2) % 4];
+    if (f.moreMm[least] >= -0.6 || opposite < -1.6 || opposite > 1.0) return false;
+    if (std::abs(a) <= 0.6 && std::abs(b) <= 0.6) return true;
+    return std::min(a, b) >= -0.6 && std::max(a, b) <= 1.0 && std::abs(a - b) <= 0.4;
 }
 } // namespace
 

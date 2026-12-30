@@ -319,7 +319,8 @@ struct Candidate {
     int quarterTurns = 0; ///< CW turns from upright to current
     double innerConf = 0;
     double typeScore = 0;
-    Shape innerLocal{}; ///< in rect-local coords (proxy px)
+    Shape innerLocal{};           ///< in rect-local coords (proxy px)
+    bool pictureFollowed = false; ///< U119: a side of the picture is not where the film type has it
     std::vector<std::string> reasons;
 };
 
@@ -985,6 +986,59 @@ bool roundFrameByStep(const LabImage& lab, Candidate& cand, double mmpp, double 
     return true;
 }
 
+/// U119 (#167): where the picture really ends on the sides of a print that is the whole file. With a few mm
+/// cropped off one side its margin is thinner than any film type's. The edge is looked for where the film
+/// type has it, so a line inside the picture (a horizon, the end of a dark strip) is taken for it, or none is
+/// found; and the frame's colour, measured 1 to 3 mm inside the file, may be the picture's own. The other
+/// three margins tell the paper's colour: where the lines outside the edge taken are not of it, one after the
+/// other, the picture goes on, up to the first line of paper. `depth` in mm, as in innerByFrame; `found`
+/// becomes true for a side placed there. Returns whether one was.
+bool followPictureOut(const LabImage& lab, const Candidate& cand, double mmpp,
+                      const std::array<std::array<float, 3>, 4>& F, const std::array<float, 4>& tau,
+                      std::array<double, 4>& depth, std::array<bool, 4>& found) {
+    constexpr double kLeastMm = 1.5; // the picture goes on for at least this much
+    constexpr double kAlikeDeltaE = 8.0;
+    bool any = false;
+    for (int side = 0; side < 4; ++side) {
+        std::array<float, 3> paper{};
+        float t = 0;
+        for (size_t c = 0; c < 3; ++c) {
+            std::array<float, 3> of{};
+            for (size_t k = 0; k < 3; ++k)
+                of[k] = F[(static_cast<size_t>(side) + 1 + k) % 4][c];
+            std::sort(of.begin(), of.end());
+            paper[c] = of[1];
+        }
+        bool alike = true;
+        for (size_t k = 1; k < 4; ++k) {
+            const size_t other = (static_cast<size_t>(side) + k) % 4;
+            alike = alike && detail::deltaE(F[other].data(), paper.data()) <= kAlikeDeltaE;
+            t = std::max(t, tau[other]);
+        }
+        if (!alike) continue;
+        const bool horiz = side == 0 || side == 2;
+        const double len = horiz ? cand.rect.w : cand.rect.h;
+        const double first = std::max(1.0, 0.3 / mmpp);
+        const int n = static_cast<int>(depth[static_cast<size_t>(side)] / mmpp - first);
+        if (n < 3) continue;
+        const detail::EdgeLines lines =
+            detail::edgeLines(lab, cand.rect, side, 0.2 * len, std::max(1, static_cast<int>(0.6 * len)),
+                              first, n, paper.data(), t);
+        // the two lines at the edge itself may show either side of it
+        int i = static_cast<int>(lines.frac.size()) - 3;
+        const int from = i;
+        while (i >= 0 && lines.frac[static_cast<size_t>(i)] >= 0.5)
+            --i;
+        // (i < 0: the picture reaches the file's border, no margin is left to end it)
+        if (i < 0 || (from - i) * mmpp < kLeastMm) continue;
+        const double out = lines.frac[static_cast<size_t>(i)], in = lines.frac[static_cast<size_t>(i) + 1];
+        depth[static_cast<size_t>(side)] = (first + i + (0.5 - out) / std::max(1e-9, in - out)) * mmpp;
+        found[static_cast<size_t>(side)] = true;
+        any = true;
+    }
+    return any;
+}
+
 /// Film type, orientation and picture area of a print by the colour of its frame: detectInner without the
 /// search for a round picture area in a patterned frame. `guessedScale`: `mmpp` was measured, not tagged.
 void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp, bool guessedScale) {
@@ -1025,6 +1079,14 @@ void innerByFrame(const LabImage& lab, Candidate& cand, double mmpp, bool guesse
             }
         }
         if (tc.type->innerShape == ShapeKind::quad) {
+            if (cand.fillsScan) {
+                std::array<bool, 4> found{};
+                for (size_t i = 0; i < 4; ++i)
+                    found[i] = tc.edges[i].found;
+                const bool followed = followPictureOut(lab, cand, mmpp, F, tau, depth, found);
+                weak = static_cast<int>(std::count(found.begin(), found.end(), true)) - strong;
+                cand.pictureFollowed = followed;
+            }
             if (strong + weak < 4) cand.reasons.push_back("inner_prior_fallback");
             cand.innerConf = std::clamp(0.2 + 0.2 * strong + 0.12 * weak, 0.0, 1.0);
             // #136: kept over the round type by its card size; its picture area, placed by the film type, is
@@ -2083,10 +2145,15 @@ struct StageA {
     CardSearch cards;
 };
 StageA stageA(const Proxy& proxy, const DetectParams& params, ProxyGround* seen = nullptr);
+/// What the pass of one guess of the resolution hands back beside its result.
+struct GuessNotes {
+    int cardShapedLeft = 0;       ///< #178: rectangles of a card's shape that the guess leaves as no card
+    bool pictureFollowed = false; ///< U119: a side of a print's picture is not where its film type has it
+};
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
                                       const StageA* pre = nullptr, bool scaleProbe = false,
-                                      bool keepScale = false, int* cardShapedLeft = nullptr);
+                                      bool keepScale = false, GuessNotes* notes = nullptr);
 
 /// #95 (Windows test, 2026-12-18): phones, WeChat and many exports tag 72 or 96 dpi (or nothing). Such a tag
 /// cannot be a scan's resolution when it is low or makes the scan larger than an A3 flatbed. Neither can the
@@ -4228,13 +4295,12 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     bool fillsPlaced = true; // its picture was placed by the film type, not found
     bool fillsRound = false; // a round one was placed
     double fillsShape = -1;  // how far its picture is from the type's shape; -1: nothing to compare
-    // #178: the rectangles of a card's shape that a guess leaves as no card (written by the guess's own pass)
-    std::vector<int> cardShapedLeft(plan.size(), 0);
+    std::vector<GuessNotes> notes(plan.size()); // written by each guess's own pass
     bool held = false; // a guess with every print sure left such a rectangle: see below
     const auto passAt = [&](size_t i) {
         DetectParams q = probe;
         q.dpiOverride = longPx * 25.4 / plan[i];
-        return detectWithDpi(src, proxy, q, cancel, {}, &pre, true, false, &cardShapedLeft[i]);
+        return detectWithDpi(src, proxy, q, cancel, {}, &pre, true, false, &notes[i]);
     };
     // U075: a guess's pass reads the proxy and stage A and writes nothing shared, so the next few guesses run
     // at the same time, one per thread. Their results are taken in the order of `plan`, and the guess that
@@ -4282,7 +4348,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                 // #178: the search is open only for a guess that explains those rectangles as well, with
                 // every print sure. Any other guess counts for nothing, so a scan without such a guess is
                 // read as if the search had ended where it was held.
-                if (!sure || cardShapedLeft[i] > 0) return false;
+                if (!sure || notes[i].cardShapedLeft > 0) return false;
                 takeIfBetter();
                 return true;
             }
@@ -4304,8 +4370,9 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                     // U115: nor does a picture found with doubt speak for a card whose margins say another
                     // type (a black picture in a black frame).
                     DetectedItem byMargins = it;
+                    // U119: nor does one of which a side is not where the type has it.
                     const bool placed =
-                        gives(it, "inner_prior_fallback") ||
+                        notes[i].pictureFollowed || gives(it, "inner_prior_fallback") ||
                         (it.confidence < 0.795 &&
                          detail::typeByMargins(byMargins, {src.info().width, src.info().height}).has_value());
                     const bool round = gives(it, "inner_circle_prior");
@@ -4350,7 +4417,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
             // #178: a guess that would end the search leaves a rectangle of a card's shape as no card. A
             // later guess may explain it too: the search is held open for that one. (Not once a card-size
             // guess has ended with one print: those endings decide whatever comes after.)
-            if (sure && cardShapedLeft[i] > 0 && endings.empty()) {
+            if (sure && notes[i].cardShapedLeft > 0 && endings.empty()) {
                 held = true;
                 return false;
             }
@@ -4601,8 +4668,7 @@ StageA stageA(const Proxy& proxy, const DetectParams& params, ProxyGround* seen)
 
 Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, const DetectParams& params,
                                       const CancelToken& cancel, const ProgressFn& progress,
-                                      const StageA* pre, bool scaleProbe, bool keepScale,
-                                      int* cardShapedLeft) {
+                                      const StageA* pre, bool scaleProbe, bool keepScale, GuessNotes* notes) {
     const auto t0 = std::chrono::steady_clock::now();
     DetectionResult res;
     res.proxyScale = proxy.scale;
@@ -4739,8 +4805,8 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
             if (scaleProbe && !matchesAnyCard(r, mmpp, tol)) {
                 // #178: a clean rectangle inside the scan with a card's shape that is no card at this
                 // resolution may be a print of another type at another one
-                if (cardShapedLeft && !c.touchesEdge && c.rectangularity >= 0.95 && hasACardsShape(r))
-                    ++*cardShapedLeft;
+                if (notes && !c.touchesEdge && c.rectangularity >= 0.95 && hasACardsShape(r))
+                    ++notes->cardShapedLeft;
                 continue;
             }
             if (!matchesAnyCard(r, mmpp, tol)) {
@@ -4897,6 +4963,7 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
                 c.rect.h += 2.0;
             }
             detectInner(lab, c, mmpp, guessedScale);
+            if (notes && c.pictureFollowed) notes->pictureFollowed = true;
             if (cancel.cancelled()) return cancelledError();
         }
         report(progress, 0.3, "detect");

@@ -289,6 +289,11 @@ merged; it only decides the `count_mismatch` warning.
   three of them (0.6 mm; up to 1.0 mm more when the two sides beside the cropped one are within 0.4 mm of each other) with the fourth
   narrower, the print is of that type, at 0.70 unless its whole layout says so too. Among the guesses that make the file one
   card, a picture more than 4 % off its type's ratio does not replace one that is within 3.5 %.
+- **Picture past its type's margin** (#167, U119): the same single print. The picture's edge is looked for where the film
+  type has it. With a few millimetres cropped off a side it lies further out, and a line inside the picture is taken for it. The
+  other three margins, when alike, give the paper's colour. Where at least 1.5 mm outside the edge taken is not of that colour,
+  the side goes out to the first line of paper. A guess of the resolution that needed this counts as one whose picture was placed. The
+  margin opposite the cropped one may be up to 1.6 mm narrower than the type's (a real Polaroid 600's picture is 81 mm high).
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its

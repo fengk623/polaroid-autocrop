@@ -4115,6 +4115,25 @@ TEST(Detection, APrintCroppedAtOneSideKeepsItsFilmType) {
     }
 }
 
+// U119 (#167): the same print with 4 and 5 mm cropped off its top. 2 and 1 mm of paper are left there, less
+// than any film type has, and the picture's upper side was put on a line inside the picture or where the type
+// has it, 1 to 5 mm too low and slanted.
+TEST(Detection, ThePictureOfAPrintCroppedAtTheTopEndsAtThePaper) {
+    // the upper side of its picture (px, read off the files; 9.4 px a mm)
+    const std::array<std::pair<const char*, double>, 2> files{
+        {{"mosaic-0001-print-top4-1000-q88.jpg", 22}, {"mosaic-0001-print-top5-1000-q88.jpg", 12}}};
+    for (const auto& [name, top] : files) {
+        const DetectionResult res = printsOfSample(name);
+        ASSERT_EQ(res.items.size(), 1u) << name;
+        const DetectedItem& it = res.items[0];
+        EXPECT_EQ(it.filmTypeId, "polaroid_600") << name;
+        EXPECT_LT(it.confidence, 0.8) << name; // it stays marked for a look
+        ASSERT_EQ(it.inner.kind, ShapeKind::quad) << name;
+        for (size_t k = 0; k < 2; ++k)
+            EXPECT_NEAR(it.inner.quad.p[k].y, top, 4) << name;
+    }
+}
+
 // U114 (#167): cropping makes a margin narrower, never wider.
 TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
     // a print in 10 px a mm: its picture and the margins left, top, right, bottom
@@ -4174,6 +4193,9 @@ TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
     // up to 1 mm more beside the picture counts when both sides are alike
     EXPECT_EQ(std::get<0>(typed(print("instax_square", 79, 79, {5.4, 6.3, 5.3, 17}))), "polaroid_600");
     EXPECT_EQ(std::get<0>(typed(print("instax_square", 79, 79, {5.4, 6.3, 4.6, 17}))), "instax_square");
+    // U119: a real Polaroid 600's picture is 81 mm high, so the lower margin is narrower too
+    EXPECT_EQ(std::get<0>(typed(print("instax_square", 78, 80, {4.8, 1.8, 4.3, 20.7}))), "polaroid_600");
+    EXPECT_EQ(std::get<0>(typed(print("instax_square", 78, 80, {4.8, 1.8, 4.3, 19}))), "instax_square");
     // an Instax Square cropped evenly, and one with two sides cropped
     EXPECT_EQ(std::get<0>(typed(print("instax_square", 62, 62, {4, 6, 4, 15.6}))), "instax_square");
     EXPECT_EQ(std::get<0>(typed(print("instax_square", 62, 62, {5, 7, 3, 14}))), "instax_square");
