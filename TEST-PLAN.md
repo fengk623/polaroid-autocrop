@@ -173,6 +173,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.AMarginWiderThanTheTypesSaysAnotherType` asks made-up prints for the margin rule itself.
   `Detection.APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins` (U115) reads `synthetic-instax-square-black-320`, a
   black picture in a black frame, and wants Instax Square below 0.80.
+  `Detection.APrintCroppedAtOneSideKeepsItsFilmType` (U117) reads one print of the mosaic scan with 4 mm cropped off its
+  top (`mosaic-0001-print-top4-1000-q88`) or its bottom (`mosaic-0001-print-bottom4-1000-q88`) and wants Polaroid 600 below 0.80.
 - A shade as light as the paper (U116, #180): `Detection.AShadeAsLightAsThePaperIsNoPartOfThePrint` reads
   `mosaic-0001-3300-q90-tag1200` and wants the lower right corner of its lower right print within 1.2 mm of the corner read
   off the picture, and not inside it. `Detection.TheHueSaysWhereAShadeBegins` asks made-up profiles: a grey shade ends the

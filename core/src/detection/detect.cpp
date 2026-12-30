@@ -4227,6 +4227,7 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
     double fillsDpi = 0, fillsConf = 0, fillsDev = 1;
     bool fillsPlaced = true; // its picture was placed by the film type, not found
     bool fillsRound = false; // a round one was placed
+    double fillsShape = -1;  // how far its picture is from the type's shape; -1: nothing to compare
     // #178: the rectangles of a card's shape that a guess leaves as no card (written by the guess's own pass)
     std::vector<int> cardShapedLeft(plan.size(), 0);
     bool held = false; // a guess with every print sure left such a rectangle: see below
@@ -4311,7 +4312,14 @@ Result<DetectionResult> detectMeasured(ImageSource& src, const Proxy& proxy, con
                     const bool nearer =
                         dev < fillsDev - 0.005 || (dev < fillsDev + 0.005 && it.confidence > fillsConf);
                     const bool alike = placed == fillsPlaced || round || fillsRound;
-                    if (dev <= 0.05 && (alike ? nearer : fillsPlaced)) {
+                    // U117: a file whose top is cropped has the shape of an Instax Square, and as that card
+                    // its picture is no square: the lower margin is right, the upper one is not. Such a
+                    // reading does not replace one whose picture has its type's shape.
+                    const double shape = detail::pictureShapeOff(it);
+                    const bool worse = shape > 0.04 && fillsShape >= 0 && fillsShape <= 0.035;
+                    if (dev <= 0.05 && worse) fillsConf = std::min(fillsConf, it.confidence);
+                    if (dev <= 0.05 && !worse && (alike ? nearer : fillsPlaced)) {
+                        fillsShape = shape;
                         fillsRound = round;
                         fillsPlaced = placed;
                         fillsDev = dev;

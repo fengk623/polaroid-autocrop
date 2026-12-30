@@ -349,6 +349,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - Detection is faster for scans that are read more than once (something left out, an unsure print): the
   color conversion and the model of the ground are made once a scan. A noisy four-print scan needs 14 %
   fewer instructions, a phone photo with perspective correction 9 % fewer; results and peak memory are the same.
+- Detection (#167): a Polaroid 600 scan or photo with a few millimetres cropped off its top or bottom, without a
+  resolution, is less often taken for an Instax Square. Such prints stay marked for a look.
 - Detection (#180): the box of a pale print no longer takes in a shade that is as light as the paper. Beside the
   border of a scan one side was up to 2 mm outside the print.
 - Detection (#181): prints with a white or cream frame and a bright picture are found on a white ground also when

@@ -243,12 +243,15 @@ struct MarginFit {
     double widerMm = 0;    ///< the most by which a margin is wider than the type's (negative: none is)
     double narrowerMm = 0; ///< the most by which one is narrower
     double pxPerMm = 0;    ///< 0: the picture has not the type's shape (3.5 %)
+    std::array<double, 4> moreMm{}; ///< each side's margin (left, top, right, bottom) less the type's
 };
 MarginFit marginFit(const DetectedItem& it, const FilmType& t);
 /// U114 (#167): one print that fills a file of unknown resolution, its picture found: when a margin is wider
 /// than its film type's, and another type has all of them as wide or wider, the print is of that type, with a
 /// few millimetres cropped off. Returns the resolution as that type, or nothing when the type stays.
 std::optional<double> typeByMargins(DetectedItem& it, SizeI photo);
+/// U117: how far the picture's sides are from the ratio of the type's (log); -1: nothing to compare.
+double pictureShapeOff(const DetectedItem& it);
 /// typeByLayout's measure for every film type with a rectangular picture whose shape the print's outline can
 /// have: how far the outline and the picture's place are from that type's (mm), and the quarter turns at
 /// which they are nearest. Empty when the print cannot be measured.

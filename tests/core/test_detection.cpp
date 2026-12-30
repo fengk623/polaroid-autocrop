@@ -4078,6 +4078,19 @@ TEST(Detection, APictureFoundWithDoubtDoesNotSpeakAgainstItsMargins) {
     EXPECT_LT(res.items[0].confidence, 0.8); // it stays marked for a look
 }
 
+// U117 (#167): one print of the public mosaic scan, 4 mm cropped off its top or its bottom, no tag. The file
+// has an Instax Square's shape. At the top its picture, read as that card, was 6 % wider than high; at the
+// bottom three margins are a Polaroid 600's.
+TEST(Detection, APrintCroppedAtOneSideKeepsItsFilmType) {
+    for (const char* name :
+         {"mosaic-0001-print-top4-1000-q88.jpg", "mosaic-0001-print-bottom4-1000-q88.jpg"}) {
+        const DetectionResult res = printsOfSample(name);
+        ASSERT_EQ(res.items.size(), 1u) << name;
+        EXPECT_EQ(res.items[0].filmTypeId, "polaroid_600") << name;
+        EXPECT_LT(res.items[0].confidence, 0.8) << name; // it stays marked for a look
+    }
+}
+
 // U114 (#167): cropping makes a margin narrower, never wider.
 TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
     // a print in 10 px a mm: its picture and the margins left, top, right, bottom
@@ -4126,6 +4139,24 @@ TEST(Detection, AMarginWiderThanTheTypesSaysAnotherType) {
     EXPECT_EQ(std::get<0>(typed(print("polaroid_600", 79, 79, {3, 3.5, 2, 20}))), "polaroid_600");
     EXPECT_EQ(std::get<0>(typed(print("polaroid_600", 62, 62, {7, 9, 7, 19}))), "polaroid_600");
     EXPECT_GT(fk::detail::marginFit(print("instax_square", 62, 62, {7, 9, 7, 19}), square).widerMm, 1.9);
+
+    // U117: one side cropped. Three margins are a Polaroid's, the fourth is narrower; as an Instax Square all
+    // four would be cropped.
+    EXPECT_EQ(typed(print("instax_square", 79, 79, {4.5, 6, 4.5, 19})),
+              (std::tuple{std::string("polaroid_600"), 0.8, 0, fit.pxPerMm * 25.4}));
+    const auto far = typed(print("instax_square", 79, 79, {4.5, 6, 4.5, 17}));
+    EXPECT_EQ(std::get<0>(far), "polaroid_600");
+    EXPECT_EQ(std::get<1>(far), 0.7);
+    // up to 1 mm more beside the picture counts when both sides are alike
+    EXPECT_EQ(std::get<0>(typed(print("instax_square", 79, 79, {5.4, 6.3, 5.3, 17}))), "polaroid_600");
+    EXPECT_EQ(std::get<0>(typed(print("instax_square", 79, 79, {5.4, 6.3, 4.6, 17}))), "instax_square");
+    // an Instax Square cropped evenly, and one with two sides cropped
+    EXPECT_EQ(std::get<0>(typed(print("instax_square", 62, 62, {4, 6, 4, 15.6}))), "instax_square");
+    EXPECT_EQ(std::get<0>(typed(print("instax_square", 62, 62, {5, 7, 3, 14}))), "instax_square");
+    // how far the picture is from its type's shape
+    EXPECT_NEAR(fk::detail::pictureShapeOff(whole), 0, 1e-9);
+    EXPECT_NEAR(fk::detail::pictureShapeOff(print("instax_square", 66, 62, {4, 6, 4, 16})), 0.0625, 0.001);
+    EXPECT_EQ(fk::detail::pictureShapeOff(print("polaroid_round", 75, 75, {6, 8, 6, 24})), -1);
 }
 
 // U113 (#180): the public mosaic scan with 55 mm cut off at the right. Two prints are whole, two are cut by

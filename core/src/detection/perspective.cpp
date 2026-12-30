@@ -976,23 +976,77 @@ MarginFit marginFit(const DetectedItem& it, const FilmType& t) {
             turns % 2 != 0 ? t.imageHeightMm / t.imageWidthMm : t.imageWidthMm / t.imageHeightMm;
         if (std::abs(pictureW / pictureH / asTheType - 1.0) > 0.035) continue;
         double wider = -1e9, narrower = -1e9;
+        std::array<double, 4> off{};
         for (size_t k = 0; k < 4; ++k) {
             const double more = seen[k] / pxPerMm - its[(k + 4 - turns) % 4];
             wider = std::max(wider, more);
             narrower = std::max(narrower, -more);
+            off[k] = more;
         }
         if (best.pxPerMm > 0 && wider + narrower >= best.widerMm + best.narrowerMm) continue;
-        best = {wider, narrower, pxPerMm};
+        best = {wider, narrower, pxPerMm, off};
     }
     return best;
 }
+
+double pictureShapeOff(const DetectedItem& it) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    if (!t || t->innerShape != ShapeKind::quad || it.outer.kind != ShapeKind::quad ||
+        it.inner.kind != ShapeKind::quad)
+        return -1;
+    const auto& q = it.inner.quad.p;
+    const double w = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                 h = 0.5 * (norm(q[2] - q[1]) + norm(q[3] - q[0]));
+    if (w <= 0 || h <= 0) return -1;
+    const double shape = std::log(t->imageWidthMm / t->imageHeightMm), shown = std::log(w / h);
+    return std::min(std::abs(shown - shape), std::abs(shown + shape));
+}
+
+namespace {
+/// How many of a print's margins are the type's (0.6 mm).
+int asTheType(const MarginFit& f) {
+    return static_cast<int>(
+        std::count_if(f.moreMm.begin(), f.moreMm.end(), [](double m) { return std::abs(m) <= 0.6; }));
+}
+/// Three margins are the type's, the fourth is narrower. Real Polaroid 600 cards have up to 1 mm more beside
+/// the picture than the type (a picture of 77 mm): that much counts when the two sides beside the cropped one
+/// are alike, as they are on a card and seldom on one cropped all round.
+bool oneSideCropped(const MarginFit& f) {
+    if (asTheType(f) == 3 && f.widerMm <= 0.6) return true;
+    const auto least =
+        static_cast<size_t>(std::min_element(f.moreMm.begin(), f.moreMm.end()) - f.moreMm.begin());
+    for (size_t k = 0; k < 4; ++k)
+        if (k != least && (f.moreMm[k] < -0.6 || f.moreMm[k] > 1.0)) return false;
+    return f.moreMm[least] < -0.6 && std::abs(f.moreMm[(least + 1) % 4] - f.moreMm[(least + 3) % 4]) <= 0.4;
+}
+} // namespace
 
 std::optional<double> typeByMargins(DetectedItem& it, SizeI photo) {
     const FilmType* own = findFilmType(it.filmTypeId);
     if (!own) return std::nullopt;
     const MarginFit mine = marginFit(it, *own);
     // Real Polaroid 600 cards, whole, have margins up to 0.7 mm wider than the type's.
-    if (mine.pxPerMm <= 0 || mine.widerMm < 1.0) return std::nullopt;
+    if (mine.pxPerMm <= 0) return std::nullopt;
+    // U117: three margins as another type has them and the fourth narrower: that type with one side cropped.
+    // As its own type nearly every side would be cropped.
+    if (mine.widerMm < 1.0) {
+        if (asTheType(mine) > 1) return std::nullopt;
+        for (const LayoutOff& o : layoutOffs(it, photo, false)) {
+            if (o.type->id == own->id) continue;
+            const MarginFit fit = marginFit(it, *o.type);
+            if (fit.pxPerMm <= 0 || !oneSideCropped(fit)) continue;
+            DetectedItem byLayout = it; // sure of it where the whole layout says the same
+            typeByLayout(byLayout, photo, 5.0, false);
+            it.filmTypeId = o.type->id;
+            it.upright = (4 - o.quarterTurns) % 4;
+            if (byLayout.filmTypeId == it.filmTypeId && fit.narrowerMm <= (fit.widerMm <= 0.6 ? 4.0 : 2.0))
+                it = std::move(byLayout);
+            else
+                doubtType(it);
+            return fit.pxPerMm * 25.4;
+        }
+        return std::nullopt;
+    }
     for (const LayoutOff& o : layoutOffs(it, photo, false)) {
         if (o.type->id == own->id) continue;
         const MarginFit fit = marginFit(it, *o.type);

@@ -282,6 +282,10 @@ merged; it only decides the `count_mismatch` warning.
   the type's and another type has all of them, the print is of that type (0.70 at most below 1.5 mm). Among the
   guesses that make the file one card, one whose picture was found goes before one whose picture was placed (not
   beside a round picture that was placed, and not when it was found with doubt and its margins say another type: U115).
+- **One side cropped** (#167, U117): the same single print. Where at most one margin is the type's, and another type has
+  three of them (0.6 mm; up to 1.0 mm more when the two sides beside the cropped one are within 0.4 mm of each other) with the fourth
+  narrower, the print is of that type, at 0.70 unless its whole layout says so too. Among the guesses that make the file one
+  card, a picture more than 4 % off its type's ratio does not replace one that is within 3.5 %.
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its

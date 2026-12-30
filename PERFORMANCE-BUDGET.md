@@ -2826,5 +2826,41 @@ All sets, run with a version without the two last conditions (4 % and 2.5 mm); t
 the final one, except the last two. Option off: 0 of 1943 single-print, corpus and real files beyond 0.1 px, 1 of 162 fixture cuts, 0 of 432 noise files.
 On: 0 of 105 real files, 2 of 273 corpus files, 0 of 162 cuts, 1 of 216 noise files, 0 of 936 cut photos.
 
+### 3.51 Single prints with one side cropped (U117, #167), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = 33f8f10 (U116), after = this unit.
+
+The Mac thread's real crops had 30 of 1464 Polaroid 600 as Instax Square at 0.80, most with the top cropped. Here 1 to 6 mm were cropped
+off one side of 19 real Polaroid 600 (1200 px, JPEG 88, no resolution). The limits were set on these. The four prints of the
+public mosaic scan (1000 px) were cropped the same way to check them; the wider limit below came from that check.
+
+| Cropped | Prints | Right type: before | After | Right at 0.80 or more: before | After |
+|---|---|---|---|---|---|
+| Top, 2 to 3 mm | 38 real | 27 | 34 | 27 | 30 |
+| Top, 4 to 6 mm | 57 real | 2 | 26 | 1 | 1 |
+| Bottom, 2 to 3 mm | 38 real | 33 | 38 | 31 | 27 |
+| Bottom, 4 to 6 mm | 57 real | 6 | 52 | 1 | 0 |
+| Top, 2 to 6 mm | 20 mosaic | 8 | 11 | 6 | 6 |
+| Bottom, 2 to 6 mm | 20 mosaic | 0 | 20 | 0 | 0 |
+
+Cropped left or right nothing changes. Wrong at 0.80 or more: 3 before and 3 after, all at the top.
+
+**Why.** With 3 mm off its top or bottom a Polaroid 600 has an Instax Square's shape. At the bottom the picture is found and three margins are
+still the Polaroid's. At the top the reading as an Instax Square puts the picture's upper edge where that card has it, some 10 mm
+too low, and its picture is 5 to 10 % wider than high; the reading as a Polaroid had a square one and lost, because its card
+was a little further from the file's shape.
+
+**The groups of §3.49** (cropped at all four sides by random amounts): Polaroid 600 right 145 → 148 of 160 and 229 → 235 of 240,
+the real ones 63 → 64 and 65 → 66 of 76. Instax Square 93 → 93 of 160 and 183 → 177 of 240, wrong at 0.80 or more 24 → 24 and 20 → 19.
+An Instax Square with a strip off three sides can have three of a Polaroid's margins.
+
+**Tried first and dropped.** A square picture also winning when its guess came second: files that are no card at all (a print
+with a black margin) became Instax Squares at 0.70 or got another box, 7 of 360. All three margins 0.8 mm wider without asking
+that the two sides are alike: as many Polaroids, more Instax Squares lost.
+
+The sets with single prints and the real files (1943 off, 526 with the option on) do not change. The sets with several prints
+were not run: both rules ask only for a print that fills its file.
+
+**Not covered.** 5 to 6 mm off the top: the file is then more than 5 % from the Polaroid's shape and is not read as one.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
