@@ -281,6 +281,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 - On a scan turned by 90°, 180° or 270°, the corner fields name and place the corners as they are on the screen;
   they followed the file (#196).
 - Chinese and Japanese messages of several sentences have no space after the full stop.
+- Screen readers get the name of each print and scan in the library grid.
 - Undo (Ctrl+Z) also brings back a scan removed from the project, not only the button in the message (#189).
 - Detect Again on a scan where no print had been found can be undone (#190).
 - Counting prints automatically, and the number of prints per scan, are set for all selected scans and can be

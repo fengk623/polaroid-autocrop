@@ -12,7 +12,7 @@ import FrameKeeper.Core
 Item {
     id: cell
     Accessible.role: Accessible.ListItem // A-Q-L13 (the grid's keys move and open the current cell)
-    Accessible.name: title
+    Accessible.name: cell.title
     objectName: "libraryCell"
     required property var cmd
     required property string entryId
