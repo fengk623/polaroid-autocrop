@@ -5846,3 +5846,47 @@ TEST(Detection, ManyCardsOnATableAreFoundWithoutThePerspectiveOption) {
         EXPECT_EQ(std::count_if(r.items.begin(), r.items.end(), close), 1) << card[0].x << ", " << card[0].y;
     }
 }
+
+// U129: cards on a table of which the first reading saw only some, without the perspective option. On the
+// wood two cards were sure and two were hints of 0.05; on the dark cloth all six were Instax Squares, three
+// of them at 1.00, as two pictures of six were no majority; on the red cloth a side of one lay on its shadow,
+// at 0.80.
+TEST(Detection, CardsBesideClearOnesAreFoundWithoutThePerspectiveOption) {
+    using Cards = std::vector<std::array<Vec2, 4>>;
+    const std::vector<std::pair<const char*, Cards>> photos{
+        {"made-table-4-cards-wood-1200.jpg",
+         {{Vec2{194.7, 36.0}, {480.5, 78.6}, {428.8, 425.8}, {142.9, 383.2}},
+          {Vec2{778.9, 39.0}, {1067.2, 58.1}, {1044.0, 408.3}, {755.7, 389.2}},
+          {Vec2{154.4, 488.9}, {443.3, 496.3}, {434.3, 847.2}, {145.4, 839.8}},
+          {Vec2{769.3, 482.9}, {1056.5, 515.0}, {1017.5, 863.8}, {730.3, 831.7}}}},
+        {"made-table-6-cards-dark-1200.jpg",
+         {{Vec2{119.4, 29.4}, {377.4, 52.4}, {349.5, 366.1}, {91.6, 343.2}},
+          {Vec2{571.0, 23.7}, {828.1, 55.7}, {789.2, 368.2}, {532.1, 336.3}},
+          {Vec2{108.8, 425.6}, {367.2, 443.7}, {345.2, 757.9}, {86.8, 739.9}},
+          {Vec2{550.5, 451.6}, {808.6, 430.6}, {834.2, 744.5}, {576.1, 765.5}},
+          {Vec2{100.2, 837.5}, {359.1, 844.6}, {350.4, 1159.5}, {91.5, 1152.3}},
+          {Vec2{542.2, 850.2}, {799.1, 817.4}, {839.0, 1129.8}, {582.1, 1162.6}}}},
+        {"made-table-4-cards-red-1200.jpg",
+         {{Vec2{58.8, 68.5}, {419.0, 92.7}, {389.5, 529.7}, {29.3, 505.5}},
+          {Vec2{535.8, 52.6}, {893.6, 100.9}, {835.0, 534.9}, {477.2, 486.7}},
+          {Vec2{19.1, 700.1}, {378.0, 660.9}, {425.5, 1096.3}, {66.6, 1135.5}},
+          {Vec2{494.1, 702.5}, {854.4, 680.0}, {881.7, 1117.2}, {521.4, 1139.7}}}}};
+    for (const auto& [name, cards] : photos) {
+        const auto r = printsOfSample(name);
+        EXPECT_EQ(r.items.size(), cards.size()) << name;
+        for (const auto& card : cards) {
+            const auto close = [&](const DetectedItem& it) {
+                return it.filmTypeId == "polaroid_600" && it.confidence >= 0.7 &&
+                       it.outer.kind == ShapeKind::quad &&
+                       std::all_of(card.begin(), card.end(), [&](const Vec2& corner) {
+                           return std::any_of(it.outer.quad.p.begin(), it.outer.quad.p.end(),
+                                              [&](const Vec2& p) { return norm(p - corner) < 6.0; });
+                       });
+            };
+            EXPECT_EQ(std::count_if(r.items.begin(), r.items.end(), close), 1)
+                << name << " " << card[0].x << ", " << card[0].y;
+        }
+        // the resolution is the one at which these cards are Polaroid 600 (88 mm wide)
+        EXPECT_NEAR(r.dpiUsed, norm(cards[0][1] - cards[0][0]) / 88.0 * 25.4, 0.02 * r.dpiUsed) << name;
+    }
+}

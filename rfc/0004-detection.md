@@ -238,6 +238,12 @@ such a part too: the picture of a white card on a pale cloth. When nothing at 0.
 taken without any part to replace, unless one card (0.5 or more) is seen at an angle: such a photo needs the perspective correction. A print
 below 0.8 whose type is in doubt becomes the card of the same outline (area within 5 %, centre within 2 %) that is sure of its type. Cards
 whose proportions are off (a page of text, #166) are doubted before.
+Since U129 (#115) that search also runs when one thing below 0.5 lies beside clear prints, when a print's picture is not where its type
+has it (`inner_asymmetric`, below 0.6), or when a print is not as large as the others. Beside sure prints a card counts only at their
+resolution (sides within 4 %, as a card of its own type or of theirs). All prints of a file share one resolution: when two thirds of the other
+whole prints (at least two) agree on it within 1.5 % and a print is 4 % or more off its card's size there, a side of it lies on a shadow.
+A card found there at the right size takes its place; otherwise it gets 0.7 at most and `size_implausible`. When the types change,
+the resolution is measured again from the outlines.
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6
@@ -280,9 +286,10 @@ merged; it only decides the `count_mismatch` warning.
   fit the other layout better by 1 mm, or by 3 mm where it fits that by more than 2 mm: JPEG copies of a real scan show
   1.2 to 1.8 (#167). Prints that do not each show it are taken together (#180, U100): the layouts of the prints
   whose picture was found (one that fits neither layout within 5 is left out: a card the scan cuts) are summed, and
-  when more than half of the prints, at least two, are on average 1 mm nearer to another type of their shape, all
+  when a third of the prints, at least two, are on average 1 mm nearer to another type of their shape, all
   get that type; a print that does not show it by itself gets 0.7 at most and `film_type_uncertain`. One print alone
-  never decides this way. A single print between two layouts (within 0.5 mm) gives 0.7 at most and `film_type_uncertain`
+  never decides this way, but one that is nearer to the other layout gets 0.7 at most (U129: of six cards on a table two showed their picture;
+  it was more than half, and all six stayed Instax Squares, the two at 1.00). A single print between two layouts (within 0.5 mm) gives 0.7 at most and `film_type_uncertain`
   (#170). So does one whose picture was not measured while its outline fits two types; a single print that fills its
   file, or whose resolution was replaced, is checked the same way (#127, #131: a Polaroid 600 cut by the scan). A
   file that is one print, whose resolution was not known, also gives 0.7 at most when its picture is more than 5 %

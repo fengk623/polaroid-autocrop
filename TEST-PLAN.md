@@ -204,6 +204,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   corners within 10 px. `Detection.ManyCardsOnATableAreFoundWithoutThePerspectiveOption` reads `made-table-12-cards-2000` (before: no
   card) and wants all twelve at 0.80 within 6 px. All three are made from public prints that show no people.
   `Detection.PartsOfPicturesAndHintsPastTheScan` has the rules with made-up items.
+- Cards beside clear ones (U129, #115): `Detection.CardsBesideClearOnesAreFoundWithoutThePerspectiveOption` reads three photos of four or six
+  cards (`made-table-4-cards-wood-1200`: two were hints of 0.05; `made-table-6-cards-dark-1200`: all were Instax Squares, three at 1.00;
+  `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
+  resolution that fits them. Made from public prints that show no people.
+  `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
 - A margin added around a print (U125, #131): `Detection.AnEvenMarginEndsWhereThePaperBegins` makes paper two levels away from a
   margin of 245, with noise, and wants all four widths within 1 px, both answers when one side's paper has the margin's colour, and no
   margin on a file without one or with a ground that changes. `Detection.APrintInAnEvenMarginIsFoundWithoutIt` reads

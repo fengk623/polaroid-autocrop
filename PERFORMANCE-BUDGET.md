@@ -3125,5 +3125,25 @@ On the outlines of that photo, as the search gave them, 12 of the 13 prints beco
 samples) 5 differ, none for the worse: in a photo of 50 cards 38 types are right instead of 35, and in two photos an Instax Square is sure (0.80) that was marked for a look. With the option off 40 photos of
 tables are the same. 519 tests.
 
+### 3.63 Cards beside clear ones, perspective correction off (U129, #115, #145), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = U128, after = this unit. All rows with the option off, unless said.
+
+Two causes. When the picture of most cards on a table was not measured, the type of all stayed the one of the first guess: whole tables of Polaroid 600 were Instax Squares, some at 1.00.
+And the search at any angle was not run when some cards were clear and the others only hints. "Right" below is a Polaroid 600 with every corner within 2 % of the card's width.
+
+| Made-up table photos, cards turned by up to 9 degrees | Cards | Right before | Right after | Sure and wrong before | After |
+|---|---|---|---|---|---|
+| 48 photos of 4 to 12 cards, 1500 x 2000, six grounds, 19 real prints | 372 | 303 | 363 | 18 | 1 |
+| 72 photos of 4 or 6 cards, 900 x 1200, four public prints | 360 | 149 | 313 | 43 | 3 |
+
+(With the option on the first set had 366 right and 2 sure and wrong before this unit.) Most of the 47 cards still missed in the small photos keep about the right outline with the wrong type,
+at 0.55. The one sure and wrong card of the first set is 2.2 % off.
+
+Of 3704 other local files 63 differ: cards found that were hints or missing (also in cut scans without a tag), and wrong types that are right now or no longer sure. No outline got worse; one print
+that was hidden under its neighbour goes from 0.80 to 0.70. 560 cropped single prints are the same, and so are 551 photos
+with the option on.
+
+Time: one more search in files with a hint or a doubt. 21 of the files that differ, one at a time: median 1.40 s -> 2.17 s, longest 7.9 s -> 10.3 s. 520 tests.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

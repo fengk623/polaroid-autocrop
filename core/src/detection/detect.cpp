@@ -2954,11 +2954,13 @@ struct Together {
     const FilmType* type = nullptr;
     double own = 0, its = 0; // summed distance from the layout of the type found, and from this one's
     std::vector<std::pair<size_t, int>> prints; // item, quarter turns as this type
-    /// The prints are, on average, clearly nearer to this type's layout: at least two, and more than half
-    /// of the `typed` ones.
+    std::vector<size_t> nearer;                 // items that are nearer to this type's layout
+    /// The prints are, on average, clearly nearer to this type's layout: at least two, and a third of the
+    /// `typed` ones. (U129: it was more than half. Cards on a table: two whose picture was measured showed
+    /// a Polaroid 600, the three others said nothing, and all stayed Instax Squares, the two at 1.00.)
     bool clearlyThisType(size_t typed) const {
         const double n = static_cast<double>(prints.size());
-        return prints.size() >= 2 && 2 * prints.size() > typed && its <= kLayoutWithin * n &&
+        return prints.size() >= 2 && 3 * prints.size() >= typed && its <= kLayoutWithin * n &&
                own - its >= kLayoutClearly * n;
     }
     /// The same for the type they were found as.
@@ -2992,10 +2994,11 @@ std::vector<Together> layoutsTogether(const std::vector<DetectedItem>& items, co
                 continue;
             auto t = std::find_if(together.begin(), together.end(),
                                   [&](const Together& x) { return x.type == o.type; });
-            if (t == together.end()) t = together.insert(together.end(), Together{o.type, 0, 0, {}});
+            if (t == together.end()) t = together.insert(together.end(), Together{o.type, 0, 0, {}, {}});
             t->own += mine->off;
             t->its += o.off;
             t->prints.emplace_back(i, o.quarterTurns);
+            if (o.off < mine->off) t->nearer.push_back(i);
         }
     }
     return together;
@@ -3131,7 +3134,7 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
             }
             retyped[i] = std::move(other);
         }
-        if (2 * dpis.size() <= typed) return;
+        if (dpis.empty()) return; // (one right outline is enough for the resolution)
     }
     for (size_t i = 0; i < r.items.size(); ++i) {
         DetectedItem& it = r.items[i];
@@ -4113,10 +4116,124 @@ bool typeInDoubt(const DetectedItem& it) {
            it.outer.kind == ShapeKind::quad && !gives(it, "print_fills_scan") &&
            !gives(it, "touches_scan_edge");
 }
-/// U126 (#116): no print was found, or none that says more than that something is there.
-bool nothingClear(const std::vector<DetectedItem>& items) {
-    return std::all_of(items.begin(), items.end(),
-                       [](const DetectedItem& it) { return it.confidence < 0.5; });
+/// U129: a print whose picture is not where its film type has it. Without a trusted resolution the type may
+/// be wrong: every card of a table was found as an Instax Square, with no picture in its place.
+bool pictureOffItsPlace(const DetectedItem& it) {
+    return !it.filmTypeId.empty() && it.confidence < 0.6 && gives(it, "inner_asymmetric") &&
+           it.outer.kind == ShapeKind::quad && !gives(it, "print_fills_scan") &&
+           !gives(it, "touches_scan_edge");
+}
+/// The two sides of an outline (px): the shorter, the longer.
+std::array<double, 2> sidesOfOutline(const DetectedItem& it) {
+    const auto& q = it.outer.quad.p;
+    const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                 b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+    return {std::min(a, b), std::max(a, b)};
+}
+/// U129: one print alone does not decide the type of the others, but where one is nearer to another type of
+/// its shape no print is sure of this one, unless its own picture shows it: all have one resolution.
+void doubtTypesOneSpeaksAgainst(DetectionResult& r, const ImageInfo& info) {
+    const bool measured = std::any_of(r.warnings.begin(), r.warnings.end(), [](const std::string& w) {
+        return w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
+    });
+    // (the type of a hint says nothing)
+    const auto hasType = [](const DetectedItem& it) {
+        return !it.filmTypeId.empty() && it.confidence >= 0.5;
+    };
+    const auto first = std::find_if(r.items.begin(), r.items.end(), hasType);
+    if (!measured || r.items.size() < 2 || first == r.items.end()) return;
+    const std::string own = first->filmTypeId;
+    if (std::any_of(r.items.begin(), r.items.end(),
+                    [&](const DetectedItem& it) { return hasType(it) && it.filmTypeId != own; }))
+        return;
+    const FilmType* type = findFilmType(own);
+    if (!type) return;
+    const auto typed = static_cast<size_t>(std::count_if(r.items.begin(), r.items.end(), hasType));
+    for (const Together& t : layoutsTogether(r.items, *type, {info.width, info.height})) {
+        if (t.nearer.empty() || t.clearlyTheirOwn(typed)) continue;
+        for (size_t i = 0; i < r.items.size(); ++i) {
+            DetectedItem& it = r.items[i];
+            const bool showsItsType = std::any_of(t.prints.begin(), t.prints.end(),
+                                                  [&](const auto& print) { return print.first == i; }) &&
+                                      std::find(t.nearer.begin(), t.nearer.end(), i) == t.nearer.end();
+            if (it.filmTypeId != own || it.confidence <= 0.7 || showsItsType) continue;
+            it.confidence = 0.7;
+            if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+        }
+    }
+}
+/// Whether the outline of a print is all of its card, seen straight on.
+bool wholeCard(const DetectedItem& it) {
+    return !it.filmTypeId.empty() && it.confidence >= 0.5 && it.outer.kind == ShapeKind::quad &&
+           !gives(it, "perspective") && !gives(it, "touches_scan_edge") && !gives(it, "frame_cut_off") &&
+           !gives(it, "touching_split");
+}
+/// U129: the resolution (px/mm) on which the outlines of the whole prints of a file agree, each as a card of
+/// its film type: along the short sides and along the long ones. `but`: left out. Nothing for fewer than two
+/// prints, or when not two thirds of them are within 1.5 %.
+std::optional<std::array<double, 2>> scaleOfThePrints(const std::vector<DetectedItem>& items,
+                                                      const DetectedItem* but) {
+    std::array<std::vector<double>, 2> scales;
+    for (const DetectedItem& o : items) {
+        const FilmType* t = findFilmType(o.filmTypeId);
+        if (&o == but || !t || !wholeCard(o)) continue;
+        const auto px = sidesOfOutline(o);
+        scales[0].push_back(px[0] / std::min(t->widthMm, t->heightMm));
+        scales[1].push_back(px[1] / std::max(t->widthMm, t->heightMm));
+    }
+    if (scales[0].size() < 2) return std::nullopt;
+    std::array<double, 2> all{};
+    for (size_t k = 0; k < 2; ++k) {
+        all[k] = cv::median(scales[k]);
+        const auto near = std::count_if(scales[k].begin(), scales[k].end(),
+                                        [&](double x) { return std::abs(x / all[k] - 1.0) <= 0.015; });
+        if (3 * static_cast<size_t>(near) < 2 * scales[k].size()) return std::nullopt;
+    }
+    return all;
+}
+/// U129: whether the print `it` is 4 % or more off its card's size at the resolution on which the others
+/// agree. All prints of one file share it: a side of this one lies on its shadow or on something beside it,
+/// or it is of another type.
+bool offTheOthersSize(const DetectedItem& it, const std::vector<DetectedItem>& items) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    if (!t || !wholeCard(it)) return false;
+    const auto others = scaleOfThePrints(items, &it);
+    if (!others) return false;
+    const auto px = sidesOfOutline(it);
+    const double shorter = px[0] / std::min(t->widthMm, t->heightMm) / (*others)[0],
+                 longer = px[1] / std::max(t->widthMm, t->heightMm) / (*others)[1];
+    return std::max(std::abs(shorter - 1.0), std::abs(longer - 1.0)) >= 0.04;
+}
+/// Such a print is not sure.
+void doubtOddSizes(std::vector<DetectedItem>& items) {
+    std::vector<size_t> odd;
+    for (size_t i = 0; i < items.size(); ++i)
+        if (offTheOthersSize(items[i], items)) odd.push_back(i);
+    for (const size_t i : odd) {
+        items[i].confidence = std::min(items[i].confidence, 0.7);
+        if (!gives(items[i], "size_implausible")) items[i].reasons.emplace_back("size_implausible");
+    }
+}
+/// The prints were given their types anew: the resolution is the one their outlines then agree on.
+void measureAgain(DetectionResult& r, const ImageInfo& info) {
+    const auto measured = std::find_if(r.warnings.begin(), r.warnings.end(), [](const std::string& w) {
+        return w.rfind("dpi_untrusted", 0) == 0 || w.rfind("dpi_measured", 0) == 0;
+    });
+    const auto scale = scaleOfThePrints(r.items, nullptr);
+    if (measured == r.warnings.end() || !scale) return;
+    const double dpi = 0.5 * ((*scale)[0] + (*scale)[1]) * 25.4;
+    if (std::abs(dpi / r.dpiUsed - 1.0) < 0.005) return;
+    r.dpiUsed = dpi;
+    char buf[96];
+    if (measured->rfind("dpi_untrusted", 0) == 0)
+        std::snprintf(buf, sizeof buf, "dpi_untrusted: tagged %.0f, measured %.0f", info.dpiX, dpi);
+    else
+        std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", dpi);
+    *measured = buf;
+}
+/// U126 (#116), U129: a thing that says no more than that something is there.
+bool onlyAHint(const DetectedItem& it) {
+    return it.confidence < 0.5;
 }
 } // namespace
 
@@ -4124,13 +4241,35 @@ namespace detail {
 bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards) {
     // (not one at an angle: that correction was not asked for, and without that card's box its place would be
     // empty: a whole print split by guess, whose halves are the only hint of it)
+    // U129: beside sure prints a card has their resolution: its size is that of its own type or of one of
+    // theirs (which of two types of nearly the same shape they are is settled with all prints)
+    const std::vector<DetectedItem> clear = [&] {
+        std::vector<DetectedItem> sure = items;
+        std::erase_if(sure, [](const DetectedItem& it) { return it.confidence < 0.8 || !wholeCard(it); });
+        return sure;
+    }();
+    const auto asLarge = [&](const DetectedItem& c) {
+        const auto agrees = [&](const FilmType* t, const DetectedItem& o) {
+            const FilmType* its = findFilmType(o.filmTypeId);
+            const auto a = sidesOfOutline(c), b = sidesOfOutline(o);
+            const auto off = [](double x, double y) { return std::abs(x / y - 1.0) >= 0.04; };
+            return t && its &&
+                   !off(a[0] / std::min(t->widthMm, t->heightMm),
+                        b[0] / std::min(its->widthMm, its->heightMm)) &&
+                   !off(a[1] / std::max(t->widthMm, t->heightMm),
+                        b[1] / std::max(its->widthMm, its->heightMm));
+        };
+        return clear.empty() || std::any_of(clear.begin(), clear.end(), [&](const DetectedItem& o) {
+                   return agrees(findFilmType(c.filmTypeId), o) || agrees(findFilmType(o.filmTypeId), o);
+               });
+    };
     std::vector<const DetectedItem*> whole;
     for (const DetectedItem& c : cards)
         if (c.confidence >= 0.6 && !gives(c, "perspective") && !c.filmTypeId.empty() &&
             c.outer.kind == ShapeKind::quad && c.inner.kind == ShapeKind::quad &&
             !gives(c, "inner_prior_fallback") && !gives(c, "inner_circle_prior") &&
             !gives(c, "inner_asymmetric") && !gives(c, "refine_residual") &&
-            !holdsSeveralPrints(c, items, 0.3))
+            !holdsSeveralPrints(c, items, 0.3) && asLarge(c))
             whole.push_back(&c);
     const auto partOf = [&](const DetectedItem& it, const DetectedItem& card) {
         return mayBePartOfAPicture(it) && contains(card.inner, centroid(it.outer)) &&
@@ -4140,16 +4279,39 @@ bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<
     size_t settled = 0;
     for (DetectedItem& it : items)
         for (const DetectedItem* c : whole)
-            if (typeInDoubt(it) && c->confidence >= 0.8 && c->reasons.empty() &&
-                std::abs(area(c->outer) / area(it.outer) - 1.0) < 0.05 &&
-                norm(centroid(c->outer) - centroid(it.outer)) < 0.02 * std::sqrt(area(it.outer))) {
+            // (U129: where the picture is out of its place a side of the outline can be, too)
+            if ((typeInDoubt(it) || pictureOffItsPlace(it)) && c->confidence >= 0.8 && c->reasons.empty() &&
+                std::abs(area(c->outer) / area(it.outer) - 1.0) < (pictureOffItsPlace(it) ? 0.2 : 0.05) &&
+                norm(centroid(c->outer) - centroid(it.outer)) <
+                    (pictureOffItsPlace(it) ? 0.08 : 0.02) * std::sqrt(area(it.outer))) {
                 it = *c;
                 ++settled;
             }
+    // U129: a print that is not as large as the others: the card found there, when that one is
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (!offTheOthersSize(items[i], items)) continue;
+        for (const DetectedItem* c : whole) {
+            if (c->confidence < 0.8 || !contains(items[i].outer, centroid(c->outer)) ||
+                std::abs(area(c->outer) / area(items[i].outer) - 1.0) > 0.2)
+                continue;
+            // (its size counts, as a card of any type found here; which one is settled with the others')
+            std::vector<DetectedItem> with = items;
+            const bool aCard = std::any_of(items.begin(), items.end(), [&](const DetectedItem& o) {
+                with[i] = *c;
+                with[i].filmTypeId = o.filmTypeId;
+                return !o.filmTypeId.empty() && !offTheOthersSize(with[i], with);
+            });
+            if (!aCard) continue;
+            items[i] = *c;
+            ++settled;
+            break;
+        }
+    }
     const size_t before = items.size();
     // (a photo taken at an angle needs the perspective correction, also for a print that looks straight in
     // it)
-    const bool unclear = nothingClear(items) && std::none_of(cards.begin(), cards.end(), [](const auto& c) {
+    const bool unclear = (items.empty() || std::any_of(items.begin(), items.end(), onlyAHint)) &&
+                         std::none_of(cards.begin(), cards.end(), [](const auto& c) {
                              return c.confidence >= 0.5 && gives(c, "perspective");
                          });
     std::erase_if(items, [&](const DetectedItem& it) {
@@ -4294,10 +4456,12 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                 FK_TRY(detail::readPicturesAgain(src, labOf(seen), seen.scale, params, again, cancel));
             }
             takeMissingMargins(*r, again, src.info());
+            doubtTypesOneSpeaksAgainst(*r, src.info());
             if (!dpiTagTrusted(src.info()) &&
-                (nothingClear(r->items) ||
-                 std::any_of(r->items.begin(), r->items.end(), [](const DetectedItem& it) {
-                     return mayBePartOfAPicture(it) || typeInDoubt(it);
+                (r->items.empty() ||
+                 std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
+                     return onlyAHint(it) || mayBePartOfAPicture(it) || typeInDoubt(it) ||
+                            pictureOffItsPlace(it) || offTheOthersSize(it, r->items);
                  }))) {
                 auto cards = atAnyAngle(seen, ground);
                 if (!cards) return cards.error();
@@ -4306,8 +4470,9 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                 if (detail::replacePartsOfPictures(r->items, *cards)) {
                     const SizeI scan{src.info().width, src.info().height};
                     for (DetectedItem& it : r->items)
-                        detail::typeByLayout(it, scan);
+                        if (!it.filmTypeId.empty()) detail::typeByLayout(it, scan);
                     detail::oneTypeForOneSize(r->items, scan);
+                    measureAgain(*r, src.info());
                     orderReading(r->items);
                     countAgain(*r, params);
                 }
@@ -4420,6 +4585,8 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (!inside) return inside.error();
         if (*inside) r = std::move(**inside);
     }
+    // U129: (after every reading, so that this doubt does not decide which reading is taken)
+    if (r && !asked.tmpl && !asked.perspective) doubtOddSizes(r->items);
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
     if (r) r->secondsDetect = std::max(r->secondsDetect, elapsed(t0) - r->secondsRefine);
