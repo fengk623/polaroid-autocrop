@@ -3033,6 +3033,9 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
 /// Whether the print `t`, found at an angle, is a better reading than `it`, which the search for rectangles
 /// found in the same place: the surer one, or as sure with the same outline and its picture area found. The
 /// picture of a flat print can look like a tilted card: a part of a surer print is not one.
+bool gives(const DetectedItem& it, const char* reason) {
+    return std::find(it.reasons.begin(), it.reasons.end(), reason) != it.reasons.end();
+}
 bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it, bool tagged) {
     if (t.confidence > it.confidence) return true;
     // Without a resolution the search for rectangles tells card sizes of nearly the same shape apart by the
@@ -3051,9 +3054,6 @@ bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it, bool tagged) 
     return pictureFound && ratio > 0.93 && ratio < 1.07;
 }
 
-bool gives(const DetectedItem& it, const char* reason) {
-    return std::find(it.reasons.begin(), it.reasons.end(), reason) != it.reasons.end();
-}
 /// #141: what was found at an angle and cannot be a print beside what the search for rectangles found: an
 /// outline around several prints, the picture of a flat print, and, where the file's resolution is right for
 /// a sure print, a card of another size than its film type has.
@@ -3276,6 +3276,7 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {
         return contains(a.outer, centroid(b.outer)) || contains(b.outer, centroid(a.outer));
     };
+    detail::dropCardsLargerThanTheFlatPrint(tilted, r.items, {info.width, info.height});
     // A photo that shows one print clearly at an angle shows the others at that angle too: a rectangle is
     // then only an approximation, however sharp its edges are. (Not where the tilted one is much smaller:
     // that is the picture of a flat print.)
@@ -3342,6 +3343,27 @@ void replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
 namespace detail {
 void typesTogether(DetectionResult& r, const ImageInfo& info) {
     typeAllByLayout(r, info);
+}
+void dropCardsLargerThanTheFlatPrint(std::vector<DetectedItem>& atAnAngle,
+                                     const std::vector<DetectedItem>& flat, SizeI file) {
+    const auto atTheBorder = [&](const DetectedItem& it) {
+        const double margin = 0.006 * std::sqrt(area(it.outer));
+        const auto& p = it.outer.quad.p;
+        return std::any_of(p.begin(), p.end(), [&](Vec2 v) {
+            return v.x < margin || v.y < margin || v.x > static_cast<double>(file.w) - margin ||
+                   v.y > static_cast<double>(file.h) - margin;
+        });
+    };
+    std::erase_if(atAnAngle, [&](const DetectedItem& t) {
+        if (t.outer.kind != ShapeKind::quad || !atTheBorder(t)) return false;
+        return std::any_of(flat.begin(), flat.end(), [&](const DetectedItem& it) {
+            if (it.filmTypeId.empty() || it.confidence < 0.8 || !it.reasons.empty() ||
+                it.outer.kind != ShapeKind::quad || atTheBorder(it))
+                return false;
+            const double ratio = area(t.outer) / area(it.outer);
+            return ratio > 1.0 && ratio < 1.2 && contains(t.outer, centroid(it.outer));
+        });
+    });
 }
 /// #143: prints on one table are at about the same distance from the camera. What would be a print more than
 /// 2.5 times smaller than two or more sure ones is something else (a square of the tablecloth), and so is an
@@ -3799,7 +3821,12 @@ Result<DetectionResult> readTheGround(ImageSource& src, const Proxy& proxy, Dete
             !r->items.empty() && !leavesThingsOut(*r) && !picturesAlone &&
             std::none_of(r->items.begin(), r->items.end(), framesMayBeLost))
             return r;
-        if (!wholeFile && !leavesThingsOut(*r) && !r->items.empty() &&
+        // (U113: or gives one print in less than half of the file. Something stood out along the border, so
+        // the rest is not empty: four pale prints with the right half cut off were one of them at 0.80.)
+        const bool onePartOfTheFile =
+            r->items.size() == 1 && area(r->items[0].outer) < 0.5 * static_cast<double>(src.info().width) *
+                                                                  static_cast<double>(src.info().height);
+        if (!wholeFile && !onePartOfTheFile && !leavesThingsOut(*r) && !r->items.empty() &&
             std::all_of(r->items.begin(), r->items.end(),
                         [](const DetectedItem& it) { return it.confidence >= 0.6; }))
             return r;

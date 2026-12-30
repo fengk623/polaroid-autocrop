@@ -268,6 +268,10 @@ merged; it only decides the `count_mismatch` warning.
   its type takes the type whose picture has the size found (to 6 %).
 - **A file as one print needs a rectangle as picture** (#180, U112): when opposite sides of its picture differ by 3 % or
   more it is 0.7 at most, and it asks for the ground kept in reserve.
+- **One print in a part of the file** (#180, U113): when the ground was read wide because something stands out along the
+  border, and the reading gives a single print in less than half of the file, it asks for the ground kept in reserve.
+- **Ground beside a sure print** (#180, U113): what the search at an angle finds up to the file's border is left out where
+  the search for rectangles has a sure print without a mark inside the file that is up to 20 % smaller.
 - **Small JPEG copies** (#167, U111): on a calm ground the weak limit is at its lowest, and in a copy of a messenger's
   size the JPEG's marks around the prints lie above it. When such a file is read at its own pixels (proxy scale 1)
   and its finished result has no sure print, leaves something out, or holds a print below 0.8 or a picture without its

@@ -163,6 +163,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `mosaic-0001-right8-2000-tag205` with the option on and wants four Polaroid 600, two of them cut; made-up cards ask
   when the type changes. `Detection.AFileWhosePictureIsNoRectangleIsNoSurePrint` reads
   `synthetic-shape-no-rectangle-1000` (a dark shape on white, no print) and allows 0.7 at most.
+- One print beside others, and ground beside a print (U113, #180): `Detection.OnePrintInAPartOfTheFileAsksForTheOthers`
+  reads `mosaic-0001-right55-1000-q90` and wants both whole prints at 0.80 or more.
+  `Detection.TheGroundBesideASurePrintIsNoPartOfItsCard` reads `mosaic-0001-bottom115-1000-q90` with the option on and
+  wants the right print's upper edge where the reading without it has it; made-up cards ask when a card is left out.
 - Small JPEG copies without a resolution (U111, #167): `Detection.SmallJpegCopiesAreReadAgainWithAHigherWeakLimit`
   reads three made-up scans at 1080 and 1440 px, quality 75 (`synthetic-polaroid-round-blue-1080-notag`,
   `synthetic-instax-wide-three-1440-notag`, `synthetic-gold-four-1080-notag`) and wants the prints that were lost or

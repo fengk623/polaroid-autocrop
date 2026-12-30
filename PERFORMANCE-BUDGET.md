@@ -2721,5 +2721,31 @@ opposite sides that differ by 3.7 and 4.6 %. Largest difference in 95 real pictu
 in 497 made-up ones: 0.14 %, but for one round picture read as a Polaroid 600 (3.2 %). Above 3 % the result is 0.70 at
 most, and it asks for the narrow ground.
 
+### 3.48 One print beside others, ground beside a print (U113, #180), cloud Linux VM
+Machine as in §3.7, Release, measured on 2026-12-30. Before = 309afbf (U112), after = this unit.
+
+| 192 cuts of the public mosaic scan, 278 whole prints | Before | After |
+|---|---|---|
+| option off: right (type, box within 1.5 mm) / lost | 250 / 1 | 252 / 0 |
+| option on: right / box off | 270 / 8 | 275 / 3 |
+
+The boxes still off are 1.5 to 2.9 mm out, in 1000 px files.
+
+**One print in a part of the file.** With 55 mm cut off at the right, 1000 px, four pale prints were read as one of them
+at 0.80. The wide reading found no card; the search for a single card found one, and a sure print asked for nothing
+more. It covers 28 % of the file. The ground kept in reserve shows both whole prints at 1.00. The file takes 0.16 s instead
+of 0.10 s.
+
+**Ground beside a print.** With 105 to 125 mm cut off at the bottom and the option on, the box of the right print reached
+up to the file's border, 7 mm above the print. The search at an angle read card and ground as an Instax Square (0.80,
+type and all), which lowered every flat print to 0.75 and then took its place.
+
+All sets against 309afbf: 4 of 5003 files differ with the option off, 9 of 2688 with it on, all for the better or
+without a change of the prints. Beside the mosaic: a made-up scan whose Instax Square was a Polaroid 600 at 0.70 and
+240 dpi is right at 1.00 and 301 dpi, and one with two whole pale prints, of which one was found, gets the other at 0.75.
+
+**Time.** 45 real pictures one after the other: 25.0 and 23.2 s before, 24.4 and 22.6 s after. A file that asks is read up to
+three times more: the scan with the two pale prints takes 3.4 s instead of 0.5 s.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
