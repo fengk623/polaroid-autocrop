@@ -4277,6 +4277,47 @@ void tellOfPrintsAtAnAngle(DetectionResult& r, const std::vector<DetectedItem>& 
 bool onlyAHint(const DetectedItem& it) {
     return it.confidence < 0.5;
 }
+/// U136 (#144): the same with the perspective correction. A window, a sign or a tile in a picture can have
+/// the proportions of a card. Where the photo holds no other print and none of these is likely (0.6), things
+/// that each take less than 1.5 % of it are not returned. (Not even on an A3 scanner is a print that small.)
+void dropSmallThingsAlone(DetectionResult& r, const DetectParams& params, const ImageInfo& info) {
+    const double all = static_cast<double>(info.width) * static_cast<double>(info.height);
+    double covered = 0;
+    for (const DetectedItem& it : r.items) {
+        const double part = area(it.outer) / all;
+        covered += part;
+        if (it.confidence >= 0.6 || part >= 0.015) return;
+    }
+    if (r.items.empty() || covered >= 0.04) return;
+    r.items.clear();
+    countAgain(r, params);
+}
+/// U136 (#144): a photo that shows a print clearly at an angle was not made on a scanner's glass. What the
+/// search for upright cards makes of such prints, or of prints that run out of the photo, is no hint of a
+/// print but a wrong box: over several of them, across one, or around the part of a cut one. It is marked
+/// here and leaves with `dropMarkedHints` when the reading is chosen: which one is taken must not depend on
+/// it.
+constexpr const char* kWrongHint = "wrong_hint";
+void markHintsInAPhotoAtAnAngle(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards,
+                                const ImageInfo& info) {
+    std::vector<const DetectedItem*> turned;
+    for (const DetectedItem& c : cards)
+        if (c.confidence >= 0.6 && !c.filmTypeId.empty() && gives(c, "perspective")) turned.push_back(&c);
+    if (turned.empty()) return;
+    for (DetectedItem& it : items) {
+        if (!onlyAHint(it)) continue;
+        std::vector<DetectedItem> alone{it};
+        onlyCompletePictures(alone, info);
+        if (alone.empty() || std::any_of(turned.begin(), turned.end(), [&](const DetectedItem* c) {
+                return contains(c->outer, centroid(it.outer)) || contains(it.outer, centroid(c->outer));
+            }))
+            it.reasons.emplace_back(kWrongHint);
+    }
+}
+void dropMarkedHints(DetectionResult& r, const DetectParams& params) {
+    if (std::erase_if(r.items, [](const DetectedItem& it) { return gives(it, kWrongHint); }) > 0)
+        countAgain(r, params);
+}
 } // namespace
 
 namespace detail {
@@ -4523,6 +4564,7 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                     orderReading(r->items);
                     countAgain(*r, params);
                 }
+                markHintsInAPhotoAtAnAngle(r->items, *cards, src.info());
                 tellOfPrintsAtAnAngle(*r, *cards);
             }
             detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
@@ -4717,7 +4759,11 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (*inside) r = std::move(**inside);
     }
     // U129: (after every reading, so that this doubt does not decide which reading is taken)
-    if (r && !asked.tmpl && !asked.perspective) doubtOddSizes(r->items);
+    if (r && !asked.tmpl && !asked.perspective) {
+        dropMarkedHints(*r, asked);
+        doubtOddSizes(r->items);
+    }
+    if (r && !asked.tmpl && asked.perspective) dropSmallThingsAlone(*r, asked, src.info());
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
     if (r) r->secondsDetect = std::max(r->secondsDetect, elapsed(t0) - r->secondsRefine);

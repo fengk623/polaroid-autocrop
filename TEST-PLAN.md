@@ -212,6 +212,10 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - Prints at an angle with the option off (U135, #115): `Detection.PrintsAtAnAngleAreAnnouncedWithoutThePerspectiveOption` wants `prints_at_an_angle: 3` for a phone
   photo that returns no print (`phone-wood-3p-a-2k`), and nothing with the option on or for a card seen straight on.
   In the app, scenario `text`: `#115 prints at an angle are told with their number and the button that finds them`, in the language of the run, and `no_prints_found` is not shown beside it.
+- Wrong hints in photos (U136, #144): `Detection.APhotoOfPrintsAtAnAngleHasNoWrongHints` reads `phone-glass-1p-top22-1000` and `phone-wood-3p-a-top10-1000` (public phone photos, cut
+  at the top) and wants no box but the warning with the option off, and the one and three whole prints at 0.80 with it on.
+  `photo-cut-picture-2304` keeps its three prints of 0.70 with the option off: the hints go after the reading is chosen.
+  `Detection.ASmallThingInAPhotoWithoutAPrintIsNoCard` wants nothing for `photo-kitchen-no-print-1600`, a picture without its print and without people, in which a slip of paper was an Instax Wide of 0.55.
 - A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,
   equal, brighter; no margin, a lid with grain, blown-out white and half a file give none). `Detection.APrintAsBrightAsItsAddedMarginIsFound` reads three files
   made from public prints whose paper was made as bright as the margin (`margin-off-white-polaroid-600-1000`: an Instax Mini at 0.80 before; `-b`: nothing;
@@ -261,8 +265,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.HalfAPictureInAPhotoIsNoPrintWithoutThePerspectiveOption` reads `phone-bed-2p-close-1200` (the public
   photo of two cards on a white cloth) and wants the upper card and the lower card's picture where they were
   measured by hand, both Polaroid 600. `Detection.PartsOfPicturesAndHintsPastTheScan` asks the two rules with
-  made-up items (what counts as a half, what stays), and that no hint box of `synthetic-six-black-mini-200dpi` and
-  `photo-cut-picture-2304` reaches outside the file.
+  made-up items (what counts as a half, what stays), and that no hint box of `synthetic-six-black-mini-200dpi`
+  reaches outside the file.
 - A picture with a corner outside the photo (U107, #144):
   `Detection.ACardWhosePictureHasACornerOutsideThePhotoGetsNoBox` reads `phone-wood-3p-a-left10-1200` and
   `phone-wood-3p-b-left10-1200` (the public photos of three Polaroid 600 with the left 10 % cut away) with the

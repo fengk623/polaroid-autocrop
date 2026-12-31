@@ -240,7 +240,9 @@ whose picture's margins do not fit its film type (`inner_asymmetric`) is left ou
 picture's end is a line across the picture of a larger card that runs out of the photo, a pane of a window in
 it for example. So is a thing of no film type in which the search at an angle found no picture either and
 could only place one: the dark part of a cut card's picture where the paper cannot be told from the ground
-(U105). Where neither search reads anything but that thing, it stays at 0.30, as with the option off. A print seen straight on whose sides are more than
+(U105). Where neither search reads anything but that thing, it stays at 0.30, as with the option off. When all that is
+left are things below 0.6 that each take less than 1.5 % of the photo (together less than 4 %), they are left out: a
+window or a slip of paper in a picture (U136, #144). A print seen straight on whose sides are more than
 10 % off its film type's proportions gives 0.45 with `film_type_uncertain`: a sheet of paper with text (#166).
 
 **With the option off** (#183) the search at an angle is asked for one thing: in a file without a trusted resolution,
@@ -288,6 +290,7 @@ merged; it only decides the `count_mismatch` warning.
   type at 0.6 or more that were photographed at an angle, where no print of 0.5 or more was found. They are not returned, since that correction was not asked for.
   The search runs only where the first reading is unsure, so a photo without this warning can hold such prints, too.
   The app shows it above the "Correct perspective" button, which finds the prints, and then leaves out `no_prints_found`, whose text advises another background.
+  When it sees such a print, what the search for upright cards left below 0.5 is dropped if it overlaps that print or is a part at the border of the photo (U136, #144).
 - `possible_missed: N` counts objects that may be prints the detection left out:
   (a) components of the detection mask with 25–60 % of the smallest image area (Instax Mini 46 × 62 mm), centre
   outside every print — too large for dust, too small for any print (e.g. the visible part of a print whose frame

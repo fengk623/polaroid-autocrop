@@ -5537,8 +5537,9 @@ TEST(Detection, PartsOfPicturesAndHintsPastTheScan) {
     EXPECT_NEAR(turned.p[1].x, 300, 1e-9);
     EXPECT_NEAR(turned.p[3].x, 0, 1e-9);
     EXPECT_NEAR(turned.p[3].y, 920.625, 1e-9);
-    // and in the results: three hints of one of these files reached 4 to 66 px past the scan
-    for (const char* name : {"synthetic-six-black-mini-200dpi.jpg", "photo-cut-picture-2304.jpg"}) {
+    // and in the results (U136: the hints of photo-cut-picture-2304, which this read too, are no longer
+    // returned)
+    for (const char* name : {"synthetic-six-black-mini-200dpi.jpg"}) {
         auto src = openScan(std::filesystem::path(FK_REAL_DIR) / name);
         ASSERT_TRUE(src.ok());
         const double w = (*src)->info().width, h = (*src)->info().height;
@@ -5846,6 +5847,39 @@ TEST(Detection, PrintsAtAnAngleAreAnnouncedWithoutThePerspectiveOption) {
     EXPECT_TRUE(told(three, true).empty()); // they are returned
     // a photo taken straight from above, whose cards are taken from the same search
     EXPECT_TRUE(told("made-white-card-on-cloth-1500.jpg").empty());
+}
+
+// #144 (U136): what the search for upright cards makes of prints at an angle, or of the part of a cut one,
+// was returned as a hint of a print beside the warning that tells of them.
+TEST(Detection, APhotoOfPrintsAtAnAngleHasNoWrongHints) {
+    struct Case {
+        const char* file;
+        const char* told;
+        size_t whole; // found with the option on
+    };
+    // a whole print and the lower part of another one, whose corner was an Instax Mini of 0.24;
+    // three prints that were taken for one, as large as the photo
+    for (const Case& c : {Case{"phone-glass-1p-top22-1000.jpg", "prints_at_an_angle: 1", 1},
+                          Case{"phone-wood-3p-a-top10-1000.jpg", "prints_at_an_angle: 3", 3}}) {
+        SCOPED_TRACE(c.file);
+        const DetectionResult off = printsOfSample(c.file);
+        EXPECT_TRUE(off.items.empty());
+        EXPECT_EQ(std::count(off.warnings.begin(), off.warnings.end(), c.told), 1);
+        const DetectionResult on = printsOfSample(c.file, true);
+        EXPECT_EQ(on.items.size(), c.whole);
+        for (const DetectedItem& it : on.items)
+            EXPECT_GE(it.confidence, 0.8);
+    }
+    // Only the hints go: without them another reading of this file, with one print, would look better.
+    const DetectionResult upright = printsOfSample("photo-cut-picture-2304.jpg");
+    EXPECT_EQ(upright.items.size(), 3u);
+    for (const DetectedItem& it : upright.items)
+        EXPECT_GE(it.confidence, 0.7);
+}
+
+// #144 (U136): a slip of paper on a door has the proportions of a card. The photo holds no print.
+TEST(Detection, ASmallThingInAPhotoWithoutAPrintIsNoCard) {
+    EXPECT_TRUE(printsOfSample("photo-kitchen-no-print-1600.jpg", true).items.empty());
 }
 
 // #131 (U134): the pixels of a margin that an editor added all have one value; paper has a grain, also when

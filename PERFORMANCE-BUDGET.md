@@ -3244,5 +3244,28 @@ of the files were read again with the final version, all the same.
 Older files: 404 of 18 154 have a side of one value, all of them made by a program. 201 of these: 2 read differently, one better and one by 1 px. 580 others with a measurable margin (380 with the option off,
 200 with it on): one differs, by 1 px. An Instax Mini of 30 MP in a white margin of 30 %, option on: an Instax Square 14 mm too short at 0.80 before, right now.
 
+### 3.69 Wrong boxes in photos of prints at an angle or cut by the photo (#144, U136), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U135 (`79e88f3`), after = this commit. The six public phone photos with 10, 22 and 35 % cut off each side, at full size and at
+2000 px: 144 files with 104 whole prints and 96 whose picture is cut.
+
+| Files | Before | After |
+|---|---|---|
+| Option off: boxes below 0.5 | 49 | 31 |
+| Option off: boxes of 0.5 or more | 43 | 43 |
+| Option on: whole prints found | 104 of 104 | 104 of 104 |
+| Option on: prints with a cut picture that get a box | 4 of 96 | 4 of 96 |
+| Option on: boxes on no print | 2 | 1 |
+| 192 pictures without a print, option on: files with small boxes only (each below 1.5 % of the file) | 8 | 0 |
+
+Each of the 18 boxes that are gone in the first line had a corner at least 21 % of the card's size away from the nearest print's.
+
+Other files, against U135: 602 local files that held a box below 0.5 (option off): 43 lose such boxes (114, the highest 0.48). 195 made-up table photos and public phone photos: 64 lose
+such boxes with the option off (191, the highest 0.48), none changes with it on. 183 further photos with the option on: none changes. No box was added or moved in any of them. (The files with
+the option on were read before these things were moved behind the choice of the reading; the nine files that change with it on were read again.) `photo-cut-picture-2304` showed why they
+are taken out last: without its hints another reading of it, with one print instead of three, was chosen.
+
+Not covered: a single print cut by a third that fills the photo is read as one whole print with its picture only placed (five files, 0.32 to 0.60), and hints on prints that are
+cut but seen nearly straight on (0.13 to 0.23, option off): the search at any angle finds no print there that would speak against them.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
