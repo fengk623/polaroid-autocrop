@@ -3334,5 +3334,18 @@ Machine as in §3.7, measured on 2026-12-31. Before = U140 (`0d5ed03`), after = 
 2 to 4.5 mm cropped, 128 of them with a faint small card in the picture, gave a box over the file (204) or none (8) and no small one before the change. The rule rests on the numbers reported for that scan and
 on made-up items in the test. It must not cost real prints: 60 photos of one small print (59 found, 40 at 0.80 or more), 72 cut phone photos and 130 older files with the option on read the same as before.
 
+### 3.75 Photos of a table that were read as one print (#144, U142), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U141 (`f9e5c0a`), after = this commit, option off unless said otherwise.
+| Set | Before | After |
+|---|---|---|
+| 192 cuts of the six public phone photos (15 to 50 % off one side, 1200 px): the whole file as one print | 18 (0.32 to 0.70) | 0 |
+| 577 older files, 51 of them real cropped prints without a picture found | 4 whole files as one print in photos without any print | 0; no other file differs |
+| 161 real cropped prints that are nearest to the limit or have no picture found | | none differs |
+| option on: 158 older files (scans, crops, cuts of the phone photos) | 4 whole files as one print (0.32 to 0.60) | 0; no other file differs |
+| 72 crops of prints with a patterned frame | | 2 differ: boxes of a wrong type at 0.22 and 0.36 are gone |
+
+Share of the second most even side within 8 levels of its median: real prints 0.66 or more (430 files), photos 0.48 or less (18). A first version also asked this of every unsure print whose picture was found; it lost
+14 crops with a patterned frame and was dropped.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

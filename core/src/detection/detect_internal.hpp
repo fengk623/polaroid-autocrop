@@ -560,6 +560,11 @@ std::vector<EvenMargin> flatMargin(const Proxy& p);
 /// sides that both cut through something: a scan of several prints, cropped between them, not one print.
 bool hasAGapAcross(const Proxy& p);
 
+/// U142 (#144): whether two of the file's sides or more are of one colour each, as a print's paper is. A
+/// print cropped at one side, or at two, still has two such sides; a photo with a table around the prints has
+/// none.
+bool hasPaperAtItsSides(const Proxy& p);
+
 /// A part of a scan, read as a file of its own.
 class PartOfScan final : public ImageSource {
   public:

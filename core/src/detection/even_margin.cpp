@@ -327,48 +327,78 @@ std::vector<EvenMargin> flatMargin(const Proxy& p) {
     return out;
 }
 
-bool hasAGapAcross(const Proxy& p) {
-    // the file at 1000 px on its longer side: the scan's grain does not count
-    const int64_t cell = std::max<int64_t>(1, (std::max(p.width, p.height) + 999) / 1000), w = p.width / cell,
-                  h = p.height / cell, least = std::min(w, h);
-    if (least < 60) return false;
-    std::vector<Colour> small(static_cast<size_t>(w * h));
-    for (int64_t y = 0; y < h * cell; ++y)
-        for (int64_t x = 0; x < w * cell; ++x) {
-            const float* c = p.px(x, y);
-            Colour& to = small[static_cast<size_t>(y / cell * w + x / cell)];
-            for (size_t q = 0; q < 3; ++q)
-                to[q] += c[q] / static_cast<float>(cell * cell);
-        }
-    // How much of these rows (columns) is of one colour, within 14 levels of its median.
-    const auto even = [&](bool rows, int64_t begin, int64_t end) {
-        std::vector<const Colour*> px;
+namespace {
+/// The file at 1000 px on its longer side: the scan's grain does not count.
+struct SmallFile {
+    int64_t w = 0, h = 0;
+    std::vector<Colour> px;
+
+    explicit SmallFile(const Proxy& p) {
+        const int64_t cell = std::max<int64_t>(1, (std::max(p.width, p.height) + 999) / 1000);
+        w = p.width / cell;
+        h = p.height / cell;
+        px.resize(static_cast<size_t>(w * h));
+        for (int64_t y = 0; y < h * cell; ++y)
+            for (int64_t x = 0; x < w * cell; ++x) {
+                const float* c = p.px(x, y);
+                Colour& to = px[static_cast<size_t>(y / cell * w + x / cell)];
+                for (size_t q = 0; q < 3; ++q)
+                    to[q] += c[q] / static_cast<float>(cell * cell);
+            }
+    }
+    /// How much of the rows (columns) `begin` to `end`, without `off` pixels at both ends, is of one colour:
+    /// within `levels` of its median.
+    double even(bool rows, int64_t begin, int64_t end, float levels, int64_t off = 0) const {
+        std::vector<const Colour*> in;
         for (int64_t d = begin; d < end; ++d)
-            for (int64_t k = 0; k < (rows ? w : h); ++k)
-                px.push_back(&small[static_cast<size_t>(rows ? d * w + k : k * w + d)]);
+            for (int64_t k = off; k < (rows ? w : h) - off; ++k)
+                in.push_back(&px[static_cast<size_t>(rows ? d * w + k : k * w + d)]);
         Colour middle{};
-        std::vector<float> one(px.size());
+        std::vector<float> one(in.size());
         for (size_t q = 0; q < 3; ++q) {
-            std::transform(px.begin(), px.end(), one.begin(), [q](const Colour* c) { return (*c)[q]; });
+            std::transform(in.begin(), in.end(), one.begin(), [q](const Colour* c) { return (*c)[q]; });
             const auto mid = one.begin() + static_cast<std::ptrdiff_t>(one.size() / 2);
             std::nth_element(one.begin(), mid, one.end());
             middle[q] = *mid;
         }
-        const auto near = std::count_if(px.begin(), px.end(),
-                                        [&](const Colour* c) { return between(*c, middle) <= 14.0f / 255; });
-        return static_cast<double>(near) / static_cast<double>(px.size());
-    };
-    const int64_t side = std::max<int64_t>(3, least / 100), enough = std::max<int64_t>(3, least / 100);
+        const auto near = std::count_if(in.begin(), in.end(),
+                                        [&](const Colour* c) { return between(*c, middle) <= levels / 255; });
+        return static_cast<double>(near) / static_cast<double>(in.size());
+    }
+};
+} // namespace
+
+bool hasAGapAcross(const Proxy& p) {
+    const SmallFile f(p);
+    const int64_t least = std::min(f.w, f.h);
+    if (least < 60) return false;
+    const int64_t side = std::max<int64_t>(3, least / 100), enough = side;
     for (const bool rows : {true, false}) {
-        const int64_t depth = rows ? h : w;
-        if (even(rows, 1, 1 + side) >= 0.8 || even(rows, depth - 1 - side, depth - 1) >= 0.8) continue;
+        const int64_t depth = rows ? f.h : f.w;
+        if (f.even(rows, 1, 1 + side, 14) >= 0.8 || f.even(rows, depth - 1 - side, depth - 1, 14) >= 0.8)
+            continue;
         int64_t run = 0;
         for (int64_t d = depth / 10; d < depth - depth / 10; ++d) {
-            run = even(rows, d, d + 1) >= 0.92 ? run + 1 : 0;
+            run = f.even(rows, d, d + 1, 14) >= 0.92 ? run + 1 : 0;
             if (run >= enough) return true;
         }
     }
     return false;
+}
+
+bool hasPaperAtItsSides(const Proxy& p) {
+    const SmallFile f(p);
+    const int64_t least = std::min(f.w, f.h);
+    if (least < 60) return true;
+    // (every type's paper is at least 4 % wide; the file's very border may be another print's or a shade's)
+    const int64_t from = std::max<int64_t>(1, least * 6 / 1000), to = std::max<int64_t>(4, least * 3 / 100);
+    int sides = 0;
+    for (const bool rows : {true, false}) {
+        const int64_t depth = rows ? f.h : f.w;
+        sides += f.even(rows, from, to, 8, to) >= 0.57;
+        sides += f.even(rows, depth - to, depth - from, 8, to) >= 0.57;
+    }
+    return sides >= 2;
 }
 
 std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly) {

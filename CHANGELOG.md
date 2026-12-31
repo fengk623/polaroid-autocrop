@@ -4,6 +4,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- A photo that was cropped to about the shape of an instant print is no longer read as one print over the whole file
+  (#144). When it shows prints at an angle, the notice that offers the perspective correction is given instead.
 - With the perspective correction on, a small unsure box in the picture of a cropped print no longer takes the place of
   the print (#167).
 - A scan of several prints that was cropped between them is no longer taken for one large print (#144).

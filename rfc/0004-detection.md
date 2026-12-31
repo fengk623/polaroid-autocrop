@@ -95,6 +95,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    more, between two sides of which neither is of one colour (less than 80 %). That is a scan of several prints, cropped between them, and the print is left out (`hasAGapAcross`, #144).
    Since U141 the merge of both searches (perspective correction on) ends with one more look: when all that is left covers less than 4 % of the file and nothing reaches 0.8, a file that the search
    for upright cards took for one print is that print again, and otherwise the small things get 0.45 at most (`doubtWhatIsLeftAlone`, #167).
+   Since U142 a whole-file print that is unsure (no picture found, or below 0.8 with a doubted type) and whose resolution is not from the tag needs paper at the file's sides: on at least two sides, 57 % of the
+   strip from 0.6 to 3 % of the shorter side lies within 8 levels of its median (`hasPaperAtItsSides`, #144). Otherwise it is a photo of a table and leaves; with the option off the search at any angle is asked,
+   for the notice `prints_at_an_angle`.
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

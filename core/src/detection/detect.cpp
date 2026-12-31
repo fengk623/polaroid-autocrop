@@ -4328,16 +4328,32 @@ void measureAgain(DetectionResult& r, const ImageInfo& info) {
         std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", dpi);
     *measured = buf;
 }
+/// U142 (#144): a photo that was cropped to about a film type's proportions was read as one print of that
+/// type: up to 0.70 without a picture found in it. Where the resolution tag does not say so too, such a print
+/// needs paper at the file's sides.
+bool isAPhotoTakenForAPrint(const DetectionResult& r, const Proxy& proxy) {
+    if (r.items.size() != 1 || !gives(r.items[0], "print_fills_scan") ||
+        std::none_of(r.warnings.begin(), r.warnings.end(),
+                     [](const std::string& w) { return w.rfind("dpi_", 0) == 0; }))
+        return false;
+    // (a frame with a pattern has no such paper, either: there the picture that was found speaks for the
+    // print)
+    const bool pictureFound =
+        !gives(r.items[0], "inner_prior_fallback") && !gives(r.items[0], "inner_circle_prior");
+    if (pictureFound && !(gives(r.items[0], "film_type_uncertain") && r.items[0].confidence < 0.8))
+        return false;
+    return !detail::hasPaperAtItsSides(proxy);
+}
 /// U135 (#115): prints that were photographed at an angle are not returned without the perspective
 /// correction, but the file is told to hold them: `prints_at_an_angle: N`. (Only where no print was found in
-/// their place.)
-void tellOfPrintsAtAnAngle(DetectionResult& r, const std::vector<DetectedItem>& cards) {
+/// their place. A photo that is taken for one print, and leaves later, is not in anything's place.)
+void tellOfPrintsAtAnAngle(DetectionResult& r, const std::vector<DetectedItem>& cards, bool photo) {
     const auto n = std::count_if(cards.begin(), cards.end(), [&](const DetectedItem& c) {
         return c.confidence >= 0.6 && !c.filmTypeId.empty() && gives(c, "perspective") &&
-               std::none_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
-                   return it.confidence >= 0.5 &&
-                          (contains(c.outer, centroid(it.outer)) || contains(it.outer, centroid(c.outer)));
-               });
+               (photo || std::none_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
+                    return it.confidence >= 0.5 &&
+                           (contains(c.outer, centroid(it.outer)) || contains(it.outer, centroid(c.outer)));
+                }));
     });
     if (n > 0) r.warnings.push_back("prints_at_an_angle: " + std::to_string(n));
 }
@@ -4381,6 +4397,11 @@ void dropAFileOfCutPrints(DetectionResult& r, const Proxy& proxy, const ImageInf
     };
     if (std::none_of(r.items.begin(), r.items.end(), isTheFile) || !detail::hasAGapAcross(proxy)) return;
     std::erase_if(r.items, isTheFile);
+    countAgain(r, params);
+}
+void dropAPhotoTakenForAPrint(DetectionResult& r, const Proxy& proxy, const DetectParams& params) {
+    if (!isAPhotoTakenForAPrint(r, proxy)) return;
+    r.items.clear();
     countAgain(r, params);
 }
 } // namespace
@@ -4608,7 +4629,7 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             takeMissingMargins(*r, again, src.info());
             doubtTypesOneSpeaksAgainst(*r, src.info());
             if (!dpiTagTrusted(src.info()) &&
-                (r->items.empty() ||
+                (r->items.empty() || isAPhotoTakenForAPrint(*r, seen) ||
                  std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
                      return onlyAHint(it) || mayBePartOfAPicture(it) ||
                             (it.confidence < 0.8 && mayBeAWholePicture(it)) || typeInDoubt(it) ||
@@ -4629,7 +4650,7 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                     countAgain(*r, params);
                 }
                 markHintsInAPhotoAtAnAngle(r->items, *cards, src.info());
-                tellOfPrintsAtAnAngle(*r, *cards);
+                tellOfPrintsAtAnAngle(*r, *cards, isAPhotoTakenForAPrint(*r, seen));
             }
             detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
         }
@@ -4858,7 +4879,10 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (!inside) return inside.error();
         if (*inside) r = std::move(**inside);
     }
-    if (r && !asked.tmpl) dropAFileOfCutPrints(*r, proxy, src.info(), asked);
+    if (r && !asked.tmpl) {
+        dropAFileOfCutPrints(*r, proxy, src.info(), asked);
+        dropAPhotoTakenForAPrint(*r, proxy, asked);
+    }
     // U129: (after every reading, so that this doubt does not decide which reading is taken)
     if (r && !asked.tmpl && !asked.perspective) {
         dropMarkedHints(*r, asked);

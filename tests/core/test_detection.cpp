@@ -5966,6 +5966,26 @@ TEST(Detection, AScanCroppedBetweenItsPrintsIsNotOnePrint) {
     EXPECT_EQ(printsOfSample("mosaic-0001-print-bottom4-1000-q88.jpg").items.size(), 1u);
 }
 
+// #144 (U142): photos cropped to about a film type's proportions were read as one print: an Instax Square at
+// 0.70 (two prints on a bed, one of them cut) and at 0.52 (three on a table, all at an angle).
+TEST(Detection, APhotoOfATableIsNotOnePrint) {
+    for (const char* file : {"phone-bed-2p-close-bottom35-700.jpg", "phone-bed-2p-close-bottom35-700-q80.jpg",
+                             "phone-wood-3p-a-bottom15-800.jpg"})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(file) + (perspective ? " with perspective correction" : ""));
+            for (const DetectedItem& it : printsOfSample(file, perspective).items) {
+                const auto box = boundsOf(it.outer);
+                EXPECT_LT((box.x1 - box.x0) * (box.y1 - box.y0), 0.6 * 700 * 600) << it.filmTypeId;
+            }
+        }
+    // The search at any angle is asked about such a photo, too, and the notice says what it saw.
+    const auto table = printsOfSample("phone-wood-3p-a-bottom15-800.jpg");
+    EXPECT_TRUE(std::any_of(table.warnings.begin(), table.warnings.end(),
+                            [](const std::string& w) { return w.rfind("prints_at_an_angle", 0) == 0; }));
+    // prints without a clear picture whose paper is at three sides, or at all four, stay
+    EXPECT_EQ(printsOfSample("cropped-polaroid-600-top6-600.jpg").items.size(), 1u);
+}
+
 // #131 (U139): paper one to four levels off the off-white margin around it. The greatest step was the
 // picture's side (an Instax Mini, 1 to 3 mm off) or lay where a pale rim of the paper ends (1 mm off).
 TEST(Detection, PaperAsPaleAsItsMarginBeginsAtItsOwnSide) {
