@@ -550,6 +550,10 @@ std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly = false);
 /// U139: a second answer where the first took a strong step for the picture's side (it may be a dark card's).
 std::vector<EvenMargin> flatMargin(const Proxy& p);
 
+/// U140 (#144): whether a gap runs through the file from one side to the other, 1 % wide or more, between two
+/// sides that both cut through something: a scan of several prints, cropped between them, not one print.
+bool hasAGapAcross(const Proxy& p);
+
 /// A part of a scan, read as a file of its own.
 class PartOfScan final : public ImageSource {
   public:

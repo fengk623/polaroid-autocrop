@@ -4353,6 +4353,18 @@ void dropMarkedHints(DetectionResult& r, const DetectParams& params) {
     if (std::erase_if(r.items, [](const DetectedItem& it) { return gives(it, kWrongHint); }) > 0)
         countAgain(r, params);
 }
+/// U140 (#144): a scan of several prints, cropped between them, has about the shape of one, with the gap in
+/// its "picture". An unsure print that is the whole file is left out then.
+void dropAFileOfCutPrints(DetectionResult& r, const Proxy& proxy, const ImageInfo& info,
+                          const DetectParams& params) {
+    const double all = static_cast<double>(info.width) * static_cast<double>(info.height);
+    const auto isTheFile = [&](const DetectedItem& it) {
+        return it.confidence < 0.6 && !it.filmTypeId.empty() && area(it.outer) > 0.8 * all;
+    };
+    if (std::none_of(r.items.begin(), r.items.end(), isTheFile) || !detail::hasAGapAcross(proxy)) return;
+    std::erase_if(r.items, isTheFile);
+    countAgain(r, params);
+}
 } // namespace
 
 namespace detail {
@@ -4828,6 +4840,7 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         if (!inside) return inside.error();
         if (*inside) r = std::move(**inside);
     }
+    if (r && !asked.tmpl) dropAFileOfCutPrints(*r, proxy, src.info(), asked);
     // U129: (after every reading, so that this doubt does not decide which reading is taken)
     if (r && !asked.tmpl && !asked.perspective) {
         dropMarkedHints(*r, asked);

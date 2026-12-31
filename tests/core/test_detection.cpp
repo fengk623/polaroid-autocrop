@@ -5951,6 +5951,21 @@ TEST(Detection, APrintAsBrightAsItsAddedMarginIsFound) {
     EXPECT_TRUE(boundsOf(thin.items[0].outer).x1 < 802 || thin.items[0].confidence <= 0.7);
 }
 
+// #144 (U140): a scan of four prints, cropped between them. The file was an Instax Mini at 0.48 and a
+// Polaroid 600 at 0.55, with the gap between the prints in its "picture".
+TEST(Detection, AScanCroppedBetweenItsPrintsIsNotOnePrint) {
+    for (const char* file : {"cut-between-four-prints-1000.jpg", "mosaic-0001-between-1000.jpg"})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(file) + (perspective ? " with perspective correction" : ""));
+            for (const DetectedItem& it : printsOfSample(file, perspective).items) {
+                const auto box = boundsOf(it.outer);
+                EXPECT_LT((box.x1 - box.x0) * (box.y1 - box.y0), 0.5 * 1000 * 600) << it.filmTypeId;
+            }
+        }
+    // one print, cropped at the bottom, stays
+    EXPECT_EQ(printsOfSample("mosaic-0001-print-bottom4-1000-q88.jpg").items.size(), 1u);
+}
+
 // #131 (U139): paper one to four levels off the off-white margin around it. The greatest step was the
 // picture's side (an Instax Mini, 1 to 3 mm off) or lay where a pale rim of the paper ends (1 mm off).
 TEST(Detection, PaperAsPaleAsItsMarginBeginsAtItsOwnSide) {

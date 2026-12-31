@@ -4,6 +4,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- A scan of several prints that was cropped between them is no longer taken for one large print (#144).
 - Prints with an added off-white margin that is nearly as bright as their paper: the box ends at the paper's side; it
   was 1 to 3 mm off where the picture or a darker middle of the paper lies near that side (#131).
 - Photos of prints taken at an angle: boxes that were drawn over several prints, across one, or around a part of a

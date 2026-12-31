@@ -3317,5 +3317,17 @@ What is sure and not right has the right type and is at most 2.2 mm off. Most of
 Older files: 201 with a side of one value: 7 read differently, by 1 to 4 px (one box from 819 to 793 px, unsure at 0.52 before and after). 360 with margins of six colours: right at 0.80 328 -> 332. 60 of the Instax Mini in light margins:
 3 were 1 mm off or more, none is now; 9 instead of none are 0.5 to 1 mm off.
 
+### 3.73 Scans cropped between their prints (#144, U140), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U139 (`4f8459d`), after = this commit. The public mosaic scan of four prints and three made-up scans of the four public Polaroid 600 (white and black ground),
+cropped to 40 to 60 % of their height, width or both, around the gaps: 180 files of up to 2000 px, no tag. No print is whole in any of them.
+
+| | Before | After |
+|---|---|---|
+| files taken for one print (box over 80 % of the file), option on and off alike | 58 | 0 |
+| of these at 0.50 or more | 22 | 0 |
+
+Such a gap is in none of 900 cropped single prints and in 8 of 1100 other files (6 pictures without their print, 2 made-up tables), none of which shows a whole print over the file. 220 older files read again
+(160 crops with the option off, 60 files with it on): all the same. The test runs only for a file with an unsure print over most of it.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

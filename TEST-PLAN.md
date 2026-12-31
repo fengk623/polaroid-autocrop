@@ -221,6 +221,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a public print, cropped at the top: the file is the print, below 0.5; it was the small card at 0.55) and `made-one-small-print-2000` (one public print on 1.2 % of a photo: found, below 0.5).
   `Detection.ThePictureOfAnInstaxWideGivesWayToItsCard` has the merge of both searches with made-up items.
 - Small copies (U138, #127): `Detection.ASmallCopyWithADoubtedPictureHasAnUncertainType` reads `made-instax-square-cropped-320` (a made-up card with a public picture, cropped on all sides): the right type, or `film_type_uncertain`.
+- A scan cropped between its prints (U140, #144): `Detection.AScanCroppedBetweenItsPrintsIsNotOnePrint` reads `cut-between-four-prints-1000` (made from four public prints) and `mosaic-0001-between-1000`,
+  option off and on: no box over most of the file (0.48 and 0.55 before); a single print cropped at the bottom stays.
 - Pale paper in such a margin (U139, #131): `Detection.PaperAsPaleAsItsMarginBeginsAtItsOwnSide` reads five files made from public prints without people (`margin-off-white-instax-mini-500`, `-1000`, `-1000-b`:
   paper 1 to 4 levels off the margin, 1.5 to 2.7 mm off before; `margin-off-white-polaroid-600-1300-rim`, `-500-rim`: a pale rim, 1.1 and 1.3 mm off): right type, 0.80, every side within 0.5 mm.
 - A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,

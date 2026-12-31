@@ -91,6 +91,8 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    not count, which gives a second answer where it matters (a dark card looks alike). A side without a row of one value has a margin only when one of its first 12 rows is within half a level of the margin
    and the outermost two within two, or when the margin is as wide as on another side. A whole file whose inside gives no print keeps its type and picture and gets the margin's ends as
    its outline, at 0.70, when these have its type's proportions within 3 %. When it gives no print, a print that is the whole file gets 0.70 at most (`low_frame_contrast`). Beside a sure print, things below 0.3 are no obstacle.
+   Since U140 a file with an unsure print (below 0.6) over more than 80 % of it is searched for a gap: rows or columns of one colour (92 % within 14 levels) from side to side, 1 % wide or
+   more, between two sides of which neither is of one colour (less than 80 %). That is a scan of several prints, cropped between them, and the print is left out (`hasAGapAcross`, #144).
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))
