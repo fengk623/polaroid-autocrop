@@ -445,6 +445,11 @@ void dropFarTooSmall(std::vector<DetectedItem>& items);
 /// the film type, `inner_prior_fallback`).
 std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngle);
 
+/// Puts the cards of the search at any angle in the place of the prints they overlap, each when it is the
+/// better reading of all of them; `tagged`: the file's resolution is trusted. U137 (#167): a print that is
+/// the very picture of such a card gives way, however sure it is.
+void takeCardsAtAnAngle(std::vector<DetectedItem>& items, std::vector<DetectedItem>&& cards, bool tagged);
+
 /// U105 (#144): takes out the things of no film type that lie where the search at an angle found no picture
 /// either (`noPicture`, from readWithoutAPicture): a part of something, as the dark half of the picture of
 /// a card that runs out of the photo. Kept: a file read as one thing, a picture seen without its frame

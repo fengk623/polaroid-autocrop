@@ -5879,7 +5879,11 @@ TEST(Detection, APhotoOfPrintsAtAnAngleHasNoWrongHints) {
 
 // #144 (U136): a slip of paper on a door has the proportions of a card. The photo holds no print.
 TEST(Detection, ASmallThingInAPhotoWithoutAPrintIsNoCard) {
-    EXPECT_TRUE(printsOfSample("photo-kitchen-no-print-1600.jpg", true).items.empty());
+    // (the file as one print, 0.32, as without the correction: it could be cropped to its picture)
+    for (const DetectedItem& it : printsOfSample("photo-kitchen-no-print-1600.jpg", true).items) {
+        EXPECT_GT(area(it.outer), 0.5 * 1600 * 1326);
+        EXPECT_LT(it.confidence, 0.5);
+    }
 }
 
 // #131 (U134): the pixels of a margin that an editor added all have one value; paper has a grain, also when
@@ -6036,6 +6040,64 @@ TEST(Detection, AnInstaxWideIsFoundAroundItsPicture) {
         EXPECT_NEAR(box.x1, 1050.0, 6.0);
         EXPECT_NEAR(box.y1, 768.0, 6.0);
     }
+}
+
+// #167 (U137): the same with the perspective correction. What the search for upright cards took for an Instax
+// Mini gives way to the Instax Wide around it, which the search at any angle has read with its picture.
+TEST(Detection, ThePictureOfAnInstaxWideGivesWayToItsCard) {
+    const auto box = [](double x0, double y0, double x1, double y1) {
+        return Shape::fromQuad(Quad{{Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}}});
+    };
+    const auto item = [&](const char* type, double confidence, Shape outer, Shape inner,
+                          std::vector<std::string> reasons = {}) {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.outer = std::move(outer);
+        it.inner = std::move(inner);
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    // 108 x 86 mm and 99 x 62 mm at 8 px/mm
+    const Shape card = box(100, 100, 964, 788), picture = box(136, 156, 928, 652);
+    const auto taken = [&](DetectedItem flat, DetectedItem wide, bool tagged = false) {
+        std::vector<DetectedItem> items{std::move(flat)}, cards{std::move(wide)};
+        detail::takeCardsAtAnAngle(items, std::move(cards), tagged);
+        EXPECT_EQ(items.size(), 1u);
+        return items[0].filmTypeId == "instax_wide";
+    };
+    const DetectedItem mini =
+        item("instax_mini", 0.72, picture, box(200, 200, 800, 600), {"inner_prior_fallback"});
+    EXPECT_TRUE(taken(mini, item("instax_wide", 0.6, card, picture)));
+    // not without the evidence: a card whose own picture was only placed, or a print with a picture of its
+    // own
+    EXPECT_FALSE(taken(mini, item("instax_wide", 0.6, card, picture, {"inner_prior_fallback"})));
+    EXPECT_FALSE(taken(item("instax_mini", 0.72, picture, box(200, 200, 800, 600)),
+                       item("instax_wide", 0.6, card, picture)));
+    // an outline that ends at two sides of the picture: equally sure, but only the card shows its picture
+    const DetectedItem part =
+        item("instax_mini", 0.8, box(100, 100, 928, 652), box(136, 156, 760, 590), {"inner_prior_fallback"});
+    EXPECT_TRUE(taken(part, item("instax_wide", 0.8, card, picture)));
+    EXPECT_FALSE(taken(part, item("instax_wide", 0.8, card, picture), true));
+    EXPECT_FALSE(taken(part, item("instax_wide", 0.7, card, picture)));
+}
+
+// #167 (U137): with the perspective correction, a small card read at 0.55 in the picture of a cropped print
+// is not the reading of the file, which the search for upright cards takes for one print. A small print that
+// lies alone in a wide photo is read just like that; it stays, as a hint.
+TEST(Detection, AnUnsureSmallCardAloneIsAHintWithThePerspectiveOption) {
+    const auto cropped = printsOfSample("cropped-polaroid-600-small-card-1646.jpg", true);
+    ASSERT_EQ(cropped.items.size(), 1u);
+    EXPECT_GT(area(cropped.items[0].outer), 0.9 * 1646 * 1869);
+    EXPECT_LT(cropped.items[0].confidence, 0.5);
+
+    const auto wide = printsOfSample("made-one-small-print-2000.jpg", true);
+    ASSERT_EQ(wide.items.size(), 1u);
+    EXPECT_EQ(wide.items[0].filmTypeId, "polaroid_600");
+    EXPECT_LT(wide.items[0].confidence, 0.5);
+    const Vec2 middle = centroid(wide.items[0].outer);
+    EXPECT_NEAR(middle.x, 647.5, 4.0);
+    EXPECT_NEAR(middle.y, 560.0, 4.0);
 }
 
 // U126: twelve white cards on a table, turned by up to 9 degrees: the first reading runs their shadows and

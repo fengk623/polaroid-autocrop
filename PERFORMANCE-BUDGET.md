@@ -3255,7 +3255,6 @@ Machine as in §3.7, measured on 2026-12-31. Before = U135 (`79e88f3`), after = 
 | Option on: whole prints found | 104 of 104 | 104 of 104 |
 | Option on: prints with a cut picture that get a box | 4 of 96 | 4 of 96 |
 | Option on: boxes on no print | 2 | 1 |
-| 192 pictures without a print, option on: files with small boxes only (each below 1.5 % of the file) | 8 | 0 |
 
 Each of the 18 boxes that are gone in the first line had a corner at least 21 % of the card's size away from the nearest print's.
 
@@ -3266,6 +3265,27 @@ are taken out last: without its hints another reading of it, with one print inst
 
 Not covered: a single print cut by a third that fills the photo is read as one whole print with its picture only placed (five files, 0.32 to 0.60), and hints on prints that are
 cut but seen nearly straight on (0.13 to 0.23, option off): the search at any angle finds no print there that would speak against them.
+
+### 3.70 Cropped prints with the perspective correction on (#167, U137), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31, option on. Before = U135 (`79e88f3`) or U136 (`67de417`), after = this commit.
+
+| Files | U135 | U136 | After |
+|---|---|---|---|
+| 60 made-up photos of one small print (1.2 to 5 % of the photo): found | 59 | 54 | 59 |
+| of these at 0.80 or more | 40 | 40 | 40 |
+| 96 crops of four public Polaroid 600, two thirds with a small card pasted into the picture: | | | |
+| only a small box, 0.50 to 0.79 | | 6 | 0 |
+| only a small box, below 0.50 | | 8 | 22 |
+| only a small box, 0.80 or more | | 19 | 19 |
+| the whole file as the print, any type | | 30 | 36 |
+| no box | | 33 | 19 |
+| 560 made-up Instax Wide on uneven ground: right at 0.80 | | 546 | 547 |
+| the same: wrong at 0.80 | | 9 | 8 |
+
+The 19 are pasted cards with their own picture and even margins, as a real small print has them. U136's rule for things below 1.5 % of a photo (§3.69) lost five of the 60 small prints and is gone; of the 192
+pictures without a print, four have such a box at 0.45 now, and three are read as one print below 0.5, as with the option off.
+
+195 table and phone photos and 183 other photos with prints: none reads differently. With the option off 195 table and phone photos read as with U136.
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -3154,6 +3154,35 @@ void typeAllByLayout(DetectionResult& r, const ImageInfo& info) {
 bool gives(const DetectedItem& it, const char* reason) {
     return std::find(it.reasons.begin(), it.reasons.end(), reason) != it.reasons.end();
 }
+/// The two sides of an outline (px): the shorter, the longer.
+std::array<double, 2> sidesOfOutline(const DetectedItem& it) {
+    const auto& q = it.outer.quad.p;
+    const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
+                 b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
+    return {std::min(a, b), std::max(a, b)};
+}
+/// U133 (#167): a print without a picture in it that has the shape of another type's picture. The picture of
+/// an Instax Wide (99 x 62 mm) has the shape of a whole Instax Mini (86 x 54 mm).
+bool mayBeAWholePicture(const DetectedItem& it) {
+    const FilmType* own = findFilmType(it.filmTypeId);
+    if (!own || !gives(it, "inner_prior_fallback") || it.outer.kind != ShapeKind::quad ||
+        gives(it, "touches_scan_edge") || gives(it, "print_fills_scan"))
+        return false;
+    const auto side = sidesOfOutline(it);
+    const auto& all = builtinFilmTypes();
+    return std::any_of(all.begin(), all.end(), [&](const FilmType& t) {
+        if (t.id == own->id || t.innerShape != ShapeKind::quad) return false;
+        const double shape =
+            std::max(t.imageWidthMm, t.imageHeightMm) / std::min(t.imageWidthMm, t.imageHeightMm);
+        return std::abs(side[1] / side[0] / shape - 1.0) < 0.03;
+    });
+}
+/// U133, U137: whether an unsure print is the picture of this card, whatever its confidence.
+bool isTheVeryPictureOf(const DetectedItem& it, const DetectedItem& card) {
+    return card.inner.kind == ShapeKind::quad && mayBeAWholePicture(it) &&
+           std::abs(area(it.outer) / area(card.inner) - 1.0) < 0.06 &&
+           norm(centroid(it.outer) - centroid(card.inner)) < 0.02 * std::sqrt(area(it.outer));
+}
 bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it, bool tagged) {
     if (t.confidence > it.confidence) return true;
     // Without a resolution the search for rectangles tells card sizes of nearly the same shape apart by the
@@ -3162,6 +3191,12 @@ bool tiltedIsBetter(const DetectedItem& t, const DetectedItem& it, bool tagged) 
         const double same = area(t.outer) / area(it.outer);
         if (same > 0.93 && same < 1.07) return true;
     }
+    // U137 (#167): of two readings that are equally sure, one without its picture and the other, larger one
+    // with it and without any doubt: the first ends at the picture of an Instax Wide, whose shape is that of
+    // a whole Instax Mini.
+    if (!tagged && t.confidence >= it.confidence && t.reasons.empty() && gives(it, "inner_prior_fallback") &&
+        area(t.outer) > area(it.outer) && contains(t.outer, centroid(it.outer)))
+        return true;
     if (t.confidence < it.confidence ||
         std::find(t.reasons.begin(), t.reasons.end(), "perspective") == t.reasons.end())
         return false;
@@ -3384,6 +3419,42 @@ void countAgain(DetectionResult& r, const DetectParams& params) {
     if (n == 0) w.emplace_back("no_prints_found"); // #154
 }
 
+/// U133 (#167): a card seen at any angle is no reading of a file when it is less than 4 % of it and nothing
+/// else was found there with some confidence: a cropped Instax Square in which only the picture's edges are
+/// left became something small in its picture with the shape of an Instax Mini. (One Mini is 7 % of an A4
+/// scan.)
+void dropASmallCardAlone(std::vector<DetectedItem>& cards, const std::vector<DetectedItem>& items,
+                         const ImageInfo& info) {
+    if (std::any_of(items.begin(), items.end(), [](const DetectedItem& it) { return it.confidence >= 0.5; }))
+        return;
+    double covered = 0;
+    for (const DetectedItem& c : cards)
+        if (c.confidence >= 0.6 && !c.filmTypeId.empty()) covered += area(c.outer);
+    if (covered < 0.04 * static_cast<double>(info.width) * static_cast<double>(info.height)) cards.clear();
+}
+/// U137 (#167): the same with the perspective correction, for cards of which none is sure. Where the search
+/// for upright cards takes the file for one print, unsure as well, that is the reading: a small thing in the
+/// picture of a cropped print says nothing against it. Otherwise they can be small prints in a wide photo as
+/// well as things in a picture, and stay as hints.
+void doubtSmallCardsAlone(std::vector<DetectedItem>& cards, const std::vector<DetectedItem>& items,
+                          const ImageInfo& info) {
+    const double all = static_cast<double>(info.width) * static_cast<double>(info.height);
+    double covered = 0;
+    for (const DetectedItem& c : cards) {
+        if (c.confidence >= 0.8) return;
+        covered += area(c.outer);
+    }
+    if (covered >= 0.04 * all ||
+        std::any_of(items.begin(), items.end(), [](const DetectedItem& it) { return it.confidence >= 0.5; }))
+        return;
+    if (std::any_of(items.begin(), items.end(),
+                    [&](const DetectedItem& it) { return gives(it, "print_fills_scan"); })) {
+        cards.clear();
+        return;
+    }
+    for (DetectedItem& c : cards)
+        c.confidence = std::min(c.confidence, 0.45);
+}
 /// The prints found at an angle take the place of whatever the search for rectangles made of them.
 /// Returns whether the scale of the photo is known.
 bool replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, const DetectParams& params,
@@ -3424,16 +3495,7 @@ bool replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     std::erase_if(tilted, [&](const DetectedItem& t) {
         return contradicted(t, r, scaleKnown, {info.width, info.height});
     });
-    for (auto& t : tilted) {
-        if (std::any_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
-                return overlap(t, it) && !tiltedIsBetter(t, it, dpiTagTrusted(info));
-            }))
-            continue;
-        r.items.erase(std::remove_if(r.items.begin(), r.items.end(),
-                                     [&](const DetectedItem& it) { return overlap(t, it); }),
-                      r.items.end());
-        r.items.push_back(std::move(t));
-    }
+    detail::takeCardsAtAnAngle(r.items, std::move(tilted), dpiTagTrusted(info));
     detail::dropThingsWithoutAPicture(r.items, noPicture);
     if (!scaleKnown) {
         for (auto& it : r.items)
@@ -3525,6 +3587,22 @@ std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngl
     for (const DetectedItem& t : atAnAngle)
         if (gives(t, "inner_prior_fallback")) out.push_back(t.outer);
     return out;
+}
+void takeCardsAtAnAngle(std::vector<DetectedItem>& items, std::vector<DetectedItem>&& cards, bool tagged) {
+    const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {
+        return contains(a.outer, centroid(b.outer)) || contains(b.outer, centroid(a.outer));
+    };
+    for (DetectedItem& t : cards) {
+        const bool itsPicture = t.confidence >= 0.6 && !gives(t, "inner_prior_fallback") &&
+                                !gives(t, "inner_asymmetric") && !gives(t, "refine_residual");
+        if (std::any_of(items.begin(), items.end(), [&](const DetectedItem& it) {
+                return overlap(t, it) && !tiltedIsBetter(t, it, tagged) &&
+                       !(itsPicture && isTheVeryPictureOf(it, t));
+            }))
+            continue;
+        std::erase_if(items, [&](const DetectedItem& it) { return overlap(t, it); });
+        items.push_back(std::move(t));
+    }
 }
 void dropThingsWithoutAPicture(std::vector<DetectedItem>& items, const std::vector<Shape>& noPicture) {
     std::erase_if(items, [&](const DetectedItem& it) {
@@ -4123,29 +4201,6 @@ bool pictureOffItsPlace(const DetectedItem& it) {
            it.outer.kind == ShapeKind::quad && !gives(it, "print_fills_scan") &&
            !gives(it, "touches_scan_edge");
 }
-/// The two sides of an outline (px): the shorter, the longer.
-std::array<double, 2> sidesOfOutline(const DetectedItem& it) {
-    const auto& q = it.outer.quad.p;
-    const double a = 0.5 * (norm(q[1] - q[0]) + norm(q[2] - q[3])),
-                 b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
-    return {std::min(a, b), std::max(a, b)};
-}
-/// U133 (#167): a print without a picture in it that has the shape of another type's picture. The picture of
-/// an Instax Wide (99 x 62 mm) has the shape of a whole Instax Mini (86 x 54 mm).
-bool mayBeAWholePicture(const DetectedItem& it) {
-    const FilmType* own = findFilmType(it.filmTypeId);
-    if (!own || it.confidence >= 0.8 || !gives(it, "inner_prior_fallback") ||
-        it.outer.kind != ShapeKind::quad || gives(it, "touches_scan_edge") || gives(it, "print_fills_scan"))
-        return false;
-    const auto side = sidesOfOutline(it);
-    const auto& all = builtinFilmTypes();
-    return std::any_of(all.begin(), all.end(), [&](const FilmType& t) {
-        if (t.id == own->id || t.innerShape != ShapeKind::quad) return false;
-        const double shape =
-            std::max(t.imageWidthMm, t.imageHeightMm) / std::min(t.imageWidthMm, t.imageHeightMm);
-        return std::abs(side[1] / side[0] / shape - 1.0) < 0.03;
-    });
-}
 /// U129: one print alone does not decide the type of the others, but where one is nearer to another type of
 /// its shape no print is sure of this one, unless its own picture shows it: all have one resolution.
 void doubtTypesOneSpeaksAgainst(DetectionResult& r, const ImageInfo& info) {
@@ -4247,19 +4302,6 @@ void measureAgain(DetectionResult& r, const ImageInfo& info) {
         std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", dpi);
     *measured = buf;
 }
-/// U133 (#167): a card seen at any angle is no reading of a file when it is less than 4 % of it and nothing
-/// else was found there with some confidence: a cropped Instax Square in which only the picture's edges are
-/// left became something small in its picture with the shape of an Instax Mini. (One Mini is 7 % of an A4
-/// scan.)
-void dropASmallCardAlone(std::vector<DetectedItem>& cards, const std::vector<DetectedItem>& items,
-                         const ImageInfo& info) {
-    if (std::any_of(items.begin(), items.end(), [](const DetectedItem& it) { return it.confidence >= 0.5; }))
-        return;
-    double covered = 0;
-    for (const DetectedItem& c : cards)
-        if (c.confidence >= 0.6 && !c.filmTypeId.empty()) covered += area(c.outer);
-    if (covered < 0.04 * static_cast<double>(info.width) * static_cast<double>(info.height)) cards.clear();
-}
 /// U135 (#115): prints that were photographed at an angle are not returned without the perspective
 /// correction, but the file is told to hold them: `prints_at_an_angle: N`. (Only where no print was found in
 /// their place.)
@@ -4276,21 +4318,6 @@ void tellOfPrintsAtAnAngle(DetectionResult& r, const std::vector<DetectedItem>& 
 /// U126 (#116), U129: a thing that says no more than that something is there.
 bool onlyAHint(const DetectedItem& it) {
     return it.confidence < 0.5;
-}
-/// U136 (#144): the same with the perspective correction. A window, a sign or a tile in a picture can have
-/// the proportions of a card. Where the photo holds no other print and none of these is likely (0.6), things
-/// that each take less than 1.5 % of it are not returned. (Not even on an A3 scanner is a print that small.)
-void dropSmallThingsAlone(DetectionResult& r, const DetectParams& params, const ImageInfo& info) {
-    const double all = static_cast<double>(info.width) * static_cast<double>(info.height);
-    double covered = 0;
-    for (const DetectedItem& it : r.items) {
-        const double part = area(it.outer) / all;
-        covered += part;
-        if (it.confidence >= 0.6 || part >= 0.015) return;
-    }
-    if (r.items.empty() || covered >= 0.04) return;
-    r.items.clear();
-    countAgain(r, params);
 }
 /// U136 (#144): a photo that shows a print clearly at an angle was not made on a scanner's glass. What the
 /// search for upright cards makes of such prints, or of prints that run out of the photo, is no hint of a
@@ -4355,10 +4382,7 @@ bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<
             !holdsSeveralPrints(c, items, 0.3) && asLarge(c))
             whole.push_back(&c);
     const auto partOf = [&](const DetectedItem& it, const DetectedItem& card) {
-        // (U133: the very picture of the card, whatever its confidence)
-        if (mayBeAWholePicture(it) && std::abs(area(it.outer) / area(card.inner) - 1.0) < 0.06 &&
-            norm(centroid(it.outer) - centroid(card.inner)) < 0.02 * std::sqrt(area(it.outer)))
-            return true;
+        if (isTheVeryPictureOf(it, card)) return true;
         return mayBePartOfAPicture(it) && contains(card.inner, centroid(it.outer)) &&
                area(it.outer) < 0.85 * area(card.outer);
     };
@@ -4522,6 +4546,7 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             return *ground.lab;
         };
         if (params.perspective) {
+            doubtSmallCardsAlone(tilted, r->items, src.info());
             const bool scaleKnown = replaceByTilted(*r, std::move(tilted), params, src.info());
             if (!scaleKnown && params.dpiOverride <= 0) {
                 const Proxy& seen = soft ? *soft : proxy;
@@ -4547,8 +4572,9 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             if (!dpiTagTrusted(src.info()) &&
                 (r->items.empty() ||
                  std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
-                     return onlyAHint(it) || mayBePartOfAPicture(it) || mayBeAWholePicture(it) ||
-                            typeInDoubt(it) || pictureOffItsPlace(it) || offTheOthersSize(it, r->items);
+                     return onlyAHint(it) || mayBePartOfAPicture(it) ||
+                            (it.confidence < 0.8 && mayBeAWholePicture(it)) || typeInDoubt(it) ||
+                            pictureOffItsPlace(it) || offTheOthersSize(it, r->items);
                  }))) {
                 auto cards = atAnyAngle(seen, ground);
                 if (!cards) return cards.error();
@@ -4763,7 +4789,6 @@ Result<DetectionResult> detectPrints(ImageSource& src, const Proxy& proxy, const
         dropMarkedHints(*r, asked);
         doubtOddSizes(r->items);
     }
-    if (r && !asked.tmpl && asked.perspective) dropSmallThingsAlone(*r, asked, src.info());
     // U072: the time of every pass. Each pass timed itself, so a file without a trusted resolution reported
     // the last of up to 18 passes (0.2 s of 4 s for a 26 MP camera raw file).
     if (r) r->secondsDetect = std::max(r->secondsDetect, elapsed(t0) - r->secondsRefine);

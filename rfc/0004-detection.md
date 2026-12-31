@@ -240,9 +240,11 @@ whose picture's margins do not fit its film type (`inner_asymmetric`) is left ou
 picture's end is a line across the picture of a larger card that runs out of the photo, a pane of a window in
 it for example. So is a thing of no film type in which the search at an angle found no picture either and
 could only place one: the dark part of a cut card's picture where the paper cannot be told from the ground
-(U105). Where neither search reads anything but that thing, it stays at 0.30, as with the option off. When all that is
-left are things below 0.6 that each take less than 1.5 % of the photo (together less than 4 %), they are left out: a
-window or a slip of paper in a picture (U136, #144). A print seen straight on whose sides are more than
+(U105). Where neither search reads anything but that thing, it stays at 0.30, as with the option off. Cards of the search
+at an angle that are all below 0.8 and together cover less than 4 % of a photo without a likely upright print are left
+out when the upright search takes the whole file for one print, and get 0.45 at most otherwise: things in the picture
+of a cropped print look like small prints in a wide photo (U137, #167). A print without its picture gives way to a
+card at an angle when it is that card's picture, whatever its confidence. A print seen straight on whose sides are more than
 10 % off its film type's proportions gives 0.45 with `film_type_uncertain`: a sheet of paper with text (#166).
 
 **With the option off** (#183) the search at an angle is asked for one thing: in a file without a trusted resolution,

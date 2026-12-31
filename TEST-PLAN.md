@@ -215,7 +215,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - Wrong hints in photos (U136, #144): `Detection.APhotoOfPrintsAtAnAngleHasNoWrongHints` reads `phone-glass-1p-top22-1000` and `phone-wood-3p-a-top10-1000` (public phone photos, cut
   at the top) and wants no box but the warning with the option off, and the one and three whole prints at 0.80 with it on.
   `photo-cut-picture-2304` keeps its three prints of 0.70 with the option off: the hints go after the reading is chosen.
-  `Detection.ASmallThingInAPhotoWithoutAPrintIsNoCard` wants nothing for `photo-kitchen-no-print-1600`, a picture without its print and without people, in which a slip of paper was an Instax Wide of 0.55.
+  `Detection.ASmallThingInAPhotoWithoutAPrintIsNoCard` wants no small box in `photo-kitchen-no-print-1600`, a picture without its print and without people, in which a slip of paper was an Instax Wide of 0.55;
+  the whole file as a print stays below 0.5, as without the correction.
+- U133's rules with the option on (U137, #167): `Detection.AnUnsureSmallCardAloneIsAHintWithThePerspectiveOption` reads `cropped-polaroid-600-small-card-1646` (a small card pasted into the picture of
+  a public print, cropped at the top: the file is the print, below 0.5; it was the small card at 0.55) and `made-one-small-print-2000` (one public print on 1.2 % of a photo: found, below 0.5).
+  `Detection.ThePictureOfAnInstaxWideGivesWayToItsCard` has the merge of both searches with made-up items.
 - A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,
   equal, brighter; no margin, a lid with grain, blown-out white and half a file give none). `Detection.APrintAsBrightAsItsAddedMarginIsFound` reads three files
   made from public prints whose paper was made as bright as the margin (`margin-off-white-polaroid-600-1000`: an Instax Mini at 0.80 before; `-b`: nothing;

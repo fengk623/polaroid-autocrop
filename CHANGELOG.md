@@ -6,7 +6,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 ## Unreleased
 - Photos of prints taken at an angle: boxes that were drawn over several prints, across one, or around a part of a
   print that runs out of the photo are gone when the perspective correction is off (all were marked as unsure).
-  With it on, a window or a slip of paper in a picture without a print no longer gets a small box of its own (#144).
+  With it on, a window or a slip of paper in the picture of a cropped print is no longer taken for the print when the
+  file itself looks like one, and small boxes that stand alone are marked as unsure (#144, #167).
+- With the perspective correction on, the picture of an Instax Wide is no longer taken for an Instax Mini where the
+  whole card was seen, too (#167).
 - Photos of prints taken at an angle, with the perspective correction off: the app now says how many such prints
   it has seen and that "Correct perspective" finds them, instead of "No prints found" (#115).
 - Languages (F18): Settings ▸ Language now offers 繁體中文 and 日本語 besides 简体中文 and English; System follows
