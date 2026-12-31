@@ -390,6 +390,10 @@ struct PlacedCard {
     bool further = false; ///< EdgeFit::further
 };
 
+/// U133 (#167): the margins (left, top, right, bottom, mm) of an Instax Wide whose picture sits 1 mm lower on
+/// the card. The type table's place is approximate, and `fitToEdges` looks only 1.4 mm to each side.
+constexpr std::array<double, 4> kLowerWideMargins{4.5, 7.5, 4.5, 16.5};
+
 /// White paper on a white table: only the picture stands out. An outline that has the proportions of a film
 /// type's picture area gives the card around it, where the photo shows an edge along its sides. Cards that
 /// touch or overlap, or whose corner is covered or outside the photo, are found the same way.
@@ -404,7 +408,9 @@ std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vect
         double best = 0.7;
         for (const FilmType& t : builtinFilmTypes()) {
             if (t.innerShape != ShapeKind::quad) continue;
-            for (int turns = 0; turns < 4; ++turns) {
+            // (turns 4 to 7: with the picture 1 mm lower)
+            for (int turn = 0; turn < (t.id == "instax_wide" ? 8 : 4); ++turn) {
+                const int turns = turn % 4;
                 const bool swap = turns % 2 != 0;
                 const double iw = swap ? t.imageHeightMm : t.imageWidthMm,
                              ih = swap ? t.imageWidthMm : t.imageHeightMm;
@@ -412,7 +418,9 @@ std::vector<PlacedCard> cardsAroundPictures(const LabImage& lab, const std::vect
                 const double right = t.widthMm - t.imageLeftMm - t.imageWidthMm,
                              bottom = t.heightMm - t.imageTopMm - t.imageHeightMm;
                 // the margins left, top, right, bottom of the picture as the card lies
-                const std::array<double, 4> m{t.imageLeftMm, t.imageTopMm, right, bottom};
+                const std::array<double, 4> m =
+                    turn < 4 ? std::array<double, 4>{t.imageLeftMm, t.imageTopMm, right, bottom}
+                             : kLowerWideMargins;
                 const auto at = [&](int k) { return m[static_cast<size_t>((k + 4 - turns) % 4)]; };
                 const Quad mm = rectQuad(-at(0), -at(1), iw + at(2), ih + at(3));
                 const auto placed =
@@ -1072,8 +1080,15 @@ void doubtAPictureOfAnotherShape(DetectedItem& it) {
     };
     const double off = pictureShapeOff(it);
     if (it.confidence <= 0.7 || off < 0 || !says("print_fills_scan")) return;
-    if (it.filmTypeId == "polaroid_600") {
-        const auto& q = it.inner.quad.p;
+    const auto& q = it.inner.quad.p;
+    // U133: opposite sides of unlike length: one side lies on something in the picture. (Two pixels are 2 %
+    // on a small copy.)
+    const auto unlike = [](double a, double b) {
+        return std::abs(a - b) > std::max(10.0, 0.02 * std::max(a, b));
+    };
+    if (unlike(norm(q[1] - q[0]), norm(q[2] - q[3])) || unlike(norm(q[2] - q[1]), norm(q[3] - q[0]))) {
+        // (doubted below, whatever its proportions)
+    } else if (it.filmTypeId == "polaroid_600") {
         double across = (norm(q[1] - q[0]) + norm(q[2] - q[3])) /
                         (norm(q[2] - q[1]) + norm(q[3] - q[0])); // width / height
         if (it.upright % 2 != 0) across = 1 / across;

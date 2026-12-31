@@ -3210,5 +3210,23 @@ search at any angle (U126) are read before the answer "no print". Shape alone do
 Large files, one at a time: three scans of 143 MP 0.6 to 1.8 s as before with the option off, 1.2 to 3.2 s with it on (at most 10 % more). A 20 MP print in an added margin on one side 0.5 s -> 1.0 s, a file of 81 MP with one 1.4 s -> 4.8 s.
 Peak memory is the same, but for files with an added margin and the option off (81 MP: 516 -> 641 MB, which is what they need with the option on).
 
+### 3.67 Wrong readings of cropped and small files (#167, U133), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U131 (`3740036`), after = this commit. "Right" means the right type with every corner within 1.5 mm.
+
+| Files | Before | After |
+|---|---|---|
+| 96 crops of four public Polaroid 600, 64 of them with a print of 7 to 14 mm width pasted into the picture: the small print is the reading, at 0.80 | 13 | 0 |
+| 200 made-up photos of an Instax Wide, 1200 x 800, with public pictures, on an uneven ground, the picture about 1 mm lower on the card than in the type table: right at 0.80 | 169 | 196 |
+| 200 others, another ground, the picture 0 to 1.8 mm lower: right at 0.80 | 174 | 179 |
+| both: the picture taken for an Instax Mini | 23 | 1 |
+| both: wrong at 0.80 (another side of the card missed) | 4 | 4 |
+
+Of 290 cropped prints that are sure and fill their file, opposite sides of the picture's box differ by at most 2.5 %, and by at most 10 px where it is more than 2 %: none is doubted by
+the new rule.
+
+Older files, against U131: 503 table photos, white cards on cloth, phone photos and pictures without a print, 551 photos with the option on, and 2184 of the 3713 other local files
+(934 taken at random, then 1100 of the smaller and 150 of the larger ones of the rest): none reads differently. That was measured with 0.4 mm less in the lower margin tried for the
+Instax Wide; with the final number 361 of these files were read again, all the same.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

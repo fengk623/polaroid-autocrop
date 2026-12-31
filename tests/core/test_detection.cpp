@@ -4275,6 +4275,21 @@ TEST(Detection, APictureOfAnotherShapeThanItsTypesIsNotSure) {
     EXPECT_EQ(confidence("instax_mini", 46, 58), 0.7);
     // only a print that is the whole file
     EXPECT_EQ(confidence("polaroid_600", 76.8, 73.2, 0, "touching_neighbour"), 0.8);
+
+    // U133: the proportions of a Polaroid 600's picture, but one side 25 px shorter than the one opposite: it
+    // lies on something in the picture. Ten pixels are not enough to say so.
+    const auto slanted = [](double by) {
+        DetectedItem it;
+        it.filmTypeId = "polaroid_600";
+        it.confidence = 0.8;
+        it.outer = Shape::fromQuad(Quad{Vec2{0, 0}, {960, 0}, {960, 1170}, {0, 1170}});
+        it.inner = Shape::fromQuad(Quad{Vec2{60, 60}, {830, 60}, {830 - by, 860}, {60, 860}});
+        it.reasons = {"print_fills_scan"};
+        fk::detail::doubtAPictureOfAnotherShape(it);
+        return it.confidence;
+    };
+    EXPECT_EQ(slanted(25), 0.7);
+    EXPECT_EQ(slanted(9), 0.8);
 }
 
 // U114 (#167): cropping makes a margin narrower, never wider.
@@ -5471,6 +5486,16 @@ TEST(Detection, PartsOfPicturesAndHintsPastTheScan) {
             items, {card, item("polaroid_600", 0.6, 1200, 100, 880, 1070, {"perspective"})}));
         EXPECT_EQ(items[0].outer, hint.outer);
     }
+    // U133: the picture of an Instax Wide, taken for an Instax Mini whose picture was not found, gives way to
+    // the card around it, however sure it is; a Mini elsewhere in that picture does not
+    const DetectedItem mini = item("instax_mini", 0.7, 190, 90, 825, 517, {"inner_prior_fallback"});
+    DetectedItem wide = item("instax_wide", 0.8, 150, 30, 900, 717, {});
+    wide.inner = Shape::fromQuad(rectQuad(189, 89, 1014, 606));
+    const auto around = after({mini}, wide);
+    ASSERT_EQ(around.size(), 1u);
+    EXPECT_EQ(around[0].filmTypeId, "instax_wide");
+    const DetectedItem inIt = item("instax_mini", 0.7, 210, 110, 410, 259, {"inner_prior_fallback"});
+    EXPECT_EQ(after({inIt}, wide)[0].filmTypeId, "instax_mini");
     // U126: a type in doubt is settled by a sure card with the same outline, not by an unsure or another one
     const DetectedItem doubtful = item("instax_square", 0.7, 98, 98, 884, 1074, {"film_type_uncertain"});
     EXPECT_EQ(after({doubtful}, item("polaroid_600", 0.8, 100, 100, 880, 1070, {}))[0].filmTypeId,
@@ -5870,6 +5895,31 @@ TEST(Detection, AWholeCardSeenStraightOnTakesThePlaceOfAnUnclearReading) {
                 EXPECT_LE(off, 10.0) << corner.x << ", " << corner.y; // 1 % of the card's width
             }
         }
+}
+
+// #167 (U133): a Polaroid 600 cropped at the top and bottom, in whose picture a small print lies: nothing
+// clear was found, and the small print became the reading of the whole file, at 0.80.
+TEST(Detection, ASmallPrintInAPictureIsNotTheReadingOfTheFile) {
+    const auto r = printsOfSample("cropped-polaroid-600-small-print-1702.jpg");
+    for (const DetectedItem& it : r.items)
+        EXPECT_GT(area(it.outer), 0.5 * 1634 * 1702) << it.filmTypeId << " " << it.confidence;
+}
+
+// #167 (U133): a photo of an Instax Wide whose picture was taken for an Instax Mini (0.64), which has the
+// same shape. The picture may sit a little lower on the card than the type table has it.
+TEST(Detection, AnInstaxWideIsFoundAroundItsPicture) {
+    for (const bool perspective : {false, true}) {
+        SCOPED_TRACE(perspective ? "with perspective correction" : "without");
+        const auto r = printsOfSample("made-instax-wide-uneven-ground-1200.jpg", perspective);
+        ASSERT_EQ(r.items.size(), 1u);
+        EXPECT_EQ(r.items[0].filmTypeId, "instax_wide");
+        EXPECT_GE(r.items[0].confidence, 0.8);
+        const auto box = boundsOf(r.items[0].outer);
+        EXPECT_NEAR(box.x0, 150.0, 6.0);
+        EXPECT_NEAR(box.y0, 51.0, 6.0);
+        EXPECT_NEAR(box.x1, 1050.0, 6.0);
+        EXPECT_NEAR(box.y1, 768.0, 6.0);
+    }
 }
 
 // U126: twelve white cards on a table, turned by up to 9 degrees: the first reading runs their shadows and

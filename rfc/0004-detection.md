@@ -255,6 +255,11 @@ resolution (sides within 4 %, as a card of its own type or of theirs). All print
 whole prints (at least two) agree on it within 1.5 % and a print is 4 % or more off its card's size there, a side of it lies on a shadow.
 A card found there at the right size takes its place; otherwise it gets 0.7 at most and `size_implausible`. When the types change,
 the resolution is measured again from the outlines.
+Since U133 (#167) the search also runs for a print up to 0.8 whose picture was not found and whose outline has the shape of another type's
+picture (within 3 %): the picture of an Instax Wide has the shape of a whole Instax Mini. It gives way to a card whose picture lies just there (area
+within 6 %, centre within 2 %). A card around a picture is looked for at the type's margins; for an Instax Wide also with the picture 1 mm
+lower on the card (the place in the type table is approximate). Where nothing at 0.5 or more was found, cards that together
+cover less than 4 % of the file are not taken: one is something in the picture of a cropped print (an Instax Mini is 7 % of an A4 scan).
 
 ## Confidence
 Outer: contrast/noise (< 5 → ×0.3 `low_contrast`, < 10 → ×0.75), valid line fraction (< 0.6 → ×0.6
@@ -341,6 +346,7 @@ merged; it only decides the `count_mismatch` warning.
   (light that falls off), paper is what lies within that spread of their median, so only a picture far darker is followed out.
 - **A picture of another shape** (#167, U127): the same single print. Its picture's box 4 % off its type's shape, or for a Polaroid 600 a width of less
   than 0.945 or more than 1.012 of the height, holds the print at 0.70 (`inner_asymmetric`): a side of the box is wrong, or the type.
+  So does a box of which two opposite sides differ by more than 2 % and 10 px (U133): one side lies on something in the picture.
 - **The picture's shape** (#167, U120): the same single print, its picture found. A Polaroid 600's picture is 76.8 × 78.9 mm
   by the maker (0.973 as wide as high; 40 real prints: 0.968 to 0.980), an Instax Square's is a square (six real prints on the
   flatbed: 0.993 to 1.000, two photos of one: 0.999 and 1.002). A print of either type whose picture is 0.963 to 0.984 as wide as high, in margins at most 1.6 mm wider than a

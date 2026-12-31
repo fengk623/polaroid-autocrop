@@ -209,6 +209,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- Wrong readings of cropped and small files (U133, #167): `Detection.ASmallPrintInAPictureIsNotTheReadingOfTheFile` reads a public print, cropped at
+  the top and bottom, with a small print pasted into its picture (`cropped-polaroid-600-small-print-1702`; an Instax Mini at 0.80 before).
+  `Detection.AnInstaxWideIsFoundAroundItsPicture` reads a made-up Instax Wide with a public picture on an uneven ground
+  (`made-instax-wide-uneven-ground-1200`), option off and on. `Detection.PartsOfPicturesAndHintsPastTheScan` and
+  `Detection.APictureOfAnotherShapeThanItsTypesIsNotSure` hold the two rules with made-up items.
 - A sure print beside its margin (U131, #131): `Detection.ASurePrintEndsWhereItsMarginDoes` reads three files made from public prints
   (`margin-all-polaroid-600-800`: lower side 19 mm off with the option on; `-b`: an Instax Square before; `-c`: a side 4 mm out in the margin),
   option off and on. It also wants the turned outline of `raf-7435-margin-grey-1000`, a photo of a turned print in a margin, to stay.

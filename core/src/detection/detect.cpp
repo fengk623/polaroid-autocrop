@@ -4130,6 +4130,22 @@ std::array<double, 2> sidesOfOutline(const DetectedItem& it) {
                  b = 0.5 * (norm(q[3] - q[0]) + norm(q[2] - q[1]));
     return {std::min(a, b), std::max(a, b)};
 }
+/// U133 (#167): a print without a picture in it that has the shape of another type's picture. The picture of
+/// an Instax Wide (99 x 62 mm) has the shape of a whole Instax Mini (86 x 54 mm).
+bool mayBeAWholePicture(const DetectedItem& it) {
+    const FilmType* own = findFilmType(it.filmTypeId);
+    if (!own || it.confidence >= 0.8 || !gives(it, "inner_prior_fallback") ||
+        it.outer.kind != ShapeKind::quad || gives(it, "touches_scan_edge") || gives(it, "print_fills_scan"))
+        return false;
+    const auto side = sidesOfOutline(it);
+    const auto& all = builtinFilmTypes();
+    return std::any_of(all.begin(), all.end(), [&](const FilmType& t) {
+        if (t.id == own->id || t.innerShape != ShapeKind::quad) return false;
+        const double shape =
+            std::max(t.imageWidthMm, t.imageHeightMm) / std::min(t.imageWidthMm, t.imageHeightMm);
+        return std::abs(side[1] / side[0] / shape - 1.0) < 0.03;
+    });
+}
 /// U129: one print alone does not decide the type of the others, but where one is nearer to another type of
 /// its shape no print is sure of this one, unless its own picture shows it: all have one resolution.
 void doubtTypesOneSpeaksAgainst(DetectionResult& r, const ImageInfo& info) {
@@ -4231,6 +4247,19 @@ void measureAgain(DetectionResult& r, const ImageInfo& info) {
         std::snprintf(buf, sizeof buf, "dpi_measured: %.0f", dpi);
     *measured = buf;
 }
+/// U133 (#167): a card seen at any angle is no reading of a file when it is less than 4 % of it and nothing
+/// else was found there with some confidence: a cropped Instax Square in which only the picture's edges are
+/// left became something small in its picture with the shape of an Instax Mini. (One Mini is 7 % of an A4
+/// scan.)
+void dropASmallCardAlone(std::vector<DetectedItem>& cards, const std::vector<DetectedItem>& items,
+                         const ImageInfo& info) {
+    if (std::any_of(items.begin(), items.end(), [](const DetectedItem& it) { return it.confidence >= 0.5; }))
+        return;
+    double covered = 0;
+    for (const DetectedItem& c : cards)
+        if (c.confidence >= 0.6 && !c.filmTypeId.empty()) covered += area(c.outer);
+    if (covered < 0.04 * static_cast<double>(info.width) * static_cast<double>(info.height)) cards.clear();
+}
 /// U126 (#116), U129: a thing that says no more than that something is there.
 bool onlyAHint(const DetectedItem& it) {
     return it.confidence < 0.5;
@@ -4272,6 +4301,10 @@ bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<
             !holdsSeveralPrints(c, items, 0.3) && asLarge(c))
             whole.push_back(&c);
     const auto partOf = [&](const DetectedItem& it, const DetectedItem& card) {
+        // (U133: the very picture of the card, whatever its confidence)
+        if (mayBeAWholePicture(it) && std::abs(area(it.outer) / area(card.inner) - 1.0) < 0.06 &&
+            norm(centroid(it.outer) - centroid(card.inner)) < 0.02 * std::sqrt(area(it.outer)))
+            return true;
         return mayBePartOfAPicture(it) && contains(card.inner, centroid(it.outer)) &&
                area(it.outer) < 0.85 * area(card.outer);
     };
@@ -4460,13 +4493,14 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             if (!dpiTagTrusted(src.info()) &&
                 (r->items.empty() ||
                  std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
-                     return onlyAHint(it) || mayBePartOfAPicture(it) || typeInDoubt(it) ||
-                            pictureOffItsPlace(it) || offTheOthersSize(it, r->items);
+                     return onlyAHint(it) || mayBePartOfAPicture(it) || mayBeAWholePicture(it) ||
+                            typeInDoubt(it) || pictureOffItsPlace(it) || offTheOthersSize(it, r->items);
                  }))) {
                 auto cards = atAnyAngle(seen, ground);
                 if (!cards) return cards.error();
                 onlyCompletePictures(*cards, src.info());
                 doubtWrongShapes(*cards); // (a page of text, #166)
+                dropASmallCardAlone(*cards, r->items, src.info());
                 if (detail::replacePartsOfPictures(r->items, *cards)) {
                     const SizeI scan{src.info().width, src.info().height};
                     for (DetectedItem& it : r->items)
