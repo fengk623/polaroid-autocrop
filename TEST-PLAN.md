@@ -221,6 +221,7 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a public print, cropped at the top: the file is the print, below 0.5; it was the small card at 0.55) and `made-one-small-print-2000` (one public print on 1.2 % of a photo: found, below 0.5).
   `Detection.ThePictureOfAnInstaxWideGivesWayToItsCard` has the merge of both searches with made-up items.
 - Small copies (U138, #127): `Detection.ASmallCopyWithADoubtedPictureHasAnUncertainType` reads `made-instax-square-cropped-320` (a made-up card with a public picture, cropped on all sides): the right type, or `film_type_uncertain`.
+- A small thing in the place of the file (U141, #167): `Detection.ASmallThingIsNotLeftInThePlaceOfTheFile`, with made-up items; the scan it was seen on is not public.
 - A scan cropped between its prints (U140, #144): `Detection.AScanCroppedBetweenItsPrintsIsNotOnePrint` reads `cut-between-four-prints-1000` (made from four public prints) and `mosaic-0001-between-1000`,
   option off and on: no box over most of the file (0.48 and 0.55 before); a single print cropped at the bottom stays.
 - Pale paper in such a margin (U139, #131): `Detection.PaperAsPaleAsItsMarginBeginsAtItsOwnSide` reads five files made from public prints without people (`margin-off-white-instax-mini-500`, `-1000`, `-1000-b`:

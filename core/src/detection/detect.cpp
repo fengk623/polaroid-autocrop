@@ -3495,6 +3495,7 @@ bool replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     std::erase_if(tilted, [&](const DetectedItem& t) {
         return contradicted(t, r, scaleKnown, {info.width, info.height});
     });
+    const std::vector<DetectedItem> upright = r.items;
     detail::takeCardsAtAnAngle(r.items, std::move(tilted), dpiTagTrusted(info));
     detail::dropThingsWithoutAPicture(r.items, noPicture);
     if (!scaleKnown) {
@@ -3507,6 +3508,7 @@ bool replaceByTilted(DetectionResult& r, std::vector<DetectedItem>&& tilted, con
     if (!scaleKnown) dropPartsOfCutCards(r.items, info);
     doubtPartsAtTheBorder(r.items, info);
     doubtWrongShapes(r.items);
+    detail::doubtWhatIsLeftAlone(r.items, upright, {info.width, info.height});
     // a scanner's bed holds maxCount prints at most, a table more (a photo of 49 prints)
     const auto most = static_cast<size_t>(std::max(params.maxCount, 60));
     if (params.maxCount > 0 && r.items.size() > most) {
@@ -3587,6 +3589,22 @@ std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngl
     for (const DetectedItem& t : atAnAngle)
         if (gives(t, "inner_prior_fallback")) out.push_back(t.outer);
     return out;
+}
+void doubtWhatIsLeftAlone(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& upright,
+                          SizeI file) {
+    double covered = 0;
+    for (const DetectedItem& it : items) {
+        if (it.confidence >= 0.8) return;
+        covered += area(it.outer);
+    }
+    if (items.empty() || covered >= 0.04 * static_cast<double>(file.w) * static_cast<double>(file.h)) return;
+    for (const DetectedItem& it : upright)
+        if (!it.filmTypeId.empty() && gives(it, "print_fills_scan")) {
+            items.assign(1, it);
+            return;
+        }
+    for (DetectedItem& it : items)
+        it.confidence = std::min(it.confidence, 0.45);
 }
 void takeCardsAtAnAngle(std::vector<DetectedItem>& items, std::vector<DetectedItem>&& cards, bool tagged) {
     const auto overlap = [](const DetectedItem& a, const DetectedItem& b) {

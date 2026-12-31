@@ -449,6 +449,12 @@ std::vector<Shape> readWithoutAPicture(const std::vector<DetectedItem>& atAnAngl
 /// better reading of all of them; `tagged`: the file's resolution is trusted. U137 (#167): a print that is
 /// the very picture of such a card gives way, however sure it is.
 void takeCardsAtAnAngle(std::vector<DetectedItem>& items, std::vector<DetectedItem>&& cards, bool tagged);
+/// U141 (#167): when all that is left covers less than 4 % of the file and nothing is sure, the file is the
+/// print again if the search for upright cards took it for one; otherwise the small things are hints. (The
+/// same is asked before the two searches are merged; there a larger card that did not stay spoke for the
+/// small ones.)
+void doubtWhatIsLeftAlone(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& upright,
+                          SizeI file);
 
 /// U105 (#144): takes out the things of no film type that lie where the search at an angle found no picture
 /// either (`noPicture`, from readWithoutAPicture): a part of something, as the dark half of the picture of

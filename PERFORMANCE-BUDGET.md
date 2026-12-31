@@ -3329,5 +3329,10 @@ cropped to 40 to 60 % of their height, width or both, around the gaps: 180 files
 Such a gap is in none of 900 cropped single prints and in 8 of 1100 other files (6 pictures without their print, 2 made-up tables), none of which shows a whole print over the file. 220 older files read again
 (160 crops with the option off, 60 files with it on): all the same. The test runs only for a file with an unsure print over most of it.
 
+### 3.74 A small thing in the place of the file, option on (#167, U141), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U140 (`0d5ed03`), after = this commit. The case itself (a cropped scan that is not public) was not reproduced: 212 made-up Instax Square cards of 1200 dpi with
+2 to 4.5 mm cropped, 128 of them with a faint small card in the picture, gave a box over the file (204) or none (8) and no small one before the change. The rule rests on the numbers reported for that scan and
+on made-up items in the test. It must not cost real prints: 60 photos of one small print (59 found, 40 at 0.80 or more), 72 cut phone photos and 130 older files with the option on read the same as before.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -6126,6 +6126,37 @@ TEST(Detection, ThePictureOfAnInstaxWideGivesWayToItsCard) {
     EXPECT_FALSE(taken(part, item("instax_wide", 0.7, card, picture)));
 }
 
+// #167 (U141): a small thing of 0.60 in the picture of a cropped print was all that was left when both
+// searches were merged, although the file had been read as one print.
+TEST(Detection, ASmallThingIsNotLeftInThePlaceOfTheFile) {
+    const auto item = [](const char* type, double confidence, double x0, double y0, double x1, double y1,
+                         std::vector<std::string> reasons = {}) {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = confidence;
+        it.outer = Shape::fromQuad(Quad{{Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}}});
+        it.inner = it.outer;
+        it.reasons = std::move(reasons);
+        return it;
+    };
+    const SizeI file{2000, 2500};
+    const DetectedItem whole = item("polaroid_600", 0.4, 0, 0, 2000, 2500, {"print_fills_scan"}),
+                       small = item("instax_mini", 0.6, 700, 1300, 930, 1670);
+    const auto left = [&](std::vector<DetectedItem> items, const std::vector<DetectedItem>& upright) {
+        detail::doubtWhatIsLeftAlone(items, upright, file);
+        return items;
+    };
+    ASSERT_EQ(left({small}, {whole}).size(), 1u);
+    EXPECT_EQ(left({small}, {whole})[0].filmTypeId, "polaroid_600");
+    EXPECT_DOUBLE_EQ(left({small}, {whole})[0].confidence, 0.4);
+    EXPECT_DOUBLE_EQ(left({small}, {})[0].confidence, 0.45); // a hint: a small print in a wide photo?
+    DetectedItem sure = small;
+    sure.confidence = 0.8;
+    EXPECT_EQ(left({sure}, {whole})[0].filmTypeId, "instax_mini");
+    const DetectedItem large = item("instax_mini", 0.6, 300, 300, 1300, 1900);
+    EXPECT_EQ(left({small, large}, {whole}).size(), 2u);
+}
+
 // #167 (U137): with the perspective correction, a small card read at 0.55 in the picture of a cropped print
 // is not the reading of the file, which the search for upright cards takes for one print. A small print that
 // lies alone in a wide photo is read just like that; it stays, as a hint.
