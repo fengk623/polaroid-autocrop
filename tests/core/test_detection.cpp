@@ -5986,6 +5986,51 @@ TEST(Detection, APhotoOfATableIsNotOnePrint) {
     EXPECT_EQ(printsOfSample("cropped-polaroid-600-top6-600.jpg").items.size(), 1u);
 }
 
+// #144 (U143): the same photo of two prints on a bed: with the perspective correction on, the whole print in
+// it was not returned, since the file itself had been taken for one print of 0.70.
+TEST(Detection, APrintInAPhotoTakenForOnePrintIsFound) {
+    const auto r = printsOfSample("phone-bed-2p-close-bottom35-700.jpg", true);
+    ASSERT_EQ(r.items.size(), 1u);
+    EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600");
+    const auto box = boundsOf(r.items[0].outer);
+    EXPECT_NEAR(box.x0, 112, 12);
+    EXPECT_NEAR(box.y0, 42, 12);
+    EXPECT_NEAR(box.x1, 620, 12);
+    EXPECT_NEAR(box.y1, 458, 12);
+}
+
+// #144 (U143): a dark window in the picture of a print cut by the photo was an Instax Mini at 0.80. Beside
+// the whole Polaroid 600 on the same table it is 10 mm too narrow for one.
+TEST(Detection, OfTwoPrintsOnATableThatDoNotFitTheSmallerIsInDoubt) {
+    const auto r = printsOfSample("phone-wood-3p-b-bottom38-1000.jpg", true);
+    size_t sure = 0;
+    for (const DetectedItem& it : r.items) {
+        if (it.confidence < 0.8) continue;
+        ++sure;
+        EXPECT_EQ(it.filmTypeId, "polaroid_600");
+    }
+    EXPECT_EQ(sure, 1u);
+
+    // a Polaroid 600 and an Instax Mini straight from above, 5 px for 1 mm
+    const SizeI photo{1600, 1200};
+    const auto card = [](double x, double y, const char* type, double w, double h) {
+        DetectedItem it;
+        it.filmTypeId = type;
+        it.confidence = 0.8;
+        it.outer = Shape::fromQuad(Quad{{Vec2{x, y}, Vec2{x + w, y}, Vec2{x + w, y + h}, Vec2{x, y + h}}});
+        return it;
+    };
+    const FilmType *p = findFilmType("polaroid_600"), *m = findFilmType("instax_mini");
+    const auto large = card(100, 100, "polaroid_600", 5 * p->widthMm, 5 * p->heightMm);
+    const auto right =
+        detail::offOnOneTable(large, card(900, 300, "instax_mini", 5 * m->widthMm, 5 * m->heightMm), photo);
+    const auto narrow = detail::offOnOneTable(
+        large, card(900, 300, "instax_mini", 5 * (m->widthMm - 10), 5 * m->heightMm), photo);
+    ASSERT_TRUE(right && narrow);
+    EXPECT_LT(*right, 0.1);
+    EXPECT_GT(*narrow, *right + 1);
+}
+
 // #131 (U139): paper one to four levels off the off-white margin around it. The greatest step was the
 // picture's side (an Instax Mini, 1 to 3 mm off) or lay where a pale rim of the paper ends (1 mm off).
 TEST(Detection, PaperAsPaleAsItsMarginBeginsAtItsOwnSide) {

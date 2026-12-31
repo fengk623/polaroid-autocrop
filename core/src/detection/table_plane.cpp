@@ -266,7 +266,29 @@ std::vector<size_t> agreeing(const std::vector<DetectedItem>& items) {
         if (items[i].filmTypeId != items[group[0]].filmTypeId) return {};
     return group;
 }
+/// The best plane for `known`, from five views of a table.
+Plane tableOf(const Camera& camera, const std::vector<Known>& known) {
+    Plane table;
+    for (const std::array<double, 3>& from :
+         {std::array<double, 3>{0, 0, 0}, {0.4, 0, 0}, {-0.4, 0, 0}, {0, 0.4, 0}, {0, -0.4, 0}}) {
+        const Plane p = fitPlane(camera, known, from, 25);
+        if (p.cost < table.cost) table = p;
+    }
+    return table;
+}
 } // namespace
+
+std::optional<double> offOnOneTable(const DetectedItem& a, const DetectedItem& b, SizeI photo) {
+    std::vector<Known> both;
+    for (const DetectedItem* it : {&a, &b}) {
+        const FilmType* t = findFilmType(it->filmTypeId);
+        if (!t || it->outer.kind != ShapeKind::quad) return std::nullopt;
+        both.push_back({it->outer.quad.p, sizeAs(*it, *t)});
+    }
+    const Plane table = tableOf(Camera(photo), both);
+    if (!(table.cost < std::numeric_limits<double>::max())) return std::nullopt;
+    return std::sqrt(table.cost / 8);
+}
 
 std::vector<OnTheTable> sizesOnTheTable(const std::vector<DetectedItem>& items, SizeI photo) {
     std::vector<OnTheTable> out;
@@ -281,12 +303,7 @@ std::vector<OnTheTable> sizesOnTheTable(const std::vector<DetectedItem>& items, 
                     {items[i].outer.quad.p, sizeAs(items[i], *findFilmType(items[i].filmTypeId))});
         return known;
     };
-    Plane table;
-    for (const std::array<double, 3>& from :
-         {std::array<double, 3>{0, 0, 0}, {0.4, 0, 0}, {-0.4, 0, 0}, {0, 0.4, 0}, {0, -0.4, 0}}) {
-        const Plane p = fitPlane(camera, knownWithout(items.size()), from, 25);
-        if (p.cost < table.cost) table = p;
-    }
+    const Plane table = tableOf(camera, knownWithout(items.size()));
     if (!(table.cost < std::numeric_limits<double>::max())) return out;
 
     for (size_t i = 0; i < items.size(); ++i) {

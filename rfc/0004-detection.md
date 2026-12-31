@@ -98,6 +98,8 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    Since U142 a whole-file print that is unsure (no picture found, or below 0.8 with a doubted type) and whose resolution is not from the tag needs paper at the file's sides: on at least two sides, 57 % of the
    strip from 0.6 to 3 % of the shorter side lies within 8 levels of its median (`hasPaperAtItsSides`, #144). Otherwise it is a photo of a table and leaves; with the option off the search at any angle is asked,
    for the notice `prints_at_an_angle`.
+   Since U143, with the option on, such a photo leaves before both searches are merged when the search at any angle found a print of 0.5 or more in it. And of exactly two sure prints the smaller gets 0.55 when no
+   plane gives both the sizes of their types: more than 2.4 mm off on average over the eight corners (`offOnOneTable`, #144).
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

@@ -3347,5 +3347,15 @@ Machine as in §3.7, measured on 2026-12-31. Before = U141 (`f9e5c0a`), after = 
 Share of the second most even side within 8 levels of its median: real prints 0.66 or more (430 files), photos 0.48 or less (18). A first version also asked this of every unsure print whose picture was found; it lost
 14 crops with a patterned frame and was dropped.
 
+### 3.76 Whole prints in cut photos, option on (#144, U143), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U142 (`f6a0495`), after = this commit, the 192 cuts of §3.75 (1200 px, with the corners of the public phone photos).
+| | Before | After |
+|---|---|---|
+| Whole prints found | 86 of 88 | 88 of 88 |
+| Boxes of 0.80 on a cut picture | 1 | 0 |
+
+How far two sure prints of one photo are from the sizes of their types on the best common plane: 4596 pairs in 132 photos (made-up tables and the public phone photos with cuts of them) 1.84 mm or less, the pairs
+of real prints 0.72 mm or less; the wrong pair 2.93 mm. 288 older files with the option on: 4 differ, each has a print more.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

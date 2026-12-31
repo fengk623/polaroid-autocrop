@@ -302,6 +302,9 @@ struct OnTheTable {
 /// type it was given; at least two others whose types agree must be there. Not for those others, unless their
 /// type is in doubt.
 std::vector<OnTheTable> sizesOnTheTable(const std::vector<DetectedItem>& items, SizeI photo);
+/// U143 (#144): how far the corners of two prints are, in mm and on average, from the sizes of their types
+/// when both lie on one table. Nothing when they cannot.
+std::optional<double> offOnOneTable(const DetectedItem& a, const DetectedItem& b, SizeI photo);
 
 /// A row of pixels across an edge that the refinement reads: `count` positions, the k-th at
 /// `base + n * (first + k)`.

@@ -221,6 +221,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   a public print, cropped at the top: the file is the print, below 0.5; it was the small card at 0.55) and `made-one-small-print-2000` (one public print on 1.2 % of a photo: found, below 0.5).
   `Detection.ThePictureOfAnInstaxWideGivesWayToItsCard` has the merge of both searches with made-up items.
 - Small copies (U138, #127): `Detection.ASmallCopyWithADoubtedPictureHasAnUncertainType` reads `made-instax-square-cropped-320` (a made-up card with a public picture, cropped on all sides): the right type, or `film_type_uncertain`.
+- Prints in cut photos, option on (U143, #144): `Detection.APrintInAPhotoTakenForOnePrintIsFound` (the whole print in `phone-bed-2p-close-bottom35-700`) and
+  `Detection.OfTwoPrintsOnATableThatDoNotFitTheSmallerIsInDoubt` (`phone-wood-3p-b-bottom38-1000`: a window in a cut picture was an Instax Mini at 0.80; and made-up cards).
 - A photo of a table read as one print (U142, #144): `Detection.APhotoOfATableIsNotOnePrint` reads `phone-bed-2p-close-bottom35-700` and `-q80` (0.70 and 0.55 over the whole file before) and
   `phone-wood-3p-a-bottom15-800` (0.52 before; now the notice for prints at an angle), option off and on; `cropped-polaroid-600-top6-600` (a real print, 6 mm off its top) stays.
 - A small thing in the place of the file (U141, #167): `Detection.ASmallThingIsNotLeftInThePlaceOfTheFile`, with made-up items; the scan it was seen on is not public.

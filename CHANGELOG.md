@@ -4,6 +4,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- With the perspective correction on, a whole print is also found in a cropped photo that itself has the shape of an
+  instant print, and of two prints on a table whose sizes do not fit together the smaller one is marked for review
+  (#144).
 - A photo that was cropped to about the shape of an instant print is no longer read as one print over the whole file
   (#144). When it shows prints at an angle, the notice that offers the perspective correction is given instead.
 - With the perspective correction on, a small unsure box in the picture of a cropped print no longer takes the place of

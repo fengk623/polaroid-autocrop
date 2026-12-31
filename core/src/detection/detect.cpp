@@ -3900,6 +3900,22 @@ Status typesOnTheTable(ImageSource& src, int proxyScale, const DetectParams& par
     return {};
 }
 
+/// U143 (#144): two sure prints of a photo lie on one table. Where no plane gives both the sizes of their
+/// types, within the millimetre or two that real cards are bent by, the smaller one is in doubt: a dark
+/// window in the picture of a cut print had an Instax Mini's shape (0.80, 10 mm too narrow beside a Polaroid
+/// 600). With more prints `typesOnTheTable` asks all of them.
+void doubtTheSmallerOfTwo(std::vector<DetectedItem>& items, const ImageInfo& info) {
+    std::vector<DetectedItem*> sure;
+    for (DetectedItem& it : items)
+        if (it.confidence > 0.7 && !it.filmTypeId.empty()) sure.push_back(&it);
+    if (sure.size() != 2) return;
+    const auto off = detail::offOnOneTable(*sure[0], *sure[1], {info.width, info.height});
+    if (!off || *off <= 2.4) return;
+    DetectedItem& it = area(sure[0]->outer) < area(sure[1]->outer) ? *sure[0] : *sure[1];
+    it.confidence = 0.55;
+    if (!gives(it, "size_implausible")) it.reasons.emplace_back("size_implausible");
+}
+
 /// Whether a side of the picture found lies on the card's own edge: every film type leaves a margin there, so
 /// either the card's edge or the picture's was taken for the other one. (Not at the border of the scan, which
 /// may cut the card.)
@@ -4606,11 +4622,18 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
         };
         if (params.perspective) {
             doubtSmallCardsAlone(tilted, r->items, src.info());
+            // U143: a photo that is taken for one print does not stand in the way of a print seen in it
+            if (isAPhotoTakenForAPrint(*r, soft ? *soft : proxy) &&
+                std::any_of(tilted.begin(), tilted.end(), [](const DetectedItem& it) {
+                    return !it.filmTypeId.empty() && it.confidence >= 0.5;
+                }))
+                r->items.clear();
             const bool scaleKnown = replaceByTilted(*r, std::move(tilted), params, src.info());
             if (!scaleKnown && params.dpiOverride <= 0) {
                 const Proxy& seen = soft ? *soft : proxy;
                 FK_TRY(typesOnTheTable(src, seen.scale, params, cancel, *r,
                                        [&]() -> const LabImage& { return labOf(seen); }));
+                doubtTheSmallerOfTwo(r->items, src.info());
             }
             doubtMisplacedPictures(*r, src.info());
             doubtTypesOfOneSize(*r);
