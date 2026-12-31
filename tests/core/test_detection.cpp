@@ -5983,6 +5983,30 @@ TEST(Detection, APalePrintInAWhiteMarginEndsWhereItsPaperDoes) {
         }
 }
 
+// #131 (U146): small copies in an added off-white margin (245). The first has 1 % at the bottom; its own dark
+// edge at the top, 6 px, was cut off for a margin as wide. The second has 30 % all around, which can be read
+// in two ways: the first was taken, an Instax Square at 0.70 and 3.8 mm off, though the second is sure.
+TEST(Detection, ASmallCopyInAnOffWhiteMarginKeepsItsEdge) {
+    struct Case {
+        const char* file;
+        std::array<double, 4> card; // left, top, right, bottom
+    };
+    for (const Case& c : {Case{"margin-off-white-polaroid-600-500-bottom.jpg", {0, 0, 403, 495}},
+                          Case{"margin-off-white-polaroid-600-500-wide.jpg", {77, 94, 334, 406}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(c.file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600");
+            EXPECT_GE(r.items[0].confidence, 0.8);
+            const auto box = boundsOf(r.items[0].outer);
+            EXPECT_NEAR(box.x0, c.card[0], 2.0);
+            EXPECT_NEAR(box.y0, c.card[1], 2.0);
+            EXPECT_NEAR(box.x1, c.card[2], 2.0);
+            EXPECT_NEAR(box.y1, c.card[3], 2.0);
+        }
+}
+
 // #144 (U140): a scan of four prints, cropped between them. The file was an Instax Mini at 0.48 and a
 // Polaroid 600 at 0.55, with the gap between the prints in its "picture".
 TEST(Detection, AScanCroppedBetweenItsPrintsIsNotOnePrint) {

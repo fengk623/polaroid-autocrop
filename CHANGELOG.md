@@ -4,6 +4,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- Small copies of prints with an added off-white margin: the print's own dark edge is no longer cut off, and of two
+  possible ends of the margin the one that shows the print more clearly is taken (#131).
 - Pale prints with an added white margin: with the perspective correction on, a margin of 5 % could turn a Polaroid 600
   into an Instax Square; and where a side of the paper is as white as the margin, the box could be the whole file
   (#131).

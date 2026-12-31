@@ -93,6 +93,8 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    its outline, at 0.70, when these have its type's proportions within 3 %. When it gives no print, a print that is the whole file gets 0.70 at most (`low_frame_contrast`). Beside a sure print, things below 0.3 are no obstacle.
    Since U145 a sure outline that reaches more than 1 % of the file out into a margin measured on all four sides counts as wrong: the inside is read, and taken at 0.7 or more; when it gives no print, the outline
    gets 0.70 at most (`film_type_uncertain`). A margin whose ends are the outline's own corners confirms it. This is asked of upright and of nearly level outlines (2 %).
+   Since U146 the inside is read for each possible margin until one reading is sure; else the surest is taken. A side without a row of the margin's value that only has the width of another side is margin only when
+   its rows are nearer to that value (0.6 times at most) than the four rows behind them.
    A side of the margin that is not seen, or seen further in, may also be as wide as the side across from it (a margin of 5 % is wider at the top and the bottom than at the left and right), when the three others
    end within 48 levels of the margin; a dark picture's edge is further off.
    Since U140 a file with an unsure print (below 0.6) over more than 80 % of it is searched for a gap: rows or columns of one colour (92 % within 14 levels) from side to side, 1 % wide or

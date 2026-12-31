@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace fk::detail {
 namespace {
@@ -265,6 +266,7 @@ std::vector<EvenMargin> flatMargin(const Proxy& p) {
         rows = rows < 2 ? 0 : rows;
     std::vector<EvenMargin> out(2);
     std::array<bool, 4> unclear{};
+    std::array<std::vector<float>, 4> levels; // (of the unclear sides, from the file's border inwards)
     for (size_t side = 0; side < 4; ++side) {
         const int64_t length = lengthOf(side), from = flat[side], rows = block + inside;
         if (from + rows >= depthOf(side)) return {};
@@ -294,6 +296,7 @@ std::vector<EvenMargin> flatMargin(const Proxy& p) {
             const auto begin = off.begin(), end = begin + std::max<int64_t>(3, 12 / p.scale);
             if (ends > 0.7f * within) continue;
             unclear[side] = ends > std::max(4.0f, 0.1f * within) || *std::min_element(begin, end) >= 0.5f;
+            if (unclear[side]) levels[side] = off;
         }
         // U139 (#131): the picture begins up to 4 mm from the paper's side, in a small file within these
         // rows, and a hundred levels hide a step of two. At the paper's corners there is no picture: the rows
@@ -339,7 +342,13 @@ std::vector<EvenMargin> flatMargin(const Proxy& p) {
             bool same = false;
             for (size_t other = 0; other < 4; ++other)
                 same = same || (flat[other] > 0 && std::abs(m[other] - m[side]) <= 2);
-            if (!same) m[side] = 0;
+            // U146: and what lies before the paper is nearer to the margin's colour than the paper: a print's
+            // own dark edge, 6 px wide in a file of 500, was cut off for a margin of 5 px across from it.
+            const auto& off = levels[side];
+            const auto end = std::min(m[side], static_cast<int64_t>(off.size()) - 4);
+            const float before = std::accumulate(off.begin(), off.begin() + end, 0.0f),
+                        after = std::accumulate(off.begin() + end, off.begin() + end + 4, 0.0f) / 4;
+            if (!same || before > 0.6f * after * static_cast<float>(end)) m[side] = 0;
         }
     if (out[1] == out[0]) out.pop_back();
     return out;

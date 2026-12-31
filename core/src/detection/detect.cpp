@@ -4840,6 +4840,8 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
                static_cast<double>(part.w) - picture.x1 >= least &&
                static_cast<double>(part.h) - picture.y1 >= least;
     };
+    // (U146: the first sure reading, else the surest)
+    std::optional<DetectionResult> best;
     for (const auto& [top, right, bottom, left] : margins) {
         const int64_t s = proxy.scale;
         const int64_t x0 = left * s, y0 = top * s, x1 = std::min(src.info().width, (proxy.width - right) * s),
@@ -4872,8 +4874,11 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         const Mat3 shift = Mat3::translate(static_cast<double>(x0), static_cast<double>(y0));
         it.outer = transformShape(it.outer, shift);
         it.inner = transformShape(it.inner, shift);
-        return std::optional<DetectionResult>{std::move(*d)};
+        const double confidence = it.confidence;
+        if (!best || confidence > best->items[0].confidence + 0.03) best = std::move(*d);
+        if (confidence >= 0.8) break;
     }
+    if (best) return best;
     // U139 (#131): the inside was not read as a print, but the outline is that print's, a little off: its
     // sides are where the margin's one value ends, when this gives its type's proportions better.
     if (!flat.empty() && r.items.size() == 1 && r.items[0].outer.kind == ShapeKind::quad &&

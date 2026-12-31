@@ -3390,5 +3390,15 @@ Machine as in §3.7, measured on 2026-12-31. Before = U143 (`8d75ea2`), after = 
 In the last two rows the outline was mostly the whole file at 0.70 or less; 2 and 5 were 0.80 and more than 1 mm off, now 1 and 4. No reading differs in 225 older files with a margin (75 with the option on, 150
 with it off), in 161 other real and made-up prints (off), in 53 photos of prints on a table (on), and in 128 prints whose own white frame looks like an added margin (pale pictures, cropped 0 or 1 mm, on).
 
+### 3.79 Small copies in an added off-white margin (#131, U146), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Files made from four public prints, their paper as it is or at 238, 243 and 247. Right = Polaroid 600 at 0.80 with every side within 1 mm.
+
+| Files | Before U139 (`efe871a`) | U145 (`a5fbc1f`) | This commit |
+|---|---|---|---|
+| 128 of 500 px, margin 245: 30 % on all sides, 1 % at the bottom, 1 % at the right and bottom, 3 % at the bottom; option off | 91 | 82 | 97 |
+| 128 larger ones in a white margin (second set of §3.78), option on | not measured | 115 | 120 |
+
+More than 1 mm off at 0.80: 7, 13 and 2 of the first 128; 4 and 4 of the second. Older files with a margin, 225 with the option off: 1 differs, and is now right (1.3 mm of an Instax Mini's bottom were cut off).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

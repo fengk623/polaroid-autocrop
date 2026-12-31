@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-31: U146 on `unit/U146-small-off-white` (clearer result; on a5fbc1f). #131: two rules of U139 made small copies in an off-white margin worse. `flatMargin` asks that a side that only has the width of another one looks like margin; `insideTheEvenMargin` takes the first sure reading, else the surest. Two small samples; PERFORMANCE-BUDGET §3.79.
 - 2026-12-31: U145 on `unit/U145-outline-in-the-margin` (clearer result; on 6520f42). #131, option on: a pale Polaroid 600 in a white margin of 5 % was an Instax Square at 0.80, its top side out in the margin. `insideTheEvenMargin` reads the inside also beside such an outline; a side that is not seen takes the width of the one across. Three small samples; PERFORMANCE-BUDGET §3.78.
 - 2026-12-31: U144 on `unit/U144-stability-speed-2` (documents only; on 8d75ea2). U133 to U143 together: 772 runs of odd and usual files under the sanitizers without a finding; usual files as fast as at U131, same memory; scans cropped between prints 1.3 s slower. PERFORMANCE-BUDGET §3.77.
 - 2026-12-31: U143 on `unit/U143-two-on-a-table` (clearer result; on f6a0495). #144, option on: 88 of 88 whole prints in 192 cut phone photos (86 before), no sure box on a cut picture (1 before). A photo taken for one print leaves before the merge; `doubtTheSmallerOfTwo` checks two sure prints against each other. PERFORMANCE-BUDGET §3.76.
