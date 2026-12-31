@@ -3357,5 +3357,25 @@ Machine as in §3.7, measured on 2026-12-31. Before = U142 (`f6a0495`), after = 
 How far two sure prints of one photo are from the sizes of their types on the best common plane: 4596 pairs in 132 photos (made-up tables and the public phone photos with cuts of them) 1.84 mm or less, the pairs
 of real prints 0.72 mm or less; the wrong pair 2.93 mm. 288 older files with the option on: 4 differ, each has a print more.
 
+### 3.77 Stability and speed of U133 to U143 together, cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U131 (`3740036`; U132 holds documents only), after = U143 (`8d75ea2`). No code changed for this section.
+
+Stability: the 223 odd files and 40 usual photos of §3.66, and 123 new ones for the rules since then (sides of 58 to 64 px, photos of a table cropped to a film type's shape, margins of one value from 0 to 200 px
+beside pale paper, gaps through a file), each with the option off and on, under AddressSanitizer and UndefinedBehaviorSanitizer: 772 runs, no finding, no crash, none stopped by the time limit of 400 s.
+
+Speed, Release, two files at a time:
+
+| Files | Total before | After | Median | Longest |
+|---|---|---|---|---|
+| 130 of the local files, option off | 104 s | 105 s | 0.46 s -> 0.47 s | 4.3 s -> 4.6 s |
+| 55 of them, option on | 62 s | 60 s | 0.89 s -> 0.89 s | 3.1 s -> 3.0 s |
+| 81 files of the kinds that the units were about, option off | 76 s | 93 s | 0.58 s -> 0.66 s | 6.3 s -> 7.5 s |
+| the same, option on | 90 s | 105 s | 0.74 s -> 0.85 s | 5.3 s -> 5.9 s |
+
+What got slower: files without a sure print on a ground of exactly one value, such as a scan cropped between its prints (0.7 s -> 2.0 s). U135 asks the search at any angle for the notice (0.3 to 0.5 s), U139 reads the inside
+of the margin once more (0.5 to 1.0 s).
+
+Large files, one at a time (12 files, scans of 143 MP and phone photos): 0.1 to 2.5 s, at most 0.2 s more. Peak memory is the same: at most 389 MB, and 14 MB more in one phone photo.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

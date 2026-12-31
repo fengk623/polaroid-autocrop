@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-31: U144 on `unit/U144-stability-speed-2` (documents only; on 8d75ea2). U133 to U143 together: 772 runs of odd and usual files under the sanitizers without a finding; usual files as fast as at U131, same memory; scans cropped between prints 1.3 s slower. PERFORMANCE-BUDGET §3.77.
 - 2026-12-31: U143 on `unit/U143-two-on-a-table` (clearer result; on f6a0495). #144, option on: 88 of 88 whole prints in 192 cut phone photos (86 before), no sure box on a cut picture (1 before). A photo taken for one print leaves before the merge; `doubtTheSmallerOfTwo` checks two sure prints against each other. PERFORMANCE-BUDGET §3.76.
 - 2026-12-31: U142 on `unit/U142-no-paper-at-the-sides` (clearer result; on f9e5c0a). #144, option off and on: a cropped photo of a table with prints was one print over the whole file, up to 0.70. `isAPhotoTakenForAPrint` asks for paper at two of the file's sides. Prints with a patterned frame are kept by their picture. Test `Detection.APhotoOfATableIsNotOnePrint`, four small samples; PERFORMANCE-BUDGET §3.75.
 - 2026-12-31: U141 on `unit/U141-what-is-left` (clearer result; on 0d5ed03). #167, option on: in two crops of a scan a small thing of 0.60 was left in the place of the whole print. `detail::doubtWhatIsLeftAlone` asks again after the merge what U137 asks before it. Not reproduced here (212 made-up crops); the Mac has to confirm. Test `Detection.ASmallThingIsNotLeftInThePlaceOfTheFile`; PERFORMANCE-BUDGET §3.74.
