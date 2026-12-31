@@ -86,7 +86,11 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    Since U134 a margin whose pixels all have exactly one value (60 of 61 in a row, two rows or more; not 255 or 0) is taken for added whatever the
    paper's colour is: none of 18 154 files without such a margin has one. The paper begins at the greatest step of the pixels' mean distance from that value, within
    18 px of the last such row (a JPEG's blocks). The other sides count when their outermost rows show less than a third of the paper's distance. That part is tried
-   first; not for a sure print that lies turned. When it gives no print, a print that is the whole file gets 0.70 at most (`low_frame_contrast`). Beside a sure print, things below 0.3 are no obstacle.
+   first; not for a sure print that lies turned. Since U139 the paper begins at the first step that is half of the greatest one, or 7 levels in two rows, after the last row that has the
+   margin's value again (paper with a pale rim). Rows more than 15 levels off the margin in the middle and four times as far as at the paper's corners are the picture's: they and the 10 px before them do
+   not count, which gives a second answer where it matters (a dark card looks alike). A side without a row of one value has a margin only when one of its first 12 rows is within half a level of the margin
+   and the outermost two within two, or when the margin is as wide as on another side. A whole file whose inside gives no print keeps its type and picture and gets the margin's ends as
+   its outline, at 0.70, when these have its type's proportions within 3 %. When it gives no print, a print that is the whole file gets 0.70 at most (`low_frame_contrast`). Beside a sure print, things below 0.3 are no obstacle.
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

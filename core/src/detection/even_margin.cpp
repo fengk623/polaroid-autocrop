@@ -203,9 +203,9 @@ std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
 }
 } // namespace
 
-std::optional<EvenMargin> flatMargin(const Proxy& p) {
+std::vector<EvenMargin> flatMargin(const Proxy& p) {
     const int64_t least = std::min(p.width, p.height);
-    if (least < 100) return std::nullopt;
+    if (least < 100) return {};
     // Pixel `k` along row `d` from the border of side `side`.
     const auto at = [&](size_t side, int64_t d, int64_t k) {
         return side == 0   ? p.px(k, d)
@@ -238,38 +238,92 @@ std::optional<EvenMargin> flatMargin(const Proxy& p) {
         while (flat[side] < deepest && isFlat(flat[side]))
             ++flat[side];
         if (flat[side] < 2) continue;
-        if (flat[side] == deepest) return std::nullopt;                 // no paper to be seen
-        if (margin && between(c, *margin) > 1e-4f) return std::nullopt; // two colours: no one margin
+        if (flat[side] == deepest) return {};                 // no paper to be seen
+        if (margin && between(c, *margin) > 1e-4f) return {}; // two colours: no one margin
         margin = c;
     }
-    if (!margin) return std::nullopt;
-    EvenMargin out{};
+    if (!margin) return {};
+    for (int64_t& rows : flat)
+        rows = rows < 2 ? 0 : rows;
+    std::vector<EvenMargin> out(2);
+    std::array<bool, 4> unclear{};
     for (size_t side = 0; side < 4; ++side) {
-        const int64_t length = lengthOf(side), from = flat[side] < 2 ? 0 : flat[side];
-        if (from + block + inside >= depthOf(side)) return std::nullopt;
-        // How far the pixels of a row are from the margin, on average: also where the paper is as bright as
-        // the margin its grain shows.
-        std::vector<float> off;
-        for (int64_t d = from; d < from + block + inside; ++d) {
-            double sum = 0;
-            for (int64_t k = length * 36 / 100; k < length * 64 / 100; ++k)
-                sum += away(at(side, d, k), *margin);
-            off.push_back(static_cast<float>(sum));
-        }
+        const int64_t length = lengthOf(side), from = flat[side], rows = block + inside;
+        if (from + rows >= depthOf(side)) return {};
+        // How many levels the pixels of a row are from the margin, on average: also where the paper is as
+        // bright as the margin its grain shows.
+        const auto levelsOff = [&](int64_t begin, int64_t end) {
+            std::vector<float> off;
+            for (int64_t d = from; d < from + rows; ++d) {
+                double sum = 0;
+                for (int64_t k = begin; k < end; ++k)
+                    sum += away(at(side, d, k), *margin);
+                off.push_back(static_cast<float>(sum * 255 / static_cast<double>(end - begin)));
+            }
+            return off;
+        };
+        const auto off = levelsOff(length * 36 / 100, length * 64 / 100);
+        const auto row = [&](int64_t d) { return d < 0 ? 0.0f : off[static_cast<size_t>(d)]; };
         std::vector<float> paper(off.end() - static_cast<std::ptrdiff_t>(inside), off.end());
         std::nth_element(paper.begin(), paper.begin() + static_cast<std::ptrdiff_t>(paper.size() / 2),
                          paper.end());
-        // a margin so thin that a JPEG's outermost blocks hold paper, too: its colour with less than the
-        // grain
-        if (from == 0 && off[0] + off[1] > 0.7f * paper[paper.size() / 2]) continue;
-        const auto row = [&](int64_t d) { return d < 0 ? 0.0f : off[static_cast<size_t>(d)]; };
-        float most = 0;
-        for (int64_t d = 0; d < block; ++d) // the paper begins at the greatest step
-            if (const float step = row(d) + row(d + 1) - row(d - 1) - row(d - 2); step > most) {
-                most = step;
-                out[side] = from + d;
+        if (from == 0) {
+            // A margin so thin that a JPEG's outermost blocks hold paper, too: its colour with less than the
+            // grain. U139: and no more than two levels off it, or a tenth of a strong step, with a row that
+            // has its colour, unless the margin is as wide here as on another side. (Paper two levels off the
+            // margin that got darker further in was cut there.)
+            const float ends = off[0] + off[1], within = paper[paper.size() / 2];
+            const auto begin = off.begin(), end = begin + std::max<int64_t>(3, 12 / p.scale);
+            if (ends > 0.7f * within) continue;
+            unclear[side] = ends > std::max(4.0f, 0.1f * within) || *std::min_element(begin, end) >= 0.5f;
+        }
+        // U139 (#131): the picture begins up to 4 mm from the paper's side, in a small file within these
+        // rows, and a hundred levels hide a step of two. At the paper's corners there is no picture: the rows
+        // that are far off the margin only in the middle, and those that a JPEG block shares with them, say
+        // nothing.
+        const int64_t before = flat[side % 2 == 0 ? 3 : 0], behind = flat[side % 2 == 0 ? 1 : 2],
+                      corner = std::max<int64_t>(4, (length - before - behind) * 45 / 1000);
+        if (before + corner > length - behind - corner) return {};
+        const auto corner1 = levelsOff(before, before + corner),
+                   corner2 = levelsOff(length - behind - corner, length - behind);
+        int64_t last = block;
+        for (int64_t d = 0; d < rows; ++d) {
+            const auto i = static_cast<size_t>(d);
+            if (off[i] > 15 && off[i] > 4 * std::max(corner1[i], corner2[i])) {
+                last = std::clamp<int64_t>(d - std::max<int64_t>(1, 10 / p.scale), 1, block);
+                break;
             }
+        }
+        // The paper begins at the first step that is half of the greatest one, or 7 levels in two rows (U139:
+        // the greatest was where a pale rim of the paper gives way to the rest of it), but not before rows
+        // that have the margin's value again: up to there it was the trace of a JPEG's block.
+        const auto step = [&](int64_t d) { return row(d) + row(d + 1) - row(d - 1) - row(d - 2); };
+        const auto beginsWithin = [&](int64_t end) {
+            int64_t d = from == 0 ? 1 : 0;
+            for (int64_t i = d; i < end; ++i)
+                if (row(i) < 0.3f) d = i + 1;
+            d = std::min(d, end - 1);
+            float most = 0;
+            for (int64_t i = d; i < end; ++i)
+                most = std::max(most, step(i));
+            if (most <= 0) return from > 0 ? from + d : 0;
+            const float enough = std::min(0.5f * most, 7.0f);
+            while (step(d) < enough || (d + 1 < end && step(d + 1) > step(d)))
+                ++d;
+            return from + d;
+        };
+        out[0][side] = beginsWithin(last);
+        out[1][side] = beginsWithin(block);
     }
+    for (EvenMargin& m : out)
+        for (size_t side = 0; side < 4; ++side) {
+            if (!unclear[side]) continue;
+            bool same = false;
+            for (size_t other = 0; other < 4; ++other)
+                same = same || (flat[other] > 0 && std::abs(m[other] - m[side]) <= 2);
+            if (!same) m[side] = 0;
+        }
+    if (out[1] == out[0]) out.pop_back();
     return out;
 }
 

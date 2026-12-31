@@ -3302,5 +3302,20 @@ Machine as in §3.7, measured on 2026-12-31, option off. 19 real scans of Polaro
 All 23 are a Polaroid 600 read as an Instax Square or the other way round. In the last one, a cropped Instax Square at 800 px, picture and margins fit a Polaroid 600 as well. 62 older files with
 such a doubted picture: one gets the note, nothing else changes. "After" is counted from the files with a doubted picture, which were read again; the change does not touch the others.
 
+### 3.72 Pale paper in an off-white margin (#131, U139), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U138 (`efe871a`), after = this commit. A margin of 245 on one to four sides, 1 to 30 % wide, files of 500 to 2600 px, JPEG and PNG, no tag, option off.
+"Right" means the right type with every corner within 0.5 mm.
+
+| Files | Right at 0.80, before | After | Not right at 0.80, before | After |
+|---|---|---|---|---|
+| 210 of a public Instax Mini scan whose paper is 1 to 4 levels off the margin | 109 | 193 | 28 | 16 |
+| 240 of four public Polaroid 600, paper of 232 to 247 with a rim of 243 to 246 | 161 | 186 | 46 | 22 |
+| 272 of §3.68 | 243 | 247 | 14 | 10 |
+| 53 of the first line, option on | 19 | 44 | 11 | 9 |
+
+What is sure and not right has the right type and is at most 2.2 mm off. Most of it is a margin of 1 % in a JPEG in which no side has a row of one value, so that the whole file stays the box.
+Older files: 201 with a side of one value: 7 read differently, by 1 to 4 px (one box from 819 to 793 px, unsure at 0.52 before and after). 360 with margins of six colours: right at 0.80 328 -> 332. 60 of the Instax Mini in light margins:
+3 were 1 mm off or more, none is now; 9 instead of none are 0.5 to 1 mm off.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -547,7 +547,8 @@ std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly = false);
 /// U134 (#131): the margin whose pixels all have exactly one value, on one side or more: an editor's, never a
 /// scan's, whose paper has a grain. It ends where the pixels leave that value, also when the paper is as
 /// bright as the margin. None for white of 255 (paper that is brighter than the scanner reads) and black.
-std::optional<EvenMargin> flatMargin(const Proxy& p);
+/// U139: a second answer where the first took a strong step for the picture's side (it may be a dark card's).
+std::vector<EvenMargin> flatMargin(const Proxy& p);
 
 /// A part of a scan, read as a file of its own.
 class PartOfScan final : public ImageSource {

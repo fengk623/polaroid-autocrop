@@ -4664,16 +4664,21 @@ bool cornersAreAt(const Shape& outline, double x0, double y0, double x1, double 
     return true;
 }
 
-/// How far the sides of this print are from its type's proportions (0.04 = 4 %).
+/// How far these two sides are from a card's proportions (0.04 = 4 %).
+double offACardsShape(double a, double b, const FilmType& t) {
+    return std::abs(std::max(a, b) / std::min(a, b) * std::min(t.widthMm, t.heightMm) /
+                        std::max(t.widthMm, t.heightMm) -
+                    1.0);
+}
+
+/// How far the sides of this print are from its type's proportions.
 double offItsTypesShape(const DetectedItem& it) {
     const FilmType* t = findFilmType(it.filmTypeId);
     if (!t || it.outer.kind != ShapeKind::quad) return 0;
     const auto& q = it.outer.quad.p;
     const double a = norm(q[1] - q[0]) + norm(q[2] - q[3]), b = norm(q[2] - q[1]) + norm(q[3] - q[0]);
     if (a <= 0 || b <= 0) return 0;
-    return std::abs(std::max(a, b) / std::min(a, b) * std::min(t->widthMm, t->heightMm) /
-                        std::max(t->widthMm, t->heightMm) -
-                    1.0);
+    return offACardsShape(a, b, *t);
 }
 
 /// Whether every side of this outline is upright or level within 0.3 % of its length.
@@ -4719,7 +4724,7 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
     // U134: a margin whose pixels all have one value was never scanned, however little the paper differs
     const auto flat = detail::flatMargin(proxy);
     // (a photo of a sure print that lies turned, in such a margin, is right already)
-    if (flat && (!sure || isUpright(most->outer))) margins.insert(margins.begin(), *flat);
+    if (!sure || isUpright(most->outer)) margins.insert(margins.begin(), flat.begin(), flat.end());
     // (0.7 is enough beside an outline that cannot be its type's card. A photo of a print that lies turned,
     // with a margin around the photo, has the right outline already.)
     const double leastInside = sure && offItsTypesShape(*most) <= 0.04 ? 0.8 : 0.7;
@@ -4771,7 +4776,38 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         it.inner = transformShape(it.inner, shift);
         return std::optional<DetectionResult>{std::move(*d)};
     }
-    if (flat && wholeFile && r.items[0].confidence > 0.7) {
+    // U139 (#131): the inside was not read as a print, but the outline is that print's, a little off: its
+    // sides are where the margin's one value ends, when this gives its type's proportions better.
+    if (!flat.empty() && r.items.size() == 1 && r.items[0].outer.kind == ShapeKind::quad &&
+        (wholeFile || isUpright(r.items[0].outer))) {
+        const auto& [top, right, bottom, left] = flat[0];
+        const auto s = static_cast<double>(proxy.scale);
+        const RectD in{
+            static_cast<double>(left) * s, static_cast<double>(top) * s,
+            std::min(static_cast<double>(src.info().width), static_cast<double>(proxy.width - right) * s),
+            std::min(static_cast<double>(src.info().height), static_cast<double>(proxy.height - bottom) * s)};
+        const RectD was = boundsOf(r.items[0].outer), picture = boundsOf(r.items[0].inner);
+        const double longer = std::max(in.x1 - in.x0, in.y1 - in.y0), least = 0.015 * longer;
+        const FilmType* type = findFilmType(r.items[0].filmTypeId);
+        const double off = type ? offACardsShape(in.x1 - in.x0, in.y1 - in.y0, *type) : 1;
+        const double farthest = std::max({std::abs(was.x0 - in.x0), std::abs(was.y0 - in.y0),
+                                          std::abs(was.x1 - in.x1), std::abs(was.y1 - in.y1)});
+        if (off <= 0.03 && (wholeFile || off < offItsTypesShape(r.items[0])) && farthest <= 0.04 * longer &&
+            farthest > 2 * s && picture.x0 >= in.x0 + least && picture.y0 >= in.y0 + least &&
+            picture.x1 <= in.x1 - least && picture.y1 <= in.y1 - least) {
+            DetectionResult moved = r;
+            DetectedItem& it = moved.items[0];
+            it.outer.quad.p = {Vec2{in.x0, in.y0}, Vec2{in.x1, in.y0}, Vec2{in.x1, in.y1},
+                               Vec2{in.x0, in.y1}};
+            std::erase(it.reasons, "print_fills_scan");
+            if (wholeFile && it.confidence > 0.7) {
+                it.confidence = 0.7;
+                if (!gives(it, "low_frame_contrast")) it.reasons.emplace_back("low_frame_contrast");
+            }
+            return std::optional<DetectionResult>{std::move(moved)};
+        }
+    }
+    if (!flat.empty() && wholeFile && r.items[0].confidence > 0.7) {
         // the print is smaller than the file, but its sides were not found
         DetectionResult doubted = r;
         doubted.items[0].confidence = 0.7;

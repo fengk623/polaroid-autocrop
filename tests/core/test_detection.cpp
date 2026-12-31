@@ -5912,15 +5912,15 @@ TEST(Detection, AMarginOfOneValueEndsWhereTheGrainBegins) {
     for (const Margin& m : {Margin{20, 20, 20, 20}, Margin{0, 0, 150, 0}, Margin{5, 0, 0, 90}})
         for (const int paper : {240, 245, 248}) {
             const auto got = detail::flatMargin(file(m, 245, paper));
-            ASSERT_TRUE(got.has_value()) << paper;
+            ASSERT_FALSE(got.empty()) << paper;
             for (size_t k = 0; k < 4; ++k)
-                EXPECT_NEAR(static_cast<double>((*got)[k]), static_cast<double>(m[k]), 1.0)
+                EXPECT_NEAR(static_cast<double>(got[0][k]), static_cast<double>(m[k]), 1.0)
                     << "side " << k << ", paper " << paper;
         }
-    EXPECT_FALSE(detail::flatMargin(file({0, 0, 0, 0}, 245, 245)).has_value());           // no margin
-    EXPECT_FALSE(detail::flatMargin(file({20, 20, 20, 20}, 245, 245, true)).has_value()); // a scanner's lid
-    EXPECT_FALSE(detail::flatMargin(file({20, 20, 20, 20}, 255, 245)).has_value());       // blown-out white
-    EXPECT_FALSE(detail::flatMargin(file({300, 0, 0, 0}, 245, 245)).has_value());         // half of the file
+    EXPECT_TRUE(detail::flatMargin(file({0, 0, 0, 0}, 245, 245)).empty());           // no margin
+    EXPECT_TRUE(detail::flatMargin(file({20, 20, 20, 20}, 245, 245, true)).empty()); // a scanner's lid
+    EXPECT_TRUE(detail::flatMargin(file({20, 20, 20, 20}, 255, 245)).empty());       // blown-out white
+    EXPECT_TRUE(detail::flatMargin(file({300, 0, 0, 0}, 245, 245)).empty());         // half of the file
 }
 
 // #131 (U134): public prints whose paper was made as bright as the off-white margin (245) around them: 30 %
@@ -5949,6 +5949,35 @@ TEST(Detection, APrintAsBrightAsItsAddedMarginIsFound) {
     const auto thin = printsOfSample("margin-off-white-polaroid-600-1000-c.jpg");
     ASSERT_EQ(thin.items.size(), 1u);
     EXPECT_TRUE(boundsOf(thin.items[0].outer).x1 < 802 || thin.items[0].confidence <= 0.7);
+}
+
+// #131 (U139): paper one to four levels off the off-white margin around it. The greatest step was the
+// picture's side (an Instax Mini, 1 to 3 mm off) or lay where a pale rim of the paper ends (1 mm off).
+TEST(Detection, PaperAsPaleAsItsMarginBeginsAtItsOwnSide) {
+    struct Case {
+        const char* file;
+        const char* type;
+        std::array<double, 4> card; // left, top, right, bottom
+        double cardMm;              // its longer side
+    };
+    for (const Case& c :
+         {Case{"margin-off-white-instax-mini-500.jpg", "instax_mini", {14.2, 14.2, 314.5, 485.8}, 86},
+          Case{"margin-off-white-instax-mini-1000.jpg", "instax_mini", {9.8, 9.8, 634.1, 990.2}, 86},
+          Case{"margin-off-white-instax-mini-1000-b.jpg", "instax_mini", {0.0, 187.5, 398.0, 812.5}, 86},
+          Case{"margin-off-white-polaroid-600-1300-rim.jpg", "polaroid_600", {150, 150, 973, 1150}, 107},
+          Case{"margin-off-white-polaroid-600-500-rim.jpg", "polaroid_600", {0.0, 4.9, 401.2, 495.1}, 107}}) {
+        SCOPED_TRACE(c.file);
+        const auto r = printsOfSample(c.file);
+        ASSERT_EQ(r.items.size(), 1u);
+        EXPECT_EQ(r.items[0].filmTypeId, c.type);
+        EXPECT_GE(r.items[0].confidence, 0.8);
+        const auto box = boundsOf(r.items[0].outer);
+        const double most = 0.5 * (c.card[3] - c.card[1]) / c.cardMm; // half a millimetre
+        EXPECT_NEAR(box.x0, c.card[0], most);
+        EXPECT_NEAR(box.y0, c.card[1], most);
+        EXPECT_NEAR(box.x1, c.card[2], most);
+        EXPECT_NEAR(box.y1, c.card[3], most);
+    }
 }
 
 // #131 (U131): a print that was sure although its outline did not end where the added margin does: the lower

@@ -4,6 +4,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- Prints with an added off-white margin that is nearly as bright as their paper: the box ends at the paper's side; it
+  was 1 to 3 mm off where the picture or a darker middle of the paper lies near that side (#131).
 - Photos of prints taken at an angle: boxes that were drawn over several prints, across one, or around a part of a
   print that runs out of the photo are gone when the perspective correction is off (all were marked as unsure).
   With it on, a window or a slip of paper in the picture of a cropped print is no longer taken for the print when the
