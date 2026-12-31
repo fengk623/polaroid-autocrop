@@ -6045,16 +6045,19 @@ TEST(Detection, ACardTurnedALittleInADarkMarginStaysSure) {
     }
 }
 
-// #131 (U149): the same, turned by 0.6 degrees and with a margin of 5 %. Its outline is up to 4 px out in the
-// margin at two corners; it was doubted, too.
+// #131 (U149, U150): the same, turned by 0.6 degrees. Its outline is up to 4 px out in the margin at its
+// corners; it was doubted, too. In the last two the photo's ground is nearly as dark as the margin, so that
+// only the margin's end further in is measured.
 TEST(Detection, ACardTurnedALittleMoreInADarkMarginStaysSure) {
-    for (const bool perspective : {false, true}) {
-        SCOPED_TRACE(perspective);
-        const auto r = printsOfSample("margin-dark-instax-square-1009.jpg", perspective);
-        ASSERT_EQ(r.items.size(), 1u);
-        EXPECT_EQ(r.items[0].filmTypeId, "instax_square");
-        EXPECT_GE(r.items[0].confidence, 0.8);
-    }
+    for (const char* file : {"margin-dark-instax-square-1009.jpg", "margin-dark-instax-square-m2-1000.jpg",
+                             "margin-dark-instax-square-m5-1009.jpg"})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "instax_square");
+            EXPECT_GE(r.items[0].confidence, 0.8);
+        }
 }
 
 // #131 (U148): small copies of a print with a wide margin on one side. Its reading was unsure, so the whole

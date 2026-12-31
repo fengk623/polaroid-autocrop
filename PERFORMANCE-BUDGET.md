@@ -3433,5 +3433,17 @@ Machine as in §3.7, measured on 2026-12-31. 96 files from `raf-7431-2k`: the ca
 
 The outline of such a card has corners 2 to 5 px outside the photo it was cropped with, which U148 did not allow. No reading differs from U148 in 161 older files with the option off and 203 with it on; the files of §3.78 with a white margin (120, 128 and 72) give the same counts.
 
+### 3.83 The exact files of the turned card in a dark margin (#131, U150), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. The eight files are on the branch `testdata/issue-131-dark`: a card turned by about 0.6° whose photo has a ground nearly as dark as the added margin. Only the margin's end further in is measured there, so the conditions of U148 and U149 never applied.
+
+| | U143 (`8d75ea2`) | U149 (`41014ed`) | This commit |
+|---|---|---|---|
+| Three of 1000 px, margin 2 % (one with a right tag) | 1.00 | 0.70 | 1.00 |
+| Four of 1000 and 1400 px, margin 5 % | 0.80 | 0.70 | 0.80 |
+| One of 1000 px, margin 8 % | 1.00 | 0.80 | 1.00 |
+
+Now the middle of each side of the outline is compared with the margin's end, not its farthest corner; the conditions of U148 and U149 are gone. The 84 files of §3.81 and the 96 of §3.82 stay as good as before U145, and the white margins of §3.78 (120, 128 and 72 files) give the same counts.
+No reading differs from U149 in 161 older files with the option off and 275 with it on.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

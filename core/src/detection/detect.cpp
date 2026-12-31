@@ -4755,6 +4755,21 @@ double offItsTypesShape(const DetectedItem& it) {
     return offACardsShape(a, b, *t);
 }
 
+/// The box through the middles of the outline's four sides; for an outline that is no quad its bounds.
+RectD middlesOf(const Shape& outline) {
+    const RectD all = boundsOf(outline);
+    if (outline.kind != ShapeKind::quad) return all;
+    const Vec2 c{(all.x0 + all.x1) / 2, (all.y0 + all.y1) / 2};
+    RectD out{c.x, c.y, c.x, c.y};
+    for (size_t k = 0; k < 4; ++k) {
+        const Vec2 a = outline.quad.p[k], b = outline.quad.p[(k + 1) % 4];
+        const Vec2 mid{(a.x + b.x) / 2, (a.y + b.y) / 2};
+        out = {std::min(out.x0, mid.x), std::min(out.y0, mid.y), std::max(out.x1, mid.x),
+               std::max(out.y1, mid.y)};
+    }
+    return out;
+}
+
 /// Whether every side of this outline is upright or level within 0.3 % (or `within`) of its length.
 bool isUpright(const Shape& outline, double within = 0.003) {
     if (outline.kind != ShapeKind::quad) return false;
@@ -4818,25 +4833,16 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         return sure && cornersAreAt(most->outer, in.x0, in.y0, in.x1, in.y1);
     };
     // U145: a sure outline with a side out in a margin that goes all around holds a part of that margin.
+    // U148: measured at the middle of the side: at one of its corners the outline of a card that lies turned
+    // a little in its photo is always further out.
     const auto holdsMargin = [&](const detail::EvenMargin& m) {
         if (!sure || std::any_of(m.begin(), m.end(), [](int64_t d) { return d == 0; })) return false;
-        const RectD box = boundsOf(most->outer), in = partInside(m);
+        const RectD in = partInside(m);
+        const RectD box = middlesOf(most->outer);
         const double far = 0.01 * static_cast<double>(std::max(src.info().width, src.info().height));
         return box.y0 < in.y0 - far || box.x1 > in.x1 + far || box.y1 > in.y1 + far || box.x0 < in.x0 - far;
     };
-    // U148: but one that lies close to the ends of another such margin holds nothing of it. A photo of a
-    // card that lies turned a little has two ends: the photo's, and one further in, at the card's far
-    // corners.
-    const auto isAroundIt = [&](const detail::EvenMargin& m) {
-        if (!sure || std::any_of(m.begin(), m.end(), [](int64_t d) { return d == 0; })) return false;
-        const RectD box = boundsOf(most->outer), in = partInside(m);
-        const auto longer = static_cast<double>(std::max(src.info().width, src.info().height));
-        for (const double d : {box.x0 - in.x0, box.y0 - in.y0, in.x1 - box.x1, in.y1 - box.y1})
-            if (d < -0.01 * longer || d > 0.015 * longer) return false;
-        return true;
-    };
     const bool wrongOutline = std::none_of(margins.begin(), margins.end(), isTheOutline) &&
-                              std::none_of(margins.begin(), margins.end(), isAroundIt) &&
                               std::any_of(margins.begin(), margins.end(), holdsMargin);
     if (sure && !wrongOutline && !isUpright(most->outer)) margins = plain;
     const auto isAPrint = [&](const DetectionResult& d, SizeI part, double leastSure) {

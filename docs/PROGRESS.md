@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-31: U150 on `unit/U150-middle-of-the-side` (clearer result). #131: U148 and U149 did not reach the real files of a turned card in a dark margin. A simpler rule takes their place: the outline is compared with the margin's end at the middle of its sides. Two of the real files are samples; PERFORMANCE-BUDGET §3.83.
 - 2026-12-31: `fkcli export` of a 16-bit scan as JPEG names its option `--allow-8bit` when it refuses (Mac round on 253; it named the core's field). Test `cli_allow_8bit`.
 - 2026-12-31: U149 on `unit/U149-turned-in-margin-2` (clearer result; on a1edde4). #131: U148 did not reach cards turned by more than about 0.3° in a dark margin, whose outline is a few px out in the margin. One sample; PERFORMANCE-BUDGET §3.82.
 - 2026-12-31: U148 on `unit/U148-turned-in-margin` (clearer result; on aa1191d). #131: U145 doubted the right outline of a card that lies turned a little in a dark margin (1.00 to 0.70); an outline close inside the ends of one of the measured margins is no longer doubted. And an unsure small copy with a wide margin on one side is boxed at the print, not over the file. Three samples; PERFORMANCE-BUDGET §3.81. Not changed: some 16 to 34 % more work for one small file, the price of the second reading of U146.
