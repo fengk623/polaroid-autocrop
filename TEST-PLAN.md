@@ -209,6 +209,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,
+  equal, brighter; no margin, a lid with grain, blown-out white and half a file give none). `Detection.APrintAsBrightAsItsAddedMarginIsFound` reads three files
+  made from public prints whose paper was made as bright as the margin (`margin-off-white-polaroid-600-1000`: an Instax Mini at 0.80 before; `-b`: nothing;
+  `-c`: the whole file at 0.80, now 0.70 at most), the first two with the option off and on. Not covered: a sure print with a hint beside it (seen on a
+  30 MP file only, too large for a sample).
 - Wrong readings of cropped and small files (U133, #167): `Detection.ASmallPrintInAPictureIsNotTheReadingOfTheFile` reads a public print, cropped at
   the top and bottom, with a small print pasted into its picture (`cropped-polaroid-600-small-print-1702`; an Instax Mini at 0.80 before).
   `Detection.AnInstaxWideIsFoundAroundItsPicture` reads a made-up Instax Wide with a public picture on an uneven ground

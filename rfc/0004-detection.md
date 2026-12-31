@@ -83,6 +83,10 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    Since U131 one print that is already sure is compared with the margin, too. When its corners are more than 1 % away from the margin's
    ends, the part inside is read, if these ends are plain steps (6 levels) and straight, or if the outline is upright. That reading is taken at 0.8 or more; at 0.7 only
    when the outline is more than 4 % off its type's proportions (a photo of a turned print, with a margin around the photo, is right already).
+   Since U134 a margin whose pixels all have exactly one value (60 of 61 in a row, two rows or more; not 255 or 0) is taken for added whatever the
+   paper's colour is: none of 18 154 files without such a margin has one. The paper begins at the greatest step of the pixels' mean distance from that value, within
+   18 px of the last such row (a JPEG's blocks). The other sides count when their outermost rows show less than a third of the paper's distance. That part is tried
+   first; not for a sure print that lies turned. When it gives no print, a print that is the whole file gets 0.70 at most (`low_frame_contrast`). Beside a sure print, things below 0.3 are no obstacle.
 11. Film type and orientation: see Inner detection.
 
 ## Stage B — full-resolution refinement (memory O(band))

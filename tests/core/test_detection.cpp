@@ -5831,6 +5831,71 @@ TEST(Detection, APrintInAnEvenMarginIsFoundWithoutIt) {
         }
 }
 
+// #131 (U134): the pixels of a margin that an editor added all have one value; paper has a grain, also when
+// it is as bright as the margin. In a file from a scanner no side is like that, but for blown-out white.
+TEST(Detection, AMarginOfOneValueEndsWhereTheGrainBegins) {
+    using Margin = detail::EvenMargin; // top, right, bottom, left
+    const auto file = [](const Margin& m, int margin, int paper, bool grainInTheMargin = false) {
+        Proxy p;
+        p.width = p.sourceWidth = 500;
+        p.height = p.sourceHeight = 600;
+        p.rgb.resize(static_cast<size_t>(p.width * p.height) * 3);
+        std::mt19937 rng(7);
+        std::normal_distribution<float> noise(0, 1.2f);
+        for (int64_t y = 0; y < p.height; ++y)
+            for (int64_t x = 0; x < p.width; ++x) {
+                const bool print = y >= m[0] && x < p.width - m[1] && y < p.height - m[2] && x >= m[3];
+                for (int q = 0; q < 3; ++q) {
+                    const float v = static_cast<float>(print ? paper : margin) +
+                                    (print || grainInTheMargin ? std::round(noise(rng)) : 0.0f);
+                    p.rgb[static_cast<size_t>(y * p.width + x) * 3 + static_cast<size_t>(q)] =
+                        std::min(v, 255.0f) / 255.0f;
+                }
+            }
+        return p;
+    };
+    for (const Margin& m : {Margin{20, 20, 20, 20}, Margin{0, 0, 150, 0}, Margin{5, 0, 0, 90}})
+        for (const int paper : {240, 245, 248}) {
+            const auto got = detail::flatMargin(file(m, 245, paper));
+            ASSERT_TRUE(got.has_value()) << paper;
+            for (size_t k = 0; k < 4; ++k)
+                EXPECT_NEAR(static_cast<double>((*got)[k]), static_cast<double>(m[k]), 1.0)
+                    << "side " << k << ", paper " << paper;
+        }
+    EXPECT_FALSE(detail::flatMargin(file({0, 0, 0, 0}, 245, 245)).has_value());           // no margin
+    EXPECT_FALSE(detail::flatMargin(file({20, 20, 20, 20}, 245, 245, true)).has_value()); // a scanner's lid
+    EXPECT_FALSE(detail::flatMargin(file({20, 20, 20, 20}, 255, 245)).has_value());       // blown-out white
+    EXPECT_FALSE(detail::flatMargin(file({300, 0, 0, 0}, 245, 245)).has_value());         // half of the file
+}
+
+// #131 (U134): public prints whose paper was made as bright as the off-white margin (245) around them: 30 %
+// at the bottom, before an Instax Mini at 0.80, and 8 % on three sides, before nothing at all.
+TEST(Detection, APrintAsBrightAsItsAddedMarginIsFound) {
+    struct Case {
+        const char* file;
+        std::array<double, 4> card; // left, top, right, bottom
+    };
+    for (const Case& c : {Case{"margin-off-white-polaroid-600-1000.jpg", {0, 0, 626.9, 769.2}},
+                          Case{"margin-off-white-polaroid-600-1000-b.jpg", {0, 69.0, 704.3, 931.0}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(c.file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600");
+            EXPECT_GE(r.items[0].confidence, 0.8);
+            const auto box = boundsOf(r.items[0].outer);
+            EXPECT_NEAR(box.x0, c.card[0], 3.0);
+            EXPECT_NEAR(box.y0, c.card[1], 3.0);
+            EXPECT_NEAR(box.x1, c.card[2], 3.0);
+            EXPECT_NEAR(box.y1, c.card[3], 3.0);
+        }
+    // 1 % on three sides, and a print that is not read well by itself: the whole file (0.80 before) is not
+    // sure
+    const auto thin = printsOfSample("margin-off-white-polaroid-600-1000-c.jpg");
+    ASSERT_EQ(thin.items.size(), 1u);
+    EXPECT_TRUE(boundsOf(thin.items[0].outer).x1 < 802 || thin.items[0].confidence <= 0.7);
+}
+
 // #131 (U131): a print that was sure although its outline did not end where the added margin does: the lower
 // side seen at an angle, 19 mm off, with the perspective correction on; an Instax Square whose sides had no
 // Instax Square's proportions; a side 4 mm out in the margin.

@@ -539,6 +539,10 @@ using EvenMargin = std::array<int64_t, 4>;
 /// such margin. `plainOnly` (U131): only a margin whose every end is a step of 6 levels or more that runs
 /// straight along its side.
 std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly = false);
+/// U134 (#131): the margin whose pixels all have exactly one value, on one side or more: an editor's, never a
+/// scan's, whose paper has a grain. It ends where the pixels leave that value, also when the paper is as
+/// bright as the margin. None for white of 255 (paper that is brighter than the scanner reads) and black.
+std::optional<EvenMargin> flatMargin(const Proxy& p);
 
 /// A part of a scan, read as a file of its own.
 class PartOfScan final : public ImageSource {

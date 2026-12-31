@@ -355,6 +355,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   size of the others. An Instax Square beside Polaroid 600 is no longer taken for one of them, or the other way round, and a
   white print on a white cloth of which only the picture was found gets its whole frame, marked for a look.
 - Detection (#115, #145): in a photo of several prints on a table, prints that were only hinted at beside clear ones are now found without perspective correction, and prints that all got the wrong film type get the right one.
+- Detection (#131): an added off-white or grey margin is recognized also when the print's paper is just as bright; the whole file was the print before.
 - Detection (#167): a photo of an Instax Wide is no longer taken for an Instax Mini the size of its image, something small in the image of a
   cropped print is no longer taken for the print, and a cropped print whose image box is not a rectangle is marked for a look.
 - Detection (#131): a print in an added margin whose outline was sure but a few millimeters off now ends where the margin does.

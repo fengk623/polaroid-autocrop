@@ -203,6 +203,76 @@ std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
 }
 } // namespace
 
+std::optional<EvenMargin> flatMargin(const Proxy& p) {
+    const int64_t least = std::min(p.width, p.height);
+    if (least < 100) return std::nullopt;
+    // Pixel `k` along row `d` from the border of side `side`.
+    const auto at = [&](size_t side, int64_t d, int64_t k) {
+        return side == 0   ? p.px(k, d)
+               : side == 1 ? p.px(p.width - 1 - d, k)
+               : side == 2 ? p.px(k, p.height - 1 - d)
+                           : p.px(d, k);
+    };
+    const auto away = [](const float* a, const Colour& b) {
+        return largest({a[0] - b[0], a[1] - b[1], a[2] - b[2]});
+    };
+    // a JPEG's blocks (16 px with halved colours) hold a trace of the paper out in the margin
+    const int64_t block = std::max<int64_t>(2, 18 / p.scale), inside = std::max<int64_t>(4, 20 / p.scale);
+    const auto lengthOf = [&](size_t side) { return side % 2 == 0 ? p.width : p.height; };
+    const auto depthOf = [&](size_t side) { return side % 2 == 0 ? p.height : p.width; };
+    std::array<int64_t, 4> flat{}; // so many rows are of one value
+    std::optional<Colour> margin;
+    for (size_t side = 0; side < 4; ++side) {
+        const int64_t length = lengthOf(side), deepest = depthOf(side) * 2 / 5;
+        const float* first = at(side, 0, length / 2);
+        const Colour c{first[0], first[1], first[2]};
+        // (white paper that is brighter than the scanner reads, or a black ground, is flat, too)
+        if (std::min({c[0], c[1], c[2]}) > 254.5f / 255 || std::max({c[0], c[1], c[2]}) < 1.5f / 255)
+            continue;
+        const auto isFlat = [&](int64_t d) {
+            int64_t other = 0;
+            for (int64_t k = 0; k < length && other * 60 <= length; ++k)
+                other += away(at(side, d, k), c) > 1e-4f ? 1 : 0;
+            return other * 60 <= length;
+        };
+        while (flat[side] < deepest && isFlat(flat[side]))
+            ++flat[side];
+        if (flat[side] < 2) continue;
+        if (flat[side] == deepest) return std::nullopt;                 // no paper to be seen
+        if (margin && between(c, *margin) > 1e-4f) return std::nullopt; // two colours: no one margin
+        margin = c;
+    }
+    if (!margin) return std::nullopt;
+    EvenMargin out{};
+    for (size_t side = 0; side < 4; ++side) {
+        const int64_t length = lengthOf(side), from = flat[side] < 2 ? 0 : flat[side];
+        if (from + block + inside >= depthOf(side)) return std::nullopt;
+        // How far the pixels of a row are from the margin, on average: also where the paper is as bright as
+        // the margin its grain shows.
+        std::vector<float> off;
+        for (int64_t d = from; d < from + block + inside; ++d) {
+            double sum = 0;
+            for (int64_t k = length * 36 / 100; k < length * 64 / 100; ++k)
+                sum += away(at(side, d, k), *margin);
+            off.push_back(static_cast<float>(sum));
+        }
+        std::vector<float> paper(off.end() - static_cast<std::ptrdiff_t>(inside), off.end());
+        std::nth_element(paper.begin(), paper.begin() + static_cast<std::ptrdiff_t>(paper.size() / 2),
+                         paper.end());
+        // a margin so thin that a JPEG's outermost blocks hold paper, too: its colour with less than the
+        // grain
+        if (from == 0 && off[0] + off[1] > 0.7f * paper[paper.size() / 2]) continue;
+        const auto row = [&](int64_t d) { return d < 0 ? 0.0f : off[static_cast<size_t>(d)]; };
+        float most = 0;
+        for (int64_t d = 0; d < block; ++d) // the paper begins at the greatest step
+            if (const float step = row(d) + row(d + 1) - row(d - 1) - row(d - 2); step > most) {
+                most = step;
+                out[side] = from + d;
+            }
+    }
+    return out;
+}
+
 std::vector<EvenMargin> evenMargins(const Proxy& p, bool plainOnly) {
     const int64_t least = std::min(p.width, p.height);
     if (least < 100) return {};

@@ -3228,5 +3228,21 @@ Older files, against U131: 503 table photos, white cards on cloth, phone photos 
 (934 taken at random, then 1100 of the smaller and 150 of the larger ones of the rest): none reads differently. That was measured with 0.4 mm less in the lower margin tried for the
 Instax Wide; with the final number 361 of these files were read again, all the same.
 
+### 3.68 Off-white margins around paper of the same brightness (#131, U134), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U133 (`df17fe7`), after = this commit. Four public Polaroid 600, their paper made 240, 243, 245 and 247 bright, in a margin of 245
+on one to four sides, 1000 and 2600 px, PNG and JPEG. "Right" means the right type with every corner within 0.6 mm.
+
+| Files | Right at 0.80, before | After | Wrong at 0.80, before | After |
+|---|---|---|---|---|
+| 272 without a tag, option off (32 of them without a margin) | 183 | 246 | 28 | 7 |
+| 91 of them, option on | 63 | 83 | 10 | 1 |
+| 48 with their true tag, margin 1 and 3 %, option off | 36 | 43 | 9 | 2 |
+
+Six of the 7 are 0.7 to 1.1 mm off, one 2.2 mm. The numbers of the first line are from the version before the last two changes, which concern only sure prints that lie turned or have a hint beside them; 68
+of the files were read again with the final version, all the same.
+
+Older files: 404 of 18 154 have a side of one value, all of them made by a program. 201 of these: 2 read differently, one better and one by 1 px. 580 others with a measurable margin (380 with the option off,
+200 with it on): one differs, by 1 px. An Instax Mini of 30 MP in a white margin of 30 %, option on: an Instax Square 14 mm too short at 0.80 before, right now.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

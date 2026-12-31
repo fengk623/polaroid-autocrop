@@ -4616,12 +4616,23 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
     // the margin, or the print was seen at an angle): to plain and straight ends, or, when it is upright,
     // also to faint ones that show a sure print.
     const bool sure = !wholeFile && before >= 0.8;
-    if (sure && r.items.size() != 1) return std::optional<DetectionResult>{};
+    // (U134: beside it no more than hints: one lay across the lower half of a sure print of the wrong type)
+    const auto most =
+        std::max_element(r.items.begin(), r.items.end(), [](const DetectedItem& a, const DetectedItem& b) {
+            return a.confidence < b.confidence;
+        });
+    if (sure && std::any_of(r.items.begin(), r.items.end(),
+                            [&](const DetectedItem& it) { return &it != &*most && it.confidence >= 0.3; }))
+        return std::optional<DetectionResult>{};
     auto margins = detail::evenMargins(proxy, sure);
-    if (sure && margins.empty() && isUpright(r.items[0].outer)) margins = detail::evenMargins(proxy);
+    if (sure && margins.empty() && isUpright(most->outer)) margins = detail::evenMargins(proxy);
+    // U134: a margin whose pixels all have one value was never scanned, however little the paper differs
+    const auto flat = detail::flatMargin(proxy);
+    // (a photo of a sure print that lies turned, in such a margin, is right already)
+    if (flat && (!sure || isUpright(most->outer))) margins.insert(margins.begin(), *flat);
     // (0.7 is enough beside an outline that cannot be its type's card. A photo of a print that lies turned,
     // with a margin around the photo, has the right outline already.)
-    const double leastInside = sure && offItsTypesShape(r.items[0]) <= 0.04 ? 0.8 : 0.7;
+    const double leastInside = sure && offItsTypesShape(*most) <= 0.04 ? 0.8 : 0.7;
     const auto isAPrint = [&](const DetectionResult& d, SizeI part) {
         if (d.items.size() != 1) return false;
         const DetectedItem& it = d.items[0];
@@ -4639,7 +4650,7 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         const int64_t x0 = left * s, y0 = top * s, x1 = std::min(src.info().width, (proxy.width - right) * s),
                       y1 = std::min(src.info().height, (proxy.height - bottom) * s);
         const SizeI size{x1 - x0, y1 - y0};
-        if (sure && cornersAreAt(r.items[0].outer, static_cast<double>(x0), static_cast<double>(y0),
+        if (sure && cornersAreAt(most->outer, static_cast<double>(x0), static_cast<double>(y0),
                                  static_cast<double>(x1), static_cast<double>(y1)))
             break;
         detail::PartOfScan part(src, x0, y0, size.w, size.h);
@@ -4669,6 +4680,14 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         it.outer = transformShape(it.outer, shift);
         it.inner = transformShape(it.inner, shift);
         return std::optional<DetectionResult>{std::move(*d)};
+    }
+    if (flat && wholeFile && r.items[0].confidence > 0.7) {
+        // the print is smaller than the file, but its sides were not found
+        DetectionResult doubted = r;
+        doubted.items[0].confidence = 0.7;
+        if (!gives(doubted.items[0], "low_frame_contrast"))
+            doubted.items[0].reasons.emplace_back("low_frame_contrast");
+        return std::optional<DetectionResult>{std::move(doubted)};
     }
     return std::optional<DetectionResult>{};
 }
