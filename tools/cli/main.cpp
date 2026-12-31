@@ -96,8 +96,11 @@ fk::FileFormat formatFrom(const std::string& f) {
 }
 
 int fail(const fk::Error& e) {
+    // the core names its own field ("set allowDepthReduction …"); here it is an option
+    const bool depth = e.detail.find("allowDepthReduction") != std::string::npos;
+    const std::string detail = depth ? "add --allow-8bit to write 8 bits" : e.detail;
     std::cerr << "error [" << fk::errcName(e.code) << "]: " << e.message
-              << (e.detail.empty() ? "" : " — " + e.detail) << "\n";
+              << (detail.empty() ? "" : " — " + detail) << "\n";
     return 1;
 }
 

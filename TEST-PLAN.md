@@ -209,6 +209,7 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- Command line, `cli_allow_8bit`: a 16-bit scan exported as JPEG is refused without `--allow-8bit`, the message names that option, and with it the file is written.
 - Prints at an angle with the option off (U135, #115): `Detection.PrintsAtAnAngleAreAnnouncedWithoutThePerspectiveOption` wants `prints_at_an_angle: 3` for a phone
   photo that returns no print (`phone-wood-3p-a-2k`), and nothing with the option on or for a card seen straight on.
   In the app, scenario `text`: `#115 prints at an angle are told with their number and the button that finds them`, in the language of the run, and `no_prints_found` is not shown beside it.

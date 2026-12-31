@@ -107,6 +107,10 @@ if(FK_BUILD_TOOLS)
     COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
       -DWORK=${CMAKE_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/untagged_dpi.cmake)
   set_tests_properties(detect_untagged_a4 PROPERTIES TIMEOUT ${FK_REAL_TIMEOUT})
+  add_test(NAME cli_allow_8bit
+    COMMAND ${CMAKE_COMMAND} -DFKFIXTURE=$<TARGET_FILE:fkfixture> -DFKCLI=$<TARGET_FILE:fkcli>
+      -DWORK=${CMAKE_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_allow_8bit.cmake)
+  set_tests_properties(cli_allow_8bit PROPERTIES TIMEOUT ${FK_REAL_TIMEOUT})
   # #104: the split search of a merged blob stays within a time budget (was 37 s; 3 s after the fix). Debug and
   # sanitizer builds run it about 8 times slower (24 s with ASan + UBSan), so they get a wider budget that the
   # old code still misses by far.
