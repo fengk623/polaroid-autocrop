@@ -4824,14 +4824,26 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         const double far = 0.01 * static_cast<double>(std::max(src.info().width, src.info().height));
         return box.y0 < in.y0 - far || box.x1 > in.x1 + far || box.y1 > in.y1 + far || box.x0 < in.x0 - far;
     };
+    // U148: but one that lies close inside the ends of another such margin holds nothing of it. A photo of a
+    // card that lies turned a little has two ends: the photo's, and one further in, at the card's far
+    // corners.
+    const auto isAroundIt = [&](const detail::EvenMargin& m) {
+        if (!sure || std::any_of(m.begin(), m.end(), [](int64_t d) { return d == 0; })) return false;
+        const RectD box = boundsOf(most->outer), in = partInside(m);
+        const double near = 0.015 * static_cast<double>(std::max(src.info().width, src.info().height));
+        const auto s = static_cast<double>(proxy.scale);
+        for (const double d : {box.x0 - in.x0, box.y0 - in.y0, in.x1 - box.x1, in.y1 - box.y1})
+            if (d < -s || d > near) return false;
+        return true;
+    };
     const bool wrongOutline = std::none_of(margins.begin(), margins.end(), isTheOutline) &&
+                              std::none_of(margins.begin(), margins.end(), isAroundIt) &&
                               std::any_of(margins.begin(), margins.end(), holdsMargin);
     if (sure && !wrongOutline && !isUpright(most->outer)) margins = plain;
-    const auto isAPrint = [&](const DetectionResult& d, SizeI part) {
+    const auto isAPrint = [&](const DetectionResult& d, SizeI part, double leastSure) {
         if (d.items.size() != 1) return false;
         const DetectedItem& it = d.items[0];
-        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") ||
-            it.confidence < (wrongOutline ? 0.7 : leastInside) ||
+        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") || it.confidence < leastSure ||
             (!wholeFile && !sure && it.confidence <= before))
             return false;
         const RectD picture = boundsOf(it.inner);
@@ -4840,6 +4852,10 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
                static_cast<double>(part.w) - picture.x1 >= least &&
                static_cast<double>(part.h) - picture.y1 >= least;
     };
+    // U148: beside an unsure reading of a file that has not its type's shape an unsure one of the inside
+    // counts as well, when the inside has that shape: a small copy of a print whose picture was not found,
+    // with a wide margin on one side. (A file of the right shape may be the print, with its own white paper.)
+    const bool faint = wholeFile && before < 0.7 && offItsTypesShape(r.items[0]) > 0.02;
     // (U146: the first sure reading, else the surest)
     std::optional<DetectionResult> best;
     for (const auto& [top, right, bottom, left] : margins) {
@@ -4851,8 +4867,9 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         detail::PartOfScan part(src, x0, y0, size.w, size.h);
         auto d = detectWithEveryLimit(part, detail::partOf(proxy, left, top, size), asked, cancel, {});
         if (!d && d.error().code == Errc::cancelled) return d.error();
-        if (!d || !isAPrint(*d, size)) continue;
+        if (!d || !isAPrint(*d, size, faint ? 0.3 : wrongOutline ? 0.7 : leastInside)) continue;
         DetectedItem& it = d->items[0];
+        if (faint && it.confidence < leastInside && offItsTypesShape(it) > 0.02) continue;
         std::erase(it.reasons, "print_fills_scan"); // (its sides were measured)
         // U130: so was its shape. That of another card says that the resolution, and with it the type, is
         // wrong (an Instax Square with a tag that makes it nearly as large as a Polaroid 600).

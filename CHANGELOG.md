@@ -4,6 +4,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- A print that lies turned a little in an added dark margin is no longer marked for review for that reason; and an
+  unsure small copy with a wide white margin on one side has its box at the print, not around the whole file (#131).
 - Small copies of prints with an added off-white margin: the print's own dark edge is no longer cut off, and of two
   possible ends of the margin the one that shows the print more clearly is taken (#131).
 - Pale prints with an added white margin: with the perspective correction on, a margin of 5 % could turn a Polaroid 600

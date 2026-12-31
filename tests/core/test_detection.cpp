@@ -6028,6 +6028,45 @@ TEST(Detection, APrintInAThinAddedMarginIsNoPhotoOfATable) {
     EXPECT_NEAR(box.y1, 495, 2.0);
 }
 
+// #131 (U148): a card that lies turned by 0.3 degrees, cropped out of its photo, in an added dark margin. The
+// margin has two ends, the photo's and one further in; for the second the right outline was doubted (0.70).
+TEST(Detection, ACardTurnedALittleInADarkMarginStaysSure) {
+    for (const bool perspective : {false, true}) {
+        SCOPED_TRACE(perspective);
+        const auto r = printsOfSample("margin-dark-instax-square-1000.jpg", perspective);
+        ASSERT_EQ(r.items.size(), 1u);
+        EXPECT_EQ(r.items[0].filmTypeId, "instax_square");
+        EXPECT_GE(r.items[0].confidence, 0.8);
+        const auto box = boundsOf(r.items[0].outer);
+        EXPECT_NEAR(box.x0, 16 + 6, 6);
+        EXPECT_NEAR(box.y0, 19 + 6, 6);
+        EXPECT_NEAR(box.x1, 829 - 6, 6);
+        EXPECT_NEAR(box.y1, 981 - 6, 6);
+    }
+}
+
+// #131 (U148): small copies of a print with a wide margin on one side. Its reading was unsure, so the whole
+// file stayed the print: an Instax Mini, whose shape it has.
+TEST(Detection, AWideMarginOnOneSideIsNoPartOfAnUnsurePrint) {
+    struct Case {
+        const char* file;
+        RectD print;
+    };
+    for (const Case& c : {Case{"margin-top-white-instax-square-500.jpg", {0, 115, 325, 500}},
+                          Case{"margin-left-off-white-instax-square-1000.jpg", {260, 0, 1000, 876}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(c.file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "instax_square");
+            const auto box = boundsOf(r.items[0].outer);
+            EXPECT_NEAR(box.x0, c.print.x0, 6);
+            EXPECT_NEAR(box.y0, c.print.y0, 6);
+            EXPECT_NEAR(box.x1, c.print.x1, 6);
+            EXPECT_NEAR(box.y1, c.print.y1, 6);
+        }
+}
+
 // #144 (U140): a scan of four prints, cropped between them. The file was an Instax Mini at 0.48 and a
 // Polaroid 600 at 0.55, with the gap between the prints in its "picture".
 TEST(Detection, AScanCroppedBetweenItsPrintsIsNotOnePrint) {

@@ -3412,5 +3412,16 @@ Machine as in §3.7, measured on 2026-12-31. 216 files made from `raf-7431-2k`: 
 A side has paper when 57 % of the strip from 0.6 to 3 % of the shorter side is within 8 levels of its median, or 70 % of the strip from 2.0 to 4.4 %. None of the 192 cut phone photos of §3.75 has two such sides; all 216 files have.
 No reading differs in 161 real and made-up prints (option off), 75 files with a margin and 72 crops of prints with a pattern (off and on). The cut phone photos give 88 of 88 whole prints as before.
 
+### 3.81 A turned card in a dark margin, and a wide margin on one side (#131, U148), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. All files are made from `raf-7431-2k`, whose card lies turned by about 0.3°.
+
+| Files | U143 (`8d75ea2`) | U147 (`aa1191d`) | This commit |
+|---|---|---|---|
+| 84 cropped 6 px inside to 30 px outside the card, dark margin of 2, 5 or 8 % (32 of 255), option off: sure | 84 | 79 | 84 |
+| 72 cropped 2 px inside to 8 px outside, white or off-white margin of 15 or 30 % at the top, the bottom or the left, option off: right type and within 1 mm | not measured | 33 | 48 |
+
+The five of the first row had fallen from 1.00 to 0.70 with the right box. In the second row 15 files whose box was the whole file now have the print, at 0.36 or 0.60 as before; none got worse. The other 24 are still wrong: 22 give an unsure box (0.60 at most, 16 of the 24 with a margin of 15 %), 2 give nothing.
+No reading differs in 541 older files with the option off: 128 crops at the print's own white frame, 161 real and made-up prints and 252 whole prints. A first version without the condition on the file's shape cut the white frame off 2 of the 128.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
