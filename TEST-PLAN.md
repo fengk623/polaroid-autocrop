@@ -228,6 +228,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - A small thing in the place of the file (U141, #167): `Detection.ASmallThingIsNotLeftInThePlaceOfTheFile`, with made-up items; the scan it was seen on is not public.
 - A scan cropped between its prints (U140, #144): `Detection.AScanCroppedBetweenItsPrintsIsNotOnePrint` reads `cut-between-four-prints-1000` (made from four public prints) and `mosaic-0001-between-1000`,
   option off and on: no box over most of the file (0.48 and 0.55 before); a single print cropped at the bottom stays.
+- Pale paper in a white margin of 5 % (U145, #131): `Detection.APalePrintInAWhiteMarginEndsWhereItsPaperDoes` reads `margin-white-pale-print-1100` and `-1100-b` (an Instax Square at 0.80 with the option on before) and `-1000` (the whole
+  file at 0.80 before), both made from public prints without people; `Detection.AnEvenMarginEndsWhereThePaperBegins` has the side that is as wide as the one across from it.
 - Pale paper in such a margin (U139, #131): `Detection.PaperAsPaleAsItsMarginBeginsAtItsOwnSide` reads five files made from public prints without people (`margin-off-white-instax-mini-500`, `-1000`, `-1000-b`:
   paper 1 to 4 levels off the margin, 1.5 to 2.7 mm off before; `margin-off-white-polaroid-600-1300-rim`, `-500-rim`: a pale rim, 1.1 and 1.3 mm off): right type, 0.80, every side within 0.5 mm.
 - A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,

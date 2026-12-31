@@ -4,6 +4,9 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- Pale prints with an added white margin: with the perspective correction on, a margin of 5 % could turn a Polaroid 600
+  into an Instax Square; and where a side of the paper is as white as the margin, the box could be the whole file
+  (#131).
 - With the perspective correction on, a whole print is also found in a cropped photo that itself has the shape of an
   instant print, and of two prints on a table whose sizes do not fit together the smaller one is marked for review
   (#144).

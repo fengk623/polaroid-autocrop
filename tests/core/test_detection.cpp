@@ -5768,6 +5768,13 @@ TEST(Detection, AnEvenMarginEndsWhereThePaperBegins) {
     ASSERT_EQ(unseen.size(), 2u);
     near(unseen[0], {20, 20, 60, 20});
     near(unseen[1], {20, 20, 20, 20});
+    // U145: as many percent on each side are more pixels at the top and the bottom: the side that is not seen
+    // is as wide as the one across from it
+    const auto percent = detail::evenMargins(file({25, 20, 25, 20}, {243, 243, 245, 243}));
+    EXPECT_TRUE(std::any_of(percent.begin(), percent.end(), [](const Margin& m) {
+        return std::abs(m[0] - 25) <= 1 && std::abs(m[1] - 20) <= 1 && std::abs(m[2] - 25) <= 1 &&
+               std::abs(m[3] - 20) <= 1;
+    }));
     // U130: on some sides only, the others are the paper's. Real paper has steps of a level or two itself
     // (JPEG blocks), so its colour has to differ by three
     const auto top = detail::evenMargins(file({20, 0, 0, 0}, {240, 240, 240, 240}));
@@ -5949,6 +5956,31 @@ TEST(Detection, APrintAsBrightAsItsAddedMarginIsFound) {
     const auto thin = printsOfSample("margin-off-white-polaroid-600-1000-c.jpg");
     ASSERT_EQ(thin.items.size(), 1u);
     EXPECT_TRUE(boundsOf(thin.items[0].outer).x1 < 802 || thin.items[0].confidence <= 0.7);
+}
+
+// #131 (U145): pale prints in an added white margin of 5 %. With the perspective correction on, the first two
+// were an Instax Square at 0.80 whose top side lay 4 and 5 mm out in the margin; the third, whose paper is as
+// white as the margin at the bottom, was the whole file at 0.80.
+TEST(Detection, APalePrintInAWhiteMarginEndsWhereItsPaperDoes) {
+    struct Case {
+        const char* file;
+        std::array<double, 4> card; // left, top, right, bottom
+    };
+    for (const Case& c : {Case{"margin-white-pale-print-1100.jpg", {42, 50, 878, 1048}},
+                          Case{"margin-white-pale-print-1100-b.jpg", {42, 50, 878, 1057}},
+                          Case{"margin-white-pale-print-1000.jpg", {37.3, 45.3, 780.0, 954.7}}})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(c.file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(c.file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600");
+            EXPECT_GE(r.items[0].confidence, 0.8);
+            const auto box = boundsOf(r.items[0].outer);
+            EXPECT_NEAR(box.x0, c.card[0], 4.0);
+            EXPECT_NEAR(box.y0, c.card[1], 4.0);
+            EXPECT_NEAR(box.x1, c.card[2], 4.0);
+            EXPECT_NEAR(box.y1, c.card[3], 4.0);
+        }
 }
 
 // #144 (U140): a scan of four prints, cropped between them. The file was an Instax Mini at 0.48 and a

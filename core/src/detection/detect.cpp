@@ -4755,13 +4755,13 @@ double offItsTypesShape(const DetectedItem& it) {
     return offACardsShape(a, b, *t);
 }
 
-/// Whether every side of this outline is upright or level within 0.3 % of its length.
-bool isUpright(const Shape& outline) {
+/// Whether every side of this outline is upright or level within 0.3 % (or `within`) of its length.
+bool isUpright(const Shape& outline, double within = 0.003) {
     if (outline.kind != ShapeKind::quad) return false;
     for (size_t k = 0; k < 4; ++k) {
         const Vec2 along = outline.quad.p[(k + 1) % 4] - outline.quad.p[k];
         const double x = std::abs(along.x), y = std::abs(along.y);
-        if (std::min(x, y) > 0.003 * std::max(x, y)) return false;
+        if (std::min(x, y) > within * std::max(x, y)) return false;
     }
     return true;
 }
@@ -4794,18 +4794,44 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
                             [&](const DetectedItem& it) { return &it != &*most && it.confidence >= 0.3; }))
         return std::optional<DetectionResult>{};
     auto margins = detail::evenMargins(proxy, sure);
-    if (sure && margins.empty() && isUpright(most->outer)) margins = detail::evenMargins(proxy);
     // U134: a margin whose pixels all have one value was never scanned, however little the paper differs
     const auto flat = detail::flatMargin(proxy);
-    // (a photo of a sure print that lies turned, in such a margin, is right already)
-    if (!sure || isUpright(most->outer)) margins.insert(margins.begin(), flat.begin(), flat.end());
+    // (a photo of a sure print that lies turned, in such a margin, is right already; U145: unless its
+    // outline, nearly level, holds a part of the margin)
+    const auto plain = margins;
+    if (!sure || isUpright(most->outer, 0.02)) {
+        if (sure && margins.empty()) margins = detail::evenMargins(proxy);
+        margins.insert(margins.begin(), flat.begin(), flat.end());
+    }
     // (0.7 is enough beside an outline that cannot be its type's card. A photo of a print that lies turned,
     // with a margin around the photo, has the right outline already.)
     const double leastInside = sure && offItsTypesShape(*most) <= 0.04 ? 0.8 : 0.7;
+    const auto partInside = [&](const detail::EvenMargin& m) {
+        const auto s = static_cast<double>(proxy.scale);
+        return RectD{
+            static_cast<double>(m[3]) * s, static_cast<double>(m[0]) * s,
+            std::min(static_cast<double>(src.info().width), static_cast<double>(proxy.width - m[1]) * s),
+            std::min(static_cast<double>(src.info().height), static_cast<double>(proxy.height - m[2]) * s)};
+    };
+    const auto isTheOutline = [&](const detail::EvenMargin& m) {
+        const RectD in = partInside(m);
+        return sure && cornersAreAt(most->outer, in.x0, in.y0, in.x1, in.y1);
+    };
+    // U145: a sure outline with a side out in a margin that goes all around holds a part of that margin.
+    const auto holdsMargin = [&](const detail::EvenMargin& m) {
+        if (!sure || std::any_of(m.begin(), m.end(), [](int64_t d) { return d == 0; })) return false;
+        const RectD box = boundsOf(most->outer), in = partInside(m);
+        const double far = 0.01 * static_cast<double>(std::max(src.info().width, src.info().height));
+        return box.y0 < in.y0 - far || box.x1 > in.x1 + far || box.y1 > in.y1 + far || box.x0 < in.x0 - far;
+    };
+    const bool wrongOutline = std::none_of(margins.begin(), margins.end(), isTheOutline) &&
+                              std::any_of(margins.begin(), margins.end(), holdsMargin);
+    if (sure && !wrongOutline && !isUpright(most->outer)) margins = plain;
     const auto isAPrint = [&](const DetectionResult& d, SizeI part) {
         if (d.items.size() != 1) return false;
         const DetectedItem& it = d.items[0];
-        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") || it.confidence < leastInside ||
+        if (it.filmTypeId.empty() || !gives(it, "print_fills_scan") ||
+            it.confidence < (wrongOutline ? 0.7 : leastInside) ||
             (!wholeFile && !sure && it.confidence <= before))
             return false;
         const RectD picture = boundsOf(it.inner);
@@ -4819,9 +4845,7 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         const int64_t x0 = left * s, y0 = top * s, x1 = std::min(src.info().width, (proxy.width - right) * s),
                       y1 = std::min(src.info().height, (proxy.height - bottom) * s);
         const SizeI size{x1 - x0, y1 - y0};
-        if (sure && cornersAreAt(most->outer, static_cast<double>(x0), static_cast<double>(y0),
-                                 static_cast<double>(x1), static_cast<double>(y1)))
-            break;
+        if (isTheOutline({top, right, bottom, left})) break;
         detail::PartOfScan part(src, x0, y0, size.w, size.h);
         auto d = detectWithEveryLimit(part, detail::partOf(proxy, left, top, size), asked, cancel, {});
         if (!d && d.error().code == Errc::cancelled) return d.error();
@@ -4854,12 +4878,8 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
     // sides are where the margin's one value ends, when this gives its type's proportions better.
     if (!flat.empty() && r.items.size() == 1 && r.items[0].outer.kind == ShapeKind::quad &&
         (wholeFile || isUpright(r.items[0].outer))) {
-        const auto& [top, right, bottom, left] = flat[0];
         const auto s = static_cast<double>(proxy.scale);
-        const RectD in{
-            static_cast<double>(left) * s, static_cast<double>(top) * s,
-            std::min(static_cast<double>(src.info().width), static_cast<double>(proxy.width - right) * s),
-            std::min(static_cast<double>(src.info().height), static_cast<double>(proxy.height - bottom) * s)};
+        const RectD in = partInside(flat[0]);
         const RectD was = boundsOf(r.items[0].outer), picture = boundsOf(r.items[0].inner);
         const double longer = std::max(in.x1 - in.x0, in.y1 - in.y0), least = 0.015 * longer;
         const FilmType* type = findFilmType(r.items[0].filmTypeId);
@@ -4880,6 +4900,15 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
             }
             return std::optional<DetectionResult>{std::move(moved)};
         }
+    }
+    if (wrongOutline) {
+        DetectionResult doubted = r;
+        for (DetectedItem& it : doubted.items)
+            if (it.confidence > 0.7) {
+                it.confidence = 0.7;
+                if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+            }
+        return std::optional<DetectionResult>{std::move(doubted)};
     }
     if (!flat.empty() && wholeFile && r.items[0].confidence > 0.7) {
         // the print is smaller than the file, but its sides were not found

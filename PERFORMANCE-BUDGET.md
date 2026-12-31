@@ -3377,5 +3377,18 @@ of the margin once more (0.5 to 1.0 s).
 
 Large files, one at a time (12 files, scans of 143 MP and phone photos): 0.1 to 2.5 s, at most 0.2 s more. Peak memory is the same: at most 389 MB, and 14 MB more in one phone photo.
 
+### 3.78 Pale prints in an added white margin (#131, U145), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U143 (`8d75ea2`), after = this commit. The pictures are those of four public prints (one of them in the first row). Right = Polaroid 600 with every side within 1 mm.
+
+| Files, option on | Before | After |
+|---|---|---|
+| 72 made-up pale prints, 104 to 106 mm high, picture 77 to 79 mm wide, margin 4.5 to 5.5 % | 28 Instax Square at 0.80, the top side 4 to 5 mm out in the margin; 39 right (26 at 0.80) | none wrong at 0.80; 63 right (42 at 0.80), 9 Instax Square at 0.70 with the right box |
+| 72 with the type's own sizes, margin 5 % | 72 right at 0.80 | 72 |
+| 120 scans with their paper made paler (up to 253), margin 3 to 8 % | 89 right at 0.80 | 115 |
+| 128 of the same kind, second set | 90 right at 0.80 | 115 |
+
+In the last two rows the outline was mostly the whole file at 0.70 or less; 2 and 5 were 0.80 and more than 1 mm off, now 1 and 4. No reading differs in 225 older files with a margin (75 with the option on, 150
+with it off), in 161 other real and made-up prints (off), in 53 photos of prints on a table (on), and in 128 prints whose own white frame looks like an added margin (pale pictures, cropped 0 or 1 mm, on).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

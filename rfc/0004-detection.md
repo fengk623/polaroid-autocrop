@@ -91,6 +91,10 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    not count, which gives a second answer where it matters (a dark card looks alike). A side without a row of one value has a margin only when one of its first 12 rows is within half a level of the margin
    and the outermost two within two, or when the margin is as wide as on another side. A whole file whose inside gives no print keeps its type and picture and gets the margin's ends as
    its outline, at 0.70, when these have its type's proportions within 3 %. When it gives no print, a print that is the whole file gets 0.70 at most (`low_frame_contrast`). Beside a sure print, things below 0.3 are no obstacle.
+   Since U145 a sure outline that reaches more than 1 % of the file out into a margin measured on all four sides counts as wrong: the inside is read, and taken at 0.7 or more; when it gives no print, the outline
+   gets 0.70 at most (`film_type_uncertain`). A margin whose ends are the outline's own corners confirms it. This is asked of upright and of nearly level outlines (2 %).
+   A side of the margin that is not seen, or seen further in, may also be as wide as the side across from it (a margin of 5 % is wider at the top and the bottom than at the left and right), when the three others
+   end within 48 levels of the margin; a dark picture's edge is further off.
    Since U140 a file with an unsure print (below 0.6) over more than 80 % of it is searched for a gap: rows or columns of one colour (92 % within 14 levels) from side to side, 1 % wide or
    more, between two sides of which neither is of one colour (less than 80 %). That is a scan of several prints, cropped between them, and the print is left out (`hasAGapAcross`, #144).
    Since U141 the merge of both searches (perspective correction on) ends with one more look: when all that is left covers less than 4 % of the file and nothing reaches 0.8, a file that the search

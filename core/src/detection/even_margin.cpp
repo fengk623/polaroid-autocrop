@@ -13,6 +13,7 @@ constexpr float kEven = 0.7f / 255.0f;   ///< a part's row that differs less fro
 constexpr float kStep = 0.6f / 255.0f;   ///< the least step from the margin to the paper
 constexpr float kClear = 1.5f / 255.0f;  ///< a step whose place is measured well
 constexpr float kPlain = 6.0f / 255.0f;  ///< a step whose place is measured in each part by itself
+constexpr float kPaper = 48.0f / 255.0f; ///< white paper differs from an added margin by no more than this
 constexpr float kOther = 3.0f / 255.0f;  ///< a side of another colour than the margin differs by this much
 constexpr int64_t kLeast = 3, kRows = 4; ///< the thinnest margin; rows compared before and after a step
 
@@ -181,11 +182,21 @@ std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
         if (steps[side] >= kClear) well.push_back(out[side]);
     std::sort(well.begin(), well.end());
     const bool alike = well.size() >= 2 && well.back() - well.front() <= 2;
+    // U145: the sides across from each other may have the same width instead: an editor that adds 5 % adds
+    // more at the top and the bottom of an upright picture than at its left and right. Only when the three
+    // others end at paper: an Instax Mini's own frame looks like that too, and ends at its picture.
+    const auto asAcross = [&](size_t side) {
+        const size_t a = (side + 1) % 4, b = (side + 3) % 4;
+        return on.size() == 4 && std::abs(out[a] - out[b]) <= 2 &&
+               std::max({steps[a], steps[b], steps[(side + 2) % 4]}) <= kPaper;
+    };
     for (const size_t side : on) {
         if (steps[side] >= kClear) continue;
         const bool seen = out[side] > 0;
-        if (alike && (!seen || std::abs(out[side] - well[well.size() / 2]) <= reach))
-            out[side] = well[well.size() / 2];
+        const bool byPairs = !alike && well.size() == 3 && asAcross(side);
+        const int64_t width = alike ? well[well.size() / 2] : byPairs ? out[(side + 2) % 4] : 0;
+        if (width > 0 && (!seen || std::abs(out[side] - width) <= reach))
+            out[side] = width;
         else if (!seen || clearOnly)
             return {};
     }
@@ -198,6 +209,13 @@ std::vector<EvenMargin> marginOn(Sides& sides, const std::vector<size_t>& on,
     if (out[by[2]] - out[by[0]] <= 2 && out[by[3]] - out[by[1]] > 2) {
         all.push_back(out);
         all[1][by[3]] = out[by[1]];
+    } else {
+        for (size_t side = 0; side < 4; ++side) {
+            const size_t opposite = (side + 2) % 4;
+            if (out[side] - out[opposite] <= 2 || !asAcross(side)) continue;
+            all.push_back(out);
+            all.back()[side] = out[opposite];
+        }
     }
     return all;
 }
