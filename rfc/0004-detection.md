@@ -291,6 +291,7 @@ merged; it only decides the `count_mismatch` warning.
 - `prints_at_an_angle: N` (U135, #115), only without the perspective correction and without a trusted resolution: the search at any angle has seen N prints of a known
   type at 0.6 or more that were photographed at an angle, where no print of 0.5 or more was found. They are not returned, since that correction was not asked for.
   The search runs only where the first reading is unsure, so a photo without this warning can hold such prints, too.
+  N is a lower bound: in a photo of some 49 prints the search saw one of them well enough, so the app says "at least".
   The app shows it above the "Correct perspective" button, which finds the prints, and then leaves out `no_prints_found`, whose text advises another background.
   When it sees such a print, what the search for upright cards left below 0.5 is dropped if it overlaps that print or is a part at the border of the photo (U136, #144).
 - `possible_missed: N` counts objects that may be prints the detection left out:

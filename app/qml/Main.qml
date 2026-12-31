@@ -204,7 +204,7 @@ ApplicationWindow {
             if (w.indexOf("possible_missed") === 0)
                 return qsTr("%1 more objects might be prints that weren’t detected. To catch them, use a template or scan on a contrasting background.").arg(w.split(": ")[1] || "")
             if (w.indexOf("prints_at_an_angle") === 0) // U135 (#115); the button is right below the warnings
-                return qsTr("%n print(s) photographed at an angle. “Correct perspective” finds and straightens such prints.", "", parseInt(w.split(": ")[1]) || 0)
+                return qsTr("At least %n print(s) photographed at an angle. “Correct perspective” finds and straightens such prints.", "", parseInt(w.split(": ")[1]) || 0)
             if (w === "no_prints_found")
                 return qsTr("No prints found. If the scan has prints, their frames may match the background: use a template or scan on a contrasting background.")
             if (w.indexOf("dpi_rescaled") === 0) {
