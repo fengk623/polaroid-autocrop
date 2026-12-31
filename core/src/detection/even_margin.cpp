@@ -418,13 +418,23 @@ bool hasPaperAtItsSides(const Proxy& p) {
     const int64_t least = std::min(f.w, f.h);
     if (least < 60) return true;
     // (every type's paper is at least 4 % wide; the file's very border may be another print's or a shade's)
-    const int64_t from = std::max<int64_t>(1, least * 6 / 1000), to = std::max<int64_t>(4, least * 3 / 100);
-    int sides = 0;
-    for (const bool rows : {true, false}) {
+    // U147: or further in: a margin of 1 % that was added, or a sliver of the ground, lies before the paper.
+    struct Strip {
+        int64_t from, to;
+        double enough;
+    };
+    const Strip outer{std::max<int64_t>(1, least * 6 / 1000), std::max<int64_t>(4, least * 3 / 100), 0.57};
+    const Strip inner{least * 20 / 1000, std::max<int64_t>(least * 20 / 1000 + 3, least * 44 / 1000), 0.7};
+    const auto hasPaper = [&](bool rows, bool atTheEnd) {
         const int64_t depth = rows ? f.h : f.w;
-        sides += f.even(rows, from, to, 8, to) >= 0.57;
-        sides += f.even(rows, depth - to, depth - from, 8, to) >= 0.57;
-    }
+        for (const Strip& t : {outer, inner})
+            if (f.even(rows, atTheEnd ? depth - t.to : t.from, atTheEnd ? depth - t.from : t.to, 8, t.to) >=
+                t.enough)
+                return true;
+        return false;
+    };
+    const int sides =
+        hasPaper(true, false) + hasPaper(true, true) + hasPaper(false, false) + hasPaper(false, true);
     return sides >= 2;
 }
 

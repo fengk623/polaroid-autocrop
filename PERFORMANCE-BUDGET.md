@@ -3400,5 +3400,17 @@ Machine as in §3.7, measured on 2026-12-31. Files made from four public prints,
 
 More than 1 mm off at 0.80: 7, 13 and 2 of the first 128; 4 and 4 of the second. Older files with a margin, 225 with the option off: 1 differs, and is now right (1.3 mm of an Instax Mini's bottom were cut off).
 
+### 3.80 A real print in an added margin of 1 % (#131, U147), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. 216 files made from `raf-7431-2k`: cropped at the card, or 2 px closer or wider, 500 to 600 px high, an off-white margin of 1 % on one to four sides.
+
+| | Before U142 (`0d5ed03`) | U146 (`b8268c9`) | This commit |
+|---|---|---|---|
+| Print returned, option off | 216 | 212 | 216 |
+| Print returned, option on | 216 | 216 | 216 |
+| More than 1 mm off, option on | 15 | 26 | 15 |
+
+A side has paper when 57 % of the strip from 0.6 to 3 % of the shorter side is within 8 levels of its median, or 70 % of the strip from 2.0 to 4.4 %. None of the 192 cut phone photos of §3.75 has two such sides; all 216 files have.
+No reading differs in 161 real and made-up prints (option off), 75 files with a margin and 72 crops of prints with a pattern (off and on). The cut phone photos give 88 of 88 whole prints as before.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

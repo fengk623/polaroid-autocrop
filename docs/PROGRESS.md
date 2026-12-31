@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-31: U147 on `unit/U147-same-print-kept` (clearer result; on b8268c9). #131: a print in an added margin of 1 % with dark ground beside its paper was taken for a photo of a table (U142). `hasPaperAtItsSides` also looks further in. The Mac's 37 sure boxes on cut prints (#144) are right: the card is cut, the picture whole. PERFORMANCE-BUDGET §3.80.
 - 2026-12-31: U146 on `unit/U146-small-off-white` (clearer result; on a5fbc1f). #131: two rules of U139 made small copies in an off-white margin worse. `flatMargin` asks that a side that only has the width of another one looks like margin; `insideTheEvenMargin` takes the first sure reading, else the surest. Two small samples; PERFORMANCE-BUDGET §3.79.
 - 2026-12-31: U145 on `unit/U145-outline-in-the-margin` (clearer result; on 6520f42). #131, option on: a pale Polaroid 600 in a white margin of 5 % was an Instax Square at 0.80, its top side out in the margin. `insideTheEvenMargin` reads the inside also beside such an outline; a side that is not seen takes the width of the one across. Three small samples; PERFORMANCE-BUDGET §3.78.
 - 2026-12-31: U144 on `unit/U144-stability-speed-2` (documents only; on 8d75ea2). U133 to U143 together: 772 runs of odd and usual files under the sanitizers without a finding; usual files as fast as at U131, same memory; scans cropped between prints 1.3 s slower. PERFORMANCE-BUDGET §3.77.

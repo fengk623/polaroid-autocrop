@@ -6007,6 +6007,27 @@ TEST(Detection, ASmallCopyInAnOffWhiteMarginKeepsItsEdge) {
         }
 }
 
+// #131 (U147): a real Instax Square in an off-white margin of 1 % that was added on four and on three sides.
+// With dark ground beside its paper it was taken for a photo of a table (U142): not returned at all with the
+// perspective correction off, and with it on the second was a reading 1 mm off.
+TEST(Detection, APrintInAThinAddedMarginIsNoPhotoOfATable) {
+    for (const char* file :
+         {"margin-thin-off-white-instax-square-520.jpg", "margin-thin-off-white-instax-square-500.jpg"})
+        for (const bool perspective : {false, true}) {
+            SCOPED_TRACE(std::string(file) + (perspective ? " with perspective correction" : ""));
+            const auto r = printsOfSample(file, perspective);
+            ASSERT_EQ(r.items.size(), 1u);
+            EXPECT_EQ(r.items[0].filmTypeId, "instax_square");
+            EXPECT_GE(r.items[0].confidence, 0.6);
+        }
+    const auto box =
+        boundsOf(printsOfSample("margin-thin-off-white-instax-square-500.jpg", true).items[0].outer);
+    EXPECT_NEAR(box.x0, 0, 2.0);
+    EXPECT_NEAR(box.y0, 5, 2.0);
+    EXPECT_NEAR(box.x1, 413, 2.0);
+    EXPECT_NEAR(box.y1, 495, 2.0);
+}
+
 // #144 (U140): a scan of four prints, cropped between them. The file was an Instax Mini at 0.48 and a
 // Polaroid 600 at 0.55, with the gap between the prints in its "picture".
 TEST(Detection, AScanCroppedBetweenItsPrintsIsNotOnePrint) {
