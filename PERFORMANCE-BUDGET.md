@@ -3190,5 +3190,25 @@ the margin and cut the corners of six photos of a print that lies turned; such a
 
 Time: one more reading in the files that change, 16 of them: median 0.19 s -> 0.26 s, longest 0.50 s -> 2.47 s. Others only have their margin measured (about 1 ms). 521 tests.
 
+### 3.66 Stability and speed of U122 to U131 together, cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. Before = U121 (`3e19f26`), after = U131 (`3740036`). No code changed for this section.
+
+Stability: 223 odd files (sides from 1 px, 40 000 x 101 px, one colour, noise, gradients, tiny and deep margins, 60 cards on a table, resolution tags of 1 and 65535, truncated and altered
+JPEG, PNG, TIFF and WebP files) and 40 photos of the usual kinds, each with the option off and on, under AddressSanitizer and UndefinedBehaviorSanitizer: 526 runs, no finding, no crash, none
+stopped by the time limit of 400 s. Files that cannot be read are refused with an error.
+
+Speed, Release, two files at a time:
+
+| Files | Total before | After | Median | Longest |
+|---|---|---|---|---|
+| 260 of the local files, option off | 198 s | 242 s | 0.50 s -> 0.55 s | 6.0 s -> 7.9 s |
+| 110 of them, option on | 124 s | 128 s | 0.94 s -> 0.88 s | 4.1 s -> 4.5 s |
+
+What got slower, option off: pictures without a card. A photo of tiles 0.8 s -> 4.1 s, a picture in an added margin 0.4 s -> 3.1 s: the part inside the margin (U125) and the
+search at any angle (U126) are read before the answer "no print". Shape alone does not tell these from cropped cards, so they stay.
+
+Large files, one at a time: three scans of 143 MP 0.6 to 1.8 s as before with the option off, 1.2 to 3.2 s with it on (at most 10 % more). A 20 MP print in an added margin on one side 0.5 s -> 1.0 s, a file of 81 MP with one 1.4 s -> 4.8 s.
+Peak memory is the same, but for files with an added margin and the option off (81 MP: 516 -> 641 MB, which is what they need with the option on).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.
