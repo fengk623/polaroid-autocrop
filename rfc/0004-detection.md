@@ -284,6 +284,9 @@ merged; it only decides the `count_mismatch` warning.
   updates the warning at once. The manual number is kept while the scan is automatic.
 - Hints kept in both modes: low confidence (per print), `too_many_candidates` (more than `maxCount` = 12
   objects; the 12 largest are kept), `no_prints_found` (zero prints) and `possible_missed: N`.
+- `prints_at_an_angle: N` (U135, #115), only without the perspective correction and without a trusted resolution: the search at any angle has seen N prints of a known
+  type at 0.6 or more that were photographed at an angle, where no print of 0.5 or more was found. They are not returned, since that correction was not asked for.
+  The search runs only where the first reading is unsure, so a photo without this warning can hold such prints, too.
 - `possible_missed: N` counts objects that may be prints the detection left out:
   (a) components of the detection mask with 25–60 % of the smallest image area (Instax Mini 46 × 62 mm), centre
   outside every print — too large for dust, too small for any print (e.g. the visible part of a print whose frame

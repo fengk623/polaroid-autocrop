@@ -209,6 +209,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- Prints at an angle with the option off (U135, #115): `Detection.PrintsAtAnAngleAreAnnouncedWithoutThePerspectiveOption` wants `prints_at_an_angle: 3` for a phone
+  photo that returns no print (`phone-wood-3p-a-2k`), and nothing with the option on or for a card seen straight on.
 - A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,
   equal, brighter; no margin, a lid with grain, blown-out white and half a file give none). `Detection.APrintAsBrightAsItsAddedMarginIsFound` reads three files
   made from public prints whose paper was made as bright as the margin (`margin-off-white-polaroid-600-1000`: an Instax Mini at 0.80 before; `-b`: nothing;

@@ -4260,6 +4260,19 @@ void dropASmallCardAlone(std::vector<DetectedItem>& cards, const std::vector<Det
         if (c.confidence >= 0.6 && !c.filmTypeId.empty()) covered += area(c.outer);
     if (covered < 0.04 * static_cast<double>(info.width) * static_cast<double>(info.height)) cards.clear();
 }
+/// U135 (#115): prints that were photographed at an angle are not returned without the perspective
+/// correction, but the file is told to hold them: `prints_at_an_angle: N`. (Only where no print was found in
+/// their place.)
+void tellOfPrintsAtAnAngle(DetectionResult& r, const std::vector<DetectedItem>& cards) {
+    const auto n = std::count_if(cards.begin(), cards.end(), [&](const DetectedItem& c) {
+        return c.confidence >= 0.6 && !c.filmTypeId.empty() && gives(c, "perspective") &&
+               std::none_of(r.items.begin(), r.items.end(), [&](const DetectedItem& it) {
+                   return it.confidence >= 0.5 &&
+                          (contains(c.outer, centroid(it.outer)) || contains(it.outer, centroid(c.outer)));
+               });
+    });
+    if (n > 0) r.warnings.push_back("prints_at_an_angle: " + std::to_string(n));
+}
 /// U126 (#116), U129: a thing that says no more than that something is there.
 bool onlyAHint(const DetectedItem& it) {
     return it.confidence < 0.5;
@@ -4510,6 +4523,7 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                     orderReading(r->items);
                     countAgain(*r, params);
                 }
+                tellOfPrintsAtAnAngle(*r, *cards);
             }
             detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
         }

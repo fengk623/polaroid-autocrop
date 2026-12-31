@@ -5831,6 +5831,23 @@ TEST(Detection, APrintInAnEvenMarginIsFoundWithoutIt) {
         }
 }
 
+// #115 (U135): prints photographed at an angle are not returned without the perspective correction, but the
+// file says that it holds them.
+TEST(Detection, PrintsAtAnAngleAreAnnouncedWithoutThePerspectiveOption) {
+    const auto told = [](const char* file, bool perspective = false) {
+        std::vector<std::string> out;
+        for (const std::string& w : printsOfSample(file, perspective).warnings)
+            if (w.rfind("prints_at_an_angle", 0) == 0) out.push_back(w);
+        return out;
+    };
+    const char* three = "phone-wood-3p-a-2k.jpg";
+    EXPECT_TRUE(printsOfSample(three).items.empty());
+    EXPECT_EQ(told(three), std::vector<std::string>{"prints_at_an_angle: 3"});
+    EXPECT_TRUE(told(three, true).empty()); // they are returned
+    // a photo taken straight from above, whose cards are taken from the same search
+    EXPECT_TRUE(told("made-white-card-on-cloth-1500.jpg").empty());
+}
+
 // #131 (U134): the pixels of a margin that an editor added all have one value; paper has a grain, also when
 // it is as bright as the margin. In a file from a scanner no side is like that, but for blown-out white.
 TEST(Detection, AMarginOfOneValueEndsWhereTheGrainBegins) {
