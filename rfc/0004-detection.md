@@ -95,7 +95,7 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    gets 0.70 at most (`film_type_uncertain`). A margin whose ends are the outline's own corners confirms it. This is asked of upright and of nearly level outlines (2 %).
    Since U146 the inside is read for each possible margin until one reading is sure; else the surest is taken. A side without a row of the margin's value that only has the width of another side is margin only when
    its rows are nearer to that value (0.6 times at most) than the four rows behind them.
-   Since U148 an outline that lies inside the ends of one such margin, at most 1.5 % of the file away on each side, holds nothing of it: a card that lies turned a little in its photo gives a second end further in.
+   Since U148 an outline close to the ends of one such margin, at most 1.5 % of the file inside them and (U149) 1 % outside on each side, holds nothing of it: a card that lies turned a little in its photo gives a second end further in.
    And when the whole file is an unsure print (below 0.7) and is more than 2 % off its type's proportions, an unsure reading of the inside (0.3 or more) with its own type's proportions takes its place.
    A side of the margin that is not seen, or seen further in, may also be as wide as the side across from it (a margin of 5 % is wider at the top and the bottom than at the left and right), when the three others
    end within 48 levels of the margin; a dark picture's edge is further off.

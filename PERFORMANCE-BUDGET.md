@@ -3423,5 +3423,15 @@ Machine as in §3.7, measured on 2026-12-31. All files are made from `raf-7431-2
 The five of the first row had fallen from 1.00 to 0.70 with the right box. In the second row 15 files whose box was the whole file now have the print, at 0.36 or 0.60 as before; none got worse. The other 24 are still wrong: 22 give an unsure box (0.60 at most, 16 of the 24 with a margin of 15 %), 2 give nothing.
 No reading differs in 541 older files with the option off: 128 crops at the print's own white frame, 161 real and made-up prints and 252 whole prints. A first version without the condition on the file's shape cut the white frame off 2 of the 128.
 
+### 3.82 The same, with the outline a little out in the margin (#131, U149), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31. 96 files from `raf-7431-2k`: the card turned by 0.5 to 0.95°, cropped 2 to 14 px outside it, a dark margin of 5 %, saved twice as JPEG, 1000 and 1400 px, upright and turned by 90°; option off.
+
+| | U143 (`8d75ea2`) | U147 (`aa1191d`) | U148 (`a1edde4`) | This commit |
+|---|---|---|---|---|
+| 0.80 or more | 96 | 79 | 91 | 96 |
+| More than 1 mm off | 3 | 11 | 5 | 3 |
+
+The outline of such a card has corners 2 to 5 px outside the photo it was cropped with, which U148 did not allow. No reading differs from U148 in 161 older files with the option off and 203 with it on; the files of §3.78 with a white margin (120, 128 and 72) give the same counts.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2026-12-31: U149 on `unit/U149-turned-in-margin-2` (clearer result; on a1edde4). #131: U148 did not reach cards turned by more than about 0.3° in a dark margin, whose outline is a few px out in the margin. One sample; PERFORMANCE-BUDGET §3.82.
 - 2026-12-31: U148 on `unit/U148-turned-in-margin` (clearer result; on aa1191d). #131: U145 doubted the right outline of a card that lies turned a little in a dark margin (1.00 to 0.70); an outline close inside the ends of one of the measured margins is no longer doubted. And an unsure small copy with a wide margin on one side is boxed at the print, not over the file. Three samples; PERFORMANCE-BUDGET §3.81. Not changed: some 16 to 34 % more work for one small file, the price of the second reading of U146.
 - 2026-12-31: U147 on `unit/U147-same-print-kept` (clearer result; on b8268c9). #131: a print in an added margin of 1 % with dark ground beside its paper was taken for a photo of a table (U142). `hasPaperAtItsSides` also looks further in. The Mac's 37 sure boxes on cut prints (#144) are right: the card is cut, the picture whole. PERFORMANCE-BUDGET §3.80.
 - 2026-12-31: U146 on `unit/U146-small-off-white` (clearer result; on a5fbc1f). #131: two rules of U139 made small copies in an off-white margin worse. `flatMargin` asks that a side that only has the width of another one looks like margin; `insideTheEvenMargin` takes the first sure reading, else the surest. Two small samples; PERFORMANCE-BUDGET §3.79.

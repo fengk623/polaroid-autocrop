@@ -4824,16 +4824,15 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         const double far = 0.01 * static_cast<double>(std::max(src.info().width, src.info().height));
         return box.y0 < in.y0 - far || box.x1 > in.x1 + far || box.y1 > in.y1 + far || box.x0 < in.x0 - far;
     };
-    // U148: but one that lies close inside the ends of another such margin holds nothing of it. A photo of a
+    // U148: but one that lies close to the ends of another such margin holds nothing of it. A photo of a
     // card that lies turned a little has two ends: the photo's, and one further in, at the card's far
     // corners.
     const auto isAroundIt = [&](const detail::EvenMargin& m) {
         if (!sure || std::any_of(m.begin(), m.end(), [](int64_t d) { return d == 0; })) return false;
         const RectD box = boundsOf(most->outer), in = partInside(m);
-        const double near = 0.015 * static_cast<double>(std::max(src.info().width, src.info().height));
-        const auto s = static_cast<double>(proxy.scale);
+        const auto longer = static_cast<double>(std::max(src.info().width, src.info().height));
         for (const double d : {box.x0 - in.x0, box.y0 - in.y0, in.x1 - box.x1, in.y1 - box.y1})
-            if (d < -s || d > near) return false;
+            if (d < -0.01 * longer || d > 0.015 * longer) return false;
         return true;
     };
     const bool wrongOutline = std::none_of(margins.begin(), margins.end(), isTheOutline) &&

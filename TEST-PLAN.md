@@ -230,6 +230,7 @@ are not built — the contract test runs under `core`, the app is tested by its 
   option off and on: no box over most of the file (0.48 and 0.55 before); a single print cropped at the bottom stays.
 - A real print in a thin added margin (U147, #131): `Detection.APrintInAThinAddedMarginIsNoPhotoOfATable` reads `margin-thin-off-white-instax-square-520` (1 % on four sides; not returned before with the option off) and
   `-500` (on three sides; 1 mm off before with the option on), both made from `raf-7431-2k`.
+- A card turned further in a dark margin (U149, #131): `Detection.ACardTurnedALittleMoreInADarkMarginStaysSure` reads `margin-dark-instax-square-1009` (0.70 before), option off and on; made from `raf-7431-2k`.
 - A turned card in a dark margin (U148, #131): `Detection.ACardTurnedALittleInADarkMarginStaysSure` reads `margin-dark-instax-square-1000` (0.70 before), option off and on; `Detection.AWideMarginOnOneSideIsNoPartOfAnUnsurePrint`
   reads `margin-top-white-instax-square-500` and `margin-left-off-white-instax-square-1000` (30 %; the whole file before). All made from `raf-7431-2k`.
 - Small copies in an off-white margin (U146, #131): `Detection.ASmallCopyInAnOffWhiteMarginKeepsItsEdge` reads `margin-off-white-polaroid-600-500-bottom` (1 % at the bottom; 1.3 mm of the print's top were cut off
