@@ -3287,5 +3287,20 @@ pictures without a print, four have such a box at 0.45 now, and three are read a
 
 195 table and phone photos and 183 other photos with prints: none reads differently. With the option off 195 table and phone photos read as with U136.
 
+### 3.71 Types of small copies (#127, U138), cloud Linux VM
+Machine as in §3.7, measured on 2026-12-31, option off. 19 real scans of Polaroid 600 and 57 made-up Instax cards (their pictures, plain paper with grain), whole or with 0.2 to 1.6 mm cropped off every side,
+240 to 1000 px on the long side, JPEG, without a tag and with their true one: 2128 files.
+
+| Result | Files, before | After |
+|---|---|---|
+| right type at 0.80 or more | 1322 | 1322 |
+| right type below 0.80 | 783 | 783 |
+| wrong type below 0.80, with `film_type_uncertain` | 18 | 22 |
+| wrong type below 0.80, without it | 4 | 0 |
+| wrong type at 0.80 | 1 | 1 |
+
+All 23 are a Polaroid 600 read as an Instax Square or the other way round. In the last one, a cropped Instax Square at 800 px, picture and margins fit a Polaroid 600 as well. 62 older files with
+such a doubted picture: one gets the note, nothing else changes. "After" is counted from the files with a doubted picture, which were read again; the change does not touch the others.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

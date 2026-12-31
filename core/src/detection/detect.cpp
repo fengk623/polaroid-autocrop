@@ -4036,8 +4036,16 @@ Result<DetectionResult> checked(ImageSource& src, const Proxy& proxy, const Dete
     doubtTheShapeOfTheFile(r);
     doubtAFileLargerThanItsCard(r);
     detail::doubtTypesFarFromTheTag(r, detail::tellingTag(src.info()));
-    for (DetectedItem& it : r.items)
+    for (DetectedItem& it : r.items) {
+        const double before = it.confidence;
         detail::doubtAPictureOfAnotherShape(it);
+        // U138 (#127): the cards of a Polaroid 600 and an Instax Square have nearly one shape. Where no tag
+        // gives the size, the picture's box is what told them apart.
+        if (it.confidence < before && !dpiTagTrusted(src.info()) &&
+            (it.filmTypeId == "polaroid_600" || it.filmTypeId == "instax_square") &&
+            !gives(it, "film_type_uncertain"))
+            it.reasons.emplace_back("film_type_uncertain");
+    }
     return r;
 }
 /// The search for upright rectangles. Its checks follow once the proxy is chosen (`checked`).

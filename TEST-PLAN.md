@@ -220,6 +220,7 @@ are not built — the contract test runs under `core`, the app is tested by its 
 - U133's rules with the option on (U137, #167): `Detection.AnUnsureSmallCardAloneIsAHintWithThePerspectiveOption` reads `cropped-polaroid-600-small-card-1646` (a small card pasted into the picture of
   a public print, cropped at the top: the file is the print, below 0.5; it was the small card at 0.55) and `made-one-small-print-2000` (one public print on 1.2 % of a photo: found, below 0.5).
   `Detection.ThePictureOfAnInstaxWideGivesWayToItsCard` has the merge of both searches with made-up items.
+- Small copies (U138, #127): `Detection.ASmallCopyWithADoubtedPictureHasAnUncertainType` reads `made-instax-square-cropped-320` (a made-up card with a public picture, cropped on all sides): the right type, or `film_type_uncertain`.
 - A margin as bright as the paper (U134, #131): `Detection.AMarginOfOneValueEndsWhereTheGrainBegins` draws paper with a grain in margins of one value (paper darker,
   equal, brighter; no margin, a lid with grain, blown-out white and half a file give none). `Detection.APrintAsBrightAsItsAddedMarginIsFound` reads three files
   made from public prints whose paper was made as bright as the margin (`margin-off-white-polaroid-600-1000`: an Instax Mini at 0.80 before; `-b`: nothing;

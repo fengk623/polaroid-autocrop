@@ -6100,6 +6100,17 @@ TEST(Detection, AnUnsureSmallCardAloneIsAHintWithThePerspectiveOption) {
     EXPECT_NEAR(middle.y, 560.0, 4.0);
 }
 
+// #127 (U138): a small copy of a cropped Instax Square is a Polaroid 600 of 0.70, whose card has nearly the
+// same shape. The picture's box told them apart, and it is doubted: then the type is uncertain, too.
+TEST(Detection, ASmallCopyWithADoubtedPictureHasAnUncertainType) {
+    const auto r = printsOfSample("made-instax-square-cropped-320.jpg");
+    ASSERT_EQ(r.items.size(), 1u);
+    const DetectedItem& it = r.items[0];
+    EXPECT_LE(it.confidence, 0.7);
+    EXPECT_TRUE(it.filmTypeId == "instax_square" ||
+                std::count(it.reasons.begin(), it.reasons.end(), "film_type_uncertain") == 1);
+}
+
 // U126: twelve white cards on a table, turned by up to 9 degrees: the first reading runs their shadows and
 // the grain of the wood together and gave eight things without a frame, none above 0.40. Each card is seen
 // straight on.

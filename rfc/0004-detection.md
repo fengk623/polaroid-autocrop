@@ -358,7 +358,8 @@ merged; it only decides the `count_mismatch` warning.
 - **Margins of different shades** (#167, U127): U119's rule needs the paper's colour from the other three margins. Where these are 8 to 25 dE apart
   (light that falls off), paper is what lies within that spread of their median, so only a picture far darker is followed out.
 - **A picture of another shape** (#167, U127): the same single print. Its picture's box 4 % off its type's shape, or for a Polaroid 600 a width of less
-  than 0.945 or more than 1.012 of the height, holds the print at 0.70 (`inner_asymmetric`): a side of the box is wrong, or the type.
+  than 0.945 or more than 1.012 of the height, holds the print at 0.70 (`inner_asymmetric`): a side of the box is wrong, or the type. Without a trusted tag a Polaroid 600 or an Instax Square then
+  gets `film_type_uncertain`, too: that box told the two apart (U138, #127).
   So does a box of which two opposite sides differ by more than 2 % and 10 px (U133): one side lies on something in the picture.
 - **The picture's shape** (#167, U120): the same single print, its picture found. A Polaroid 600's picture is 76.8 × 78.9 mm
   by the maker (0.973 as wide as high; 40 real prints: 0.968 to 0.980), an Instax Square's is a square (six real prints on the

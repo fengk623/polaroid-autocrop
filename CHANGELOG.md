@@ -8,6 +8,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   print that runs out of the photo are gone when the perspective correction is off (all were marked as unsure).
   With it on, a window or a slip of paper in the picture of a cropped print is no longer taken for the print when the
   file itself looks like one, and small boxes that stand alone are marked as unsure (#144, #167).
+- Small copies without a usable resolution: where the picture's box is in doubt, a Polaroid 600 or an Instax Square
+  now says that the other type fits almost as well (#127).
 - With the perspective correction on, the picture of an Instax Wide is no longer taken for an Instax Mini where the
   whole card was seen, too (#167).
 - Photos of prints taken at an angle, with the perspective correction off: the app now says how many such prints
