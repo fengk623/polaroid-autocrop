@@ -10,7 +10,7 @@ phone-wood-3p-b.jpg,top-left (bottles),picture,TL TR BR BL,246,900,1233,784,1326
 phone-wood-3p-b.jpg,right (window),card,TL TR BR BL,1375,2137,2113,1200,3302,2089,2571,3083,"BR outside the photo (edges extended); not expected as a card"
 phone-wood-3p-b.jpg,right (window),picture,TL TR BR BL,1494,2130,2133,1314,3006,1960,2371,2817,
 phone-wood-3p-b.jpg,bottom-left (kitchen),card,TL TR BR BL,163,2798,1189,2120,2019,3403,952,4122,"BL outside the photo (edges extended); not expected as a card"
-phone-wood-3p-b.jpg,bottom-left (kitchen),picture,TL TR BR BL,278,2833,1135,2262,1790,3167,855,3799,TR (weaker edge)
+phone-wood-3p-b.jpg,bottom-left (kitchen),picture,TL TR BR BL,278,2832,1171,2236,1776,3175,855,3799,"measured again 2026-12-31 (TR and BR were off)"
 phone-hand-1p.jpg,the print,card,TL TR BR BL,365,1085,2593,1213,2486,3743,326,3710,"BL (under the thumb; edges extended)"
 phone-hand-1p.jpg,the print,picture,TL TR BR BL,512,1261,2464,1377,2351,3250,480,3228,
 phone-glass-1p.jpg,left (whole print),card,TL TR BR BL,74,1428,1763,1399,1788,3524,47,3489,
