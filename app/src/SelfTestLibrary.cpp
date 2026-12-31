@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImage>
+#include <QJSValue>
 #include <QLocale>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -268,7 +269,9 @@ void SelfTest::checkDetectionWarningText() {
                               QStringLiteral("possible_missed: 2"),
                               QStringLiteral("no_prints_found"),
                               QStringLiteral("dpi_unknown"),
-                              QStringLiteral("too_many_candidates")};
+                              QStringLiteral("too_many_candidates"),
+                              QStringLiteral("prints_at_an_angle: 1"),
+                              QStringLiteral("prints_at_an_angle: 3")};
     // F18: the language this run uses (zh_CN, zh_TW, ja: no Latin words but the unit)
     const QString lang = JsonTranslator::resolveLanguage(app_->settings().value("language").toString(),
                                                          QLocale::system().uiLanguages());
@@ -292,6 +295,26 @@ void SelfTest::checkDetectionWarningText() {
     check(
         QStringLiteral("ST-M12 detection warnings read in the UI language, details included (%1)").arg(lang),
         bad.isEmpty(), bad.isEmpty() ? seen.join(QStringLiteral(" | ")) : bad.join(QStringLiteral("; ")));
+
+    // U135: prints photographed at an angle are not "No prints found", with its advice on the background
+    const auto shown = [&](const QVariantList& all) {
+        QVariant out;
+        QMetaObject::invokeMethod(window_, "warningsShownOf", Q_RETURN_ARG(QVariant, out),
+                                  Q_ARG(QVariant, QVariant(all)));
+        return out.value<QJSValue>().isArray() ? out.value<QJSValue>().toVariant().toStringList()
+                                               : out.toStringList();
+    };
+    const QString none = QStringLiteral("no_prints_found"), angled = QStringLiteral("prints_at_an_angle: 3");
+    const QStringList both = shown({none, angled}), alone = shown({none});
+    const QVariant button = QCoreApplication::translate("LeftRail", "Correct perspective");
+    QVariant text;
+    QMetaObject::invokeMethod(window_, "warningTextOf", Q_RETURN_ARG(QVariant, text),
+                              Q_ARG(QVariant, angled));
+    check(QStringLiteral("#115 prints at an angle are told with their number and the button that finds them"),
+          both == QStringList{angled} && alone == QStringList{none} &&
+              text.toString().contains(QLatin1Char('3')) && text.toString().contains(button.toString()),
+          QStringLiteral("shown '%1', without them '%2'; '%3'")
+              .arg(both.join(QLatin1Char(',')), alone.join(QLatin1Char(',')), text.toString()));
 }
 
 void SelfTest::checkFileMenuWording(bool library, const QString& where) {

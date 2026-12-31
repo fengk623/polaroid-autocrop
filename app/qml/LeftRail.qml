@@ -283,8 +283,9 @@ Rectangle {
                         }
                     }
                     Repeater {
-                        model: App.currentScan.warnings || []
+                        model: cmd.warningsShown(App.currentScan.warnings || [])
                         Text {
+                            objectName: "scanWarning"
                             required property string modelData
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap

@@ -59,6 +59,7 @@
   "%n print(s)": "%n 张相片",
   "%n print(s) changed after the check; check the graded file again.": "%n 张相片在检查后有改动，重新检查调色后文件。",
   "%n print(s) not exported because the scan file is missing: %1": "找不到扫描件，%n 张相片未导出：%1",
+  "%n print(s) photographed at an angle. “Correct perspective” finds and straightens such prints.": "有 %n 张相片是斜着拍的。点“校正透视”即可识别并拉正。",
   "%n print(s) ready.": "%n 张相片已就绪。",
   "%n print(s) will be written as %1.": "将以 %1 写入 %n 张相片。",
   "%n scan(s) were in this library already.": "已有 %n 个扫描件在此图库中。",

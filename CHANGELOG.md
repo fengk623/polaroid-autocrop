@@ -4,6 +4,8 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- Photos of prints taken at an angle, with the perspective correction off: the app now says how many such prints
+  it has seen and that "Correct perspective" finds them, instead of "No prints found" (#115).
 - Languages (F18): Settings ▸ Language now offers 繁體中文 and 日本語 besides 简体中文 and English; System follows
   the system's first UI language (Traditional Chinese and Hong Kong / Taiwan → 繁體中文). The UI font uses the
   chosen language's CJK face. Wording pass of all four languages (US English spelling, no internal errors in

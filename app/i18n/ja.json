@@ -59,6 +59,7 @@
   "%n print(s)": "%n 枚のプリント",
   "%n print(s) changed after the check; check the graded file again.": "確認後に %n 枚のプリントが変更されました。補正済みファイルをもう一度確認してください。",
   "%n print(s) not exported because the scan file is missing: %1": "スキャン画像が見つからないため、%n 枚のプリントを書き出せませんでした：%1",
+  "%n print(s) photographed at an angle. “Correct perspective” finds and straightens such prints.": "斜めから撮ったプリントが %n 枚あります。「遠近を補正」で検出してまっすぐにできます。",
   "%n print(s) ready.": "%n 枚のプリントの準備ができました。",
   "%n print(s) will be written as %1.": "%n 枚のプリントを %1 で書き込みます。",
   "%n scan(s) were in this library already.": "%n 件のスキャン画像はすでにこのライブラリにありました。",

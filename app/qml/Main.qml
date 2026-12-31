@@ -189,6 +189,12 @@ ApplicationWindow {
             return ({ "polaroid_600": qsTr("Polaroid 600 / i-Type / SX-70"), "polaroid_round": qsTr("Polaroid round frame"),
                       "instax_mini": qsTr("Instax Mini"), "instax_square": qsTr("Instax Square"), "instax_wide": qsTr("Instax Wide") })[id] || qsTr("Unknown size")
         }
+        // "No prints found … scan on a contrasting background" is the wrong advice for prints that were only
+        // photographed at an angle: that warning says what to do
+        function warningsShown(all) {
+            const angled = all.some(w => w.indexOf("prints_at_an_angle") === 0)
+            return all.filter(w => !(angled && w === "no_prints_found"))
+        }
         function warningText(w) {
             if (w.indexOf("count_mismatch") === 0) {
                 const m = /found (\d+), expected (\d+)/.exec(w)
@@ -197,6 +203,8 @@ ApplicationWindow {
             }
             if (w.indexOf("possible_missed") === 0)
                 return qsTr("%1 more objects might be prints that weren’t detected. To catch them, use a template or scan on a contrasting background.").arg(w.split(": ")[1] || "")
+            if (w.indexOf("prints_at_an_angle") === 0) // U135 (#115); the button is right below the warnings
+                return qsTr("%n print(s) photographed at an angle. “Correct perspective” finds and straightens such prints.", "", parseInt(w.split(": ")[1]) || 0)
             if (w === "no_prints_found")
                 return qsTr("No prints found. If the scan has prints, their frames may match the background: use a template or scan on a contrasting background.")
             if (w.indexOf("dpi_rescaled") === 0) {
@@ -997,6 +1005,7 @@ ApplicationWindow {
                                          libraryDialog, staleLockDialog, renameDialog, homePage.removeConfirm]
     // M-12 (self-test): a detection warning as the left rail shows it
     function warningTextOf(w) { return cmd.warningText(w) }
+    function warningsShownOf(all) { return cmd.warningsShown(all) }
     function closeDialogs() {
         for (const d of modalDialogs)
             d.close()
