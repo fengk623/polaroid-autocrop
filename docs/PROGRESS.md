@@ -3,6 +3,10 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01: reading of the compositing code, two faults. A graded file enlarged in the editor (an upscaler) was put
+  back by picking single pixels, which can give false bands: it is averaged now, as the scan always was; files of the
+  exported size give the same bytes as before at full size, previews are smoother. The prepared preview ignored a
+  change of the setting for scans without a profile and showed the old colors (the final export was right).
 - 2027-01-01, window rounds on 257 (Mac, Windows). #198: Detect Again looks for prints at an angle when the file's
   prints had been found that way (it offered to remove them). #192: seven Photo menu commands are off while the library
   hides the current scan or print (`currentShown`). #197: the note beside the stars counts the prints they go to. #199:

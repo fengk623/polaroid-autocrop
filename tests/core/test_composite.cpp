@@ -396,6 +396,41 @@ TEST(Composite, NeverOverwritesAndSourceUntouched) {
 
 // ---- synthetic frame -----------------------------------------------------------------------------------
 
+// A graded file enlarged in the editor is made smaller again on its way into the frame: detail finer than the
+// scan's pixels must average out. Single pixels were picked, which gave false bands.
+TEST(Composite, AnEnlargedGradedFileIsAveragedNotPicked) {
+    auto f = makeFixture(smoothImage(320, 240));
+    const Shape outer = Shape::fromQuad(rectQuad(10, 10, 300, 230));
+    const Shape inner = Shape::fromQuad(rectQuad(40, 30, 260, 200));
+    auto edit = exportRegion(*f->src, exportReq(inner, outer.quad, f->dir / "edit.tif"), {}, {});
+    ASSERT_TRUE(edit.ok()) << edit.error().message;
+    const int times = 3;
+    auto big = ImageBuffer::create(edit->size.w * times, edit->size.h * times, 3, 16);
+    ASSERT_TRUE(big.ok());
+    for (int64_t y = 0; y < big->height(); ++y)
+        for (int64_t x = 0; x < big->width(); ++x) {
+            const auto t = static_cast<uint16_t>((x + y) % 2 ? 10000 : 50000); // mean 30000
+            const uint16_t v[3] = {t, t, t};
+            std::memcpy(big->row(y) + x * 6, v, 6);
+        }
+    CompositeRequest req = compositeReq(outer, inner, *edit, *big, f->dir / "final.tif");
+    req.adjust.allowScale = true;
+    for (const double scale : {1.0, 0.5}) {
+        auto out = compositeToBuffer(*f->src, req, scale, {});
+        ASSERT_TRUE(out.ok()) << out.error().message;
+        int worst = 0;
+        for (int64_t y = static_cast<int64_t>(60 * scale); y < static_cast<int64_t>(150 * scale); ++y)
+            for (int64_t x = static_cast<int64_t>(60 * scale); x < static_cast<int64_t>(200 * scale); ++x)
+                worst = std::max(worst, std::abs(sample16(*out, x, y, 0) - 30000));
+        EXPECT_LT(worst, 1500) << "at scale " << scale;
+        auto preview = CompositePreview::prepare(*f->src, req, scale, {});
+        ASSERT_TRUE(preview.ok());
+        auto rendered = preview->render(req.mask, {}, {});
+        ASSERT_TRUE(rendered.ok());
+        EXPECT_EQ(std::memcmp(rendered->data(), out->data(), out->rowBytes() * out->height()), 0);
+    }
+}
+
 TEST(SyntheticFrame, LayoutModes) {
     FrameSpec s;
     s.mode = FrameSpecMode::sides;
@@ -765,6 +800,8 @@ TEST(CompositePreview, AnyInputChangeNeedsANewPreview) {
            [](CompositeRequest& r) { r.inner = Shape::fromQuad(rectQuad(51, 40, 299, 220)); });
     change("upright", [](CompositeRequest& r) { r.upright = 1; });
     change("graded profile", [](CompositeRequest& r) { r.editedIcc = {1, 2, 3}; });
+    change("the untagged scan's assumed profile", [](CompositeRequest& r) { r.color.sourceIcc = {1, 2, 3}; });
+    change("perspective proportions", [](CompositeRequest& r) { r.perspectiveAspect = 1.2; });
     change("rotate adjustment", [](CompositeRequest& r) { r.adjust.rotate = 2; });
     change("output mode", [](CompositeRequest& r) { r.outputMode = GeometryMode::straightened; });
     change("export mapping",

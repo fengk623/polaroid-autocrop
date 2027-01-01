@@ -210,6 +210,14 @@ struct Renderer {
                                  : 1.0);
     }
 
+    /// Graded pixels per output pixel: above 1 for a file enlarged in the editor and for a reduced preview,
+    /// where single pixels must not be picked. Around 1 (rounding, a straightened print) the plain kernel.
+    double editKernelScale() const {
+        const Mat3 m = scanToBuf * outToScan;
+        const double step = std::hypot(m.m[0], m.m[3]);
+        return step > 1.02 ? step : 1.0;
+    }
+
     /// The scan at scan point `p`, stored into `o` (scan layout) as the output keeps it.
     void sampleScan(Vec2 p, uint8_t* o, const detail::Lanczos3& scanKernel) const {
         const int ch = info.channels, bits = info.bitsPerSample, bs = bits / 8;
@@ -240,7 +248,7 @@ struct Renderer {
         const size_t px = static_cast<size_t>(ch) * bs;
         const int edCh = ed.channels();
         const size_t edPx = static_cast<size_t>(edCh) * bs;
-        const detail::Lanczos3 scanKernel(scanKernelScale()), editKernel(1.0);
+        const detail::Lanczos3 scanKernel(scanKernelScale()), editKernel(editKernelScale());
         detail::parallelFor(n, [&](int64_t r) {
             const int64_t v = v0 + r;
             uint8_t* row = rows + static_cast<size_t>(r) * px * outSize.w;
@@ -444,7 +452,8 @@ bool CompositePreview::matches(const CompositeRequest& req, double scale) const 
            req.editExact == k.editExact && req.editedIcc == k.editedIcc &&
            req.adjust.rotate == k.adjust.rotate && req.adjust.allowScale == k.adjust.allowScale &&
            req.adjust.allowDepthReduction == k.adjust.allowDepthReduction && req.outputMode == k.outputMode &&
-           req.upright == k.upright;
+           req.upright == k.upright && req.perspectiveAspect == k.perspectiveAspect &&
+           req.color.sourceIcc == k.color.sourceIcc;
 }
 
 uint64_t CompositePreview::bytes() const {
@@ -477,6 +486,8 @@ Result<CompositePreview> CompositePreview::prepare(ImageSource& scan, const Comp
         d->key.adjust = req.adjust;
         d->key.outputMode = req.outputMode;
         d->key.upright = req.upright;
+        d->key.perspectiveAspect = req.perspectiveAspect;
+        d->key.color.sourceIcc = req.color.sourceIcc;
         d->editedSize = req.edited->size();
         d->editedBits = req.edited->bits();
         d->editedChannels = req.edited->channels();
@@ -504,7 +515,7 @@ Result<CompositePreview> CompositePreview::prepare(ImageSource& scan, const Comp
         }
         const size_t px = info.bytesPerPixel();
         const size_t edPx = static_cast<size_t>(d->edCh) * (info.bitsPerSample / 8);
-        const detail::Lanczos3 scanKernel(rd.scanKernelScale()), editKernel(1.0);
+        const detail::Lanczos3 scanKernel(rd.scanKernelScale()), editKernel(rd.editKernelScale());
         Data& D = *d;
         constexpr int64_t kBand = 128;
         for (int64_t v0 = 0; v0 < os.h; v0 += kBand) {

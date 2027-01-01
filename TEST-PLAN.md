@@ -209,6 +209,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- Compositing (`test_composite`): an enlarged graded file is averaged, not picked, in the final output and the preview; a
+  changed assumed profile or perspective needs a new preview.
 - Self-test `perspective` #198 (Detect Again after Correct Perspective), `chosen` #192 and #197 (hidden scans and prints),
   `menukeys` #199 (press through the accessibility interface) and #200 (jobs list, suggested file name).
 - Menus and keys (self-test `menukeys`, #195): arrow keys, Up as the first key and single keys change nothing behind an

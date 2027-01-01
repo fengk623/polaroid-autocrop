@@ -5452,7 +5452,9 @@ void AppController::requestCompositePreview(const QString& itemId) {
     // with its profile and adjustment, sampled onto the preview grid: fk::CompositePreview) is kept for the
     // print and reused while neither file's stamp nor anything it was made from changed — a mask change then
     // only blends again
-    const std::string inputKey = compositeInputKey(scanCopy, itemCopy, evCopy, record, iccStore);
+    // the graded file is converted into the scan's space, for an untagged scan the one the settings say
+    const std::string inputKey = compositeInputKey(scanCopy, itemCopy, evCopy, record, iccStore) + "|" +
+                                 toStd(readAsIdOf(scanCopy, st));
     std::shared_ptr<const CompositeInputs> cachedInputs;
     if (auto f = compositeInputs_.find(id); f != compositeInputs_.end() && f->second->key == inputKey)
         cachedInputs = f->second;
