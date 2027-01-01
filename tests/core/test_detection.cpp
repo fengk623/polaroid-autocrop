@@ -3908,6 +3908,24 @@ TEST(Detection, OneThingOfNoFilmTypeDoesNotAskForTheNarrowGround) {
     EXPECT_LT(res->items[0].confidence, 0.5);
 }
 
+// U153 (#201): a small file that leaves a print unsure is read with three weak limits, each time the file's
+// proxy and a smoothed copy of it. The limit changes neither copy nor what their ground looks like: both Lab
+// images are made once (they were made anew for every limit, seven here).
+TEST(Detection, AFileReadWithThreeWeakLimitsKeepsItsColors) {
+    CancelToken cancel;
+    auto src = openScan(std::filesystem::path(FK_REAL_DIR) / "synthetic-instax-square-three-1000-tag86.jpg");
+    ASSERT_TRUE(src.ok());
+    auto proxy = buildProxy(**src, 3000, cancel, {});
+    ASSERT_TRUE(proxy.ok());
+    DetectParams params;
+    params.expectedCount = 0;
+    const detail::GroundWork before = detail::groundWork();
+    auto res = detectPrints(**src, *proxy, params, cancel, {});
+    ASSERT_TRUE(res.ok());
+    EXPECT_GE(detail::groundWork().stages - before.stages, 6u);
+    EXPECT_EQ(detail::groundWork().labs - before.labs, 2u);
+}
+
 // U110: cuts of a real scan of four Polaroid 600 cards on a scanner's white lid, saved as JPEGs of middle
 // quality. The pale paper is only 6 to 8 (ΔE) from the lid, and the model of the ground stopped halfway
 // between the two: paper counted as ground, and whole prints came out as things of no type at 0.06 to 0.40,

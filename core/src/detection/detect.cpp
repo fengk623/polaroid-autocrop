@@ -828,14 +828,14 @@ constexpr double kRoundStepDeltaE = 14.0;
 struct StepGrid {
     int64_t gw = 0, gh = 0;
     double cell = 0, cellPx = 0; ///< a cell in mm and in proxy px
-    std::array<cv::ImageF, 3> g;
+    std::vector<float> lab;      ///< four values a cell: L, a, b and 0 (U153: read together)
 };
 /// Nothing for a rectangle of fewer than 40 cells either way.
 std::optional<StepGrid> stepGridOf(const LabImage& lab, const cv::RotRect& r, double mmpp, double cell) {
     const int64_t gw = static_cast<int64_t>(r.w * mmpp / cell), gh = static_cast<int64_t>(r.h * mmpp / cell);
     if (gw < 40 || gh < 40) return std::nullopt;
-    StepGrid grid{gw, gh, cell, cell / mmpp, {cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)}};
-    auto& g = grid.g;
+    StepGrid grid{gw, gh, cell, cell / mmpp, {}};
+    std::array<cv::ImageF, 3> g{cv::ImageF(gw, gh), cv::ImageF(gw, gh), cv::ImageF(gw, gh)};
     const double cellPx = grid.cellPx;
     const RectToProxy toProxy(r);
     for (int64_t y = 0; y < gh; ++y)
@@ -854,26 +854,36 @@ std::optional<StepGrid> stepGridOf(const LabImage& lab, const cv::RotRect& r, do
         }
     for (auto& ch : g)
         detail::blurApprox(ch, 1.5 / cell);
+    grid.lab.resize(static_cast<size_t>(gw * gh) * 4);
+    for (int64_t y = 0; y < gh; ++y)
+        for (int64_t x = 0; x < gw; ++x)
+            for (size_t k = 0; k < 3; ++k)
+                grid.lab[static_cast<size_t>(y * gw + x) * 4 + k] = g[k].at(x, y);
     return grid;
 }
 
 /// #97 (patterned frames, friend's round prints): the round image area as the circle with the strongest
 /// colour step across it, on a copy of the print blurred over 1.5 mm (`grid`). Searched near the film type's
 /// circle. Returns the circle (rect-local proxy px) and its mean step (ΔE). The grid's cell is how finely it
-/// looks.
+/// looks: 3 mm must be a whole number of half cells.
 std::pair<cv::Circle, double> findCircleByStep(const StepGrid& grid, Vec2 priorCenter, double priorRadius) {
     const int64_t gw = grid.gw, gh = grid.gh;
     const double cell = grid.cell, cellPx = grid.cellPx;
-    const auto& g = grid.g;
-    const auto at = [&](Vec2 q, float out[3]) { // q in cells
-        const double x = std::clamp(q.x - 0.5, 0.0, static_cast<double>(gw - 1));
-        const double y = std::clamp(q.y - 0.5, 0.0, static_cast<double>(gh - 1));
+    using Color = std::array<float, 4>;
+    const double right = static_cast<double>(gw - 1), bottom = static_cast<double>(gh - 1);
+    const auto at = [&](Vec2 q) { // q in cells
+        const double x = std::clamp(q.x - 0.5, 0.0, right), y = std::clamp(q.y - 0.5, 0.0, bottom);
         const int64_t x0 = std::min<int64_t>(static_cast<int64_t>(x), gw - 2),
                       y0 = std::min<int64_t>(static_cast<int64_t>(y), gh - 2);
-        const double fx = x - static_cast<double>(x0), fy = y - static_cast<double>(y0);
-        for (size_t k = 0; k < 3; ++k)
-            out[k] = static_cast<float>((1 - fy) * ((1 - fx) * g[k].at(x0, y0) + fx * g[k].at(x0 + 1, y0)) +
-                                        fy * ((1 - fx) * g[k].at(x0, y0 + 1) + fx * g[k].at(x0 + 1, y0 + 1)));
+        const auto fx = static_cast<float>(x - static_cast<double>(x0)),
+                   fy = static_cast<float>(y - static_cast<double>(y0));
+        const float* upper = grid.lab.data() + static_cast<size_t>(y0 * gw + x0) * 4;
+        const float* lower = upper + static_cast<size_t>(gw) * 4;
+        const float w00 = (1 - fy) * (1 - fx), w10 = (1 - fy) * fx, w01 = fy * (1 - fx), w11 = fy * fx;
+        Color out;
+        for (size_t k = 0; k < 4; ++k)
+            out[k] = w00 * upper[k] + w10 * upper[k + 4] + w01 * lower[k] + w11 * lower[k + 4];
+        return out;
     };
     const double toCells = 1.0 / cellPx;
     const Vec2 c0 = priorCenter * toCells;
@@ -882,30 +892,45 @@ std::pair<cv::Circle, double> findCircleByStep(const StepGrid& grid, Vec2 priorC
     std::array<Vec2, kAngles> dirs;
     for (int k = 0; k < kAngles; ++k)
         dirs[static_cast<size_t>(k)] = Vec2{std::cos(k * 2 * kPi / kAngles), std::sin(k * 2 * kPi / kAngles)};
+    const auto step = [](const Color& a, const Color& b) {
+        return std::min(40.0, static_cast<double>(detail::deltaE(a.data(), b.data())));
+    };
     const auto score = [&](Vec2 c, double rad) {
         double sum = 0;
-        for (const Vec2 d : dirs) {
-            float a[3], b[3];
-            at(c + d * (rad - half), a);
-            at(c + d * (rad + half), b);
-            sum += std::min(40.0, static_cast<double>(detail::deltaE(a, b)));
-        }
+        for (const Vec2 d : dirs)
+            sum += step(at(c + d * (rad - half)), at(c + d * (rad + half)));
         return sum / kAngles;
     };
     double best = -1;
     Vec2 bc = c0;
     double br = r0;
     const double reach = 4.0 / cell; // centre within 4 mm of the film type's
+    // U153: the radii are half a cell apart, so the place outside one circle is the place inside a later one:
+    // along every direction each place is looked at once.
+    constexpr double kRadiusStep = 0.5;
+    std::vector<double> radii;
+    for (double rr = 0.88 * r0; rr <= 1.12 * r0; rr += kRadiusStep)
+        radii.push_back(rr);
+    const auto across = static_cast<size_t>(std::lround(2 * half / kRadiusStep));
+    std::vector<Color> ray(radii.size() + across);
+    std::vector<double> sums(radii.size());
     for (double dy = -reach; dy <= reach; dy += 1.0)
-        for (double dx = -reach; dx <= reach; dx += 1.0)
-            for (double rr = 0.88 * r0; rr <= 1.12 * r0; rr += 0.5) {
-                const double sc = score(c0 + Vec2{dx, dy}, rr);
-                if (sc > best) {
-                    best = sc;
-                    bc = c0 + Vec2{dx, dy};
-                    br = rr;
-                }
+        for (double dx = -reach; dx <= reach; dx += 1.0) {
+            const Vec2 c = c0 + Vec2{dx, dy};
+            std::fill(sums.begin(), sums.end(), 0.0);
+            for (const Vec2 d : dirs) {
+                for (size_t i = 0; i < ray.size(); ++i)
+                    ray[i] = at(c + d * (radii.front() - half + kRadiusStep * static_cast<double>(i)));
+                for (size_t i = 0; i < sums.size(); ++i)
+                    sums[i] += step(ray[i], ray[i + across]);
             }
+            for (size_t i = 0; i < sums.size(); ++i)
+                if (sums[i] / kAngles > best) {
+                    best = sums[i] / kAngles;
+                    bc = c;
+                    br = radii[i];
+                }
+        }
     // finer pass around the best
     const Vec2 coarse = bc;
     const double coarseR = br;
@@ -4668,11 +4693,17 @@ void keepHintsInsideTheScan(std::vector<DetectedItem>& items, SizeI scan) {
 } // namespace detail
 
 namespace {
+/// U153 (#201): what the search of a small file keeps for the next weak limit, which changes none of it: the
+/// smoothed proxy and what stage A made of both proxies (some 13 MB at 900 px).
+struct SmallFile {
+    std::optional<Proxy> soft;
+    ProxyGround ofSoft, ofProxy;
+};
 /// The whole search with one weak limit (`asked`), its checks included. `ground`: what stage A made of the
 /// proxy that was read last. `calmFile`: the file has one calm ground, which no reading had to fit again.
 Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const DetectParams& asked,
                                    const CancelToken& cancel, const ProgressFn& progress, ProxyGround& ground,
-                                   bool& calmFile) {
+                                   bool& calmFile, SmallFile& kept) {
     DetectParams params = asked;
     // U100: `ground` is of the proxy that is being read: `proxy`, then the smoothed one when its reading is
     // taken
@@ -4707,23 +4738,28 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
         const bool atAnAngle = std::any_of(tilted.begin(), tilted.end(), [](const DetectedItem& t) {
             return t.confidence >= 0.5 && gives(t, "perspective");
         });
-        std::optional<Proxy> soft;
+        const Proxy* soft = nullptr;
         if (!allSure && !atAnAngle && (small || detail::grainy(proxy))) {
-            // (the Lab image of `proxy` is given back first, as before: both at once would raise the peak)
+            // (the Lab image of `proxy` is given back first, but for a small file: both at once would raise
+            // the peak)
+            if (small) kept.ofProxy = ground;
             ground = ProxyGround{};
-            soft = detail::smoothed(proxy);
+            if (!kept.soft) kept.soft = detail::smoothed(proxy);
             DetectParams calmParams = asked;
-            ProxyGround calmGround;
-            auto calm = detectOnTheGround(src, *soft, calmParams, cancel, {}, calmGround);
+            ProxyGround calmGround = kept.ofSoft;
+            auto calm = detectOnTheGround(src, *kept.soft, calmParams, cancel, {}, calmGround);
             if (!calm && calm.error().code == Errc::cancelled) return calm;
+            if (small) kept.ofSoft = calmGround;
             // (one print that is the whole file gives way to several prints only)
             const bool wholeFile = r->items.size() == 1 && gives(r->items[0], "print_fills_scan");
             if (calm && probeScore(*calm) >= probeScore(*r) + 0.5 && (!wholeFile || calm->items.size() > 1)) {
                 r = std::move(calm);
                 params = calmParams;
                 ground = std::move(calmGround);
+                soft = &*kept.soft;
             } else {
-                soft.reset();
+                ground = kept.ofProxy;
+                if (!small) kept.soft.reset();
             }
         }
         r = checked(src, soft ? *soft : proxy, params, cancel, std::move(*r), ground);
@@ -4798,7 +4834,10 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             }
             detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
         }
-        if (soft) ground = ProxyGround{}; // (it is of `soft`, which ends here)
+        if (soft) { // (`ground` is of that proxy)
+            ground = kept.ofProxy;
+            if (!small) kept.soft.reset();
+        }
     }
     return r;
 }
@@ -4808,7 +4847,8 @@ Result<DetectionResult> detectWithEveryLimit(ImageSource& src, const Proxy& prox
                                              const CancelToken& cancel, const ProgressFn& progress) {
     ProxyGround ground;
     bool calm = false;
-    auto r = detectOnce(src, proxy, asked, cancel, progress, ground, calm);
+    SmallFile kept;
+    auto r = detectOnce(src, proxy, asked, cancel, progress, ground, calm, kept);
     // U111 (#167): a small JPEG copy, as messengers send them, has a calm ground (its noise is at the least
     // that is assumed), and the lowest weak limit that goes with it takes the JPEG's own marks around the
     // prints for pale frames: cards that stand out clearly grow together, or lose their shape. A file that is
@@ -4835,7 +4875,7 @@ Result<DetectionResult> detectWithEveryLimit(ImageSource& src, const Proxy& prox
             if (!asks()) break;
             DetectParams higher = asked;
             higher.weakLimit = weakLimit;
-            auto other = detectOnce(src, proxy, higher, cancel, {}, ground, calm);
+            auto other = detectOnce(src, proxy, higher, cancel, {}, ground, calm, kept);
             if (!other && other.error().code == Errc::cancelled) return other;
             if (!other) continue;
             // the marks are not what leaves the print unsure: a still higher limit changes nothing either

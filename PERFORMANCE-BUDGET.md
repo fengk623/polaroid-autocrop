@@ -3479,5 +3479,24 @@ The time falls because a file whose prints are all sure is not read again with a
 
 #202: `photo-cut-picture-2304` had boxes for three of its five prints on 257, and has five again (0.40, 0.70 four times). The second reading of U111 was taken for its three prints more, although it had made one untyped thing of each of the two others. Older sets, 1040 files (cut phone photos, single real prints, prints with a pattern, photos on tables, added margins): 1 differs, a hint of 0.24 on a print of which nothing was shown.
 
+### 3.86 Small light scans: less work for the same result (#201, U153), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-01, perspective option off. Before = U152 (§3.85).
+
+| | U152 | This commit |
+|---|---|---|
+| Drawn mix `spsm`, 900 px, PNG, three readings (instructions, callgrind) | 38.2 G | 32.9 G |
+| `fkfixture` scan, 1080 px, JPEG, three readings | 42.1 G | 33.8 G |
+| `fkfixture` scan, 900 px, PNG, three readings | 26.0 G | 20.9 G |
+| 24 scenes of #201, four at once | 8 s | 6 s |
+| 40 random mixes | 23 s | 19 s |
+| 324 light `fkfixture` scans | 225 s | 183 s |
+
+1306 files gave the same result as before: the 388 drawn ones of the table, 144 drawn ones on a dark ground (JPEG quality 75) and 774 photos, scans and crops; 72 of these, prints with a pattern, also with the option on.
+
+- **The search for a round picture** (`findCircleByStep`) took 20 to 40 %. The radii it tries are half a cell apart, so the place outside one circle is the place inside a later one: each is now looked at once, and its three channels are read together. Half the work.
+- **A file read with a higher weak limit** (U111) had its smoothed copy and the Lab images of both copies made again for every limit. The limit changes none of them: a file of up to 1000 px keeps them (peak of the whole run 63 to 76 MB for one file, 50 to 63 MB for another).
+
+Tried and left out, as they cost right prints: one search for cards at any angle for all three limits (1085 to 1083 right of 1134, a quarter faster); the same only where every print has a card (1083, less than a tenth faster); no third reading where the second did not help (no loss in 830 light files and photos, but 14 of 504 prints on a dark ground at JPEG quality 75).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

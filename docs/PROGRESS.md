@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01: U153 on `unit/U153-fewer-readings` (speed, same results; on e2f3dd4). #201: small scans that are read with three weak limits take about a fifth less time. The round picture's search looks at every place once; the smoothed copy and both Lab images are kept between the limits. Three ways to read less often each cost right prints and are not in it. PERFORMANCE-BUDGET §3.86.
 - 2027-01-01: reading of the compositing code, two faults. A graded file enlarged in the editor (an upscaler) was put
   back by picking single pixels, which can give false bands: it is averaged now, as the scan always was; files of the
   exported size give the same bytes as before at full size, previews are smoother. The prepared preview ignored a
