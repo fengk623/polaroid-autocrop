@@ -6082,6 +6082,17 @@ TEST(Detection, AWideMarginOnOneSideIsNoPartOfAnUnsurePrint) {
         }
 }
 
+// #167 (U151): a print cropped at the left and the top, whose paper is washed out to one value over the first
+// 20 rows. That narrow strip was taken for an added margin, and the unsure box began below it.
+TEST(Detection, ANarrowStripOfAnUnsurePrintsPaperIsNoMargin) {
+    const auto r = printsOfSample("cropped-instax-square-washed-top-500.jpg");
+    ASSERT_EQ(r.items.size(), 1u);
+    EXPECT_LT(r.items[0].confidence, 0.8);
+    const auto box = boundsOf(r.items[0].outer);
+    EXPECT_NEAR(box.y0, 0, 3);
+    EXPECT_NEAR(box.y1, 500, 3);
+}
+
 // #144 (U140): a scan of four prints, cropped between them. The file was an Instax Mini at 0.48 and a
 // Polaroid 600 at 0.55, with the gap between the prints in its "picture".
 TEST(Detection, AScanCroppedBetweenItsPrintsIsNotOnePrint) {

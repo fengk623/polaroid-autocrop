@@ -3445,5 +3445,16 @@ Machine as in §3.7, measured on 2026-12-31. The eight files are on the branch `
 Now the middle of each side of the outline is compared with the margin's end, not its farthest corner; the conditions of U148 and U149 are gone. The 84 files of §3.81 and the 96 of §3.82 stay as good as before U145, and the white margins of §3.78 (120, 128 and 72 files) give the same counts.
 No reading differs from U149 in 161 older files with the option off and 275 with it on.
 
+### 3.84 A narrow strip of a cropped print's own paper (#167, U151), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-01. Since U148 an unsure reading of the inside may take the place of an unsure whole file. It did so too for a print cropped at two sides, 11 px of whose own paper (2 % of the file) looked like a margin. The margins of all sides together must now be at least 10 % of the longer side.
+
+| Files | U150 (`ab2f182`) | This commit |
+|---|---|---|
+| 96 crops of `raf-7431-2k` with a strip of 2.5 or 4 % of the paper set to one value: strip cut off an unsure print | 4 | 0 |
+| 72 files of §3.81 with a margin of 15 or 30 % on one side: right | 48 | 48 |
+| The eight files of §3.83 and 30 copies of six of them with other tags | | none differs |
+
+The case itself was seen on a Mac with a print that is not public; 1373 other crops made here did not show it.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

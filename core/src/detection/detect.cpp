@@ -4874,7 +4874,9 @@ Result<std::optional<DetectionResult>> insideTheEvenMargin(ImageSource& src, con
         if (!d && d.error().code == Errc::cancelled) return d.error();
         if (!d || !isAPrint(*d, size, faint ? 0.3 : wrongOutline ? 0.7 : leastInside)) continue;
         DetectedItem& it = d->items[0];
-        if (faint && it.confidence < leastInside && offItsTypesShape(it) > 0.02) continue;
+        // (U151: a narrow strip of it is as likely the print's own paper, beside a side that was cut)
+        const bool wide = 10 * (top + right + bottom + left) >= std::max(proxy.width, proxy.height);
+        if (faint && it.confidence < leastInside && (!wide || offItsTypesShape(it) > 0.02)) continue;
         std::erase(it.reasons, "print_fills_scan"); // (its sides were measured)
         // U130: so was its shape. That of another card says that the resolution, and with it the type, is
         // wrong (an Instax Square with a tag that makes it nearly as large as a Polaroid 600).
