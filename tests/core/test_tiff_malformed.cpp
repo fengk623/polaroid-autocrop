@@ -186,6 +186,29 @@ class AllocationGuard {
 } // namespace
 
 // ---- truncation at many offsets, for every reader path ----
+TEST(TiffMalformed, AResolutionThatIsNoNumberIsNoResolution) {
+    // the tag may be stored as FLOAT; infinity came as 3.4e38 dpi (libtiff's largest float) and was believed
+    TempDir dir;
+    for (const uint32_t bits : {0x7f800000u, 0x7fc00000u, 0xff800000u}) { // +inf, NaN, -inf
+        fk::test::TestTiffOptions o;
+        o.dpi = 300;
+        fk::test::writeTestTiff(dir / "a.tif", fk::test::makePatternImage(40, 30, 3, 8, 1), o);
+        auto b = readBytes(dir / "a.tif");
+        for (const uint16_t tag : {uint16_t{TIFFTAG_XRESOLUTION}, uint16_t{TIFFTAG_YRESOLUTION}}) {
+            const size_t e = entryOf(b, tag);
+            ASSERT_NE(e, 0u);
+            wr16(b, e + 2, TIFF_FLOAT);
+            wr32(b, e + 4, 1);
+            wr32(b, e + 8, bits);
+        }
+        writeBytes(dir / "b.tif", b);
+        auto src = openTiff(dir / "b.tif");
+        ASSERT_TRUE(src.ok()) << src.error().message;
+        EXPECT_EQ((*src)->info().dpiX, 0.0) << std::hex << bits;
+        EXPECT_EQ((*src)->info().dpiY, 0.0) << std::hex << bits;
+    }
+}
+
 TEST(TiffMalformed, TruncatedAtManyOffsetsNeverCrashes) {
     TempDir dir;
     struct L {

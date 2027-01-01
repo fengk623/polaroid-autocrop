@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -25,6 +26,16 @@ namespace {
 /// metadata) become U+FFFD. The default handler throws, and a project that cannot be written is lost work.
 std::string jsonText(const json& j, int indent = -1) {
     return j.dump(indent, ' ', false, json::error_handler_t::replace);
+}
+/// A number that is none (NaN, infinity) is written as 0: JSON has no word for it, the writer puts `null`,
+/// and reading a null where a number belongs makes the whole file count as damaged.
+void finiteNumbers(json& j) {
+    if (j.is_number_float()) {
+        if (!std::isfinite(j.get<double>())) j = 0.0;
+    } else if (j.is_structured()) {
+        for (auto& v : j)
+            finiteNumbers(v);
+    }
 }
 json sidecarJson(const Sidecar& s);
 Result<Sidecar> sidecarFromJson(const json& j);
@@ -122,8 +133,10 @@ Status writeFileAtomic(const std::filesystem::path& path, const std::string& con
 Result<std::string> readTextFile(const std::filesystem::path& path) {
     std::FILE* f = openFile(path, "rb");
     if (!f) {
+        // "not there" only when the system says so: a folder that may not be read or a share that is away
+        // also answers exists() with false
         std::error_code ec;
-        if (!std::filesystem::exists(path, ec))
+        if (!std::filesystem::exists(path, ec) && !ec)
             return makeError(Errc::not_found, "File not found", pathToUtf8(path));
         return makeError(Errc::io_open, "Cannot open file", pathToUtf8(path));
     }
@@ -132,7 +145,10 @@ Result<std::string> readTextFile(const std::filesystem::path& path) {
     size_t n;
     while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
         s.append(buf, n);
+    const bool failed = std::ferror(f) != 0;
     std::fclose(f);
+    // never the part read so far: a project cut short would count as damaged and be replaced by an older copy
+    if (failed) return makeError(Errc::io_read, "Cannot read the file.", pathToUtf8(path));
     return s;
 }
 
@@ -733,6 +749,7 @@ std::string projectToJson(const Project& p) {
         } catch (...) {
         }
     }
+    finiteNumbers(j);
     return jsonText(j, 2);
 }
 
@@ -962,38 +979,59 @@ int verifyScans(Project& p, const CancelToken* cancel) {
 
 int relocateScans(Project& p, const std::filesystem::path& projectDir, const std::filesystem::path& folder,
                   const CancelToken* cancel) {
+    namespace fs = std::filesystem;
     resolveScanPaths(p, projectDir);
     int found = 0;
     std::error_code ec;
     auto stopped = [cancel] { return cancel && cancel->cancelled(); };
+    auto take = [&](ScanRecord& s, const fs::path& hit) {
+        s.path = normalizePathText(pathToUtf8(hit));
+        s.missing = false;
+        s.changed = false;
+        s.changeReason.clear();
+        ++found;
+    };
+    std::vector<ScanRecord*> wanted;
     for (auto& s : p.scans) {
-        if (stopped()) break;
+        if (stopped()) return found;
         if (!s.missing && !s.changed) continue; // FK-007: a replaced file is looked for like a missing one
-        const auto name = pathFromUtf8(s.path).filename();
-        std::filesystem::path hit;
-        const auto direct = folder / name;
-        if (std::filesystem::exists(direct, ec)) {
+        const auto direct = folder / pathFromUtf8(s.path).filename();
+        if (fs::is_regular_file(direct, ec)) {
             auto fp = fingerprintFile(direct);
-            if (fp && *fp == s.fingerprint) hit = direct;
-        }
-        if (hit.empty()) {
-            for (auto it = std::filesystem::recursive_directory_iterator(folder, ec);
-                 it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-                if (ec || stopped()) break;
-                if (!it->is_regular_file(ec) || it->file_size(ec) != s.fingerprint.size) continue;
-                auto fp = fingerprintFile(it->path());
-                if (fp && *fp == s.fingerprint) {
-                    hit = it->path();
-                    break;
-                }
+            if (fp && *fp == s.fingerprint) {
+                take(s, direct);
+                continue;
             }
         }
-        if (!hit.empty()) {
-            s.path = normalizePathText(pathToUtf8(hit));
-            s.missing = false;
-            s.changed = false;
-            s.changeReason.clear();
-            ++found;
+        wanted.push_back(&s);
+    }
+    // one walk for all of them, folder by folder: a folder that cannot be read (.Spotlight-V100, System
+    // Volume Information, a share that went away) is passed over, where a recursive iterator ends. Links to
+    // folders are not followed.
+    std::vector<fs::path> folders{folder};
+    while (!wanted.empty() && !folders.empty() && !stopped()) {
+        const fs::path dir = std::move(folders.back());
+        folders.pop_back();
+        std::error_code walk;
+        for (auto it = fs::directory_iterator(dir, walk); !walk && it != fs::directory_iterator();
+             it.increment(walk)) {
+            if (wanted.empty() || stopped()) break;
+            if (fs::is_directory(it->symlink_status(ec))) {
+                folders.push_back(it->path());
+                continue;
+            }
+            if (!it->is_regular_file(ec)) continue;
+            const uint64_t size = it->file_size(ec);
+            if (ec || std::none_of(wanted.begin(), wanted.end(),
+                                   [size](const ScanRecord* s) { return s->fingerprint.size == size; }))
+                continue;
+            const auto fp = fingerprintFile(it->path());
+            if (!fp) continue;
+            std::erase_if(wanted, [&](ScanRecord* s) {
+                if (!(*fp == s->fingerprint)) return false;
+                take(*s, it->path());
+                return true;
+            });
         }
     }
     return found;
@@ -1168,7 +1206,9 @@ Result<Sidecar> sidecarFromJson(const json& j) {
 } // namespace
 
 Status saveSidecar(const Sidecar& s, const std::filesystem::path& path) {
-    return writeFileAtomic(path, jsonText(sidecarJson(s), 2), false);
+    json j = sidecarJson(s);
+    finiteNumbers(j);
+    return writeFileAtomic(path, jsonText(j, 2), false);
 }
 
 Result<Sidecar> loadSidecar(const std::filesystem::path& path) {
@@ -1332,6 +1372,7 @@ Status saveTemplate(const Template& t, const std::filesystem::path& path) {
         j["slots"].push_back(
             {{"index", s.index}, {"filmType", s.filmType}, {"outer", outer}, {"inner", shapeJson(s.inner)}});
     }
+    finiteNumbers(j);
     return writeFileAtomic(path, jsonText(j, 2), false);
 }
 

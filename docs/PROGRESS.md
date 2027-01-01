@@ -3,6 +3,12 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01: reading of the saving, library and project code; five weak places fixed, each with a test that failed
+  before. Looking for moved scans in a folder ended at the first folder that may not be read (a disk's root holds
+  such folders) and walked the folder once per scan: now one walk for all of them that passes such folders over. A
+  read that fails half-way, and a file whose folder cannot be looked into, are I/O errors, no longer "damaged" or
+  "not found". NaN and infinity are written as 0, not as null, which made the whole project unreadable. A library
+  lock with values of another kind no longer throws. A resolution above 1,000,000 dpi is none.
 - 2027-01-01: the package check (`check-report.py`) names every failed self-test check. In Release 256 the installed Windows app failed one of 630 checks in the third of three runs, and the log did not say which; the first two runs of the same files passed.
 - 2027-01-01: U151 on `unit/U151-narrow-strip` (clearer result; on ab2f182). #167: a narrow strip of an unsure print's own paper was cut off as a margin (U148); the margins must now make up 10 % of the longer side. One sample; PERFORMANCE-BUDGET §3.84.
 - 2026-12-31: U150 on `unit/U150-middle-of-the-side` (clearer result). #131: U148 and U149 did not reach the real files of a turned card in a dark margin. A simpler rule takes their place: the outline is compared with the margin's end at the middle of its sides. Two of the real files are samples; PERFORMANCE-BUDGET §3.83.

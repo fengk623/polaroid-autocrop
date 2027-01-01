@@ -8,7 +8,9 @@ Status: Accepted · Module: `core/src/project.cpp` · ADR-0005 · PRD F09, F11 �
 - `Result<Project> loadProject(path)`; `Result<void> saveProject(const Project&, path)` (atomic, `.bak`);
   `migrate(json)` chain; `ProjectOpenMode::ReadOnly` for newer schemas.
 - Fingerprint: size, mtime, SHA-256 of first 1 MiB + last 1 MiB + size ("quick"), optional full SHA-256.
-- Relocation: `relocate(project, folder)` matches by file name then quick fingerprint.
+- Relocation: `relocate(project, folder)` matches by file name then quick fingerprint; one search of the folder for
+  all scans, past folders that cannot be read.
+- Numbers: NaN and infinity are written as 0 (JSON has no word for them).
 - Edit history: bounded undo stack per item (100 entries) persisted as compact diffs.
 - Templates: `Template { schema, id, name, createdDpi, scanSizeMm, slots[] }` load/save JSON, `applyTemplate()`.
 - Package project: copy referenced scans + graded files into a folder with rewritten relative paths.

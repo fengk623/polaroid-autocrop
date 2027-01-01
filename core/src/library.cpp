@@ -779,25 +779,28 @@ LibraryLock readLibraryLock(const fs::path& folder, const LockOwner& me, const s
     l.present = true;
     const int64_t t = isoUtcToEpoch(now(nowUtc));
     auto text = readTextFile(p);
-    json j;
     try {
-        if (text) j = json::parse(*text);
-    } catch (...) {
+        const json j = text ? json::parse(*text) : json();
+        if (j.is_object() && j.contains("token")) {
+            l.owner.pid = j.value("pid", int64_t{0});
+            l.owner.host = j.value("host", "");
+            l.owner.user = j.value("user", "");
+            l.owner.app = j.value("app", "");
+            l.owner.token = j.value("token", "");
+            l.startedAt = j.value("startedAt", "");
+            l.heartbeatAt = j.value("heartbeatAt", "");
+            l.readable = true;
+        }
+    } catch (...) { // no JSON, or a value of another kind
     }
-    if (!j.is_object() || !j.contains("token")) {
+    if (!l.readable) {
+        l.owner = {};
+        l.startedAt.clear();
         // being written right now, or damaged: stale only once nobody has touched it for a while
         const int64_t age = fileAgeEpoch(p);
         l.stale = age >= 0 && t >= 0 && t - age > kLibraryLockStaleSeconds;
         return l;
     }
-    l.readable = true;
-    l.owner.pid = j.value("pid", int64_t{0});
-    l.owner.host = j.value("host", "");
-    l.owner.user = j.value("user", "");
-    l.owner.app = j.value("app", "");
-    l.owner.token = j.value("token", "");
-    l.startedAt = j.value("startedAt", "");
-    l.heartbeatAt = j.value("heartbeatAt", "");
     l.ours = !me.token.empty() && l.owner.token == me.token;
     if (l.ours) return l;
     const int64_t beat = isoUtcToEpoch(l.heartbeatAt);

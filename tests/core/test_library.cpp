@@ -442,6 +442,24 @@ TEST(Library, ALockOfThisRunningProcessHasNotEnded) {
     EXPECT_EQ(acquireLibraryLock(lib->folder, me)->state, LockState::held);
 }
 
+TEST(Library, ALockWithValuesOfAnotherKindIsReadAsDamaged) {
+    // valid JSON with a number where a text belongs (a damaged or foreign file): it ended the app
+    TempDir t;
+    auto lib = createLibrary(t.path(), "L");
+    ASSERT_TRUE(lib.ok());
+    const LockOwner me = thisLockOwner();
+    for (const char* text : {R"({"token": 5})", R"({"token": "x", "pid": "many"})",
+                             R"({"token": "x", "pid": 1, "host": null, "heartbeatAt": []})"}) {
+        ASSERT_TRUE(writeFileAtomic(libraryLockPath(lib->folder), text, false).ok());
+        LibraryLock l;
+        ASSERT_NO_THROW(l = readLibraryLock(lib->folder, me)) << text;
+        EXPECT_TRUE(l.present);
+        EXPECT_FALSE(l.readable) << text;
+        EXPECT_FALSE(l.ours);
+        EXPECT_FALSE(l.stale) << "just written: another copy may be at work";
+    }
+}
+
 TEST(Library, ALockThatChangedSinceTheUserWasAskedIsNotTakenOver) {
     TempDir t;
     auto lib = createLibrary(t.path(), "L");

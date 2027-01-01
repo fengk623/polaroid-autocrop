@@ -192,8 +192,11 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
     float xr = 0, yr = 0;
     uint16_t unit = RESUNIT_INCH;
     TIFFGetFieldDefaulted(t, TIFFTAG_RESOLUTIONUNIT, &unit);
+    // (a tag stored as FLOAT can hold any number; libtiff gives infinity as the largest float. Beyond what
+    // any scanner has it says nothing)
+    constexpr float kMost = 1e6F;
     if (TIFFGetField(t, TIFFTAG_XRESOLUTION, &xr) && TIFFGetField(t, TIFFTAG_YRESOLUTION, &yr) && xr > 0 &&
-        yr > 0) {
+        yr > 0 && xr < kMost && yr < kMost) {
         if (unit == RESUNIT_INCH) {
             info.dpiX = xr;
             info.dpiY = yr;

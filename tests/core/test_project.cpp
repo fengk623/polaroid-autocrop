@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <regex>
 
 #if !defined(_WIN32)
@@ -322,6 +323,88 @@ TEST(Project, RelocationStopsWhenCancelled) {
     EXPECT_TRUE(p.scans[0].missing);
     CancelToken live;
     EXPECT_EQ(relocateScans(p, dir.path(), dir / "new", &live), 1);
+}
+
+// A disk's root holds folders nobody may read (.Spotlight-V100, .Trashes, System Volume Information): the
+// search ended at the first of them, and scans in the folders after it were not found.
+TEST(Project, RelocationGoesOnPastAFolderThatCannotBeRead) {
+    namespace fs = std::filesystem;
+    TempDir dir;
+    const ImageBuffer img = fk::test::makePatternImage(64, 48, 3, 8, 1);
+    fk::test::writeTestTiff(dir / "scan.tif", img);
+    Project p = sampleProject(dir / "scan.tif");
+    auto fp = fingerprintFile(dir / "scan.tif");
+    ASSERT_TRUE(fp.ok());
+    p.scans[0].fingerprint = *fp;
+    p.scans[0].relPath = "nowhere/scan.tif";
+    // the scan lies in every readable folder: whatever order the system lists them in, one comes after a
+    // closed one unless the closed ones come last
+    for (const char* name : {"a", "c", "e"})
+        fs::create_directories(dir / "disk" / name / "closed");
+    fs::create_directories(dir / "disk" / "z" / "deep");
+    for (const char* name : {"a", "c", "e"})
+        fs::permissions(dir / "disk" / name, fs::perms::none);
+    fs::rename(dir / "scan.tif", dir / "disk" / "z" / "deep" / "renamed.tif");
+    const int found = relocateScans(p, dir.path(), dir / "disk");
+    for (const char* name : {"a", "c", "e"})
+        fs::permissions(dir / "disk" / name, fs::perms::owner_all);
+    EXPECT_EQ(found, 1);
+    EXPECT_FALSE(p.scans[0].missing);
+}
+
+// One walk through the folder serves every missing scan; two scans of the same content get the same file
+TEST(Project, RelocatesSeveralScansInOneSearch) {
+    TempDir dir;
+    std::filesystem::create_directories(dir / "new" / "b");
+    Project p;
+    for (int i = 0; i < 4; ++i) {
+        const auto old = dir / ("scan" + std::to_string(i) + ".tif");
+        fk::test::writeTestTiff(old, fk::test::makePatternImage(64, 48, 3, 8, i < 3 ? i + 1 : 1));
+        Project one = sampleProject(old);
+        auto fp = fingerprintFile(old);
+        ASSERT_TRUE(fp.ok());
+        one.scans[0].fingerprint = *fp;
+        one.scans[0].relPath = "nowhere/scan.tif";
+        one.scans[0].scanId = "s" + std::to_string(i);
+        p.scans.push_back(one.scans[0]);
+        if (i < 2) std::filesystem::rename(old, dir / "new" / "b" / ("renamed" + std::to_string(i) + ".tif"));
+        if (i >= 2) std::filesystem::remove(old);
+    }
+    EXPECT_EQ(relocateScans(p, dir.path(), dir / "new"), 3);
+    EXPECT_EQ(pathFromUtf8(p.scans[0].path).filename(), "renamed0.tif");
+    EXPECT_EQ(pathFromUtf8(p.scans[1].path).filename(), "renamed1.tif");
+    EXPECT_TRUE(p.scans[2].missing) << "not in the folder";
+    EXPECT_EQ(p.scans[3].path, p.scans[0].path) << "the same content";
+}
+
+// JSON has no word for NaN or infinity: such a number was written as null, and the project did not open again
+// ("The project file is damaged"). No path to one is known; one would have cost the whole project.
+TEST(Project, NumbersThatAreNoneNeverMakeAProjectUnreadable) {
+    TempDir dir;
+    fk::test::writeTestTiff(dir / "scan.tif", fk::test::makePatternImage(64, 48, 3, 8, 1));
+    Project p = sampleProject(dir / "scan.tif");
+    const double inf = std::numeric_limits<double>::infinity(), nan = std::nan("");
+    p.scans[0].info.dpiX = p.scans[0].info.dpiY = inf;
+    p.scans[0].dpiUsed = nan;
+    ASSERT_FALSE(p.scans[0].items.empty());
+    p.scans[0].items[0].confidence = nan;
+    ASSERT_TRUE(saveProject(p, dir / "p.fkproj").ok());
+    auto back = loadProject(dir / "p.fkproj");
+    ASSERT_TRUE(back.ok()) << back.error().message << " " << back.error().detail;
+    EXPECT_EQ(back->scans[0].info.dpiX, 0.0);
+    EXPECT_EQ(back->scans[0].dpiUsed, 0.0);
+    EXPECT_EQ(back->scans[0].items[0].confidence, 0.0);
+}
+
+// A read that fails half-way is an I/O error, never the text read so far: a short project would count as
+// damaged and be replaced by an older copy.
+TEST(Project, AFailedReadIsNoShortText) {
+    TempDir dir;
+    std::filesystem::create_directories(dir / "folder");
+    auto t = readTextFile(dir / "folder"); // opens on Linux and macOS, every read fails
+    ASSERT_FALSE(t.ok());
+    EXPECT_NE(t.error().code, Errc::not_found);
+    EXPECT_NE(t.error().code, Errc::parse_error);
 }
 
 TEST(Project, FingerprintDetectsContentChange) {
