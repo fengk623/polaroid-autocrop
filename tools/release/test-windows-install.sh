@@ -105,7 +105,7 @@ seed_data() { # the user's own files, which no install step may touch
 data_unchanged() { [ -s "$WORK/data.sha" ] && sha256sum -c --quiet "$WORK/data.sha"; }
 selftest() { # <exe> <dir>: the installed app runs and reports this package's version and commit
   PATH="/c/Windows/system32:/c/Windows" QT_QPA_PLATFORM=offscreen FK_SETTINGS_DIR="$(cygpath -w "$2-settings")" \
-    "$1" --self-test "$(cygpath -w "$2")" --scan "$(cygpath -w "$SCAN")" > "$2.log" 2>&1
+    QT_FORCE_STDERR_LOGGING=1 "$1" --self-test "$(cygpath -w "$2")" --scan "$(cygpath -w "$SCAN")" > "$2.log" 2>&1
   grep -E '^(FAIL|self-test)' "$2.log" | head -20
   python "$ROOT/tools/release/check-report.py" "$2/report.json" "$VER" "$SHA"
 }

@@ -3,6 +3,7 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01: the package check (`check-report.py`) names every failed self-test check. In Release 256 the installed Windows app failed one of 630 checks in the third of three runs, and the log did not say which; the first two runs of the same files passed.
 - 2027-01-01: U151 on `unit/U151-narrow-strip` (clearer result; on ab2f182). #167: a narrow strip of an unsure print's own paper was cut off as a margin (U148); the margins must now make up 10 % of the longer side. One sample; PERFORMANCE-BUDGET §3.84.
 - 2026-12-31: U150 on `unit/U150-middle-of-the-side` (clearer result). #131: U148 and U149 did not reach the real files of a turned card in a dark margin. A simpler rule takes their place: the outline is compared with the margin's end at the middle of its sides. Two of the real files are samples; PERFORMANCE-BUDGET §3.83.
 - 2026-12-31: `fkcli export` of a 16-bit scan as JPEG names its option `--allow-8bit` when it refuses (Mac round on 253; it named the core's field). Test `cli_allow_8bit`.

@@ -16,6 +16,10 @@ def main() -> int:
         problems.append(f"app reports commit {r.get('commit')!r}, package source is {sha!r}")
     if not r.get("ok"):
         problems.append("self-test did not pass")
+    for c in r.get("checks", []):
+        if not c.get("ok") and not c.get("skipped"):
+            detail = " ".join(str(c.get("detail", "")).split())[:600]
+            problems.append(f"failed check: {c.get('name')} - {detail}")
     known = [k for k in r.get("knownIssues", []) if k.get("status") == "reproduced"]
     checks = r.get("checks", [])
     skipped = [c for c in checks if c.get("skipped")]
