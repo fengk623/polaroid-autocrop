@@ -457,6 +457,8 @@ class AppController : public QObject {
     void requestDetail(QRectF r, int outW, int outH, quint64 generation, DetailFn done,
                        const QObject* requester = nullptr);
     QImage compositePreview(const std::string& itemId) const;
+    /// Test hook (self-test, #203): shows `img` as the print's composite preview.
+    void setTestCompositePreview(const QString& itemId, const QImage& img);
     QImage thumbnail(const QString& id) const;
     /// U038b: the open library's cached thumbnails that are read on the image loader thread.
     const DiskThumbIndex& diskThumbs() const { return diskThumbs_; }
@@ -687,6 +689,8 @@ class AppController : public QObject {
     /// cancels it (thumbnails wanted too: kept, at low priority).
     /// The print as its full-print export will show it, from the preview (#153).
     QImage straightened(const fk::ScanRecord& s, const fk::ItemRecord& it, const ScanRuntime& r) const;
+    QImage navigatorPicture(const fk::ScanRecord& s, const std::string& itemId, const ScanRuntime& r,
+                            const QString& kind) const;
     /// Brings the shown picture up to date with the scan's glare switch and its image areas.
     void refreshGlare(const std::string& scanId);
     void showGlareChange(const std::string& scanId);

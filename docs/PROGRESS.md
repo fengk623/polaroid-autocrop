@@ -3,6 +3,11 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01, window round on 261 (Windows laptop). #203: the composite view drew its preview with 2 x 2 px sampling at
+  every zoom, so fine patterns made false ones when zoomed out; it draws a halved copy now, as the scan does
+  (`compositeLevel`). #204: the navigator was empty in the Full Print, Image Area and Composite views; it shows what the
+  view fits (`navigatorPicture`). #192, rest: Exclude, Edit Outer / Inner, Switch and the right panel's stars, flags,
+  color and text labels are off while the library hides what they act on. Self-test scenario `rotation`.
 - 2027-01-01: U153 on `unit/U153-fewer-readings` (speed, same results; on e2f3dd4). #201: small scans that are read with three weak limits take about a fifth less time. The round picture's search looks at every place once; the smoothed copy and both Lab images are kept between the limits. Three ways to read less often each cost right prints and are not in it. PERFORMANCE-BUDGET §3.86.
 - 2027-01-01: reading of the compositing code, two faults. A graded file enlarged in the editor (an upscaler) was put
   back by picking single pixels, which can give false bands: it is averaged now, as the scan always was; files of the

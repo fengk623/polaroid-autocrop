@@ -29,6 +29,10 @@ Rectangle {
     // U033 (A13): the panel's stars, pick and colour act like the keys — every selected print in the grid, the
     // print shown in the single view
     readonly property string scope: App.libraryView.mode === "single" ? "current" : "selection"
+    // #192: nothing to rate or label while the filter hides every chosen print or scan, or the one shown here
+    readonly property bool acts: (info, App.selectedItemIds, App.libraryView,
+                                  (scansList ? App.libraryScanIds(scope) : App.chosenPrintIds()).length > 0)
+    readonly property bool inSight: (info, App.libraryView, App.currentShown())
     function apply(values) { App.libraryApplyKey(values, scope, false) }
     readonly property bool identityHidden: !!info.identityHidden && (info.artist || "").length > 0
 
@@ -156,21 +160,21 @@ Rectangle {
                             objectName: "infoRating"
                             value: rail.info.rating || 0
                             size: Theme.iconButton
-                            interactive: !App.readOnly
+                            interactive: !App.readOnly && rail.acts
                             tip: qsTr("Rating: 0–5 on the keyboard, Shift + key moves on; click the set star to clear")
                             onPicked: (v) => rail.apply({ rating: v })
                         }
                         FlagButtons {
                             objectName: "infoPick"
                             value: rail.info.pick || "none"
-                            interactive: !App.readOnly
+                            interactive: !App.readOnly && rail.acts
                             onPicked: (v) => rail.apply({ pick: v })
                         }
                         ColorLabelPicker {
                             objectName: "infoColor"
                             Layout.leftMargin: -4 // the swatch, not its ring, lines up with the stars
                             value: rail.info.colorLabel || "none"
-                            interactive: !App.readOnly
+                            interactive: !App.readOnly && rail.acts
                             onPicked: (v) => rail.apply({ colorLabel: v })
                         }
                         Text { text: qsTr("Text labels (comma-separated)"); font.pixelSize: Theme.fontCaption; color: Theme.textSecondary }
@@ -178,7 +182,7 @@ Rectangle {
                             id: labels
                             objectName: "infoLabels"
                             Layout.fillWidth: true
-                            enabled: !App.readOnly
+                            enabled: !App.readOnly && rail.inSight
                             font.pixelSize: Theme.fontBody
                             color: Theme.textPrimary
                             text: (rail.info.textLabels || []).join(", ")

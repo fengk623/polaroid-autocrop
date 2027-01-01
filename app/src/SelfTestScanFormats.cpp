@@ -1344,7 +1344,9 @@ void SelfTest::runChosenPrints() {
     const QStringList entries{QStringLiteral("menuRotateScanLeft"),  QStringLiteral("menuRotateScanRight"),
                               QStringLiteral("menuTurnUprightLeft"), QStringLiteral("menuTurnUprightRight"),
                               QStringLiteral("menuSnapOuter"),       QStringLiteral("menuResetToDetected"),
-                              QStringLiteral("menuReviewAndNext")};
+                              QStringLiteral("menuReviewAndNext"),   QStringLiteral("menuExclude"),
+                              QStringLiteral("menuEditOuter"),       QStringLiteral("menuEditInner"),
+                              QStringLiteral("menuSwitchBoundary")};
     const auto enabled = [&] {
         int n = 0;
         for (const QString& name : entries)
@@ -1352,14 +1354,23 @@ void SelfTest::runChosenPrints() {
                 n += entry->property("enabled").toBool() ? 1 : 0;
         return n;
     };
-    const int hiddenScan = enabled();
+    // the stars, flags, color and text labels of the right panel: as the keys, for what is in sight
+    const auto panel = [&] {
+        int n = 0;
+        for (const char* name : {"infoRating", "infoPick", "infoColor"})
+            if (QQuickItem* i = findItem(QString::fromLatin1(name)))
+                n += i->property("interactive").toBool() ? 1 : 0;
+        QQuickItem* labels = findItem(QStringLiteral("infoLabels"));
+        return n + (labels && labels->isEnabled() ? 1 : 0);
+    };
+    const int hiddenScan = enabled(), panelHiddenScan = panel();
     app_->setLibraryView(QStringLiteral("minRating"), 0);
     settle();
-    const int shownScan = enabled();
+    const int shownScan = enabled(), panelShownScan = panel();
     app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
     settle();
     app_->selectAllItems();
-    const int shownPrint = enabled();
+    const int shownPrint = enabled(), panelShownPrint = panel();
     // #197: the note beside the stars counts the prints they go to, not the selected ones out of sight
     QQuickItem* note = findItem(QStringLiteral("infoActsOn"));
     spin(150);
@@ -1374,7 +1385,14 @@ void SelfTest::runChosenPrints() {
     const QString fewNote = note ? note->property("text").toString() : QString();
     app_->setLibraryView(QStringLiteral("minRating"), 5);
     settle();
-    const int hiddenPrint = enabled();
+    const int hiddenPrint = enabled(), panelHiddenPrint = panel();
+    check(QStringLiteral("#192 the right panel rates and labels nothing that the filter hides"),
+          panelHiddenScan == 0 && panelHiddenPrint == 0 && panelShownScan == 4 && panelShownPrint == 4,
+          QStringLiteral("controls that can be used: %1 and %2 hidden, %3 and %4 shown")
+              .arg(panelHiddenScan)
+              .arg(panelHiddenPrint)
+              .arg(panelShownScan)
+              .arg(panelShownPrint));
     check(QStringLiteral("#192 the Photo menu changes no scan or print that the filter hides"),
           hiddenScan == 0 && hiddenPrint == 0 && shownScan == shownPrint &&
               (shownScan == static_cast<int>(entries.size()) || window_->property("isMac").toBool()),

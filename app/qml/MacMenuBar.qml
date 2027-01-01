@@ -95,12 +95,12 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Next Scan") + "   ⇧→"; onTriggered: App.stepScan(1) }
         P.MenuSeparator {}
         P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Mark Reviewed and Go to Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Exclude / Include") + "   X"; onTriggered: App.toggleExcludedSelection() }
+        P.MenuItem { enabled: bar.idle && win.chosenPrints.length > 0; text: qsTr("Exclude / Include") + "   X"; onTriggered: App.toggleExcludedSelection() }
         P.MenuSeparator {}
         // UX-03: the same as the tool buttons and the Shift tap
-        P.MenuItem { enabled: bar.idle; text: qsTr("Edit Outer") + "   O"; onTriggered: canvas.tool = "outer" }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Edit Inner") + "   I"; onTriggered: canvas.tool = "inner" }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Switch Outer ↔ Inner") + "   " + qsTr("tap ⇧"); onTriggered: win.switchBoundary(false) }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Edit Outer") + "   O"; onTriggered: canvas.tool = "outer" }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Edit Inner") + "   I"; onTriggered: canvas.tool = "inner" }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Switch Outer ↔ Inner") + "   " + qsTr("tap ⇧"); onTriggered: win.switchBoundary(false) }
         P.MenuSeparator {}
         // UX-04: the whole scan (every print) vs one print's export orientation — named apart
         P.MenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); enabled: bar.idle && (win.currentShown && App.currentScanId.length > 0); onTriggered: App.rotateScan(App.currentScanId, -1) }

@@ -223,6 +223,7 @@ class SelfTest : public QObject {
     void hover(QQuickItem* item, QPointF local);
     int inputTs_ = 0;
     void runTaskSafety(const QString& exportDir, const QString& projectPath);
+    void checkPrintViews(QQuickItem* canvas);
     int scenarioMinIsWhite();
     QJsonArray known_;
     int scenarioRelink();

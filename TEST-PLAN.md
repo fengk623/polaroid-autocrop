@@ -211,6 +211,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
 - Compositing (`test_composite`): an enlarged graded file is averaged, not picked, in the final output and the preview; a
   changed assumed profile or perspective needs a new preview.
+- Self-test `rotation` #203 (a composite view drawn small shows no false pattern) and #204 (the navigator in the views of one print);
+  `chosen` #192 also covers Exclude, the boundary commands and the right panel's stars, flags, color and text labels.
 - Self-test `perspective` #198 (Detect Again after Correct Perspective), `chosen` #192 and #197 (hidden scans and prints),
   `menukeys` #199 (press through the accessibility interface) and #200 (jobs list, suggested file name).
 - Menus and keys (self-test `menukeys`, #195): arrow keys, Up as the first key and single keys change nothing behind an

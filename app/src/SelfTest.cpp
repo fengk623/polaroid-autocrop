@@ -2473,6 +2473,7 @@ void SelfTest::runScanRotation() {
     canvas->setProperty("compare", true);
     snapshot(QStringLiteral("U014-composite-turned-90"));
     canvas->setProperty("compare", false);
+    checkPrintViews(canvas);
     canvas->setProperty("mode", QStringLiteral("image"));
     snapshot(QStringLiteral("U014-image-turned-90"));
     canvas->setProperty("mode", QStringLiteral("scan"));
@@ -4941,6 +4942,88 @@ void SelfTest::runFormats() {
               static_cast<int>(app_->project().scans.size()) == scansBefore,
           relinkMessage);
     restore();
+}
+
+/// #204: the navigator shows the print in the views of one print; #203: the composite view drawn small shows
+/// no pattern that is not in the picture. The current print has a graded file; the scan is turned.
+void SelfTest::checkPrintViews(QQuickItem* canvas) {
+    QQuickItem* nav = findItem(QStringLiteral("navigatorImage"));
+    QQuickItem* frame = findItem(QStringLiteral("navigatorFrame"));
+    const auto settle = [] { waitFor([] { return false; }, 300); };
+    const double dpr = window_->devicePixelRatio();
+    const auto grab = [&](QQuickItem* i, double inset) {
+        settle();
+        const QRectF r =
+            i->mapRectToScene(QRectF(0, 0, i->width(), i->height())).adjusted(inset, inset, -inset, -inset);
+        return window_->grabWindow()
+            .copy(QRectF(r.topLeft() * dpr, r.size() * dpr).toRect())
+            .convertToFormat(QImage::Format_RGB32);
+    };
+    QStringList seen;
+    bool all = nav && frame;
+    for (const char* mode : {"print", "image", "composite"}) {
+        if (!all) break;
+        canvas->setProperty("mode", QString::fromLatin1(mode));
+        QMetaObject::invokeMethod(canvas, "fit");
+        const double fit = canvas->property("zoomPercent").toDouble();
+        QMetaObject::invokeMethod(canvas, "zoomTo", Q_ARG(double, fit * 3));
+        waitFor([&] { return nav->property("paintedWidth").toDouble() > 20; }, 10000);
+        settle();
+        // the picture has the shape of what the view fits, and the frame lies inside it
+        const QRectF view = canvas->property("navigatorView").toRectF();
+        const double pw = nav->property("paintedWidth").toDouble(),
+                     ph = nav->property("paintedHeight").toDouble();
+        const double shape = (canvas->width() / view.width()) / (canvas->height() / view.height());
+        const bool ok = nav->isVisible() && frame->isVisible() && pw > 20 && ph > 20 &&
+                        std::abs(pw / ph / shape - 1) < 0.05 && frame->width() > 5 &&
+                        frame->width() < pw * 0.9;
+        all = all && ok;
+        seen << QStringLiteral("%1: %2 x %3, shape %4, frame %5")
+                    .arg(QString::fromLatin1(mode))
+                    .arg(pw)
+                    .arg(ph)
+                    .arg(shape)
+                    .arg(frame->width());
+        snapshot(QStringLiteral("navigator-%1").arg(QString::fromLatin1(mode)));
+    }
+    check(QStringLiteral(
+              "#204 the navigator shows the print in the Full Print, Image Area and Composite views"),
+          all, seen.join(QStringLiteral("; ")));
+    if (!all) return;
+    // #203: a picture of single black and white pixels, drawn smaller than it is, is an even gray
+    const QString id = app_->currentItemId();
+    const QImage shown = app_->compositePreview(toStd(id));
+    QImage fine(shown.size(), QImage::Format_RGB32);
+    for (int y = 0; y < fine.height(); ++y)
+        for (int x = 0; x < fine.width(); ++x)
+            fine.setPixel(x, y, (x + y) % 2 ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
+    canvas->setProperty("mode", QStringLiteral("composite"));
+    canvas->setProperty("showOverlays", false);
+    app_->setTestCompositePreview(id, fine);
+    int worst = 0;
+    QStringList steps;
+    for (const double percent : {70.0, 45.0, 35.6, 21.0}) { // of the preview's own pixels
+        const fk::ItemRecord* it = app_->item(toStd(id));
+        const double perScan =
+            static_cast<double>(fine.width()) / static_cast<double>(fk::boundingRect(it->outer).w);
+        QMetaObject::invokeMethod(canvas, "zoomTo", Q_ARG(double, percent* perScan));
+        const QImage img = grab(canvas, 0);
+        // the middle of the view lies in the print
+        int lo = 255, hi = 0;
+        const int half = std::min(img.width(), img.height()) / 16;
+        for (int y = img.height() / 2 - half; y < img.height() / 2 + half; ++y)
+            for (int x = img.width() / 2 - half; x < img.width() / 2 + half; ++x) {
+                lo = std::min(lo, qGray(img.pixel(x, y)));
+                hi = std::max(hi, qGray(img.pixel(x, y)));
+            }
+        if (percent < 60) worst = std::max(worst, hi - lo);
+        steps << QStringLiteral("%1 %: %2 to %3").arg(percent).arg(lo).arg(hi);
+    }
+    check(QStringLiteral("#203 the composite view drawn small shows no pattern that is not in the picture"),
+          worst <= 12, steps.join(QStringLiteral("; ")));
+    app_->setTestCompositePreview(id, shown);
+    canvas->setProperty("showOverlays", true);
+    QMetaObject::invokeMethod(canvas, "fit");
 }
 
 int SelfTest::scenarioMinIsWhite() {
@@ -7432,6 +7515,9 @@ int SelfTest::runScenario(const QString& name) {
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("undowalk")) { // FK_UNDO_SEED: another set of sequences
         runUndoWalks(12, qEnvironmentVariableIntValue("FK_UNDO_SEED") + 1u);
+        rc = allOk_ ? 0 : 1;
+    } else if (name == QLatin1String("rotation")) { // the whole scan turned, and the views of one print
+        runScanRotation();
         rc = allOk_ ? 0 : 1;
     } else if (name == QLatin1String("perspective")) { // prints photographed at an angle, on their own
         runPerspective();

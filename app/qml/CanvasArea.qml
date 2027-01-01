@@ -156,7 +156,11 @@ Item {
         Connections {
             target: App
             function onScanImageChanged(id) { if (id === App.currentScanId) nav.rev++ }
+            // #204: the views of one print show its boundaries' bounds and its composite (a drag: once it rests)
+            function onGeometryChanged() { if (navImg.ofPrint) navSoon.restart() }
+            function onCompositePreviewReady(id) { if (id === App.currentItemId && navImg.ofPrint) nav.rev++ }
         }
+        Timer { id: navSoon; interval: 150; onTriggered: nav.rev++ }
         // title bar: drag to float or move; buttons to dock/float and collapse
         Rectangle {
             id: navBar
@@ -228,16 +232,19 @@ Item {
                 objectName: "navigatorImage"
                 anchors.fill: parent
                 anchors.margins: 4
-                source: nav.visible && navImg.visible && App.currentScanId.length
-                        ? "image://fk/scan/" + App.currentScanId + "?" + (App.currentScan.rotation || 0) + "-" + nav.rev : ""
+                // #204: the picture of what the view fits: the scan, or the print, its image area or its composite
+                readonly property bool ofPrint: scanCanvas.mode !== "scan" && App.currentItemId.length > 0
+                readonly property string shown: !ofPrint ? "scan/" + App.currentScanId
+                    : "view" + (scanCanvas.mode === "composite" && scanCanvas.showOriginal ? "print" : scanCanvas.mode) + "/" + App.currentItemId
+                source: nav.visible && App.currentScanId.length
+                        ? "image://fk/" + shown + "?" + (App.currentScan.rotation || 0) + "-" + nav.rev : ""
                 sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                 asynchronous: true
                 fillMode: Image.PreserveAspectFit
                 cache: false
-                visible: scanCanvas.mode === "scan"
             }
             Rectangle {
-                visible: navImg.visible
+                objectName: "navigatorFrame"
                 readonly property rect v: scanCanvas.navigatorView
                 x: navImg.x + (navImg.width - navImg.paintedWidth) / 2 + v.x * navImg.paintedWidth
                 y: navImg.y + (navImg.height - navImg.paintedHeight) / 2 + v.y * navImg.paintedHeight

@@ -163,6 +163,9 @@ class ScanCanvas : public QQuickPaintedItem {
     void onScanImage(const QString& scanId);
     void onGeometry(const QString& itemId);
     void rebuildPyramid();
+    /// #203: the composite preview halved `level` times (bilinear drawing reads 2 x 2 px: a picture drawn
+    /// much smaller than it is would show patterns that are not in it). Only the last one asked for is kept.
+    const QImage& compositeLevel(const QImage& comp, int level);
     void reportBytes();         ///< FK-005: pyramid levels and the full-resolution patch → the cache budget
     QRectF contentRect() const; ///< scan coordinates of what "fit" shows
     void setView(double scale, QPointF offset, bool fromFit = false);
@@ -293,6 +296,10 @@ class ScanCanvas : public QQuickPaintedItem {
     LayerKey layerKey_;
     bool layerValid_ = false;
     quint64 layerBytes_ = 0;
+    QImage compositeLevelImage_; ///< #203: see compositeLevel (none at level 0)
+    int compositeLevel_ = 0;
+    qint64 compositeLevelOf_ = 0; ///< cacheKey of the preview it was made from
+    quint64 compositeLevelBytes_ = 0;
 
     // U038c paint statistics (measurement only)
     struct PaintStats {

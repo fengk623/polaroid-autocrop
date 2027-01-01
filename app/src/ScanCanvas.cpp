@@ -103,6 +103,10 @@ void ScanCanvas::setApp(QObject* a) {
 void ScanCanvas::setMode(const QString& m) {
     if (m == mode_) return;
     mode_ = m;
+    compositeLevelImage_ = QImage();
+    compositeLevel_ = 0;
+    compositeLevelBytes_ = 0;
+    reportBytes();
     if (mode_ == QLatin1String("composite") && app_ && !app_->currentItemId().isEmpty() &&
         app_->compositePreview(app_->currentItemId().toStdString()).isNull())
         app_->requestCompositePreview(app_->currentItemId());
@@ -223,6 +227,7 @@ void ScanCanvas::onScanImage(const QString& scanId) {
 void ScanCanvas::onGeometry(const QString&) {
     if (mode_ == QLatin1String("composite") && app_ && !app_->currentItemId().isEmpty())
         app_->requestCompositePreview(app_->currentItemId());
+    if (mode_ != QLatin1String("scan")) Q_EMIT viewChanged(); // what the navigator's frame is measured in
     update();
 }
 
@@ -267,6 +272,7 @@ void ScanCanvas::reportBytes() {
     for (size_t i = 1; i < pyramid_.size(); ++i)
         b += static_cast<uint64_t>(pyramid_[i].sizeInBytes());
     b += layerBytes_; // U038c: the cached scan layer
+    b += compositeLevelBytes_;
     app_->setCanvasBytes(b);
 }
 
@@ -732,7 +738,13 @@ void ScanCanvas::paintScanLayer(QPainter* p) {
             }
             p->setRenderHint(QPainter::SmoothPixmapTransform, true);
             p->setTransform(viewTransform(), true);
-            p->drawImage(box, comp);
+            // as for the scan: the smallest copy that still has one pixel for 1.5 screen pixels
+            const double perPixel = scale_ * dpr() * box.width() / comp.width();
+            int level = 0;
+            while (perPixel * std::pow(2.0, level + 1) <= 1.5 &&
+                   (std::min(comp.width(), comp.height()) >> (level + 1)) >= 2)
+                ++level;
+            p->drawImage(box, compositeLevel(comp, level));
             p->restore();
         }
     }
@@ -761,6 +773,26 @@ void ScanCanvas::paintScanLayer(QPainter* p) {
             p->fillPath(all.subtracted(hole), QColor(0, 0, 0, 128));
         }
     }
+}
+
+const QImage& ScanCanvas::compositeLevel(const QImage& comp, int level) {
+    if (level > 0 && compositeLevel_ == level && compositeLevelOf_ == comp.cacheKey())
+        return compositeLevelImage_;
+    compositeLevelImage_ = level > 0 ? comp : QImage();
+    for (int i = 0; i < level; ++i)
+        compositeLevelImage_ =
+            compositeLevelImage_.scaled(compositeLevelImage_.width() / 2, compositeLevelImage_.height() / 2,
+                                        Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    compositeLevel_ = level;
+    compositeLevelOf_ = comp.cacheKey();
+    // FK-005: the reduced copy counts (level 0 is the controller's picture, shared); as in updateLayer, paint
+    // may run on the render thread
+    const auto bytes = static_cast<quint64>(compositeLevelImage_.sizeInBytes());
+    if (bytes != compositeLevelBytes_) {
+        compositeLevelBytes_ = bytes;
+        QMetaObject::invokeMethod(this, [this] { reportBytes(); }, Qt::QueuedConnection);
+    }
+    return level > 0 ? compositeLevelImage_ : comp;
 }
 
 void ScanCanvas::drawCompareDivider(QPainter* p) {

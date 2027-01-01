@@ -4998,8 +4998,33 @@ QImage AppController::thumbnail(const QString& id) const {
             }
         }
     }
+    if (kind.startsWith(QLatin1String("view"))) return navigatorPicture(*s, key, f->second, kind);
     auto t = f->second.itemThumbs.find(key);
     return t == f->second.itemThumbs.end() ? QImage() : t->second;
+}
+
+/// #204: what the canvas shows of a print in its Full Print, Image Area and Composite views ("viewprint",
+/// "viewimage", "viewcomposite"), for the navigator: the same bounds (ScanCanvas::contentRect), turned as the
+/// scan is shown, at the proxy's resolution.
+QImage AppController::navigatorPicture(const fk::ScanRecord& s, const std::string& itemId,
+                                       const ScanRuntime& rt, const QString& kind) const {
+    const fk::ItemRecord* it = item(itemId);
+    if (!it || rt.display.isNull()) return {};
+    const fk::RectI b = fk::boundingRect(kind == QLatin1String("viewimage") ? it->inner : it->outer);
+    const double k = std::max(1, rt.proxyScale);
+    const QRect rect = QRect(static_cast<int>(b.x / k), static_cast<int>(b.y / k),
+                             std::max(1, static_cast<int>(b.w / k)), std::max(1, static_cast<int>(b.h / k)))
+                           .intersected(rt.display.rect());
+    if (rect.isEmpty()) return {};
+    QImage img = rt.picture().copy(rect);
+    const QImage comp = kind == QLatin1String("viewcomposite") ? compositePreview(itemId) : QImage();
+    if (!comp.isNull()) {
+        const QSize size(std::max(1, qRound(b.w / k)), std::max(1, qRound(b.h / k)));
+        QPainter p(&img);
+        p.drawImage(QPointF(b.x / k - rect.x(), b.y / k - rect.y()),
+                    comp.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    }
+    return s.rotation ? img.transformed(QTransform().rotate(90.0 * s.rotation)) : img;
 }
 
 QVariantMap AppController::counts() const {
@@ -5657,6 +5682,11 @@ std::pair<fk::MaskParams, fk::MaskParams> AppController::masksUsed(const std::st
 QImage AppController::compositePreview(const std::string& itemId) const {
     auto f = compositePreviews_.find(itemId);
     return f == compositePreviews_.end() ? QImage() : f->second;
+}
+
+void AppController::setTestCompositePreview(const QString& itemId, const QImage& img) {
+    compositePreviews_[toStd(itemId)] = img;
+    Q_EMIT compositePreviewReady(itemId);
 }
 
 // ---- memory budget (FK-005, RFC-0014 §Memory budget) --------------------------------------------------
