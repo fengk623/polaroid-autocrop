@@ -105,6 +105,26 @@ void SelfTest::runMenuKeys() {
               .arg(before, during));
     press(Qt::Key_Escape);
     const bool closed = !isOpen();
+    settle();
+
+    // the steps of the report: nothing marked yet, and Up is the first key (pressed again and again)
+    if (stars) stars->forceActiveFocus(Qt::MouseFocusReason);
+    settle();
+    click(entry);
+    settle();
+    const bool openForUp = isOpen();
+    QStringList seen;
+    for (int i = 0; i < 3; ++i) {
+        press(Qt::Key_Up);
+        seen << QStringLiteral("%1/%2/%3").arg(isOpen()).arg(row()).arg(minRating());
+    }
+    check(QStringLiteral("#195 Up as the first key in a menu changes nothing behind it"),
+          openForUp && isOpen() && row() >= 0 && minRating() == set,
+          QStringLiteral("open %1, then open/row/filter after each Up: %2; focus '%3'")
+              .arg(openForUp)
+              .arg(seen.join(QStringLiteral(", ")), focusName()));
+    if (isOpen()) QMetaObject::invokeMethod(menu, "close");
+    settle();
     app_->setLibraryView(QStringLiteral("minRating"), 0);
     settle();
 
@@ -134,7 +154,10 @@ void SelfTest::runMenuKeys() {
         settle();
         const QString item = app_->currentItemId();
         const QString focus = focusName();
+        key(Qt::Key_Alt, Qt::AltModifier, true); // as a keyboard sends it
         press(Qt::Key_P, Qt::AltModifier, QStringLiteral("p"));
+        key(Qt::Key_Alt, Qt::NoModifier, false);
+        settle();
         const bool altOpens = isOpen();
         press(Qt::Key_Down);
         press(Qt::Key_Down);

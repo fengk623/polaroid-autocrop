@@ -3,6 +3,9 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01: #195. With no row marked in an open menu (or the first one), Qt gives Up to the menu bar, which closes
+  the menu; the next Up then lowered the star filter behind it. `FkMenu` steps itself: the marking goes round, in every
+  menu and context menu. Alt+letter opens the menus here; the report's Alt+P is to be read again in the window.
 - 2027-01-01: reading of the saving, library and project code; five weak places fixed, each with a test that failed
   before. Looking for moved scans in a folder ended at the first folder that may not be read (a disk's root holds
   such folders) and walked the folder once per scan: now one walk for all of them that passes such folders over. A
