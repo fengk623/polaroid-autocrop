@@ -268,6 +268,7 @@ class SelfTest : public QObject {
     void runFileUrls();
     void runCaptureSource();                     // RFC-0019: where a file comes from, and its switches
     void runUndoWalks(int walks, unsigned seed); // chance sequences of undo steps
+    void runMenuKeys();                          // #195: the keyboard and the menus (SelfTestMenuKeys.cpp)
     void runChosenPrints(); // which prints and scans a command takes, and what is left when one goes
     void runPerspective();  // Scott 2026-12-25: perspective correction, off by default
     void runScanFormats();  // F01 U067: JPEG/PNG scans, names in any language
