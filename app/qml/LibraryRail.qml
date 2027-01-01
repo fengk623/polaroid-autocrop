@@ -56,6 +56,7 @@ Rectangle {
                         // A-Q-L13: a named button on Tab; Enter / Space as a click
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("All Libraries")
+                        Accessible.onPressAction: rail.homeRequested(true) // #199
                         activeFocusOnTab: true
                         border.width: activeFocus ? 2 : 0
                         border.color: Theme.accent
@@ -88,6 +89,8 @@ Rectangle {
                             // A-Q-L13: a named button on Tab; Enter / Space as a click
                             Accessible.role: Accessible.Button
                             Accessible.name: modelData.name + (modelData.exists ? "" : " " + qsTr("(missing)"))
+                            // #199: one press opens it (there is no double press for assistive tools)
+                            Accessible.onPressAction: if (modelData.current) rail.homeRequested(false); else if (modelData.exists) rail.cmd.enterLibrary(modelData.folder)
                             activeFocusOnTab: true
                             border.width: activeFocus ? 2 : 0
                             border.color: Theme.accent
@@ -157,6 +160,7 @@ Rectangle {
                             // A-Q-L13: a named button on Tab; Enter / Space as a click
                             Accessible.role: Accessible.Button
                             Accessible.name: modelData.name
+                            Accessible.onPressAction: { App.setLibraryView("folder", modelData.path); rail.homeRequested(false) }
                             activeFocusOnTab: true
                             border.width: activeFocus ? 2 : 0
                             border.color: Theme.accent

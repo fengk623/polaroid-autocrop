@@ -3,6 +3,12 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-01, window rounds on 257 (Mac, Windows). #198: Detect Again looks for prints at an angle when the file's
+  prints had been found that way (it offered to remove them). #192: seven Photo menu commands are off while the library
+  hides the current scan or print (`currentShown`). #197: the note beside the stars counts the prints they go to. #199:
+  stars, color labels, the frame color and the library sidebar have a press action for assistive tools. #200: shorter
+  Japanese texts, "；" between notes, the save panel starts with a name. Left as it is: the quotes in zh_CN are “ ”, the
+  usual ones there; a mouse click elsewhere does close the jobs list.
 - 2027-01-01: #195. With no row marked in an open menu (or the first one), Qt gives Up to the menu bar, which closes
   the menu; the next Up then lowered the star filter behind it. `FkMenu` steps itself: the marking goes round, in every
   menu and context menu. Alt+letter opens the menus here; the report's Alt+P is to be read again in the window.

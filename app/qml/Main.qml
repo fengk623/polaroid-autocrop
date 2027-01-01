@@ -40,6 +40,9 @@ ApplicationWindow {
     // the scans Detect Again and Correct Perspective take; none while the library's filter hides them (#192)
     readonly property var chosenScans: (App.selectedItemIds, App.currentScanId, App.libraryView, App.counts, App.settings.workspace, showHome,
                                         cmd.chosenScans())
+    // the current scan and print can be seen (#192: not while the library's filter hides them)
+    readonly property bool currentShown: (App.currentItemId, App.currentScanId, App.libraryView, App.counts, App.settings.workspace,
+                                          App.currentShown())
     // M14: a modal dialog is open (the native macOS menu's key equivalents are not blocked by Qt's popups)
     readonly property bool modalOpen: modalDialogs.some((d) => d.visible)
 
@@ -101,8 +104,8 @@ ApplicationWindow {
             if (snaps.length) recoveryDialog.show(snaps)
             else App.notify(qsTr("No unsaved work to recover."))
         }
-        function save() { if (App.projectPath.length === 0) projectSaveDialog.open(); else App.saveProject() }
-        function saveAs() { projectSaveDialog.open() }
+        function save() { if (App.projectPath.length === 0) projectSaveDialog.ask(); else App.saveProject() }
+        function saveAs() { projectSaveDialog.ask() }
         function newProject() { win.replaceProject("new", "") }
         function newProjectToEdit() { win.replaceProject("newEdit", "") }
         function relocate() { folderDialog.purpose = "relocate"; folderDialog.open() }
@@ -602,6 +605,11 @@ ApplicationWindow {
     FileDialog {
         currentFolder: win.dialogFolder
         id: projectSaveDialog
+        function ask() {
+            const file = App.suggestedProjectFile(win.dialogFolder)
+            if (String(file).length > 0) selectedFile = file
+            open()
+        }
         title: App.isLibrary ? qsTr("Save Library as Project") : qsTr("Save project")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "fkproj"
@@ -863,7 +871,7 @@ ApplicationWindow {
             if (doReplace(p.action, p.url)) App.discardSnapshot(snapshot)
             return
         }
-        if (App.projectPath.length === 0) { saveThen = p; projectSaveDialog.open(); return }
+        if (App.projectPath.length === 0) { saveThen = p; projectSaveDialog.ask(); return }
         if (App.saveProject()) doReplace(p.action, p.url)
         // a failed save keeps everything as it was; the error has been shown
     }

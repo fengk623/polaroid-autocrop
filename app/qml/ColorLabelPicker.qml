@@ -29,6 +29,7 @@ Row {
             height: root.size + 8
             Accessible.role: Accessible.Button
             Accessible.name: modelData.text
+            Accessible.onPressAction: if (root.interactive) root.picked(sw.labelValue) // #199
             // ST-U042-3: purple and "no label" have no key, so a swatch takes Tab focus; Space / Enter sets it
             activeFocusOnTab: root.interactive
             readonly property int ringWidth: sw.current || sw.activeFocus ? 2 : 0

@@ -193,10 +193,13 @@ Rectangle {
                             }
                         }
                         Text {
-                            visible: !rail.scansList && rail.scope === "selection" && App.selectedItemIds.length > 1
+                            objectName: "infoActsOn"
+                            // #197: the selected prints that the grid shows, as the keys take them
+                            readonly property int actsOn: (rail.info, App.selectedItemIds, App.libraryView, App.chosenPrintIds().length)
+                            visible: !rail.scansList && rail.scope === "selection" && actsOn > 1
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            text: qsTr("Text labels belong to the print shown; stars, pick and color apply to all %n selected prints.", "", App.selectedItemIds.length)
+                            text: qsTr("Text labels belong to the print shown; stars, pick and color apply to all %n selected prints.", "", actsOn)
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textTertiary
                         }

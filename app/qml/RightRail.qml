@@ -401,7 +401,7 @@ Rectangle {
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textTertiary
                             text: visible ? qsTr("Output: %1 × %2 px, %3-bit, %4").arg(p.width).arg(p.height).arg(p.bits).arg(p.geometry)
-                                            + ((p.notes || []).length ? " · " + p.notes.join("; ") : "") : ""
+                                            + ((p.notes || []).length ? " · " + p.notes.join(qsTr("; ")) : "") : ""
                         }
                         FieldRow {
                             label: qsTr("Folder"); labelWidth: rail.lw
@@ -765,6 +765,7 @@ Rectangle {
                                     // A-Q-L13: a named button on Tab; Enter / Space open the colour dialog
                                     Accessible.role: Accessible.Button
                                     Accessible.name: qsTr("Frame color")
+                                    Accessible.onPressAction: colorDialog.open() // #199
                                     activeFocusOnTab: true
                                     Keys.onPressed: (e) => {
                                         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { colorDialog.open(); e.accepted = true }

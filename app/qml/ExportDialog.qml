@@ -44,8 +44,8 @@ FkDialog {
             color: Theme.textSecondary
             text: visible ? qsTr("First print: %1 × %2 px, %3-bit, %4 channel(s), %5 · %6")
                               .arg(p.width).arg(p.height).arg(p.bits).arg(p.channels).arg(p.icc || qsTr("untagged")).arg(p.geometry)
-                            + (p.bitExact ? " · " + qsTr("pixels identical to the scan") : " · " + qsTr("not identical: %1").arg((p.reasons || []).join("; ")))
-                            + ((p.notes || []).length ? " · " + p.notes.join("; ") : "")
+                            + (p.bitExact ? " · " + qsTr("pixels identical to the scan") : " · " + qsTr("not identical: %1").arg((p.reasons || []).join(qsTr("; "))))
+                            + ((p.notes || []).length ? " · " + p.notes.join(qsTr("; ")) : "")
                           : ""
         }
         RowLayout {

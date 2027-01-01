@@ -29,10 +29,12 @@ Row {
             // A-Q-L13: each star a named button on Tab when the stars can be set; Enter / Space as a click
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("%n star(s)", "", starIndex)
+            Accessible.onPressAction: if (root.interactive) set() // #199: VoiceOver, Narrator, voice control
+            function set() { root.picked(root.value === star.starIndex ? 0 : star.starIndex) }
             activeFocusOnTab: root.interactive
             Keys.onPressed: (e) => {
                 if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
-                    root.picked(root.value === star.starIndex ? 0 : star.starIndex)
+                    star.set()
                     e.accepted = true
                 }
             }
@@ -86,7 +88,7 @@ Row {
                     if (containsMouse) root.preview = star.starIndex
                     else if (root.preview === star.starIndex) root.preview = -1
                 }
-                onClicked: root.picked(root.value === star.starIndex ? 0 : star.starIndex)
+                onClicked: star.set()
             }
             ToolTip.visible: ma.containsMouse && root.tip.length > 0
             ToolTip.text: root.tip

@@ -94,7 +94,7 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Previous Scan") + "   ⇧←"; onTriggered: App.stepScan(-1) }
         P.MenuItem { enabled: bar.idle; text: qsTr("Next Scan") + "   ⇧→"; onTriggered: App.stepScan(1) }
         P.MenuSeparator {}
-        P.MenuItem { enabled: bar.idle; text: qsTr("Mark Reviewed and Go to Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Mark Reviewed and Go to Next"); shortcut: "Ctrl+Return"; onTriggered: App.reviewAndNext() }
         P.MenuItem { enabled: bar.idle; text: qsTr("Exclude / Include") + "   X"; onTriggered: App.toggleExcludedSelection() }
         P.MenuSeparator {}
         // UX-03: the same as the tool buttons and the Shift tap
@@ -103,12 +103,12 @@ P.MenuBar {
         P.MenuItem { enabled: bar.idle; text: qsTr("Switch Outer ↔ Inner") + "   " + qsTr("tap ⇧"); onTriggered: win.switchBoundary(false) }
         P.MenuSeparator {}
         // UX-04: the whole scan (every print) vs one print's export orientation — named apart
-        P.MenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); enabled: bar.idle && (App.currentScanId.length > 0); onTriggered: App.rotateScan(App.currentScanId, -1) }
-        P.MenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); enabled: bar.idle && (App.currentScanId.length > 0); onTriggered: App.rotateScan(App.currentScanId, 1) }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Turn This Print Upright Left"); shortcut: "Ctrl+["; onTriggered: App.rotateUpright(App.currentItemId, -1) }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Turn This Print Upright Right"); shortcut: "Ctrl+]"; onTriggered: App.rotateUpright(App.currentItemId, 1) }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Snap Outer to Edges"); onTriggered: App.snapOuter(App.currentItemId) }
-        P.MenuItem { enabled: bar.idle; text: qsTr("Reset to Detected"); onTriggered: App.resetToDetected(App.currentItemId) }
+        P.MenuItem { text: qsTr("Rotate Whole Scan 90° Counterclockwise"); enabled: bar.idle && (win.currentShown && App.currentScanId.length > 0); onTriggered: App.rotateScan(App.currentScanId, -1) }
+        P.MenuItem { text: qsTr("Rotate Whole Scan 90° Clockwise"); enabled: bar.idle && (win.currentShown && App.currentScanId.length > 0); onTriggered: App.rotateScan(App.currentScanId, 1) }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Turn This Print Upright Left"); shortcut: "Ctrl+["; onTriggered: App.rotateUpright(App.currentItemId, -1) }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Turn This Print Upright Right"); shortcut: "Ctrl+]"; onTriggered: App.rotateUpright(App.currentItemId, 1) }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Snap Outer to Edges"); onTriggered: App.snapOuter(App.currentItemId) }
+        P.MenuItem { enabled: bar.idle && win.currentShown; text: qsTr("Reset to Detected"); onTriggered: App.resetToDetected(App.currentItemId) }
         P.MenuSeparator {}
         P.MenuItem { text: qsTr("Detect Again"); enabled: bar.idle && (win.chosenScans.length > 0); onTriggered: cmd.detectChosen("") }
         P.MenuItem { text: qsTr("Correct Perspective"); enabled: bar.idle && (win.chosenScans.length > 0); onTriggered: cmd.correctChosen() }

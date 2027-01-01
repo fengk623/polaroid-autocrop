@@ -2,12 +2,17 @@
 // keys belong to it and change nothing behind it; Alt + letter opens a menu of the in-window menu bar.
 #include "AppController.hpp"
 #include "SelfTest.hpp"
+#include "util.hpp"
 
+#include <QAccessible>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QUrl>
+
+#include <functional>
 
 namespace fkapp {
 
@@ -49,6 +54,84 @@ void SelfTest::runMenuKeys() {
                 sum += it.library.rating;
         return sum;
     };
+
+    // #199: assistive tools press a star, a color label and the sidebar's entries
+    {
+        app_->selectItem(toQ(app_->project().scans.front().items.front().itemId));
+        settle();
+        const auto pressed = [&](const QString& object, const std::function<bool(QQuickItem*)>& is) {
+            QQuickItem* it = findItemIf([&](QQuickItem* i) {
+                return i->objectName() == object && i->isVisible() && i->activeFocusOnTab() && is(i);
+            });
+            QAccessibleInterface* a = it ? QAccessible::queryAccessibleInterface(it) : nullptr;
+            QAccessibleActionInterface* act = a ? a->actionInterface() : nullptr;
+            if (!act || !act->actionNames().contains(QAccessibleActionInterface::pressAction())) return false;
+            act->doAction(QAccessibleActionInterface::pressAction());
+            settle();
+            return true;
+        };
+        const bool star = pressed(QStringLiteral("ratingStar"),
+                                  [](QQuickItem* i) { return i->property("index").toInt() == 2; });
+        const bool label = pressed(QStringLiteral("labelSwatch"), [](QQuickItem* i) {
+            return i->property("labelValue").toString() == QLatin1String("red");
+        });
+        const auto& meta = app_->project().scans.front().items.front().library;
+        const int stars = meta.rating;
+        const QString color = toQ(meta.colorLabel);
+        const auto any = [](QQuickItem*) { return true; };
+        const bool home = pressed(QStringLiteral("allLibraries"), any);
+        const bool onHome = window_->property("showHome").toBool();
+        const bool rowPressed = pressed(QStringLiteral("libraryRow"), any);
+        const bool back = !window_->property("showHome").toBool();
+        check(QStringLiteral("#199 stars, color labels and the sidebar react to assistive tools"),
+              star && label && stars == 3 && color == QLatin1String("red") && home && onHome && rowPressed &&
+                  back,
+              QStringLiteral("pressed %1 %2 %3 %4; stars %5, label %6, home %7, back %8")
+                  .arg(star)
+                  .arg(label)
+                  .arg(home)
+                  .arg(rowPressed)
+                  .arg(stars)
+                  .arg(color)
+                  .arg(onHome)
+                  .arg(back));
+        app_->setLibraryMeta(app_->currentItemId(), {{QStringLiteral("rating"), 0},
+                                                     {QStringLiteral("colorLabel"), QStringLiteral("none")}});
+        settle();
+    }
+    // #200: a click elsewhere closes the jobs list; the save panel starts with a name
+    {
+        QObject* pop = nullptr; // the library's (the other workspace has one of its own)
+        for (QObject* p : window_->findChildren<QObject*>(QStringLiteral("activityPopover"))) {
+            auto* at = p->property("parent").value<QQuickItem*>();
+            if (!pop && at && at->parentItem() && at->parentItem()->isVisible()) pop = p;
+        }
+        if (pop) QMetaObject::invokeMethod(pop, "open");
+        settle();
+        const bool open = pop && pop->property("visible").toBool();
+        // a place of the grid that the list does not cover
+        auto* content = pop ? pop->property("contentItem").value<QQuickItem*>() : nullptr;
+        const QRectF covered =
+            content ? content->mapRectToScene(content->boundingRect()).adjusted(-20, -20, 20, 20) : QRectF();
+        QQuickItem* grid = findItem(QStringLiteral("libraryGrid"));
+        bool outside = false;
+        for (const double fx : {0.95, 0.5, 0.05}) {
+            if (!grid || outside) break;
+            const QPointF at(grid->width() * fx, grid->height() * 0.95);
+            outside = !covered.contains(grid->mapToScene(at));
+            if (outside) click(grid, at);
+        }
+        settle();
+        const QUrl file = app_->suggestedProjectFile(QUrl::fromLocalFile(base));
+        check(
+            QStringLiteral("#200 a click elsewhere closes the jobs list; a new project has a suggested name"),
+            open && outside && !pop->property("visible").toBool() && file.toLocalFile().startsWith(base) &&
+                file.fileName().endsWith(QLatin1String(".fkproj")) && file.fileName().size() > 7,
+            QStringLiteral("open %1, then %2; %3")
+                .arg(open)
+                .arg(pop && pop->property("visible").toBool())
+                .arg(file.fileName()));
+    }
 
     // an open context menu, in both workspaces' way of opening it: the in-window bar where there is one
     QQuickItem* entry = findItemIf([](QQuickItem* it) {

@@ -12,8 +12,12 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPolygonF>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QTransform>
 #include <QUrl>
 
 #include <algorithm>
@@ -179,6 +183,61 @@ void SelfTest::runScanFormats() {
 // outline is set at an angle is then corrected by it, exports with its card's proportions, and can be
 // switched back.
 void SelfTest::runPerspective() {
+    // #198: prints found with Correct Perspective are found again by Detect Again, which did not look at an
+    // angle and offered to remove them
+    {
+        const QString photo = QDir(dir_).filePath(QStringLiteral("angled.png"));
+        QImage img(1600, 1200, QImage::Format_RGB888);
+        img.fill(QColor(92, 66, 48));
+        QPainter paint(&img);
+        paint.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const QRectF card(0, 0, 88, 107), area(4.5, 6, 79, 79);
+        const QPolygonF from(
+            QList<QPointF>{card.topLeft(), card.topRight(), card.bottomRight(), card.bottomLeft()});
+        const auto put = [&](const QPolygonF& to, const QColor& top, const QColor& bottom) {
+            QTransform t;
+            if (!QTransform::quadToQuad(from, to, t)) return;
+            paint.setTransform(t);
+            paint.fillRect(card, QColor(244, 243, 238));
+            QLinearGradient g(area.topLeft(), area.bottomRight());
+            g.setColorAt(0, top);
+            g.setColorAt(1, bottom);
+            paint.fillRect(area, g);
+            paint.fillRect(QRectF(20, 30, 25, 30), bottom.darker(160));
+        };
+        put(QPolygonF(QList<QPointF>{{170, 210}, {640, 180}, {700, 820}, {120, 800}}), QColor(40, 90, 150),
+            QColor(150, 70, 50));
+        put(QPolygonF(QList<QPointF>{{900, 180}, {1370, 215}, {1440, 830}, {850, 840}}), QColor(60, 110, 60),
+            QColor(40, 40, 90));
+        paint.end();
+        img.save(photo);
+        app_->newProject();
+        app_->importScans({QUrl::fromLocalFile(photo)});
+        app_->waitIdle(300000);
+        const auto angled = [&] {
+            const auto& all = app_->project().scans;
+            return all.empty() ? std::ptrdiff_t{0}
+                               : std::count_if(all.front().items.begin(), all.front().items.end(),
+                                               [](const fk::ItemRecord& it) { return it.perspective; });
+        };
+        const QString file = app_->currentScanId();
+        const auto flat = angled();
+        app_->correctPerspective(file);
+        app_->waitIdle(300000);
+        const auto found = angled();
+        app_->detectScan(file, QString(), false);
+        app_->waitIdle(300000);
+        const auto again = angled();
+        const bool asks = !app_->redetectReview().isEmpty();
+        check(QStringLiteral("#198 Detect Again finds prints that Correct Perspective had found"),
+              flat == 0 && found == 2 && again == 2 && !asks,
+              QStringLiteral(
+                  "corrected prints: %1 at first, %2 with the button, %3 after Detect Again; asks %4")
+                  .arg(flat)
+                  .arg(found)
+                  .arg(again)
+                  .arg(asks));
+    }
     app_->newProject();
     app_->importScans({QUrl::fromLocalFile(scan_)});
     app_->waitIdle(300000);
@@ -1281,6 +1340,53 @@ void SelfTest::runChosenPrints() {
               .arg(all192)
               .arg(hidden192)
               .arg(files192));
+    // nor does a command of the Photo menu change the current scan or print while it is out of sight
+    const QStringList entries{QStringLiteral("menuRotateScanLeft"),  QStringLiteral("menuRotateScanRight"),
+                              QStringLiteral("menuTurnUprightLeft"), QStringLiteral("menuTurnUprightRight"),
+                              QStringLiteral("menuSnapOuter"),       QStringLiteral("menuResetToDetected"),
+                              QStringLiteral("menuReviewAndNext")};
+    const auto enabled = [&] {
+        int n = 0;
+        for (const QString& name : entries)
+            if (const QObject* entry = window_->findChild<QObject*>(name))
+                n += entry->property("enabled").toBool() ? 1 : 0;
+        return n;
+    };
+    const int hiddenScan = enabled();
+    app_->setLibraryView(QStringLiteral("minRating"), 0);
+    settle();
+    const int shownScan = enabled();
+    app_->setLibraryView(QStringLiteral("show"), QStringLiteral("prints"));
+    settle();
+    app_->selectAllItems();
+    const int shownPrint = enabled();
+    // #197: the note beside the stars counts the prints they go to, not the selected ones out of sight
+    QQuickItem* note = findItem(QStringLiteral("infoActsOn"));
+    spin(150);
+    const QString allNote = note ? note->property("text").toString() : QString();
+    for (const auto& s : scans()) // one print stays out of sight
+        for (const auto& it : s.items)
+            app_->setLibraryMeta(toQ(it.itemId), {{QStringLiteral("rating"), 4}});
+    app_->setLibraryMeta(first, {{QStringLiteral("rating"), 1}});
+    app_->selectAllItems();
+    app_->setLibraryView(QStringLiteral("minRating"), 4);
+    settle();
+    const QString fewNote = note ? note->property("text").toString() : QString();
+    app_->setLibraryView(QStringLiteral("minRating"), 5);
+    settle();
+    const int hiddenPrint = enabled();
+    check(QStringLiteral("#192 the Photo menu changes no scan or print that the filter hides"),
+          hiddenScan == 0 && hiddenPrint == 0 && shownScan == shownPrint &&
+              (shownScan == static_cast<int>(entries.size()) || window_->property("isMac").toBool()),
+          QStringLiteral("entries that can be chosen: %1 and %2 hidden, %3 and %4 shown")
+              .arg(hiddenScan)
+              .arg(hiddenPrint)
+              .arg(shownScan)
+              .arg(shownPrint));
+    check(QStringLiteral("#197 the note beside the stars counts only the prints they go to"),
+          all > 2 && allNote.contains(QString::number(all)) && fewNote.contains(QString::number(all - 1)) &&
+              !fewNote.contains(QString::number(all)),
+          QStringLiteral("%1 prints: '%2', one hidden: '%3'").arg(all).arg(allNote, fewNote));
     app_->setLibraryView(QStringLiteral("minRating"), 0);
     app_->setSetting(QStringLiteral("workspace"), workspace);
     app_->newProject();

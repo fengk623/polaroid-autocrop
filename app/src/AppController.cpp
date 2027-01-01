@@ -314,7 +314,8 @@ QString errText(const fk::Error& e) {
             }
         }
         if (!shown.isEmpty())
-            s += QStringLiteral(" (") + shown.join(QStringLiteral("; ")) + QStringLiteral(")");
+            s += QStringLiteral(" (") + shown.join(QCoreApplication::translate("Errors", "; ")) +
+                 QStringLiteral(")");
     } else if (!e.detail.empty())
         qInfo().noquote() << "confirmation needed:" << QString::fromStdString(e.message) << "—"
                           << QString::fromStdString(e.detail);
@@ -870,6 +871,21 @@ std::vector<std::string> AppController::resolveItems(const QStringList& ids) con
 }
 
 // ---- project --------------------------------------------------------------------------------------------
+
+QUrl AppController::suggestedProjectFile(const QUrl& folder) const {
+    // #200: the save panel starts with a name: the project's own, or its first scan's
+    if (project_.scans.empty()) return {};
+    // a library's own file is its catalog: its name is the library's
+    QString name = isLibrary() ? toQ(project_.name) : QFileInfo(projectPath_).completeBaseName();
+    if (name.isEmpty() || name == tr("Untitled"))
+        name = QFileInfo(toQ(project_.scans.front().path)).completeBaseName();
+    name.replace(QRegularExpression(QStringLiteral(R"([\\/:*?"<>|])")), QStringLiteral("_"));
+    const QString dir = folder.isLocalFile()
+                            ? folder.toLocalFile()
+                            : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return QUrl::fromLocalFile(
+        QDir(dir).filePath(name + QLatin1Char('.') + QString::fromLatin1(fk::product::kProjectExt)));
+}
 
 QString AppController::projectName() const {
     return toQ(project_.name);
@@ -2979,6 +2995,7 @@ struct AppController::DetectResult {
     std::string fullSha256; ///< computed while opening a scan whose fingerprint had none (older projects)
     fk::MetadataSet meta;
     bool perspective = false; ///< asked for with Correct Perspective
+    bool wasAngled = false;   ///< prints of the file had been found at an angle before (#198)
 };
 
 void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::Template> tmpl,
@@ -2996,10 +3013,16 @@ void AppController::startDetect(const std::string& scanId, std::shared_ptr<fk::T
     const int expected = s->autoCount ? 0 : s->expectedCount; // 0: no count warning (UX-01)
     const double safety = settings_.value("safetyMargin").toDouble();
     // RFC-0019: a file said to be a scan or a copy shot is never read at any angle by the setting
-    const bool anyAngle = perspective || s->captureSource == "phone" ||
+    // #198: but prints found at an angle before are looked for the same way again, or they would be lost
+    const bool wasAngled = std::any_of(s->items.begin(), s->items.end(), [](const fk::ItemRecord& it) {
+        return it.perspective || (it.outerSource == fk::BoundarySource::automatic &&
+                                  fk::perspectiveAngle(it.outer.quad) >= fk::kTiltedPrintAngle);
+    });
+    const bool anyAngle = perspective || wasAngled || s->captureSource == "phone" ||
                           (s->captureSource.empty() && settings_.value("autoPerspective").toBool());
     auto res = std::make_shared<DetectResult>();
     res->perspective = perspective;
+    res->wasAngled = wasAngled;
     res->readAs = readAsIdOf(*s, settings_);
     const JobSnapshot snap = snapshotFor(scanId, {});
     const QString title = tr("Detecting prints — %1").arg(QFileInfo(toQ(path)).fileName());
@@ -3280,7 +3303,8 @@ void AppController::applyDetection(const std::string& scanId, const DetectResult
                       static_cast<int>(m.removedIds.size()))
                        .arg(name));
     }
-    if (s->captureSource == "phone" ? !s->correctPerspective : !s->captureSource.empty() && !res.perspective)
+    if (s->captureSource == "phone" ? !s->correctPerspective
+                                    : !s->captureSource.empty() && !res.perspective && !res.wasAngled)
         for (auto& it : s->items)
             if (it.perspective) {
                 it.perspective = false;
@@ -3797,6 +3821,14 @@ QStringList AppController::chosenPrintIds() const {
             for (const auto& it : s.items)
                 out << toQ(it.itemId);
     return out;
+}
+
+bool AppController::currentShown() const {
+    if (!isLibrary() || !libraryGrid_ ||
+        settings_.value("workspace").toString() != QLatin1String("library") ||
+        libraryView().value("mode").toString() == QLatin1String("single"))
+        return true;
+    return libraryGrid_->ids().contains(toQ(libraryShowsScans() ? curScan_ : curItem_));
 }
 
 void AppController::stepItem(int delta) {
@@ -5133,7 +5165,7 @@ QVariantMap AppController::currentItem() const {
     // FK-010: what the export will really be (core plan), not a guess from two settings
     m["exportPlan"] = plan;
     m["frameBitExact"] = plan.value("bitExact").toBool();
-    m["notExactReason"] = plan.value("reasons").toStringList().join(QStringLiteral("; "));
+    m["notExactReason"] = plan.value("reasons").toStringList().join(tr("; "));
     m["hasCompositePreview"] = compositePreviews_.count(it->itemId) > 0;
     return m;
 }

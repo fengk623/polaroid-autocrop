@@ -353,6 +353,11 @@ class AppController : public QObject {
     /// The prints that commands on "the selected prints" take: the selection, and in the library only what it
     /// shows — in its scans view every print of the selected scans.
     Q_INVOKABLE QStringList chosenPrintIds() const;
+    /// false while the library's grid hides the current scan or print (filter, folder): no command changes it
+    /// then
+    Q_INVOKABLE bool currentShown() const;
+    /// the file the save panel starts with; empty without a scan
+    Q_INVOKABLE QUrl suggestedProjectFile(const QUrl& folder) const;
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void snapOuter(const QString& itemId);
