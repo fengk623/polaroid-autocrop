@@ -397,6 +397,9 @@ bool showsTheSame(const DetectionResult& a, const DetectionResult& b);
 /// at least 0.2 more, and where `than` shows a print that counts, `d` shows something too. One print that
 /// fills the file gives way to several things only, whose evidence is 0.2 above its confidence.
 bool showsMoreAndLosesNothing(const DetectionResult& d, const DetectionResult& than);
+/// U152 (#202): puts the prints of the reading `left` back into `taken` where that one has only a thing of no
+/// film type (a print that grew together with the marks around it).
+void keepPrintsGoneInAThing(DetectionResult& taken, const DetectionResult& left);
 
 /// U104 (#180): the resolution tag of a file whose tag is not trusted (`dpiTagTrusted`) when it still says
 /// something, else 0. Phones, chat programs and many exports write 72 or 96 whatever the picture is; any

@@ -4,6 +4,10 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- Small scans on a light background: an Instax Square beside an Instax Mini is no longer taken for a Polaroid 600, more
+  prints are sure, and these files take about half the time (#201).
+- A cropped photo of several prints without the perspective correction: whole prints no longer lose their box when the
+  file is read a second time (#202).
 - A print that lies turned a little in an added dark margin is no longer marked for review for that reason; and an
   unsure small copy with a wide white margin on one side has its box at the print, not around the whole file (#131).
 - Small copies of prints with an added off-white margin: the print's own dark edge is no longer cut off, and of two

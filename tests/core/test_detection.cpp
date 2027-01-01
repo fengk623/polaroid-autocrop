@@ -5879,9 +5879,66 @@ TEST(Detection, APhotoOfPrintsAtAnAngleHasNoWrongHints) {
     }
     // Only the hints go: without them another reading of this file, with one print, would look better.
     const DetectionResult upright = printsOfSample("photo-cut-picture-2304.jpg");
-    EXPECT_EQ(upright.items.size(), 3u);
-    for (const DetectedItem& it : upright.items)
-        EXPECT_GE(it.confidence, 0.7);
+    EXPECT_EQ(std::count_if(upright.items.begin(), upright.items.end(),
+                            [](const DetectedItem& it) { return it.confidence >= 0.7; }),
+              4);
+}
+
+// #202 (U152): the same file is read again with a higher weak limit, as the first reading leaves prints
+// unsure. The second one has three prints more, but made one untyped thing of each of the two whole prints at
+// the top, which the first one had: both had no box.
+TEST(Detection, APrintThatTheSecondReadingLosesStays) {
+    const DetectionResult r = printsOfSample("photo-cut-picture-2304.jpg");
+    EXPECT_EQ(r.items.size(), 5u);
+    for (const Vec2& middle : {Vec2{582, 793}, {1712, 781}, {563, 1548}, {1155, 1538}, {1745, 1536}})
+        EXPECT_EQ(std::count_if(r.items.begin(), r.items.end(),
+                                [&](const DetectedItem& it) {
+                                    return contains(it.outer, middle) && !it.filmTypeId.empty() &&
+                                           it.confidence >= 0.4 && it.confidence < 0.8;
+                                }),
+                  1)
+            << middle.x << ", " << middle.y;
+}
+
+// #201 (U152): small scans of prints of two sizes on a light ground (drawn; no resolution tag). The cards
+// found at any angle, which take the place of unsure prints, were given their types one by one from the few
+// pixels of their margins: an Instax Square became a Polaroid 600 at 0.80 to 1.00 and the others of its size
+// followed, although the Instax Mini beside them is as high as they are.
+TEST(Detection, PrintsOfTwoSizesKeepTheTypesOfOneResolution) {
+    struct Print {
+        const char* type;
+        std::array<Vec2, 4> corners;
+    };
+    const std::vector<std::pair<const char*, std::vector<Print>>> scans{
+        {"made-light-ground-square-mini-900.png",
+         {{"instax_square", {Vec2{69.7, 69.9}, {334.2, 69.7}, {334.5, 385.7}, {69.9, 385.9}}},
+          {"instax_square", {Vec2{455.4, 73.2}, {719.8, 66.5}, {727.8, 382.4}, {463.3, 389.1}}},
+          {"instax_square", {Vec2{68.2, 515.8}, {332.7, 513.0}, {336.0, 829.0}, {71.5, 831.8}}},
+          {"instax_mini", {Vec2{486.0, 518.6}, {684.3, 510.5}, {697.1, 826.2}, {498.9, 834.3}}}}},
+        {"made-light-ground-square-mini-1080.png",
+         {{"instax_square", {Vec2{91.3, 77.7}, {408.5, 90.1}, {393.7, 469.0}, {76.5, 456.6}}},
+          {"instax_square", {Vec2{544.8, 89.3}, {862.1, 78.5}, {875.0, 457.5}, {557.7, 468.2}}},
+          {"instax_mini", {Vec2{116.7, 621.7}, {354.6, 613.1}, {368.3, 992.1}, {130.4, 1000.7}}},
+          {"instax_mini", {Vec2{585.5, 620.7}, {823.5, 614.0}, {834.2, 993.0}, {596.2, 999.8}}}}}};
+    for (const auto& [name, prints] : scans) {
+        const DetectionResult r = printsOfSample(name);
+        EXPECT_EQ(r.items.size(), prints.size()) << name;
+        for (const Print& print : prints) {
+            const auto isIt = [&](const DetectedItem& it) {
+                return it.filmTypeId == print.type && it.confidence >= 0.8 &&
+                       it.outer.kind == ShapeKind::quad &&
+                       std::all_of(print.corners.begin(), print.corners.end(), [&](const Vec2& corner) {
+                           return std::any_of(it.outer.quad.p.begin(), it.outer.quad.p.end(),
+                                              [&](const Vec2& p) { return norm(p - corner) < 4.0; });
+                       });
+            };
+            EXPECT_EQ(std::count_if(r.items.begin(), r.items.end(), isIt), 1)
+                << name << " " << print.type << " " << print.corners[0].x << ", " << print.corners[0].y;
+        }
+        // (the card's width is 72 mm for the first print of both)
+        const double dpi = norm(prints[0].corners[1] - prints[0].corners[0]) / 72.0 * 25.4;
+        EXPECT_NEAR(r.dpiUsed, dpi, 0.015 * dpi) << name;
+    }
 }
 
 // #144 (U136): a slip of paper on a door has the proportions of a card. The photo holds no print.

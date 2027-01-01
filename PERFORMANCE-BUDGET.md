@@ -3456,5 +3456,28 @@ Machine as in §3.7, measured on 2027-01-01. Since U148 an unsure reading of the
 
 The case itself was seen on a Mac with a print that is not public; 1373 other crops made here did not show it.
 
+### 3.85 Small scans on a light ground: types and lost prints (#201, #202, U152), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-01, perspective option off, no resolution tag. The scenes of #201 are drawn by the recipe of the Windows laptop (four prints a scan, each turned up to 2.5°, ground 228, white paper 244, some black frames, noise, one JPEG pass).
+
+Since U129 a card found at any angle takes the place of an unsure print, and all prints then get their types from the place of their pictures, one by one. At 900 px a card's margin is 20 px wide, and a drawn Instax Square then looked like a Polaroid 600. `typesOfOneScale` asks first for the types by which prints of different sizes have one resolution.
+
+| Files | build 229.1 (`a63faa1`) | 257 (`16de295`) | This commit |
+|---|---|---|---|
+| Eight scenes of #201 at 900, 1080, 1440 px, 96 prints: right type | 88 | 84 | 96 |
+| of these at 0.80 or more | | 40 | 96 |
+| wrong type at 0.80 or more | | 2 | 0 |
+| time for the 24 files, four at once | 4 s | 19 s | 9 s |
+| 20 random mixes at 900 and 1080 px, 160 prints: right type | 118 | 132 | 141 |
+| of these at 0.80 or more | 18 | 56 | 121 |
+| wrong type at 0.80 or more | 9 | 10 | 7 |
+| time for the 40 files, four at once | 6 s | 37 s | 25 s |
+| 324 light `fkfixture` scans at 900 to 1440 px, 1134 prints: right type | 959 | 1084 | 1085 |
+
+The seven that are left are Instax Squares at 1080 px, six in scans with one size of print and one in a scan whose prints of other sizes were not found: in the drawing their margins are those measured on real Polaroid 600 cards (7.4, 6.9 and 20.5 % of the sides), so nothing in the file tells them apart.
+
+The time falls because a file whose prints are all sure is not read again with a higher weak limit (U111). It is still two to four times that of 229.1 for such files: open, with the extra readings of U111 and the card search of U126 and U129.
+
+#202: `photo-cut-picture-2304` had boxes for three of its five prints on 257, and has five again (0.40, 0.70 four times). The second reading of U111 was taken for its three prints more, although it had made one untyped thing of each of the two others. Older sets, 1040 files (cut phone photos, single real prints, prints with a pattern, photos on tables, added margins): 1 differs, a hint of 0.24 on a print of which nothing was shown.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

@@ -7,6 +7,7 @@ Read this first after any interruption. Newest entry on top.
   back by picking single pixels, which can give false bands: it is averaged now, as the scan always was; files of the
   exported size give the same bytes as before at full size, previews are smoother. The prepared preview ignored a
   change of the setting for scans without a profile and showed the old colors (the final export was right).
+- 2027-01-01: U152 on `unit/U152-second-reading` (right results; on c225761). #201: on small scans with a light ground Instax Squares beside an Instax Mini became Polaroid 600, up to 1.00 (since U129); `typesOfOneScale` takes the types by which prints of different sizes have one resolution. Half the time for these files, still more than in 229.1: open. #202: two whole prints lost their boxes in the second reading (U111); `detail::keepPrintsGoneInAThing` puts them back. Two samples; PERFORMANCE-BUDGET §3.85.
 - 2027-01-01, window rounds on 257 (Mac, Windows). #198: Detect Again looks for prints at an angle when the file's
   prints had been found that way (it offered to remove them). #192: seven Photo menu commands are off while the library
   hides the current scan or print (`currentShown`). #197: the note beside the stars counts the prints they go to. #199:

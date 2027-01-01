@@ -2278,6 +2278,34 @@ bool showsMoreAndLosesNothing(const DetectionResult& d, const DetectionResult& t
                });
     });
 }
+void keepPrintsGoneInAThing(DetectionResult& taken, const DetectionResult& left) {
+    std::vector<DetectedItem> kept;
+    for (const DetectedItem& it : left.items) {
+        if (!countsAsEvidence(it) || it.confidence < 0.4) continue;
+        const Vec2 middle = centroid(it.outer);
+        double surest = 0;
+        bool stays = false;
+        for (const DetectedItem& other : taken.items) {
+            if (other.filmTypeId.empty()) continue;
+            stays = stays || contains(other.outer, middle) || contains(it.outer, centroid(other.outer));
+            if (other.filmTypeId == it.filmTypeId) surest = std::max(surest, other.confidence);
+        }
+        if (stays) continue;
+        std::erase_if(taken.items, [&](const DetectedItem& other) {
+            return contains(other.outer, middle) || contains(it.outer, centroid(other.outer));
+        });
+        kept.push_back(it);
+        // (its type is no surer than in the reading that was taken)
+        if (surest > 0 && kept.back().confidence > surest) {
+            kept.back().confidence = surest;
+            if (surest < 0.8) kept.back().reasons.emplace_back("film_type_uncertain");
+        }
+    }
+    if (kept.empty()) return;
+    taken.items.insert(taken.items.end(), std::make_move_iterator(kept.begin()),
+                       std::make_move_iterator(kept.end()));
+    orderReading(taken.items);
+}
 double tellingTag(const ImageInfo& info) {
     if (info.dpiX <= 0 || dpiTagTrusted(info)) return 0;
     if (std::abs(info.dpiX - 72.0) < 0.5 || std::abs(info.dpiX - 96.0) < 0.5) return 0;
@@ -4327,6 +4355,80 @@ void doubtOddSizes(std::vector<DetectedItem>& items) {
         if (!gives(items[i], "size_implausible")) items[i].reasons.emplace_back("size_implausible");
     }
 }
+/// U152 (#201): the film types by which whole prints of different sizes have one resolution (2 %), as all
+/// prints of a flat file do. An Instax Mini beside a square card of its height (86 mm) makes that one an
+/// Instax Square, while the few pixels of a small file's margins may look more like a Polaroid 600's. At
+/// least two thirds of the prints must agree, and no other set of types may do as well. Sets those types and
+/// returns the prints they were settled for.
+std::vector<size_t> typesOfOneScale(std::vector<DetectedItem>& items, SizeI photo) {
+    constexpr double kWithin = 0.02, kFarthestOff = 5.0;
+    struct May {
+        const FilmType* type = nullptr;
+        double off = 0;
+        int upright = 0;
+        std::array<double, 2> scale{}; // px/mm along the short sides and along the long ones
+    };
+    std::vector<std::pair<size_t, std::vector<May>>> prints;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (!wholeCard(items[i])) continue;
+        const auto px = sidesOfOutline(items[i]);
+        std::vector<May> may;
+        for (const detail::LayoutOff& o : detail::layoutOffs(items[i], photo, true))
+            if (o.off <= kFarthestOff || o.type->id == items[i].filmTypeId)
+                may.push_back({o.type,
+                               o.off,
+                               (4 - o.quarterTurns) % 4,
+                               {px[0] / std::min(o.type->widthMm, o.type->heightMm),
+                                px[1] / std::max(o.type->widthMm, o.type->heightMm)}});
+        prints.emplace_back(i, std::move(may));
+    }
+    struct Agreed {
+        std::vector<std::pair<size_t, May>> of;
+        double off = 0;
+    };
+    const auto sameTypes = [](const Agreed& a, const Agreed& b) {
+        return a.of.size() == b.of.size() &&
+               std::equal(a.of.begin(), a.of.end(), b.of.begin(), [](const auto& x, const auto& y) {
+                   return x.first == y.first && x.second.type == y.second.type;
+               });
+    };
+    Agreed best, next;
+    for (const auto& [from, mays] : prints)
+        for (const May& at : mays) {
+            Agreed a;
+            for (const auto& [i, others] : prints) {
+                const May* fits = nullptr;
+                for (const May& m : others)
+                    if (std::abs(m.scale[0] / at.scale[0] - 1.0) <= kWithin &&
+                        std::abs(m.scale[1] / at.scale[1] - 1.0) <= kWithin && (!fits || m.off < fits->off))
+                        fits = &m;
+                if (!fits) continue;
+                a.of.emplace_back(i, *fits);
+                a.off += fits->off;
+            }
+            // (prints of one size agree as any type)
+            const bool twoSizes = std::any_of(a.of.begin(), a.of.end(), [&](const auto& x) {
+                return std::abs(x.second.type->widthMm * x.second.type->heightMm /
+                                    (a.of[0].second.type->widthMm * a.of[0].second.type->heightMm) -
+                                1.0) > 0.1;
+            });
+            if (!twoSizes || sameTypes(a, best)) continue;
+            if (a.of.size() > best.of.size() || (a.of.size() == best.of.size() && a.off < best.off)) {
+                next = std::move(best);
+                best = std::move(a);
+            } else if (a.of.size() > next.of.size()) {
+                next = std::move(a);
+            }
+        }
+    std::vector<size_t> settled;
+    if (3 * best.of.size() < 2 * prints.size() || next.of.size() == best.of.size()) return settled;
+    for (const auto& [i, m] : best.of) {
+        if (items[i].filmTypeId != m.type->id) items[i].upright = m.upright;
+        items[i].filmTypeId = m.type->id;
+        settled.push_back(i);
+    }
+    return settled;
+}
 /// The prints were given their types anew: the resolution is the one their outlines then agree on.
 void measureAgain(DetectionResult& r, const ImageInfo& info) {
     const auto measured = std::find_if(r.warnings.begin(), r.warnings.end(), [](const std::string& w) {
@@ -4383,6 +4485,16 @@ bool onlyAHint(const DetectedItem& it) {
 /// here and leaves with `dropMarkedHints` when the reading is chosen: which one is taken must not depend on
 /// it.
 constexpr const char* kWrongHint = "wrong_hint";
+/// Whether these two outlines have the same corners, within 3 % of the longer side.
+bool sameCorners(const Shape& a, const Shape& b) {
+    if (a.kind != ShapeKind::quad || b.kind != ShapeKind::quad) return false;
+    const RectD box = boundsOf(a);
+    const double most = 0.03 * std::max(box.x1 - box.x0, box.y1 - box.y0);
+    return std::all_of(a.quad.p.begin(), a.quad.p.end(), [&](const Vec2& p) {
+        return std::any_of(b.quad.p.begin(), b.quad.p.end(),
+                           [&](const Vec2& q) { return norm(p - q) <= most; });
+    });
+}
 void markHintsInAPhotoAtAnAngle(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards,
                                 const ImageInfo& info) {
     std::vector<const DetectedItem*> turned;
@@ -4391,6 +4503,11 @@ void markHintsInAPhotoAtAnAngle(std::vector<DetectedItem>& items, const std::vec
     if (turned.empty()) return;
     for (DetectedItem& it : items) {
         if (!onlyAHint(it)) continue;
+        // (U152, #202: the outline of a whole print that both searches agree on is no wrong box)
+        if (!it.filmTypeId.empty() && std::any_of(turned.begin(), turned.end(), [&](const DetectedItem* c) {
+                return sameCorners(c->outer, it.outer);
+            }))
+            continue;
         std::vector<DetectedItem> alone{it};
         onlyCompletePictures(alone, info);
         if (alone.empty() || std::any_of(turned.begin(), turned.end(), [&](const DetectedItem* c) {
@@ -4665,9 +4782,13 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                 dropASmallCardAlone(*cards, r->items, src.info());
                 if (detail::replacePartsOfPictures(r->items, *cards)) {
                     const SizeI scan{src.info().width, src.info().height};
+                    const std::vector<size_t> settled = typesOfOneScale(r->items, scan);
+                    const std::vector<DetectedItem> ofOneScale = r->items;
                     for (DetectedItem& it : r->items)
                         if (!it.filmTypeId.empty()) detail::typeByLayout(it, scan);
                     detail::oneTypeForOneSize(r->items, scan);
+                    for (const size_t i : settled)
+                        r->items[i] = ofOneScale[i];
                     measureAgain(*r, src.info());
                     orderReading(r->items);
                     countAgain(*r, params);
@@ -4721,7 +4842,10 @@ Result<DetectionResult> detectWithEveryLimit(ImageSource& src, const Proxy& prox
             if (detail::showsTheSame(*other, *r)) break;
             // (paper as light as the ground can be lost at the higher limit: a trusted resolution stays)
             if (dpiTagTrusted(src.info()) && std::abs(other->dpiUsed / r->dpiUsed - 1.0) > 0.06) continue;
-            if (detail::showsMoreAndLosesNothing(*other, *r)) r = std::move(other);
+            if (!detail::showsMoreAndLosesNothing(*other, *r)) continue;
+            detail::keepPrintsGoneInAThing(*other, *r);
+            countAgain(*other, asked);
+            r = std::move(other);
         }
     }
     return r;

@@ -284,6 +284,9 @@ resolution (sides within 4 %, as a card of its own type or of theirs). All print
 whole prints (at least two) agree on it within 1.5 % and a print is 4 % or more off its card's size there, a side of it lies on a shadow.
 A card found there at the right size takes its place; otherwise it gets 0.7 at most and `size_implausible`. When the types change,
 the resolution is measured again from the outlines.
+Since U152 (#201) the prints' sizes come before the place of their pictures there (`typesOfOneScale`): of the types whose layout fits
+a print within 5 mm, those are taken by which prints of at least two sizes have one resolution (2 %), when two thirds of the whole prints agree
+and no other set of types has as many. A card with the corners of an unsure typed box (3 % of its longer side) does not make that box a wrong hint.
 Since U133 (#167) the search also runs for a print up to 0.8 whose picture was not found and whose outline has the shape of another type's
 picture (within 3 %): the picture of an Instax Wide has the shape of a whole Instax Mini. It gives way to a card whose picture lies just there (area
 within 6 %, centre within 2 %). A card around a picture is looked for at the type's margins; for an Instax Wide also with the picture 1 mm
@@ -401,7 +404,8 @@ merged; it only decides the `count_mismatch` warning.
   frame, the whole search is made again with the weak limit at 2, then 3 times its value. The new result is taken when
   its evidence is 0.2 more and every print that counted has something in its place; one print of the file's size
   gives way to several things only, and a trusted resolution may not change by more than 6 %. A new result that shows
-  the same ends it. Not for a photo taken at an angle.
+  the same ends it. Not for a photo taken at an angle. Since U152 (#202) a print of 0.4 or more in whose place the new
+  result has only a thing of no film type is put back, no surer than the new result's prints of its type.
 - **Pale paper on a white lid in a JPEG** (#180, U110): the paper can be only 6 to 8 (ΔE) from the lid, and the narrow
   fit (pixels within 6 of the surface, two rounds) can stop halfway between the two. When it shows no calm ground
   (noise 1 to 3), the fit is made again with the range at 5 and four rounds. The result takes its place only when it
