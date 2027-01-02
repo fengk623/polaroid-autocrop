@@ -217,6 +217,9 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `mosaic-0001-beside-the-border-1200dpi` and `-2`; its right side within 0.5 mm of the paper).
   `Detection.AWideShadeIsNotPartOfThePrintInAJpeg` (U155) holds all four sides of the print in the same two cuts between 0.1 mm inside
   and 0.6 mm outside the paper (the lower one lay 2 to 3 mm out in the shade).
+  `Detection.AFaintDarkLineAlongThePaperKeepsTheSideAtThePaper` (U156, `mosaic-0001-300dpi`, the whole mosaic scan at 300 dpi) holds the
+  16 sides of its four prints between 0.1 mm inside and 0.75 mm outside the paper (up to 1 mm before);
+  `Detection.ThePaperEndsAtTheDarkLineBeforeTheShade` holds the rule by itself (shade, pencil line, no line, dark lid, rolled edge).
   `DetectCv.ARectangleWithoutWhatSticksOutOfAStraightSide` and `Detection.CardsThatWereLeftOutAndTypesWithoutAPicture` hold the rules by themselves.
 - Compositing (`test_composite`): an enlarged graded file is averaged, not picked, in the final output and the preview; a
   changed assumed profile or perspective needs a new preview.

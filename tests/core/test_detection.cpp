@@ -3980,7 +3980,8 @@ TEST(Detection, PalePaperOnAWhiteLidInAJpegOfMiddleQualityIsNoGround) {
          {{766, 48}, {1401, 32}, {1422, 798}, {785, 818}}},
         {"mosaic-0001-bottom25-1200-q70.jpg",
          {{41, 65}, {532, 47}, {552, 636}, {61, 653}},
-         {{586, 37}, {1077, 23}, {1093, 612}, {601, 628}}},
+         // (first corner: the measured paper is at 593, 44; the box lay at 586, 37 before U156)
+         {{591, 41}, {1077, 23}, {1093, 612}, {601, 628}}},
         // only this one shows that a ground which had to settle asks for the reserve as a calm one does
         {"mosaic-0001-bottom50-2000-q75.jpg",
          {{78, 125}, {959, 92}, {994, 1148}, {112, 1178}},
@@ -6661,6 +6662,58 @@ TEST(Detection, AWideShadeIsNotPartOfThePrintInAJpeg) {
             }
         }
     }
+}
+
+// U156: the same scan at 300 dpi. A thin dark line lies along the paper; where it is faint, a profile goes on
+// to the shade 4 to 8 px further out, and a few of these moved whole sides out to 1 mm.
+TEST(Detection, AFaintDarkLineAlongThePaperKeepsTheSideAtThePaper) {
+    const std::array<std::array<Vec2, 4>, 4> papers{{
+        {Vec2{105.9, 153.8}, Vec2{1150.2, 115.0}, Vec2{1193.4, 1383.3}, Vec2{147.5, 1422.5}},
+        {Vec2{1296.5, 95.8}, Vec2{2343.8, 65.0}, Vec2{2373.8, 1334.3}, Vec2{1329.6, 1365.2}},
+        {Vec2{163.8, 1583.2}, Vec2{1208.8, 1546.1}, Vec2{1249.8, 2814.4}, Vec2{202.9, 2852.7}},
+        {Vec2{1323.3, 1542.5}, Vec2{2367.0, 1508.6}, Vec2{2400.7, 2777.0}, Vec2{1358.3, 2810.7}},
+    }};
+    const auto r = printsOfSample("mosaic-0001-300dpi.jpg");
+    ASSERT_EQ(r.items.size(), 4u);
+    for (const auto& paper : papers) {
+        const auto it = std::min_element(r.items.begin(), r.items.end(), [&](const auto& x, const auto& y) {
+            return norm(x.outer.quad.p[0] - paper[0]) < norm(y.outer.quad.p[0] - paper[0]);
+        });
+        ASSERT_EQ(it->outer.kind, ShapeKind::quad);
+        for (size_t s = 0; s < 4; ++s) {
+            const Line side{paper[s], normalized(paper[(s + 1) % 4] - paper[s])};
+            for (const Vec2& corner : {it->outer.quad.p[s], it->outer.quad.p[(s + 1) % 4]}) {
+                const double out = -signedDistance(side, corner) / 300 * 25.4; // mm
+                EXPECT_GT(out, -0.1) << "print at " << paper[0].x << "," << paper[0].y << " side " << s;
+                EXPECT_LT(out, 0.75) << "print at " << paper[0].x << "," << paper[0].y << " side " << s;
+            }
+        }
+    }
+}
+
+// U156: the rule by itself, on profiles of 60 samples; the paper lies from sample 31 on.
+TEST(Detection, ThePaperEndsAtTheDarkLineBeforeTheShade) {
+    using fk::detail::ProfileSample;
+    const auto end = [](const std::function<double(int)>& lightness, double edge) {
+        std::vector<ProfileSample> s;
+        for (int i = 0; i < 60; ++i) {
+            const auto v = static_cast<float>(lightness(i));
+            s.push_back({{v, v, v}, static_cast<float>(i), false});
+        }
+        return fk::detail::endAtTheDarkLine(s.data(), 60, edge, 30.0, 4.0, 300 / 25.4, {0.86, 0.86, 0.86});
+    };
+    // a shade that rises from the line to the lid: the paper ends at the line
+    const auto shade = [](int i) { return i > 30 ? 0.86 : i > 28 ? 0.82 : 0.82 + 0.008 * (28 - i); };
+    EXPECT_NEAR(end(shade, 22.0), 30.5, 1.0);
+    // a pencil line on the paper, which goes on behind it
+    const auto pencil = [](int i) { return i > 30 || (i > 20 && i < 28) ? 0.86 : i >= 28 ? 0.82 : 0.95; };
+    EXPECT_DOUBLE_EQ(end(pencil, 20.0), 20.0);
+    // no line, or a lid darker than the paper
+    EXPECT_DOUBLE_EQ(end([](int i) { return i > 22 ? 0.86 : 0.95; }, 22.0), 22.0);
+    EXPECT_DOUBLE_EQ(end([&](int i) { return i < 20 ? 0.3 : shade(i); }, 22.0), 22.0);
+    // paper that darkens slowly toward its edge ends beside the darkest place, not where it begins to darken
+    const auto rolled = [&](int i) { return i > 30 && i < 37 ? 0.86 - 0.005 * (37 - i) : shade(i); };
+    EXPECT_NEAR(end(rolled, 22.0), 30.0, 1.5);
 }
 
 // U154: white cards on an off-white lid. One of four was found, at 0.80, with a notice that three may be

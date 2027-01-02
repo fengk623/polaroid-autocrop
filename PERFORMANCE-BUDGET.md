@@ -3542,5 +3542,25 @@ Everyday files of §3.87 (without and with a tag, 2686 prints in all nine sets):
 
 Left: whole scans saved at 200 to 400 dpi have sides 0.6 to 1.2 mm out (28 of 240 prints more than 1 mm); the line itself lies close to the paper there, and the shade and the containment move it out. One cut at 0.80 still has its lower side 2.2 mm out.
 
+### 3.89 The dark line along the paper: sides at 200 to 400 dpi (#145, U156), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-02, perspective option off where nothing else is said. Before = U155 (§3.88), with the same scans and measured corners; everyday files as in §3.87.
+
+| | U155 | This commit |
+|---|---|---|
+| 60 JPEG copies of the two mosaic scans, 240 prints: a side more than 1 mm out / more than 0.6 mm | 28 / 119 | 0 / 54 |
+| The same, perspective option on | 27 / 118 | 0 / 54 |
+| Everyday files without a tag, sets 1 and 2: right / sure and wrong, of 1392 | 1279 / 13 | 1286 / 10 |
+| The scans with a right tag, of 348 | 323 / 2 | 328 / 2 |
+| The set from four public prints, of 260 | 227 / 6 | 229 / 6 |
+| 6848 sides of sets 1, 2 and the tagged scans: more than 1 % of the width out | 626 | 513 |
+| The same: more than 0.5 % of the width inside the paper | 39 | 39 |
+
+218 full-size scans and crops: six became 1.00 instead of 0.80, none worse; 82 with the option on: four likewise; 544 older files: none differs clearly.
+
+- **Cause.** The fitted line lies within 0.1 to 0.3 mm of the paper, but the side is moved out until every point is inside. A thin dark line lies along the paper on a lighter lid, and most profiles end there. Where it is faint, a profile goes on to the shade 4 to 8 px further out, and 5 % of the points are enough to move the side. On some sides most of the points are such, and the line itself lies in the shade.
+- **Change.** `endAtTheDarkLine` asks each point for a dark line just inside it, with a lower threshold than the first search, since the other points say where it has to be. A pencil line on the paper is none: behind it the paper keeps its lightness. The paper's end is taken beside the line, not where the paper begins to darken toward it: a first version without that limit, and without the condition that the points lie close together, moved four sides into the paper.
+
+Left: 54 prints of 240 with a side 0.6 to 1 mm out, mostly at 200 dpi, on sides that the light comes from, which have no dark line. One print in a tagged file is unsure now (0.55 instead of 1.00, box 2 px larger, beside two unsure ones).
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

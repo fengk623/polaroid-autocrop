@@ -2166,9 +2166,11 @@ double elapsed(std::chrono::steady_clock::time_point t0) {
 /// measured once more, with profiles from 2 mm inside the innermost of those steps to 3.5 mm outside it,
 /// which is past any shade. What they see is taken over when it is the better measurement: most profiles see
 /// an edge, and their points lie closer together.
-Status lookAgainInsideTheShade(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
-                               double safetyPx, std::vector<detail::RefineStats>& stats,
-                               const std::vector<std::array<bool, 4>>& locked, const CancelToken& cancel) {
+static Status lookAgainInsideTheShade(ImageSource& src, std::vector<DetectedItem>& items, double dpi,
+                                      int proxyScale, double safetyPx,
+                                      std::vector<detail::RefineStats>& stats,
+                                      const std::vector<std::array<bool, 4>>& locked,
+                                      const CancelToken& cancel) {
     const double pxPerMm = dpi / 25.4;
     if (4 * proxyScale + 16 > 1.5 * pxPerMm) return {}; // the first look reached past the shade
     const auto sidesOf = [](const Quad& q) {

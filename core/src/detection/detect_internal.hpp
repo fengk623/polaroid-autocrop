@@ -344,6 +344,13 @@ void samplesOfSpan(const ProfileSpan& span, const uint16_t* numbers, const Image
 /// paper ends at that position. Returns `edge` when nothing says so.
 double endOfThePapersHue(const ProfileSample* s, int n, double edge, const std::array<double, 3>& paper);
 
+/// U156: between the paper and a lid lighter than it lies a thin dark line, where the paper's edge casts its
+/// shade. The end of the paper at the darkest sample within `reach` of position `near` on a profile across a
+/// side, where that one is darker than the paper inside it and the samples from there out to `edge`, the end
+/// found so far, rise like a shade; otherwise, and where the paper goes on behind a dark line, `edge`.
+double endAtTheDarkLine(const ProfileSample* s, int n, double edge, double near, double reach, double pxPerMm,
+                        const std::array<double, 3>& paper);
+
 /// The line through two of up to 40 of the points `near` (every k-th of them, at least 0.3 `len` apart and
 /// within 26° of `side`) that has the most points within 1.5 px; of lines with as many, the first; `side`
 /// where there is none. For the sides of a card's outline in a photo (U089: the count of a line ends as soon

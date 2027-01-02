@@ -158,6 +158,12 @@ outward until every accepted crossing is inside — **containment by constructio
 innermost fifth, which stands for the paper, and at most 3 mm inside the start), where most of the side agrees on the line (U154); isolated single-line outliers beyond 4σ + 2 px, and outliers
 beyond that gate inside the corner zones (the corner is contained by the two side lines; profiles there cross
 the neighbour side's shadow or the rounded corner). Corners = intersections.
+**The dark line along the paper (U156)**: a thin dark line lies between the paper and a lid lighter than it. Where it is faint a profile
+misses it and goes on to the shade, 0.3 to 0.8 mm further out. Each point is asked for a dark line just inside it (`endAtTheDarkLine`:
+darker than the paper inside it by 1.5 and by 3 σ of that paper; the samples behind it rise like a shade instead of keeping the paper's
+lightness, which a pencil line on the paper does; the end is half way down into the line and at most max(1 px, 0.08 mm) inside it).
+Where at least 60 % of the points then agree on a line further in, and more than before (or 80 %), that is the side's line. Points
+still 0.15 mm (at least 2 px) outside it are asked again near the line, if σ is at most max(1.5 px, 0.09 mm). Then the containment.
 **A second look inside a wide shade (U155)**: a shade up to 3 mm wide counts as a part of the print in the pass, and the profiles of
 that side begin so far out that their inner end hardly reaches the paper. Where a tenth of a side's profiles find their edge more than
 1 mm inside the side the pass saw, and the points spread by more than 0.15 mm (σ) or moved the line out by more than 0.3 mm, the side is

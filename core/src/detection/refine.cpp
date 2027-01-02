@@ -13,6 +13,7 @@
 #include <functional>
 #include <mutex>
 #include <numbers>
+#include <numeric>
 
 namespace fk::detail {
 
@@ -503,6 +504,55 @@ std::atomic<uint64_t> g_outerLines{0}, g_outerLinesAgain{0};
 
 } // namespace
 
+double endAtTheDarkLine(const Sample* s, int n, double edge, double near, double reach, double pxPerMm,
+                        const std::array<double, 3>& paper) {
+    if (std::isnan(edge) || n < 12) return edge;
+    const double scale = std::sqrt(3.0) * 100.0; // as the edge search counts luminance
+    const double ofPaper = (paper[0] + paper[1] + paper[2]) / 3.0;
+    const auto light = [&](int i) { // lighter than the paper, over three samples
+        double sum = 0;
+        int count = 0;
+        for (int j = std::max(0, i - 1); j <= std::min(n - 1, i + 1); ++j)
+            if (!s[j].outside) sum += (s[j].v[0] + s[j].v[1] + s[j].v[2]) / 3.0, ++count;
+        return count ? (sum / count - ofPaper) * scale : 0.0;
+    };
+    // only a lid lighter than the paper shows a dark line between them
+    std::vector<double> lid;
+    for (int i = 0; i < n && static_cast<int>(lid.size()) < paperSamples(n); ++i)
+        if (!s[i].outside) lid.push_back(light(i));
+    if (lid.size() < 3 || cv::median(lid) < 3.0) return edge;
+    int darkest = -1;
+    for (int i = 1; i + 1 < n; ++i)
+        if (s[i].tau > edge && std::abs(s[i].tau - near) <= reach &&
+            (darkest < 0 || light(i) < light(darkest)))
+            darkest = i;
+    if (darkest < 0) return edge;
+    std::vector<double> inside;
+    for (int i = darkest + 4; i < n; ++i)
+        inside.push_back(light(i));
+    if (inside.size() < 6) return edge;
+    const double level = cv::median(inside), depth = level - light(darkest);
+    if (depth < std::max(1.5, 3.0 * cv::madSigma(inside, level))) return edge;
+    // paper beyond a dark line keeps the paper's lightness; a shade only passes it on its way to the lid's
+    std::vector<double> asPaper;
+    for (int i = darkest - 1; i >= 0 && s[i].tau > edge; --i)
+        if (std::abs(light(i) - level) < 0.3 * depth) asPaper.push_back(light(i));
+    if (asPaper.size() > 3) {
+        const auto half = static_cast<std::ptrdiff_t>(asPaper.size() / 2);
+        const double nearer = std::accumulate(asPaper.begin(), asPaper.begin() + half, 0.0) / half;
+        const double further = std::accumulate(asPaper.end() - half, asPaper.end(), 0.0) / half;
+        if (further - nearer < 0.15 * depth) return edge;
+    }
+    // The paper ends half way down into the line; where it darkens slowly toward its edge, just beside it.
+    const double atMost = s[darkest].tau + std::max(1.0, 0.08 * pxPerMm), half = level - 0.5 * depth;
+    for (int i = darkest; i + 1 < n; ++i)
+        if (light(i + 1) > half) {
+            const double f = (half - light(i)) / std::max(1e-9, light(i + 1) - light(i));
+            return std::min(atMost, s[i].tau + std::clamp(f, 0.0, 1.0) * (s[i + 1].tau - s[i].tau));
+        }
+    return edge;
+}
+
 double endOfThePapersHue(const Sample* s, int n, double edge, const std::array<double, 3>& paper) {
     if (std::isnan(edge)) return edge;
     const auto hue = [](double r, double g, double b) {
@@ -799,6 +849,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             std::vector<double> alongs;
             std::vector<bool> toBorder;      // the profile saw paper up to the scan border
             std::vector<const OuterHit*> of; // whose point it is
+            std::vector<std::array<double, 3>> paperOf;
             std::vector<const ProfileLine*> lineOf;
             const auto inFit = [&](double along) {
                 return along * len > cornerZone && along * len < len - cornerZone;
@@ -816,6 +867,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 alongs.push_back(l.along);
                 toBorder.push_back(h.atBorder);
                 of.push_back(&h);
+                paperOf.push_back(h.paper);
                 lineOf.push_back(&l);
                 if (inFit(l.along) && !h.atBorder) fitPts.push_back(p);
             }
@@ -860,6 +912,54 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 if (!fit) break;
                 L = *fit;
                 if (dot(L.d, startLine.d) < 0) L.d = L.d * -1.0;
+            }
+            // U156: a thin dark line lies between the paper and a lighter lid, and most profiles end there.
+            // Where it is faint, a profile goes on to the shade behind it, 0.3 to 0.8 mm further out. Each
+            // point is asked for a dark line just inside it: first all of them, for a side that most of them
+            // saw too far out; then those outside the line that the others agree on.
+            const auto toTheDarkLine = [&](size_t k, double in, double reach) {
+                const ProfileLine& l = *lineOf[k];
+                const double tau = dot(pts[k] - l.base, l.n);
+                return l.base + l.n * endAtTheDarkLine(samplesOf(l), 2 * l.half + 1 + l.extraIn, tau,
+                                                       tau + in, reach, pxPerMm, paperOf[k]);
+            };
+            {
+                const double reach = std::max(3.0, 0.5 * pxPerMm), on = std::max(1.5, 0.1 * pxPerMm);
+                std::vector<Vec2> moved = pts, fitMoved;
+                for (size_t k = 0; k < pts.size(); ++k) {
+                    if (toBorder[k]) continue;
+                    moved[k] = toTheDarkLine(k, reach, reach);
+                    if (inFit(alongs[k])) fitMoved.push_back(moved[k]);
+                }
+                const auto agree = [&](const Line& l, const std::vector<Vec2>& v) {
+                    return static_cast<double>(std::count_if(v.begin(), v.end(), [&](const Vec2& p) {
+                        return std::abs(signedDistance(l, p)) <= on;
+                    }));
+                };
+                if (auto inner = cv::fitLineRobust(fitMoved)) {
+                    if (dot(inner->d, L.d) < 0) inner->d = inner->d * -1.0;
+                    const double now = agree(*inner, fitMoved), all = static_cast<double>(fitMoved.size());
+                    const double in =
+                        signedDistance(L, inner->p + inner->d * dot(middle - inner->p, inner->d));
+                    if (in > on && now >= 0.6 * all && (now > agree(L, fitPts) || now >= 0.8 * all)) {
+                        L = *inner;
+                        pts = moved;
+                        fitPts = fitMoved;
+                    }
+                }
+            }
+            {
+                std::vector<double> off;
+                for (const Vec2& p : fitPts)
+                    off.push_back(signedDistance(L, p));
+                const double wide = cv::madSigma(off, cv::median(off));
+                // (points that lie far apart say nothing about where the line is)
+                if (wide <= std::max(1.5, 0.09 * pxPerMm))
+                    for (size_t k = 0; k < pts.size(); ++k) {
+                        const double out = -signedDistance(L, pts[k]);
+                        if (!toBorder[k] && out >= std::max(2.0, 0.15 * pxPerMm))
+                            pts[k] = toTheDarkLine(k, out, 3.0 * wide + 1.5);
+                    }
             }
             // residual spread
             std::vector<double> res;
