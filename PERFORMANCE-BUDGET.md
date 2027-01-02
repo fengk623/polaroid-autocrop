@@ -3498,5 +3498,29 @@ Machine as in §3.7, measured on 2027-01-01, perspective option off. Before = U1
 
 Tried and left out, as they cost right prints: one search for cards at any angle for all three limits (1085 to 1083 right of 1134, a quarter faster); the same only where every print has a card (1083, less than a tenth faster); no third reading where the second did not help (no loss in 830 light files and photos, but 14 of 504 prints on a dark ground at JPEG quality 75).
 
+### 3.87 A census of everyday files: sides in the ground, lost prints, shade (#145, U154), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-02, perspective option off. Before = U153 (§3.86). Two sets of 288 files with 696 prints each, made from 19 real Polaroid 600 and from Instax Square and Mini cards that hold their pictures: one to four prints on a white, off-white, dark or grey lid (turned up to 1.5 degrees; 1000, 1600, 2900 px) and on six tables (up to 10 degrees, a small keystone; 1400, 2900 px), JPEG quality 75 to 94. The second set was drawn after the rules were written. Right: the type and all four corners within 3 % of the print's width. Sure: 0.80 or more.
+
+| | U153 | This commit |
+|---|---|---|
+| Set 1, no tag: right / sure and wrong / lost, of 696 | 595 / 18 / 34 | 645 / 7 / 14 |
+| Set 2, no tag | 595 / 29 / 21 | 632 / 6 / 11 |
+| The 144 scans of set 1 with a right tag, of 348 | 257 / 8 / 14 | 323 / 2 / 1 |
+| A third set from four public prints, no tag, of 260 | 190 / 10 / 30 | 227 / 6 / 7 |
+| Its 48 scans with a right tag, of 156 | 71 / 10 / 18 | 125 / 7 / 5 |
+| Set 2, four files at once | 124 s | 119 s |
+| The 144 tagged scans | 32 s | 49 s |
+
+Older sets: all 372 prints of 48 photos of cards on tables are right; 530 prints of 129 older table photos: sure and wrong 14 to 4, right 113 to 110 (three in two photos taken at an angle); of 934 other photos, scans and crops 5 changed clearly: two have the right type at 0.80 now, two have a new unsure box (0.6) on a print that the photo cuts.
+
+- **A side in the ground.** A print's first rectangle was the smallest one around everything the mask joined to it. A patch of the table's grain 5 % of the side long put the whole side out to its far end, 3 to 12 % of the width, and the fit of the edges looks 20 px far: the side stayed there, at up to 1.00. `rectWithoutBumps` leaves out what sticks out of a side that is straight otherwise (at most a quarter of its length, and not both corners: those are the card's own). A side of which less than 60 % is straight stays as it is.
+- **Lost prints.** The search for cards at any angle sees pale prints on a pale lid by their pictures and the shade. It was not asked when a print was found and others were reported as missing, when one unsure print filled the file, and never at a trusted resolution. There a card must have its film type's size within 6 %. Tagged scans that ask it take longer; scans with clear prints do not ask.
+- **Shade.** A rise to the lid over half a millimetre or more is shade, but never less than 6 px: 1.5 mm at 100 dpi. Now 3 px.
+- **A type from the outline alone** is not sure where another film type has the same shape and no print of the file shows its picture at that resolution.
+
+Tried and left out: an edge search that ends inside the card's frame in small scans (22 to 13 unsure and wrong in the tagged scans, but sure and wrong 2 to 7, and 7 to 19 in set 1).
+
+Left: prints on pale cloth at an angle need the perspective correction (the notice says so); a black card on a dark lid; 1 to 2 mm of shade around some prints in scans of 1000 px.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

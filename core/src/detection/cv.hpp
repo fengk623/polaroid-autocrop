@@ -125,6 +125,11 @@ struct RotRect {
     double area() const { return w * h; }
 };
 RotRect minAreaRect(const std::vector<Vec2>& hull);
+/// U154: the smallest rectangle around an area's `boundary`, without what sticks out of a side that is
+/// straight otherwise: a patch of the ground beside a print (the table's grain, a shade, a crumb) that the
+/// mask joined to it. One such patch a tenth of the side long puts the whole side out to its far end.
+/// Without such a patch: the smallest rectangle.
+RotRect rectWithoutBumps(const std::vector<Vec2>& boundary);
 
 /// Robust total-least-squares line (Tukey IRLS). Needs ≥ 2 points.
 std::optional<Line> fitLineRobust(const std::vector<Vec2>& pts, std::vector<double>* weightsOut = nullptr);

@@ -476,7 +476,15 @@ void dropThingsWithoutAPicture(std::vector<DetectedItem>& items, const std::vect
 /// is seen at an angle (that needs the perspective correction); a thing of no print's size
 /// (`size_implausible`) counts as such a part; and a print whose type is in doubt takes the type of a card
 /// with the same outline that is sure of it. False: `items` is unchanged.
-bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards);
+/// U154: an unsure print that is the whole file gives way to two such cards or more in it, and with `leftOut`
+/// (the search saw things that it took for no print) the cards that lie free are added.
+bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards,
+                            bool leftOut = false);
+
+/// U154: of several prints at a measured resolution, one whose picture was only placed and whose shape
+/// another film type has as well is not sure of its type, unless a print of the file shows its picture at the
+/// same resolution: three Polaroid 600 were Instax Squares at 0.90.
+void doubtTypesWithoutAPicture(std::vector<DetectedItem>& items);
 
 /// #183: the box around a picture seen without its frame (`frame_not_visible`) is that picture and the widest
 /// frame there is, which may lie outside the scan: a side with an end outside becomes the scan's border.

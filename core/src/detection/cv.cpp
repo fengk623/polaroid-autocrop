@@ -924,6 +924,72 @@ RotRect minAreaRect(const std::vector<Vec2>& hull) {
     return best;
 }
 
+RotRect rectWithoutBumps(const std::vector<Vec2>& boundary) {
+    constexpr int kParts = 48;          // the parts of a side
+    constexpr double kNear = 0.008;     // of the shorter side: no more than a mask's own raggedness
+    constexpr double kMostOut = 0.25;   // of the parts: a longer piece is no bump
+    constexpr double kLeastNear = 0.6;  // of the parts: the side is straight
+    constexpr double kMostTurned = 0.1; // the side to its rectangle
+    RotRect rect = minAreaRect(convexHull(boundary));
+    std::vector<Vec2> kept;
+    for (int round = 0; round < 3; ++round) {
+        const std::vector<Vec2>& pts = round == 0 ? boundary : kept;
+        const double tol = std::max(2.0, kNear * std::min(rect.w, rect.h));
+        if (std::min(rect.w, rect.h) < 2 * kParts) break; // too small to tell
+        const Quad q = rect.quad();
+        std::vector<char> out(pts.size(), 0);
+        bool any = false;
+        for (size_t s = 0; s < 4; ++s) {
+            const Vec2 a = q.p[s], b = q.p[(s + 1) % 4];
+            const double len = norm(b - a);
+            const Vec2 d = normalized(b - a), in = perp(d);
+            const auto partOf = [&](const Vec2& p) {
+                return std::clamp(static_cast<int>(dot(p - a, d) / len * kParts), 0, kParts - 1);
+            };
+            std::array<double, kParts> first; // how far inside the side the area begins
+            first.fill(std::numeric_limits<double>::max());
+            for (const Vec2& p : pts)
+                first[static_cast<size_t>(partOf(p))] =
+                    std::min(first[static_cast<size_t>(partOf(p))], dot(p - a, in));
+            std::vector<Vec2> middle; // without the ends, where the neighbouring sides begin
+            for (int k = 2; k < kParts - 2; ++k)
+                if (first[static_cast<size_t>(k)] < len)
+                    middle.push_back({k + 0.5, first[static_cast<size_t>(k)]});
+            if (middle.size() < kParts / 2) continue;
+            const auto line = fitLineRobust(middle);
+            if (!line || std::abs(line->d.x) < 1e-6) continue;
+            const double slope = line->d.y / line->d.x;
+            if (std::abs(slope) * kParts > kMostTurned * len) continue;
+            const auto at = [&](double k) { return line->p.y + (k - line->p.x) * slope; };
+            int near = 0, outside = 0;
+            std::array<bool, 2> atEnd{}; // both corners out: they are the thing's own, its margin has gaps
+            for (int k = 0; k < kParts; ++k) {
+                const double off = first[static_cast<size_t>(k)] - at(k + 0.5);
+                near += std::abs(off) <= tol;
+                if (off >= -tol) continue;
+                ++outside;
+                if (k < 3) atEnd[0] = true;
+                if (k >= kParts - 3) atEnd[1] = true;
+            }
+            if (outside == 0 || outside > kMostOut * kParts || near < kLeastNear * kParts ||
+                (atEnd[0] && atEnd[1]))
+                continue;
+            for (size_t i = 0; i < pts.size(); ++i)
+                if (dot(pts[i] - a, in) < at(dot(pts[i] - a, d) / len * kParts) - tol) {
+                    out[i] = 1;
+                    any = true;
+                }
+        }
+        if (!any) break;
+        std::vector<Vec2> left;
+        for (size_t i = 0; i < pts.size(); ++i)
+            if (!out[i]) left.push_back(pts[i]);
+        kept = std::move(left);
+        rect = minAreaRect(convexHull(kept));
+    }
+    return rect;
+}
+
 size_t countNearLine(const std::vector<Vec2>& pts, const Line& l, double dist, size_t toBeat) {
     size_t on = 0;
     for (size_t q = 0; q < pts.size() && on + (pts.size() - q) > toBeat; ++q)

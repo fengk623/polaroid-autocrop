@@ -4308,6 +4308,7 @@ void doubtTypesOneSpeaksAgainst(DetectionResult& r, const ImageInfo& info) {
     };
     const auto first = std::find_if(r.items.begin(), r.items.end(), hasType);
     if (!measured || r.items.size() < 2 || first == r.items.end()) return;
+    detail::doubtTypesWithoutAPicture(r.items);
     const std::string own = first->filmTypeId;
     if (std::any_of(r.items.begin(), r.items.end(),
                     [&](const DetectedItem& it) { return hasType(it) && it.filmTypeId != own; }))
@@ -4504,6 +4505,26 @@ void tellOfPrintsAtAnAngle(DetectionResult& r, const std::vector<DetectedItem>& 
 bool onlyAHint(const DetectedItem& it) {
     return it.confidence < 0.5;
 }
+/// U154: whether a card is as large as its film type at the file's resolution (6 %: a tag may be that far
+/// off).
+bool ofItsSize(const DetectedItem& it, double dpi) {
+    const FilmType* t = findFilmType(it.filmTypeId);
+    if (!t || dpi <= 0) return false;
+    const auto px = sidesOfOutline(it);
+    return std::abs(px[0] * 25.4 / dpi / std::min(t->widthMm, t->heightMm) - 1.0) <= 0.06 &&
+           std::abs(px[1] * 25.4 / dpi / std::max(t->widthMm, t->heightMm) - 1.0) <= 0.06;
+}
+/// U154: the prints that came to the `had` ones of before are no longer missed.
+void foundAfterAll(DetectionResult& r, size_t had) {
+    const auto at = std::find_if(r.warnings.begin(), r.warnings.end(),
+                                 [](const std::string& w) { return w.rfind("possible_missed: ", 0) == 0; });
+    if (at == r.warnings.end() || r.items.size() <= had) return;
+    const int left = std::atoi(at->c_str() + 17) - static_cast<int>(r.items.size() - had);
+    if (left > 0)
+        *at = "possible_missed: " + std::to_string(left);
+    else
+        r.warnings.erase(at);
+}
 /// U136 (#144): a photo that shows a print clearly at an angle was not made on a scanner's glass. What the
 /// search for upright cards makes of such prints, or of prints that run out of the photo, is no hint of a
 /// print but a wrong box: over several of them, across one, or around the part of a cut one. It is marked
@@ -4565,7 +4586,23 @@ void dropAPhotoTakenForAPrint(DetectionResult& r, const Proxy& proxy, const Dete
 } // namespace
 
 namespace detail {
-bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards) {
+void doubtTypesWithoutAPicture(std::vector<DetectedItem>& items) {
+    const auto shows = [](const DetectedItem& o) {
+        return !gives(o, "inner_prior_fallback") && !gives(o, "inner_circle_prior") &&
+               !gives(o, "inner_asymmetric") && !gives(o, "film_type_uncertain") && wholeCard(o);
+    };
+    for (DetectedItem& it : items) {
+        if (it.confidence < 0.8 || !gives(it, "inner_prior_fallback") || !anotherTypeOfItsShape(it) ||
+            std::any_of(items.begin(), items.end(), [&](const DetectedItem& o) {
+                return shows(o) && std::abs(printScale(o) / printScale(it) - 1.0) <= 0.03;
+            }))
+            continue;
+        it.confidence = 0.7;
+        if (!gives(it, "film_type_uncertain")) it.reasons.emplace_back("film_type_uncertain");
+    }
+}
+bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<DetectedItem>& cards,
+                            bool leftOut) {
     // (not one at an angle: that correction was not asked for, and without that card's box its place would be
     // empty: a whole print split by guess, whose halves are the only hint of it)
     // U129: beside sure prints a card has their resolution: its size is that of its own type or of one of
@@ -4636,9 +4673,16 @@ bool replacePartsOfPictures(std::vector<DetectedItem>& items, const std::vector<
         }
     }
     const size_t before = items.size();
+    // U154: several pale prints on a pale lid, read as one print that fills the file
+    std::erase_if(items, [&](const DetectedItem& it) {
+        std::vector<DetectedItem> in;
+        for (const DetectedItem* c : whole)
+            in.push_back(*c);
+        return it.confidence < 0.8 && gives(it, "print_fills_scan") && holdsSeveralPrints(it, in, 0.6);
+    });
     // (a photo taken at an angle needs the perspective correction, also for a print that looks straight in
     // it)
-    const bool unclear = (items.empty() || std::any_of(items.begin(), items.end(), onlyAHint)) &&
+    const bool unclear = (items.empty() || leftOut || std::any_of(items.begin(), items.end(), onlyAHint)) &&
                          std::none_of(cards.begin(), cards.end(), [](const auto& c) {
                              return c.confidence >= 0.5 && gives(c, "perspective");
                          });
@@ -4804,19 +4848,44 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             }
             takeMissingMargins(*r, again, src.info());
             doubtTypesOneSpeaksAgainst(*r, src.info());
-            if (!dpiTagTrusted(src.info()) &&
-                (r->items.empty() || isAPhotoTakenForAPrint(*r, seen) ||
-                 std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
-                     return onlyAHint(it) || mayBePartOfAPicture(it) ||
-                            (it.confidence < 0.8 && mayBeAWholePicture(it)) || typeInDoubt(it) ||
-                            pictureOffItsPlace(it) || offTheOthersSize(it, r->items);
-                 }))) {
+            // U154: at a trusted resolution, too, where a thing is no more than a hint, or something was left
+            // out: pale prints on a pale lid have no paper that the search for rectangles sees
+            const bool tagged = dpiTagTrusted(src.info());
+            const bool leftOut = leavesThingsOut(*r);
+            if (r->items.empty() || leftOut || isAPhotoTakenForAPrint(*r, seen) ||
+                std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
+                    return onlyAHint(it) || mayBePartOfAPicture(it) ||
+                           (it.confidence < 0.8 && gives(it, "print_fills_scan")) ||
+                           (!tagged && ((it.confidence < 0.8 && mayBeAWholePicture(it)) || typeInDoubt(it) ||
+                                        pictureOffItsPlace(it) || offTheOthersSize(it, r->items)));
+                })) {
                 auto cards = atAnyAngle(seen, ground);
                 if (!cards) return cards.error();
                 onlyCompletePictures(*cards, src.info());
                 doubtWrongShapes(*cards); // (a page of text, #166)
                 dropASmallCardAlone(*cards, r->items, src.info());
-                if (detail::replacePartsOfPictures(r->items, *cards)) {
+                if (tagged)
+                    std::erase_if(*cards, [&](const DetectedItem& c) { return !ofItsSize(c, r->dpiUsed); });
+                const size_t had = r->items.size();
+                std::vector<DetectedItem> split; // prints that touch need a look, whoever parted them
+                if (tagged)
+                    std::copy_if(r->items.begin(), r->items.end(), std::back_inserter(split),
+                                 [](const DetectedItem& it) { return gives(it, "touching_split"); });
+                const bool taken = detail::replacePartsOfPictures(r->items, *cards, leftOut);
+                if (taken && leftOut) foundAfterAll(*r, had);
+                if (taken && tagged) {
+                    for (DetectedItem& it : r->items) {
+                        if (std::none_of(split.begin(), split.end(), [&](const DetectedItem& o) {
+                                return contains(o.outer, centroid(it.outer)) ||
+                                       contains(it.outer, centroid(o.outer));
+                            }))
+                            continue;
+                        it.confidence = std::min(it.confidence, 0.55);
+                        if (!gives(it, "touching_split")) it.reasons.emplace_back("touching_split");
+                    }
+                    orderReading(r->items);
+                    countAgain(*r, params);
+                } else if (taken) {
                     const SizeI scan{src.info().width, src.info().height};
                     const std::vector<size_t> settled = typesOfOneScale(r->items, scan);
                     const std::vector<DetectedItem> ofOneScale = r->items;
@@ -4829,8 +4898,8 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
                     orderReading(r->items);
                     countAgain(*r, params);
                 }
-                markHintsInAPhotoAtAnAngle(r->items, *cards, src.info());
-                tellOfPrintsAtAnAngle(*r, *cards, isAPhotoTakenForAPrint(*r, seen));
+                if (!tagged) markHintsInAPhotoAtAnAngle(r->items, *cards, src.info());
+                if (!tagged) tellOfPrintsAtAnAngle(*r, *cards, isAPhotoTakenForAPrint(*r, seen));
             }
             detail::keepHintsInsideTheScan(r->items, {src.info().width, src.info().height});
         }
@@ -5683,7 +5752,12 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         std::vector<std::optional<cv::RotRect>> rectOfComp(comps.size());
         const auto compRect = [&](const cv::Component& comp) -> const cv::RotRect& {
             auto& slot = rectOfComp[static_cast<size_t>(&comp - comps.data())];
-            if (!slot) slot = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
+            if (!slot) {
+                // (of a thing that fills its rectangle, as a print does)
+                slot = cv::rectWithoutBumps(comp.boundaryCorners);
+                if (comp.area < 0.93 * slot->area())
+                    slot = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
+            }
             return *slot;
         };
         // #130: in a scan that is one card's size, a component that is itself nearly the whole scan is the

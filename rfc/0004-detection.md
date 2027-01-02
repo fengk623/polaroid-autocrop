@@ -26,7 +26,9 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
    scratches are thin). Weak components that touch a strong component are kept (a dark frame next to a
    visible picture); then close and fill holes.
 5. Connected components (8-connected); keep area ≥ 60 % of the smallest image area at the scan's DPI.
-6. Per component: convex hull → minimum-area rectangle (rotating calipers).
+6. Per component: convex hull → minimum-area rectangle (rotating calipers), without what sticks out of a side that is straight
+   otherwise (U154, `rectWithoutBumps`): at most a quarter of its length, further out than 0.8 % of the shorter side (at least
+   2 px), not both of its corners, and only of a component that fills 93 % of the rectangle.
 7. Card test: a component is one card when its size matches a film type within
    min(type tolerance, 2.5 mm) + 1 % of the long side (DPI known; 4 mm + 3 % when the DPI is estimated).
    The outline may include ≈ 1 mm of scanner shadow; stage B removes it.
@@ -119,7 +121,7 @@ fifth, backing = median of the outer fifth. Walking from the paper end outward, 
 (each persisting, on 3-px smoothed values):
 - *toward the backing*: the colour projected on the paper→backing direction passes half way. On a backing
   lighter than the paper, where the print casts a soft shade rising to the lid, a quarter of the way — but only
-  on such a ramp (quarter → three quarters wider than max(6 px, 0.2 mm)); on a sharp step the quarter point is
+  on such a ramp (quarter → three quarters wider than max(6 px, 0.2 mm), below 305 dpi 0.5 mm, at least 3 px: U154); on a sharp step the quarter point is
   still inside the blurred edge (a generated scan showed a 0.74 px cut), so half way. On a darker backing a
   rolled, darker paper edge ("shoulder") stays paper until half way.
 - *darker than the paper on a lighter backing*: the luminance drops below the paper's by 0.3 of the
@@ -287,6 +289,11 @@ the resolution is measured again from the outlines.
 Since U152 (#201) the prints' sizes come before the place of their pictures there (`typesOfOneScale`): of the types whose layout fits
 a print within 5 mm, those are taken by which prints of at least two sizes have one resolution (2 %), when two thirds of the whole prints agree
 and no other set of types has as many. A card with the corners of an unsure typed box (3 % of its longer side) does not make that box a wrong hint.
+Since U154 it also runs when things were left out (`possible_missed`), and when an unsure print fills the scan: that one gives way to two such cards
+or more in it, and with `possible_missed` the cards that lie free are added. At a trusted resolution it runs for no print at all, a hint, a part of a picture, and these two;
+a card then counts only at its film type's size (6 %), its type stays, one that takes the place of a print split by guess stays at 0.55 with `touching_split`, and no notice about prints at an angle is given.
+A print of 0.8 or more whose picture was only placed and whose shape another film type has is held at 0.70 (`film_type_uncertain`) when several prints were found at a
+measured resolution and none of them shows its picture at the same one (3 %).
 Since U133 (#167) the search also runs for a print up to 0.8 whose picture was not found and whose outline has the shape of another type's
 picture (within 3 %): the picture of an Instax Wide has the shape of a whole Instax Mini. It gives way to a card whose picture lies just there (area
 within 6 %, centre within 2 %). A card around a picture is looked for at the type's margins; for an Instax Wide also with the picture 1 mm

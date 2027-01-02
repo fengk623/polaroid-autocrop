@@ -697,7 +697,9 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
         std::array<Line, 4> outside{}; // the same, moved out until every edge point is inside
         int validTotal = 0, linesTotal = 0;
         std::vector<double> contrasts, residAll;
-        const double rampMin = std::max(6.0, 0.2 * pxPerMm);
+        // (U154: a shade half a millimetre wide is 2 px at 100 dpi, where 6 px took the shade for a blurred
+        // step and the print's side out to the middle of it)
+        const double rampMin = std::max(std::clamp(0.5 * pxPerMm, 3.0, 6.0), 0.2 * pxPerMm);
         // What the profile of each outer line says by itself (U097: kept for the sides below), and the
         // print's paper–background contrast from the profiles that lie wholly inside the scan.
         struct OuterEdge {

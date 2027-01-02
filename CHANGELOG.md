@@ -4,6 +4,11 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
 `docs/release-notes/`.
 
 ## Unreleased
+- Whole pale prints on a white or off-white scanner lid are found more often, also in scans with a correct resolution:
+  several were missed, or only their pictures were marked (#145).
+- A photo of prints on a table: a patch of the table beside a print no longer moves that side of its box outward, and
+  a print is no longer sure of its type when nothing but its outline speaks for it (#145).
+- Small scans: the shade around a print on a white lid is no longer taken for part of the print.
 - Small scans on a light background: an Instax Square beside an Instax Mini is no longer taken for a Polaroid 600, more
   prints are sure, and these files take about half the time (#201).
 - A cropped photo of several prints without the perspective correction: whole prints no longer lose their box when the

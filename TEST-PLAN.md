@@ -209,6 +209,11 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `made-table-4-cards-red-1200`: one outline lay on the shadow at 0.80) and wants every card as a Polaroid 600 within 6 px and the
   resolution that fits them. Made from public prints that show no people.
   `Detection.ACardShapedRectangleThatFitsNoCardKeepsTheResolutionOpen` holds the other side: things of another size than the sure print stay out.
+- Everyday files (U154, #145), made from public prints that show no people, every print with its type and corners within 3 % of its width:
+  `Detection.APatchOfTheTableDoesNotMoveAPrintsSide` (`made-table-3-cards-grey-1400`), `Detection.PrintsThatMayBeMissingAreLookedForAsCards`
+  (`made-lid-4-squares-1000`: one of four was found), `Detection.PalePrintsInATaggedScanAreLookedForAsCards` (`made-lid-2-prints-tagged-1600`: two
+  hints of 0.06), `Detection.AShadeInASmallScanIsNotPartOfThePrint` (`made-lid-3-prints-shade-1000`).
+  `DetectCv.ARectangleWithoutWhatSticksOutOfAStraightSide` and `Detection.CardsThatWereLeftOutAndTypesWithoutAPicture` hold the rules by themselves.
 - Compositing (`test_composite`): an enlarged graded file is averaged, not picked, in the final output and the preview; a
   changed assumed profile or perspective needs a new preview.
 - Self-test `rotation` #203 (a composite view drawn small shows no false pattern) and #204 (the navigator in the views of one print);
