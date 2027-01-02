@@ -6664,6 +6664,40 @@ TEST(Detection, AWideShadeIsNotPartOfThePrintInAJpeg) {
     }
 }
 
+// U157: one print with a white margin on one side. Read with the margin, it is an unsure print that fills the
+// file, and U154 then looked for whole cards at any angle, twice, which took most of the time and found none.
+TEST(Detection, OnePictureThatCoversTheFileAsksForNoOtherPrints) {
+    const detail::GroundWork before = detail::groundWork();
+    const auto r = printsOfSample("polaroid-73-right-margin-1000.jpg");
+    ASSERT_EQ(r.items.size(), 1u);
+    EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600");
+    EXPECT_GE(r.items[0].confidence, 0.8);
+    EXPECT_LE(detail::groundWork().stages - before.stages, 5u); // (7 with the two searches)
+}
+
+// U157: the rule by itself: pictures darker than the paper around them.
+TEST(Detection, OnePictureCoversMostOfThePhoto) {
+    const auto lab = [](std::initializer_list<std::array<int64_t, 4>> pictures, float picture) {
+        detail::LabImage l;
+        l.w = 800;
+        l.h = 1000;
+        for (int64_t y = 0; y < l.h; ++y)
+            for (int64_t x = 0; x < l.w; ++x) {
+                const bool in = std::any_of(pictures.begin(), pictures.end(), [&](const auto& p) {
+                    return x >= p[0] && x < p[2] && y >= p[1] && y < p[3];
+                });
+                l.v.insert(l.v.end(), {in ? picture : x > 760 ? 97.0f : 88.0f, 0.0f, 0.0f});
+            }
+        return l;
+    };
+    EXPECT_TRUE(detail::onePictureCoversMost(lab({{50, 60, 720, 740}}, 40)));
+    EXPECT_TRUE(detail::onePictureCoversMost(lab({{50, 60, 720, 740}}, 80))); // a light one
+    EXPECT_FALSE(detail::onePictureCoversMost(lab({}, 40)));
+    EXPECT_FALSE(detail::onePictureCoversMost(lab({{50, 60, 720, 400}}, 40))); // room for another
+    EXPECT_FALSE(detail::onePictureCoversMost(
+        lab({{40, 40, 360, 360}, {420, 40, 740, 360}, {40, 540, 360, 860}, {420, 540, 740, 860}}, 40)));
+}
+
 // U156: the same scan at 300 dpi. A thin dark line lies along the paper; where it is faint, a profile goes on
 // to the shade 4 to 8 px further out, and a few of these moved whole sides out to 1 mm.
 TEST(Detection, AFaintDarkLineAlongThePaperKeepsTheSideAtThePaper) {

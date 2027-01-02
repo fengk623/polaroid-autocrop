@@ -3562,5 +3562,24 @@ Machine as in §3.7, measured on 2027-01-02, perspective option off where nothin
 
 Left: 54 prints of 240 with a side 0.6 to 1 mm out, mostly at 200 dpi, on sides that the light comes from, which have no dark line. One print in a tagged file is unsure now (0.55 instead of 1.00, box 2 px larger, beside two unsure ones).
 
+### 3.90 One print with a margin: no search for other prints (#145, U157), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-02, perspective option off where nothing else is said. 144 small files: 16 single prints with a white margin of 3 to 10 % on one, three or four sides, 1000 and 2000 px, with and without a right tag. Processor time of the command line tool, three files at once, against the state before U154 (§3.87).
+
+| | U156 | This commit |
+|---|---|---|
+| Median | 1.08 | 1.06 |
+| Files that take more than 1.5 times as long | 30 | 2 |
+| Slowest | 2.9 | 1.6 |
+| All files (249 s before U154) | 319 s | 260 s |
+| Largest growth of one file's peak memory | 88 MB | 62 MB |
+
+The results of the 144 files are those of U156. So are those of 218 full-size scans and crops, of 82 files with the option on, and the counts of the everyday files with a tag and of the sets from four public prints.
+
+- **Cause.** Since U154 an unsure print that fills the file starts a search for whole cards at any angle, since prints that touch can be read as one. One print with a margin is read like that first, mostly once per weak limit, so the search ran twice and found nothing.
+- **Change.** That search starts only when the print's picture is not where its type has it, and not when `onePictureCoversMost` finds one picture over 45 % of the file, on a copy of at most 400 px. Of 143 searches that U154 added in the everyday files, 129 changed the result; where an unsure print filled the file, all of these had its picture out of place.
+- **Tried, worse.** The second condition for every unclear file: one right print on a white lid was lost, because the whole card was taken for a picture.
+
+Left: the files above 1.5 need the search by U154's rule for prints left out or have a picture that is as light as its paper.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

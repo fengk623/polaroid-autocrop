@@ -4937,13 +4937,29 @@ Result<DetectionResult> detectOnce(ImageSource& src, const Proxy& proxy, const D
             // out: pale prints on a pale lid have no paper that the search for rectangles sees
             const bool tagged = dpiTagTrusted(src.info());
             const bool leftOut = leavesThingsOut(*r);
-            if (r->items.empty() || leftOut || isAPhotoTakenForAPrint(*r, seen) ||
-                std::any_of(r->items.begin(), r->items.end(), [&](const DetectedItem& it) {
-                    return onlyAHint(it) || mayBePartOfAPicture(it) ||
-                           (it.confidence < 0.8 && gives(it, "print_fills_scan")) ||
-                           (!tagged && ((it.confidence < 0.8 && mayBeAWholePicture(it)) || typeInDoubt(it) ||
-                                        pictureOffItsPlace(it) || offTheOthersSize(it, r->items)));
-                })) {
+            const auto anyItem = [&](const auto& is) {
+                return std::any_of(r->items.begin(), r->items.end(), is);
+            };
+            const bool nothingClear =
+                r->items.empty() || isAPhotoTakenForAPrint(*r, seen) ||
+                anyItem([](const DetectedItem& it) { return onlyAHint(it) || mayBePartOfAPicture(it); });
+            const bool unclear = !tagged && (nothingClear || anyItem([&](const DetectedItem& it) {
+                                                 return (it.confidence < 0.8 && mayBeAWholePicture(it)) ||
+                                                        typeInDoubt(it) || pictureOffItsPlace(it) ||
+                                                        offTheOthersSize(it, r->items);
+                                             }));
+            // U157: most files that ask for more prints than were found show one print with a margin, which
+            // was taken for a print that fills the file. Its picture leaves no room for another one. (Several
+            // prints read as one do not have a picture where it belongs.)
+            const auto fills = [](const DetectedItem& it) {
+                return it.confidence < 0.8 && gives(it, "print_fills_scan");
+            };
+            const bool forMore =
+                nothingClear || leftOut || anyItem([&](const DetectedItem& it) {
+                    return fills(it) && (gives(it, "inner_asymmetric") || gives(it, "inner_prior_fallback") ||
+                                         gives(it, "inner_circle_prior"));
+                });
+            if (unclear || (forMore && !(anyItem(fills) && detail::onePictureCoversMost(labOf(seen))))) {
                 auto cards = atAnyAngle(seen, ground);
                 if (!cards) return cards.error();
                 onlyCompletePictures(*cards, src.info());

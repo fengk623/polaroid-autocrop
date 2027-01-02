@@ -221,6 +221,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   16 sides of its four prints between 0.1 mm inside and 0.75 mm outside the paper (up to 1 mm before);
   `Detection.ThePaperEndsAtTheDarkLineBeforeTheShade` holds the rule by itself (shade, pencil line, no line, dark lid, rolled edge).
   `DetectCv.ARectangleWithoutWhatSticksOutOfAStraightSide` and `Detection.CardsThatWereLeftOutAndTypesWithoutAPicture` hold the rules by themselves.
+  `Detection.OnePictureThatCoversTheFileAsksForNoOtherPrints` (U157, `polaroid-73-right-margin-1000`) counts the searches in a file with one print and a
+  margin; `Detection.OnePictureCoversMostOfThePhoto` holds the rule for one picture, a light one, a small one and four.
 - Compositing (`test_composite`): an enlarged graded file is averaged, not picked, in the final output and the preview; a
   changed assumed profile or perspective needs a new preview.
 - Self-test `rotation` #203 (a composite view drawn small shows no false pattern) and #204 (the navigator in the views of one print);

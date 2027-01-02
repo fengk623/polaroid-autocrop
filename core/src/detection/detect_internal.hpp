@@ -206,6 +206,10 @@ void setRoundSearchWhenNeeded(bool on);
 std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, double thr,
                                const cv::Mask& foreground, std::vector<Quad>& pictures);
 
+/// U157: whether one thing darker than what runs around it, shaped like a picture, covers 45 % of the photo
+/// or more, which leaves no room for a second print. Read on a copy of at most 400 px: a few milliseconds.
+bool onePictureCoversMost(const LabImage& lab);
+
 /// Whether the outline of `it` lies around two or more of the prints `others` that are at least `sure`.
 bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>& others, double sure);
 

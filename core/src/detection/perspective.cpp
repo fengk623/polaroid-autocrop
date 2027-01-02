@@ -886,6 +886,37 @@ std::vector<Quad> cardOutlines(const LabImage& lab, const cv::ImageF& dist, doub
     return out;
 }
 
+bool onePictureCoversMost(const LabImage& lab) {
+    const int64_t f = std::max<int64_t>(1, (std::max(lab.w, lab.h) + 399) / 400);
+    const int64_t w = lab.w / f, h = lab.h / f;
+    if (w < 64 || h < 64) return false;
+    std::vector<float> light;
+    light.reserve(static_cast<size_t>(w * h));
+    for (int64_t y = 0; y < h; ++y)
+        for (int64_t x = 0; x < w; ++x) {
+            double sum = 0;
+            for (int64_t j = 0; j < f; ++j)
+                for (int64_t i = 0; i < f; ++i)
+                    sum += lab.at(x * f + i, y * f + j)[0];
+            light.push_back(static_cast<float>(sum / static_cast<double>(f * f)));
+        }
+    // the split of the whole photo, of its lighter part, and of that one's: a light picture needs the last
+    std::vector<double> levels;
+    for (std::vector<float> lighter = light; levels.size() < 3 && lighter.size() > light.size() / 20;) {
+        levels.push_back(cv::otsuThreshold(lighter, 100.0));
+        std::erase_if(lighter, [&](float x) { return x <= levels.back(); });
+    }
+    return std::any_of(levels.begin(), levels.end(), [&](double level) {
+        cv::Mask holes(w, h);
+        for (size_t i = 0; i < light.size(); ++i)
+            holes.v[i] = light[i] > level ? 0 : 1;
+        keepEnclosed(holes);
+        cv::fillHoles(holes);
+        cv::openMask(holes, 2);
+        return !outlinesOf(holes, 1.0, 0.45).empty();
+    });
+}
+
 bool holdsSeveralPrints(const DetectedItem& it, const std::vector<DetectedItem>& others, double sure) {
     const double whole = area(it.outer);
     std::vector<const DetectedItem*> in;

@@ -308,6 +308,8 @@ or more in it, and with `possible_missed` the cards that lie free are added. At 
 a card then counts only at its film type's size (6 %), its type stays, one that takes the place of a print split by guess stays at 0.55 with `touching_split`, and no notice about prints at an angle is given.
 A print of 0.8 or more whose picture was only placed and whose shape another film type has is held at 0.70 (`film_type_uncertain`) when several prints were found at a
 measured resolution and none of them shows its picture at the same one (3 %).
+Since U157 an unsure print that fills the scan starts it only when its picture is not where its type has it (`inner_asymmetric`, `inner_prior_fallback`, `inner_circle_prior`), and not when one picture covers
+45 % of the photo or more (`onePictureCoversMost`, on a copy of at most 400 px): one print with a margin, most of these files, has no room for another.
 Since U133 (#167) the search also runs for a print up to 0.8 whose picture was not found and whose outline has the shape of another type's
 picture (within 3 %): the picture of an Instax Wide has the shape of a whole Instax Mini. It gives way to a card whose picture lies just there (area
 within 6 %, centre within 2 %). A card around a picture is looked for at the type's margins; for an Instax Wide also with the picture 1 mm
