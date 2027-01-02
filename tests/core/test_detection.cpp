@@ -6618,6 +6618,26 @@ TEST(Detection, APatchOfTheTableDoesNotMoveAPrintsSide) {
                  0.8);
 }
 
+// U154: whole prints 1 to 4 mm from the border of a scan at 1200 dpi (cuts of the mosaic scan, full size).
+// The strip of shaded lid between print and border hangs on the print in the mask. Taken off as a bump, it
+// left the side 1 to 2 mm out at 0.80 (first file); and where the paper ended 2 mm inside the pass's side,
+// the profiles that began at the edge itself pushed the measured side out (second file, also before U154).
+TEST(Detection, AShadedStripAtTheBorderDoesNotMoveThePrintsSide) {
+    for (const auto& [name, left] : {std::pair{"mosaic-0001-beside-the-border-1200dpi.jpg", 5180.0},
+                                     std::pair{"mosaic-0001-beside-the-border-1200dpi-2.jpg", 5230.0}}) {
+        const auto r = printsOfSample(name);
+        ASSERT_EQ(r.items.size(), 1u) << name;
+        EXPECT_EQ(r.items[0].filmTypeId, "polaroid_600") << name;
+        ASSERT_EQ(r.items[0].outer.kind, ShapeKind::quad) << name;
+        const Vec2 top = r.items[0].outer.quad.p[1], bottom = r.items[0].outer.quad.p[2];
+        for (const double y : {300.0, 4900.0}) {
+            const double x = top.x + (bottom.x - top.x) * (y - top.y) / (bottom.y - top.y);
+            const double paper = 9483 - left + (9613 - 9483) * (y - 110) / (5217 - 110);
+            EXPECT_NEAR(x, paper, 24) << name << " at " << y; // half a millimetre
+        }
+    }
+}
+
 // U154: white cards on an off-white lid. One of four was found, at 0.80, with a notice that three may be
 // missing: the search for cards at any angle sees them, and was not asked.
 TEST(Detection, PrintsThatMayBeMissingAreLookedForAsCards) {

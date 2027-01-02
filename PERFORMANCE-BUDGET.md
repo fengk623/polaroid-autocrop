@@ -3504,23 +3504,24 @@ Machine as in §3.7, measured on 2027-01-02, perspective option off. Before = U1
 | | U153 | This commit |
 |---|---|---|
 | Set 1, no tag: right / sure and wrong / lost, of 696 | 595 / 18 / 34 | 645 / 7 / 14 |
-| Set 2, no tag | 595 / 29 / 21 | 632 / 6 / 11 |
+| Set 2, no tag | 595 / 29 / 21 | 634 / 6 / 11 |
 | The 144 scans of set 1 with a right tag, of 348 | 257 / 8 / 14 | 323 / 2 / 1 |
 | A third set from four public prints, no tag, of 260 | 190 / 10 / 30 | 227 / 6 / 7 |
 | Its 48 scans with a right tag, of 156 | 71 / 10 / 18 | 125 / 7 / 5 |
 | Set 2, four files at once | 124 s | 119 s |
 | The 144 tagged scans | 32 s | 49 s |
 
-Older sets: all 372 prints of 48 photos of cards on tables are right; 530 prints of 129 older table photos: sure and wrong 14 to 4, right 113 to 110 (three in two photos taken at an angle); of 934 other photos, scans and crops 5 changed clearly: two have the right type at 0.80 now, two have a new unsure box (0.6) on a print that the photo cuts.
+Older sets: all 372 prints of 48 photos of cards on tables are right; 530 prints of 129 older table photos: sure and wrong 14 to 4, right 113 to 110 (three in two photos taken at an angle); of 934 other photos, scans and crops 5 changed clearly (measured before the strip rule below; with it, two new unsure boxes of 0.6 on prints that the photo cuts are gone again).
 
 - **A side in the ground.** A print's first rectangle was the smallest one around everything the mask joined to it. A patch of the table's grain 5 % of the side long put the whole side out to its far end, 3 to 12 % of the width, and the fit of the edges looks 20 px far: the side stayed there, at up to 1.00. `rectWithoutBumps` leaves out what sticks out of a side that is straight otherwise (at most a quarter of its length, and not both corners: those are the card's own). A side of which less than 60 % is straight stays as it is.
+- **A strip at the scan's border.** In the mosaic scan at full size (1200 dpi) the fourth print lies 1 to 4 mm from the border, and the strip of shaded lid between them hangs on it in the mask. Taken off as a bump, it left the side 75 to 88 px (1.7 mm) out at 0.80. `trimBorderBand` takes such strips off: where an area reaches the scan's border and a side of its print lies within 4 mm of it, the rectangle stays whole. One cause is older: where the paper ends 2 mm inside the pass's side, a profile begins at the edge itself, holds the shade for paper and finds a step further out, and two such profiles side by side pushed the measured side out to them. They no longer count where most of the side's profiles agree (`beginsAtTheEdge`, up to 3 mm). Of 48 cuts of that scan around the fourth print (JPEG quality 72 and 80) its right side was more than 0.5 mm out at 0.6 or more in 5 with U153, in 7 after the first commit, and in 2 now (both 0.70, as before). The third print's lower side lies 0.5 mm closer to its paper. In 218 large files, all real scans at full size among them, no print that was found at 0.6 or more before has a side further out by more than 0.3 % of its width.
 - **Lost prints.** The search for cards at any angle sees pale prints on a pale lid by their pictures and the shade. It was not asked when a print was found and others were reported as missing, when one unsure print filled the file, and never at a trusted resolution. There a card must have its film type's size within 6 %. Tagged scans that ask it take longer; scans with clear prints do not ask.
 - **Shade.** A rise to the lid over half a millimetre or more is shade, but never less than 6 px: 1.5 mm at 100 dpi. Now 3 px.
 - **A type from the outline alone** is not sure where another film type has the same shape and no print of the file shows its picture at that resolution.
 
 Tried and left out: an edge search that ends inside the card's frame in small scans (22 to 13 unsure and wrong in the tagged scans, but sure and wrong 2 to 7, and 7 to 19 in set 1).
 
-Left: prints on pale cloth at an angle need the perspective correction (the notice says so); a black card on a dark lid; 1 to 2 mm of shade around some prints in scans of 1000 px.
+Left: in cuts of the mosaic scan saved at JPEG quality 76 to 82 the fourth print's lower side lies 1 to 3 mm out in its shade, at 0.80, before and after this commit (the scan itself does not show it). Prints on pale cloth at an angle need the perspective correction (the notice says so); a black card on a dark lid; 1 to 2 mm of shade around some prints in scans of 1000 px.
 
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

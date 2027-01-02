@@ -28,7 +28,8 @@ Status: Accepted · Module: `core/detection` · PRD F02, F03, F09 · Tests: `tes
 5. Connected components (8-connected); keep area ≥ 60 % of the smallest image area at the scan's DPI.
 6. Per component: convex hull → minimum-area rectangle (rotating calipers), without what sticks out of a side that is straight
    otherwise (U154, `rectWithoutBumps`): at most a quarter of its length, further out than 0.8 % of the shorter side (at least
-   2 px), not both of its corners, and only of a component that fills 93 % of the rectangle.
+   2 px), not both of its corners, and only of a component that fills 93 % of the rectangle. Not of one that reaches the scan's border with
+   a side of its print within 4 mm of it: `trimBorderBand` takes that strip off.
 7. Card test: a component is one card when its size matches a film type within
    min(type tolerance, 2.5 mm) + 1 % of the long side (DPI known; 4 mm + 3 % when the DPI is estimated).
    The outline may include ≈ 1 mm of scanner shadow; stage B removes it.
@@ -153,7 +154,8 @@ profiles measured the side where the pass saw it, so the paper ends there. A sid
 or a print that fills the scan, is no such side: the pass saw it at the border.
 Robust line fit (LMedS-initialised Tukey IRLS) on the lines outside the corner zones; the line is translated
 outward until every accepted crossing is inside — **containment by construction** — plus the safety margin
-(default 1 px). Not counted for the translation: isolated single-line outliers beyond 4σ + 2 px, and outliers
+(default 1 px). Not counted for the translation: crossings further out of profiles that begin at the line itself (the line lies in the
+innermost fifth, which stands for the paper, and at most 3 mm inside the start), where most of the side agrees on the line (U154); isolated single-line outliers beyond 4σ + 2 px, and outliers
 beyond that gate inside the corner zones (the corner is contained by the two side lines; profiles there cross
 the neighbour side's shadow or the rounded corner). Corners = intersections.
 **Single-print scans**: a side whose line passes its own scan border (the paper leaves the scan there) becomes

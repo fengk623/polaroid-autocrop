@@ -264,6 +264,11 @@ double analyse(const Sample* s, int n, double& contrastOut, double& noiseOut, in
     return std::numeric_limits<double>::quiet_NaN();
 }
 
+/// How many samples at the inner end of an outer profile of `n` samples say what the paper looks like.
+int paperSamples(int n) {
+    return std::max(3, n / 5);
+}
+
 /// Outer edge, paper side first (UX-02, U012; RFC-0004 §Stage B). Walking from the paper end of the profile
 /// outward, the paper ends at the first of:
 ///  - **toward the backing**: the colour, projected on the paper→backing direction, passes half way (a
@@ -289,7 +294,7 @@ double analyseOuter(const Sample* s, int n, double contrastHint, double& contras
     int k0 = 0;
     while (k0 < n && s[k0].outside)
         ++k0;
-    const int q = std::max(3, n / 5);
+    const int q = paperSamples(n);
     if (k0 >= n - 2 * q) return std::numeric_limits<double>::quiet_NaN();
     double a[3], b[3];
     for (int c = 0; c < 3; ++c) {
@@ -790,6 +795,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
             std::vector<double> alongs;
             std::vector<bool> toBorder;      // the profile saw paper up to the scan border
             std::vector<const OuterHit*> of; // whose point it is
+            std::vector<const ProfileLine*> lineOf;
             const auto inFit = [&](double along) {
                 return along * len > cornerZone && along * len < len - cornerZone;
             };
@@ -806,6 +812,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 alongs.push_back(l.along);
                 toBorder.push_back(h.atBorder);
                 of.push_back(&h);
+                lineOf.push_back(&l);
                 if (inFit(l.along) && !h.atBorder) fitPts.push_back(p);
             }
             // U118 (#180): a side that the scan's border cuts. Most of its profiles see no edge; the few that
@@ -881,9 +888,25 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 return std::abs(signedDistance(startLine, onLine)) <= agrees &&
                        -signedDistance(startLine, pts[k]) > agrees;
             };
+            // U154 (a whole print 1 to 2 mm from the scan's border at 1200 dpi): the pass took the strip of
+            // shaded lid for a part of the print, and toward one corner the paper ended 2 mm inside the
+            // pass's side. The profiles there begin at the edge itself: what they took for paper holds its
+            // shade, and they find the next step further out. Where most of the side's profiles agree on its
+            // line, such a profile is no evidence of paper beyond it.
+            const auto agreeing = std::count_if(outward.begin(), outward.end(),
+                                                [&](double o) { return std::abs(o + med) <= outlierGate; });
+            const bool mostAgree = 2 * static_cast<size_t>(agreeing) > hits.size();
+            const auto beginsAtTheEdge = [&](size_t k) {
+                const ProfileLine& l = *lineOf[k];
+                const int n = 2 * l.half + 1 + l.extraIn;
+                const double inside = -signedDistance(L, l.base);
+                // (a line further inside, in a small file, may be the picture's edge)
+                return inside > l.half + l.extraIn - paperSamples(n) && inside < 3.0 * pxPerMm;
+            };
             for (size_t k = 0; k < pts.size(); ++k) {
                 double o = outward[k];
                 if (o <= shift) continue;
+                if (mostAgree && o - (-med) > outlierGate && beginsAtTheEdge(k)) continue;
                 if (toBorder[k] && o - (-med) > outlierGate && (borderFew || seenInsideTheScan(k))) continue;
                 if (o - (-med) > outlierGate) {
                     // corner zones: profiles there cross the neighbouring side's shadow band or the rounded

@@ -213,6 +213,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   `Detection.APatchOfTheTableDoesNotMoveAPrintsSide` (`made-table-3-cards-grey-1400`), `Detection.PrintsThatMayBeMissingAreLookedForAsCards`
   (`made-lid-4-squares-1000`: one of four was found), `Detection.PalePrintsInATaggedScanAreLookedForAsCards` (`made-lid-2-prints-tagged-1600`: two
   hints of 0.06), `Detection.AShadeInASmallScanIsNotPartOfThePrint` (`made-lid-3-prints-shade-1000`).
+  A print 1 to 4 mm from the border at 1200 dpi: `Detection.AShadedStripAtTheBorderDoesNotMoveThePrintsSide` (two full-size cuts of the mosaic scan,
+  `mosaic-0001-beside-the-border-1200dpi` and `-2`; its right side within 0.5 mm of the paper).
   `DetectCv.ARectangleWithoutWhatSticksOutOfAStraightSide` and `Detection.CardsThatWereLeftOutAndTypesWithoutAPicture` hold the rules by themselves.
 - Compositing (`test_composite`): an enlarged graded file is averaged, not picked, in the final output and the preview; a
   changed assumed profile or perspective needs a new preview.

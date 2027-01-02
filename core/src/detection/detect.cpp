@@ -5753,10 +5753,22 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         const auto compRect = [&](const cv::Component& comp) -> const cv::RotRect& {
             auto& slot = rectOfComp[static_cast<size_t>(&comp - comps.data())];
             if (!slot) {
+                slot = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
+                const cv::RotRect r = cv::rectWithoutBumps(comp.boundaryCorners);
+                // What joins a print to the scan's border close to it, a strip of shaded lid, is no bump:
+                // trimBorderBand takes it off, and needs the rectangle around all of it.
+                bool stripAtBorder = false;
+                if (comp.x0 == 0 || comp.y0 == 0 || comp.x1 == lab.w - 1 || comp.y1 == lab.h - 1) {
+                    const Quad q = r.quad();
+                    for (size_t k = 0; k < 4; ++k) {
+                        const Vec2 m = (q.p[k] + q.p[(k + 1) % 4]) * 0.5;
+                        const double gap = std::min(
+                            {m.x, m.y, static_cast<double>(lab.w) - m.x, static_cast<double>(lab.h) - m.y});
+                        stripAtBorder = stripAtBorder || gap * mmpp < 4.0;
+                    }
+                }
                 // (of a thing that fills its rectangle, as a print does)
-                slot = cv::rectWithoutBumps(comp.boundaryCorners);
-                if (comp.area < 0.93 * slot->area())
-                    slot = cv::minAreaRect(cv::convexHull(comp.boundaryCorners));
+                if (comp.area >= 0.93 * r.area() && !stripAtBorder) slot = r;
             }
             return *slot;
         };
