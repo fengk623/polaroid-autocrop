@@ -6589,9 +6589,11 @@ using KnownPrints = std::vector<std::pair<const char*, std::array<Vec2, 4>>>;
 void expectPrints(const char* name, const KnownPrints& known, double sure) {
     const auto r = printsOfSample(name);
     EXPECT_EQ(r.items.size(), known.size()) << name;
-    for (const auto& [type, corners] : known) {
+    for (const auto& print : known) {
+        const auto& type = print.first;
+        const auto& corners = print.second;
         const double within = 0.03 * norm(corners[1] - corners[0]);
-        const auto close = [&, &type = type, &corners = corners](const DetectedItem& it) {
+        const auto close = [&](const DetectedItem& it) {
             return it.filmTypeId == type && it.confidence >= sure && it.outer.kind == ShapeKind::quad &&
                    std::all_of(corners.begin(), corners.end(), [&](const Vec2& corner) {
                        return std::any_of(it.outer.quad.p.begin(), it.outer.quad.p.end(),
