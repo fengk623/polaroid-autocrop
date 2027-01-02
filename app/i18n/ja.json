@@ -790,6 +790,7 @@
   "The file is damaged: a data block cannot be decoded": "ファイルが破損しています：データブロックをデコードできません",
   "The file is damaged: a row cannot be decoded": "ファイルが破損しています：行をデコードできません",
   "The file is damaged: a strip is too short": "ファイルが破損しています：ストリップが短すぎます",
+  "The file is damaged: part of the picture is missing": "ファイルが破損しています：画像の一部が欠けています",
   "The file says %1 dpi, which can’t be a scan’s resolution; measured from the prints: %2 dpi.": "ファイルの解像度は %1 dpi ですが、スキャンの解像度としてはありえません。プリントから測定した値：%2 dpi。",
   "The file’s resolution can’t be right; it was measured from the prints.": "ファイルの解像度が正しくないため、プリントから測定しました。",
   "The folder %1 does not exist.": "フォルダ %1 は存在しません。",

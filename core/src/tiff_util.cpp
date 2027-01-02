@@ -192,17 +192,13 @@ Status readTiffInfo(TIFF* t, const std::filesystem::path& path, ImageInfo& info,
     float xr = 0, yr = 0;
     uint16_t unit = RESUNIT_INCH;
     TIFFGetFieldDefaulted(t, TIFFTAG_RESOLUTIONUNIT, &unit);
-    // (a tag stored as FLOAT can hold any number; libtiff gives infinity as the largest float. Beyond what
-    // any scanner has it says nothing)
-    constexpr float kMost = 1e6F;
-    if (TIFFGetField(t, TIFFTAG_XRESOLUTION, &xr) && TIFFGetField(t, TIFFTAG_YRESOLUTION, &yr) && xr > 0 &&
-        yr > 0 && xr < kMost && yr < kMost) {
-        if (unit == RESUNIT_INCH) {
-            info.dpiX = xr;
-            info.dpiY = yr;
-        } else if (unit == RESUNIT_CENTIMETER) {
-            info.dpiX = xr * 2.54;
-            info.dpiY = yr * 2.54;
+    // (a tag stored as FLOAT can hold any number; libtiff gives infinity as the largest float)
+    if (TIFFGetField(t, TIFFTAG_XRESOLUTION, &xr) && TIFFGetField(t, TIFFTAG_YRESOLUTION, &yr) &&
+        (unit == RESUNIT_INCH || unit == RESUNIT_CENTIMETER)) {
+        const double k = unit == RESUNIT_CENTIMETER ? 2.54 : 1.0;
+        if (saysAResolution(xr * k, yr * k)) {
+            info.dpiX = xr * k;
+            info.dpiY = yr * k;
         }
     }
     uint32_t iccLen = 0;

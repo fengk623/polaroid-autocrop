@@ -15,6 +15,7 @@
 #endif
 
 #include "platform_decode.hpp"
+#include "tiff_util.hpp"
 
 #include <jpeglib.h>
 // after jpeglib.h: the JWRN_* message codes
@@ -396,8 +397,8 @@ ExifBasics parseExif(const uint8_t* p, size_t n) {
             unit = u16(e + 8);
     }
     if (r.orientation < 1 || r.orientation > 8) r.orientation = 1;
-    if (xr > 0 && yr > 0 && (unit == 2 || unit == 3)) {
-        const double k = unit == 3 ? 2.54 : 1.0;
+    const double k = unit == 3 ? 2.54 : 1.0;
+    if ((unit == 2 || unit == 3) && detail::saysAResolution(xr * k, yr * k)) {
         r.dpiX = xr * k;
         r.dpiY = yr * k;
     }
@@ -608,7 +609,8 @@ Result<ImageBuffer> readPng(const std::filesystem::path& path, ImageInfo* infoOu
     if (png_get_iCCP(png, info, &name, &comp, &prof, &plen) && prof && plen) ii.icc.assign(prof, prof + plen);
     png_uint_32 rx = 0, ry = 0;
     int unit = 0;
-    if (png_get_pHYs(png, info, &rx, &ry, &unit) && unit == PNG_RESOLUTION_METER) {
+    if (png_get_pHYs(png, info, &rx, &ry, &unit) && unit == PNG_RESOLUTION_METER &&
+        detail::saysAResolution(rx * 0.0254, ry * 0.0254)) {
         ii.dpiX = rx * 0.0254;
         ii.dpiY = ry * 0.0254;
     }
@@ -684,10 +686,11 @@ Result<ImageBuffer> readJpeg(const std::filesystem::path& path, ImageInfo* infoO
             meta.sourceXmp.assign(reinterpret_cast<const char*>(m->data) + sizeof(kXmp),
                                   m->data_length - sizeof(kXmp));
     }
-    if (d.saw_JFIF_marker && d.density_unit == 1) {
+    const bool density = d.saw_JFIF_marker && detail::saysAResolution(d.X_density, d.Y_density);
+    if (density && d.density_unit == 1) {
         ii.dpiX = d.X_density;
         ii.dpiY = d.Y_density;
-    } else if (d.saw_JFIF_marker && d.density_unit == 2) {
+    } else if (density && d.density_unit == 2) {
         ii.dpiX = d.X_density * 2.54;
         ii.dpiY = d.Y_density * 2.54;
     }

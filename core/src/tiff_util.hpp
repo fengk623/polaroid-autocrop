@@ -11,6 +11,14 @@
 
 namespace fk::detail {
 
+/// Whether a file's resolution says something: in both directions, and a number a picture can have (0.1 to
+/// under a million dots per inch). Damaged files and tags of a wrong type hold others, which the TIFF, PNG
+/// and JPEG writers cannot give back.
+inline bool saysAResolution(double dpiX, double dpiY) {
+    constexpr double kLeast = 0.1, kMost = 1e6;
+    return dpiX >= kLeast && dpiY >= kLeast && dpiX < kMost && dpiY < kMost; // (not a number: false)
+}
+
 /// Opens a TIFF with a UTF-8/wide path (TIFFOpenW on Windows).
 TIFF* tiffOpenPath(const std::filesystem::path& p, const char* mode);
 void clearTiffError();

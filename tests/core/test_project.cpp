@@ -396,6 +396,22 @@ TEST(Project, NumbersThatAreNoneNeverMakeAProjectUnreadable) {
     EXPECT_EQ(back->scans[0].items[0].confidence, 0.0);
 }
 
+// Found with damaged projects: a size below zero went through every calculation with the scan's borders.
+TEST(Project, AScanNeverHasASizeBelowZero) {
+    TempDir dir;
+    fk::test::writeTestTiff(dir / "scan.tif", fk::test::makePatternImage(64, 48, 3, 8, 1));
+    Project p = sampleProject(dir / "scan.tif");
+    p.scans[0].info.width = std::numeric_limits<int64_t>::min();
+    p.scans[0].info.height = std::numeric_limits<int64_t>::max();
+    p.scans[0].info.channels = -3;
+    ASSERT_TRUE(saveProject(p, dir / "p.fkproj").ok());
+    auto back = loadProject(dir / "p.fkproj");
+    ASSERT_TRUE(back.ok());
+    EXPECT_EQ(back->scans[0].info.width, 0);
+    EXPECT_EQ(back->scans[0].info.height, 1'000'000'000);
+    EXPECT_EQ(back->scans[0].info.channels, 0);
+}
+
 // A read that fails half-way is an I/O error, never the text read so far: a short project would count as
 // damaged and be replaced by an older copy.
 TEST(Project, AFailedReadIsNoShortText) {

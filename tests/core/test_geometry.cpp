@@ -68,6 +68,36 @@ TEST(Geometry, FrameAngleRecoversTiltAndIsQuarterTurnInvariant) {
     }
 }
 
+// Found with damaged projects: such a corner was turned into a whole number without a check.
+TEST(Geometry, ACornerFarOutsideEveryScanStillHasABoundingRectangle) {
+    for (const double v : {1e308, -1e308, 9.3e18, -9.3e18, std::nan("")}) {
+        Shape s;
+        s.kind = ShapeKind::quad;
+        s.quad.p = {Vec2{10, 20}, Vec2{110, 20}, Vec2{110, 220}, Vec2{10, 220}};
+        s.quad.p[2].x = v;
+        const RectI r = boundingRect(s);
+        EXPECT_GE(r.w, 100);
+        EXPECT_LE(r.w, 2'000'000'000);
+        EXPECT_EQ(r.h, 200);
+        const RectI in = boundingRect(s, SizeI{300, 300});
+        EXPECT_GE(in.x, 0);
+        EXPECT_LE(in.x + in.w, 300);
+        s.quad.p[2].y = v;
+        EXPECT_LE(boundingRect(s).h, 2'000'000'000);
+        // nothing to export: no size instead of an absurd one
+        EXPECT_FALSE(isValid(s));
+        for (const auto mode :
+             {GeometryMode::pixel_crop, GeometryMode::straightened, GeometryMode::standard_size}) {
+            const Quad frame = rectQuad(0, 0, 120, 240);
+            EXPECT_EQ(computeExportGeometry(s, frame, mode, 1, SizeI{50, 60}, {300, 300}).outSize.w, 0);
+            EXPECT_EQ(
+                computeExportGeometry(Shape::fromQuad(frame), s.quad, mode, 1, SizeI{50, 60}, {300, 300})
+                    .outSize.w,
+                0);
+        }
+    }
+}
+
 TEST(Geometry, PixelCropIsIntegerTranslation) {
     const Shape s = Shape::fromQuad(rectQuad(10.4, 20.6, 50.2, 80.0));
     const auto g = computeExportGeometry(s, s.quad, GeometryMode::pixel_crop, 0, std::nullopt, {200, 200});

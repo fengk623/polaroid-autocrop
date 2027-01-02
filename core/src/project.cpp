@@ -617,10 +617,11 @@ ScanRecord scanFrom(const json& j) {
     s.relPath = j.value("relPath", "");
     s.fingerprint = fpFrom(j.value("fingerprint", json::object()));
     const auto& in = j.value("info", json::object());
-    s.info.width = in.value("width", int64_t{0});
-    s.info.height = in.value("height", int64_t{0});
-    s.info.channels = in.value("channels", 0);
-    s.info.bitsPerSample = in.value("bits", 0);
+    // (a damaged project: no size below zero, which every later calculation relies on)
+    s.info.width = std::clamp<int64_t>(in.value("width", int64_t{0}), 0, 1'000'000'000);
+    s.info.height = std::clamp<int64_t>(in.value("height", int64_t{0}), 0, 1'000'000'000);
+    s.info.channels = std::clamp(in.value("channels", 0), 0, 64);
+    s.info.bitsPerSample = std::clamp(in.value("bits", 0), 0, 64);
     const std::string comp = in.value("compression", "none");
     for (Compression c : {Compression::none, Compression::lzw, Compression::deflate, Compression::packbits,
                           Compression::jpeg, Compression::other})

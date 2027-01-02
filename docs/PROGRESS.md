@@ -3,6 +3,12 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-02, damaged files: 200,000 pictures, 100,000 color profiles, 40,000 libraries, about 1,500 camera RAW files and
+  several ten thousand projects and export records with random damage, opened (and the pictures exported) under address and undefined
+  behavior checks. Found and corrected: a TIFF whose row needs more memory than there is closed a handle twice (crash); a
+  TIFF part that was never written was shown black, it is reported as damaged now; corners beyond 1e9 px and sizes below zero
+  in a project are refused (`isValid`, loading) instead of calculated with; a resolution no picture can have, or one in
+  one direction only, counts as none (`saysAResolution`): such a picture opened, but its TIFF export was always refused.
 - 2027-01-01, window round on 261 (Windows laptop). #203: the composite view drew its preview with 2 x 2 px sampling at
   every zoom, so fine patterns made false ones when zoomed out; it draws a halved copy now, as the scan does
   (`compositeLevel`). #204: the navigator was empty in the Full Print, Image Area and Composite views; it shows what the

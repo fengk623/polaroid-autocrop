@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "fk/color.hpp"
+#include "fk/export.hpp"
 #include "fk/hash.hpp"
 #include "fk/image_io.hpp"
 #include "fk/util.hpp"
@@ -52,6 +53,40 @@ TEST_P(PngRoundTrip, ExactWithMetadata) {
 
 INSTANTIATE_TEST_SUITE_P(Png, PngRoundTrip,
                          ::testing::Combine(::testing::Values(1, 2, 3, 4), ::testing::Values(8, 16)));
+
+// A resolution in one direction only, or one no picture can have, says nothing. Such a scan was
+// read and then could not be exported: the writers leave the tag out, and the check of the written file
+// missed it.
+TEST(ImageFile, AResolutionThatSaysNothingIsNone) {
+    TempDir dir;
+    const std::tuple<FileFormat, double> cases[] = {{FileFormat::png, 0.001}, // written as 0
+                                                    {FileFormat::jpeg, 0.001},
+                                                    {FileFormat::tiff, 0.001},
+                                                    {FileFormat::png, 5e7}};
+    for (const auto& [in, dpiY] : cases) {
+        WriteOptions o;
+        o.format = in;
+        o.bits = 8;
+        o.dpiX = 300;
+        o.dpiY = dpiY;
+        const auto path = dir / (std::to_string(dpiY) + "." + fileExtension(in));
+        ASSERT_TRUE(writeImage(path, fk::test::makePatternImage(97, 61, 3, 8, 11), o).ok());
+        auto src = openScan(path);
+        ASSERT_TRUE(src.ok()) << src.error().message;
+        EXPECT_EQ((*src)->info().dpiX, 0.0);
+        EXPECT_EQ((*src)->info().dpiY, 0.0);
+        for (const FileFormat out : {FileFormat::tiff, FileFormat::png, FileFormat::jpeg}) {
+            ExportRequest r;
+            r.region = Shape::fromQuad(rectQuad(5, 5, 60, 50));
+            r.frame = r.region.quad;
+            r.write.format = out;
+            r.output = dir / (std::to_string(dpiY) + fileExtension(in) + "." + fileExtension(out));
+            auto rep = exportRegion(**src, r, {}, {});
+            EXPECT_TRUE(rep.ok()) << fileExtension(in) << " " << fileExtension(out) << " "
+                                  << (rep.ok() ? "" : rep.error().message);
+        }
+    }
+}
 
 TEST(Jpeg, RoundTripCloseWithMetadata) {
     TempDir dir;

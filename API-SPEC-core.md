@@ -83,7 +83,7 @@ struct ExportGeometry { SizeI outSize; Mat3 outToScan, scanToOut; RectI sourceRe
 ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, GeometryMode, int upright,
                                      std::optional<SizeI> standard, SizeI scan);
 double maskWeight(const Shape&, const MaskParams&, double x, double y);
-RectI boundingRect(const Shape&, std::optional<SizeI> clampTo = std::nullopt); bool isValid(const Shape&);
+RectI boundingRect(const Shape&, std::optional<SizeI> clampTo = std::nullopt); bool isValid(const Shape&); // false also for places beyond 1e9 pixels (then no export size either)
 Shape expandShape(const Shape&, double px);  double frameAngle(const Quad&);
 // boundary editing (UX-03): one geometry for canvas preview, commit and nudges
 enum class EditHandle { corner = 0, edge = 1, move = 2, center = 3, radiusX = 4, radiusY = 5 };

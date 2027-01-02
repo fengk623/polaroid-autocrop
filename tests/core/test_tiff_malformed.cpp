@@ -320,6 +320,76 @@ TEST(TiffMalformed, AbsurdDimensionsAreRejectedBeforeAllocating) {
     }
 }
 
+// Found by opening damaged copies with the address sanitizer: a row too long for the memory there is ended
+// the opening of the file after its handle had changed owner, and the handle was closed twice.
+TEST(TiffMalformed, ARowTooLongForTheMemoryIsAnErrorNotACrash) {
+    TempDir dir;
+    for (const bool planar : {false, true}) {
+        const auto p = dir / "wide.tif";
+        writeRaw(p, 70000, 4, 4, 16, PHOTOMETRIC_RGB, SAMPLEFORMAT_UINT, [&](TIFF* t) {
+            const uint16_t alpha = EXTRASAMPLE_UNASSALPHA;
+            TIFFSetField(t, TIFFTAG_EXTRASAMPLES, 1, &alpha);
+        });
+        auto b = readBytes(p);
+        patchValue(b, TIFFTAG_IMAGEWIDTH, 0xFFFFFFF0u); // 32 GiB a row
+        if (planar) patchValue(b, TIFFTAG_PLANARCONFIG, PLANARCONFIG_SEPARATE);
+        writeBytes(p, b);
+        for (int i = 0; i < 3; ++i) {
+            auto src = openTiff(p);
+            if (!src) {
+                EXPECT_FALSE(src.error().message.empty());
+            }
+        }
+    }
+}
+
+// libtiff gives a strip or tile without bytes as zeros: a scan whose saving was cut short came out with black
+// parts and no word about it.
+TEST(TiffMalformed, APartThatWasNeverWrittenIsAnErrorNotBlack) {
+    TempDir dir;
+    for (const int comp : {COMPRESSION_NONE, COMPRESSION_LZW})
+        for (const bool tiled : {false, true})
+            for (const uint64_t largestStrip : {uint64_t{64} << 20, uint64_t{1}}) { // 1: the row reader
+                SCOPED_TRACE(std::to_string(comp) + (tiled ? " tiles " : " strips ") +
+                             std::to_string(largestStrip));
+                const auto p = dir / "part.tif";
+                TIFF* t = TIFFOpen(p.string().c_str(), "w");
+                ASSERT_NE(t, nullptr);
+                TIFFSetField(t, TIFFTAG_IMAGEWIDTH, 32u);
+                TIFFSetField(t, TIFFTAG_IMAGELENGTH, 64u);
+                TIFFSetField(t, TIFFTAG_SAMPLESPERPIXEL, 3);
+                TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, 8);
+                TIFFSetField(t, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB);
+                TIFFSetField(t, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+                TIFFSetField(t, TIFFTAG_COMPRESSION, comp);
+                if (tiled) {
+                    TIFFSetField(t, TIFFTAG_TILEWIDTH, 32u);
+                    TIFFSetField(t, TIFFTAG_TILELENGTH, 16u);
+                } else {
+                    TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, 16u);
+                }
+                std::vector<uint8_t> block(32 * 16 * 3, 0xc8);
+                for (const uint32_t i : {0u, 1u, 3u}) { // the third of four is missing
+                    const auto n = static_cast<tmsize_t>(block.size());
+                    auto copy = block;
+                    ASSERT_GT(tiled ? TIFFWriteEncodedTile(t, i, copy.data(), n)
+                                    : TIFFWriteEncodedStrip(t, i, copy.data(), n),
+                              0);
+                }
+                TIFFClose(t);
+                TiffOpenOptions o;
+                o.maxCachedStripBytes = largestStrip;
+                auto src = openTiff(p, o);
+                ASSERT_TRUE(src.ok());
+                std::vector<uint8_t> rows(32 * 3 * 64);
+                EXPECT_TRUE((*src)->readRows(0, 32, 0, 32, rows.data(), 32 * 3).ok());
+                auto st = (*src)->readRows(0, 64, 0, 32, rows.data(), 32 * 3);
+                ASSERT_FALSE(st.ok());
+                EXPECT_EQ(st.error().code, Errc::damaged_file);
+                EXPECT_FALSE(readImageFile(p).ok());
+            }
+}
+
 // ---- wrong strip offsets / byte counts ----
 TEST(TiffMalformed, WrongStripOffsetsAndByteCounts) {
     TempDir dir;

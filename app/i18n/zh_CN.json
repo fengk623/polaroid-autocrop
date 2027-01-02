@@ -790,6 +790,7 @@
   "The file is damaged: a data block cannot be decoded": "文件已损坏：无法解码数据块",
   "The file is damaged: a row cannot be decoded": "文件已损坏：无法解码某一行",
   "The file is damaged: a strip is too short": "文件已损坏：条带过短",
+  "The file is damaged: part of the picture is missing": "文件已损坏：缺少部分画面",
   "The file says %1 dpi, which can’t be a scan’s resolution; measured from the prints: %2 dpi.": "文件标注为 %1 dpi，不可能是扫描分辨率；按相片实测为 %2 dpi。",
   "The file’s resolution can’t be right; it was measured from the prints.": "文件标注的分辨率不对；已按相片实测。",
   "The folder %1 does not exist.": "文件夹 %1 不存在。",

@@ -13,6 +13,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace fk {
@@ -277,18 +278,18 @@ class TiffSourceImpl final : public TiffSource {
             const int planes = info_.planarSeparate ? raw_.spp : 1;
             planeHandles_.assign(planes, nullptr);
             planeRow_.assign(planes, -1);
-            planeHandles_[0] = tif_;
+            TIFF* const first = planeHandles_[0] =
+                std::exchange(tif_, nullptr); // closed once, whatever fails
             for (int p = 1; p < planes; ++p) {
                 planeHandles_[p] = detail::tiffOpenPath(path, "rm");
                 if (!planeHandles_[p]) return makeError(Errc::io_open, "Cannot reopen TIFF for plane access");
                 if (subIfd_ && !TIFFSetSubDirectory(planeHandles_[p], subIfd_))
                     return makeError(Errc::io_open, "Cannot reopen the DNG's main image");
             }
-            const tmsize_t sl = TIFFScanlineSize(tif_);
+            const tmsize_t sl = TIFFScanlineSize(first);
             auto lb = AccountedBuffer::allocate(MemCategory::decode_cache, static_cast<size_t>(sl) * planes);
             if (!lb) return lb.error();
             lineBuf_ = std::move(lb.value());
-            tif_ = nullptr; // owned by planeHandles_[0] now
         }
         return {};
     }
@@ -472,6 +473,15 @@ class TiffSourceImpl final : public TiffSource {
         uint64_t request = 0;
     };
 
+    /// A strip or tile without bytes was never written (a program that stopped while saving) or its entry is
+    /// lost: libtiff gives it as zeros, and part of the picture would be black without a word.
+    static Status blockIsInTheFile(TIFF* t, uint32_t index) {
+        int err = 0;
+        if (TIFFGetStrileByteCountWithErr(t, index, &err) > 0 && !err) return {};
+        return makeError(Errc::damaged_file, "The file is damaged: part of the picture is missing",
+                         "data block " + std::to_string(index) + " has no bytes");
+    }
+
     // ---- cache ----
     Result<const Chunk*> chunk(uint32_t index) {
         for (auto& c : cache_) {
@@ -484,6 +494,7 @@ class TiffSourceImpl final : public TiffSource {
         const bool tiled = path_kind_ == TiffAccessPath::tiles;
         const tmsize_t size = tiled ? TIFFTileSize(tif_) : TIFFStripSize(tif_);
         if (size <= 0) return makeError(Errc::damaged_file, "Invalid strip/tile size");
+        FK_TRY(blockIsInTheFile(tif_, index));
         evict(static_cast<uint64_t>(size));
         auto b = AccountedBuffer::allocate(MemCategory::decode_cache, static_cast<size_t>(size));
         if (!b) return b.error();
@@ -542,7 +553,10 @@ class TiffSourceImpl final : public TiffSource {
                     auto c = chunk(p * spPlane + s);
                     if (!c) return c.error();
                     const size_t rb = static_cast<size_t>(info_.width) * bps;
-                    const uint8_t* src = (*c)->buf.data() + static_cast<size_t>(rowInStrip) * rb + x0 * bps;
+                    const size_t off = static_cast<size_t>(rowInStrip) * rb + static_cast<size_t>(x0) * bps;
+                    if (off + static_cast<size_t>(width) * bps > static_cast<size_t>((*c)->bytes))
+                        return makeError(Errc::damaged_file, "The file is damaged: a strip is too short");
+                    const uint8_t* src = (*c)->buf.data() + off;
                     for (int64_t x = 0; x < width; ++x)
                         std::memcpy(out + (x * spp + p) * bps, src + x * bps, bps);
                 }
@@ -607,6 +621,9 @@ class TiffSourceImpl final : public TiffSource {
                     if (planeRow_[p] >= y) ++restarts_;
                     next = stripStart;
                 }
+                if (next == stripStart)
+                    FK_TRY(blockIsInTheFile(
+                        h, TIFFComputeStrip(h, static_cast<uint32_t>(y), static_cast<uint16_t>(p))));
                 for (int64_t r = next; r <= y; ++r) {
                     detail::clearTiffError();
                     if (TIFFReadScanline(h, lb, static_cast<uint32_t>(r), static_cast<uint16_t>(p)) < 0)

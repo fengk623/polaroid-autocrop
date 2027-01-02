@@ -107,14 +107,28 @@ bool isConvex(const Quad& q) {
     return true;
 }
 
+namespace {
+/// Far outside every scan, and still a whole number of pixels that can be counted with. Only a damaged
+/// project holds a place further out.
+constexpr double kFar = 1e9;
+
+bool inReach(const Quad& q) {
+    return std::ranges::all_of(
+        q.p, [](Vec2 p) { return std::abs(p.x) <= kFar && std::abs(p.y) <= kFar; }); // (not a number: false)
+}
+
+bool inReach(const Shape& s) {
+    if (s.kind == ShapeKind::quad) return inReach(s.quad);
+    const auto& e = s.ellipse;
+    return std::abs(e.c.x) <= kFar && std::abs(e.c.y) <= kFar && std::abs(e.rx) <= kFar &&
+           std::abs(e.ry) <= kFar && std::isfinite(e.angleRad);
+}
+} // namespace
+
 bool isValid(const Shape& s) {
-    if (s.kind == ShapeKind::quad) {
-        for (auto& p : s.quad.p)
-            if (!std::isfinite(p.x) || !std::isfinite(p.y)) return false;
-        return isConvex(s.quad) && area(s) > 1.0;
-    }
-    return std::isfinite(s.ellipse.c.x) && std::isfinite(s.ellipse.c.y) && s.ellipse.rx > 0.5 &&
-           s.ellipse.ry > 0.5;
+    if (!inReach(s)) return false;
+    if (s.kind == ShapeKind::quad) return isConvex(s.quad) && area(s) > 1.0;
+    return s.ellipse.rx > 0.5 && s.ellipse.ry > 0.5;
 }
 
 RectD boundsOf(const Shape& s) {
@@ -138,10 +152,13 @@ RectD boundsOf(const Shape& s) {
 
 RectI boundingRect(const Shape& s, std::optional<SizeI> clampTo) {
     const RectD b = boundsOf(s);
-    int64_t x0 = static_cast<int64_t>(std::floor(b.x0 + 1e-9));
-    int64_t y0 = static_cast<int64_t>(std::floor(b.y0 + 1e-9));
-    int64_t x1 = static_cast<int64_t>(std::ceil(b.x1 - 1e-9));
-    int64_t y1 = static_cast<int64_t>(std::ceil(b.y1 - 1e-9));
+    const auto pixel = [](double v) { // a damaged project can hold any number; the sides still fit an int
+        return static_cast<int64_t>(v > -kFar ? std::min(v, kFar) : -kFar); // (not a number: -kFar)
+    };
+    int64_t x0 = pixel(std::floor(b.x0 + 1e-9));
+    int64_t y0 = pixel(std::floor(b.y0 + 1e-9));
+    int64_t x1 = pixel(std::ceil(b.x1 - 1e-9));
+    int64_t y1 = pixel(std::ceil(b.y1 - 1e-9));
     if (clampTo) {
         x0 = std::clamp<int64_t>(x0, 0, clampTo->w);
         y0 = std::clamp<int64_t>(y0, 0, clampTo->h);
@@ -534,6 +551,7 @@ ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, Geo
     ExportGeometry g;
     g.mode = mode;
     g.upright = ((upright % 4) + 4) % 4;
+    if (!inReach(region) || !inReach(frame)) return g; // no size: nothing to export or to show
     const bool swap = (g.upright & 1) != 0;
 
     if (mode == GeometryMode::pixel_crop) {

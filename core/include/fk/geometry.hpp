@@ -98,6 +98,8 @@ struct Mat3 {
 
 // ---- shape helpers -------------------------------------------------------------------------
 Quad normalizeQuad(const std::array<Vec2, 4>& corners);
+/// A convex quad or an ellipse of more than one pixel, with every place within 1e9 pixels (no scan is larger;
+/// a damaged project can hold any number).
 bool isValid(const Shape& s);
 bool isConvex(const Quad& q);
 RectD boundsOf(const Shape& s);
@@ -202,6 +204,7 @@ inline constexpr int kResampleSupport = 4;
 /// the rectangle a frame photographed at an angle shows. The output then takes the region's size in that
 /// rectangle, so the print keeps its proportions instead of its foreshortened ones. The mapping itself is the
 /// same with and without it: the region's quad onto the output rectangle.
+/// A region or frame out of reach (isValid) gives no size (outSize 0 × 0).
 ExportGeometry computeExportGeometry(const Shape& region, const Quad& frame, GeometryMode mode, int upright,
                                      std::optional<SizeI> standard, SizeI scan,
                                      std::optional<double> perspectiveAspect = std::nullopt);
