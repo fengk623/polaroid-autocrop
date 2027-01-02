@@ -943,7 +943,12 @@ Result<std::string> readXmpPacket(const std::filesystem::path& path) {
             const uint32_t len =
                 (uint32_t(hdr[0]) << 24) | (uint32_t(hdr[1]) << 16) | (uint32_t(hdr[2]) << 8) | hdr[3];
             const std::string type(reinterpret_cast<char*>(hdr + 4), 4);
-            if (type == "IDAT" || type == "IEND" || len > (64u << 20)) break;
+            if (type == "IEND" || len > 0x7FFFFFF0u) break;
+            if (type == "IDAT") { // some editors write the packet behind the picture (ExifTool does)
+                if (std::fseek(fp, static_cast<long>(len) + 4, SEEK_CUR) != 0) break;
+                continue;
+            }
+            if (len > (64u << 20)) break;
             std::string data(len, '\0');
             if (len && !rd(data.data(), len)) break;
             uint8_t crc[4];
@@ -1048,7 +1053,9 @@ Result<ImageBuffer> readWebp(const std::filesystem::path& path, ImageInfo* infoO
 /// U067: HEIC/HEIF through the system's decoder (macOS ImageIO, Windows WIC).
 Result<ImageBuffer> readHeic(const std::filesystem::path& path, ImageInfo* infoOut, MetadataSet* metaOut) {
     ImageInfo ii;
-    auto b = detail::decodeWithSystem(path, ii);
+    int orientation = 1;
+    auto b = detail::decodeWithSystem(path, ii, orientation);
+    if (b && orientation != 1) b = applyOrientation(*b, orientation); // as for a JPEG (#101)
     if (!b) return b.error();
     ii.width = b->width();
     ii.height = b->height();

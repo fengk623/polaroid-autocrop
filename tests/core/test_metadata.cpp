@@ -28,6 +28,25 @@ TEST(Xmp, ParsesElementFormAndDocumentIdFallback) {
     EXPECT_EQ(ids.editVersionId, "dead-beef");
 }
 
+// Packets other programs have rewritten: single quotes, spaces, longer names, closing tags before the value.
+TEST(Xmp, ParsesWhatOtherProgramsWrite) {
+    const XmpIds ids = parseXmpIds("<rdf:Description xfk:ItemID=\"no\" fk:ItemIDs=\"no\" fk:ItemID = 'abc'\n"
+                                   " fk:Label=''><fk:Version>\n 12 </fk:Version><fk:ScanID/>"
+                                   "<fk:ProjectID rdf:datatype=\"x\">p 1</fk:ProjectID></rdf:Description>");
+    EXPECT_EQ(ids.itemId, "abc");
+    EXPECT_EQ(ids.version, 12);
+    EXPECT_EQ(ids.scanId, "");
+    EXPECT_EQ(ids.label, "");
+    EXPECT_EQ(ids.projectId, "p 1");
+}
+
+// std::regex ended the program here (it calls itself once per character).
+TEST(Xmp, ALongPacketIsNoProblem) {
+    const std::string filler(4 << 20, 'x');
+    EXPECT_EQ(parseXmpIds("<a fk:ItemID=\"" + filler).itemId, ""); // the closing quote is missing
+    EXPECT_EQ(parseXmpIds("<a b=\"" + filler + "\" fk:ItemID=\"abc\"/>").itemId, "abc");
+}
+
 TEST(Xmp, CarriesDcFieldsOnly) {
     MetadataSet src;
     src.sourceXmp = "<dc:title><rdf:Alt><rdf:li>Beach</rdf:li></rdf:Alt></dc:title><exif:GPSLatitude>1</"

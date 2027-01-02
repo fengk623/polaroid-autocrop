@@ -2,9 +2,10 @@
 
 #include "fk/product_info.hpp"
 
+#include <cctype>
 #include <chrono>
 #include <ctime>
-#include <regex>
+#include <string>
 
 namespace fk {
 
@@ -87,14 +88,33 @@ std::string extractDc(const std::string& xmp, const std::string& name) {
     return xmp.substr(a, b + close.size() - a);
 }
 
+/// The value of a property, written as an attribute (qname="value", either quote) or an element
+/// (<qname>value</qname>). Searched by hand: std::regex calls itself once per character of a value, and ended
+/// the program at one whose closing quote is missing in a damaged file.
 std::string findValue(const std::string& xmp, const std::string& qname) {
-    // attribute form: qname="value"
-    const std::regex attr(qname + R"re(\s*=\s*"([^"]*)")re");
-    std::smatch m;
-    if (std::regex_search(xmp, m, attr)) return m[1].str();
-    // element form: <qname>value</qname>
-    const std::regex elem("<" + qname + R"re(>\s*([^<]*?)\s*</)re" + qname + ">");
-    if (std::regex_search(xmp, m, elem)) return m[1].str();
+    constexpr const char* kSpace = " \t\r\n";
+    const auto isName = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == ':' || c == '_' || c == '-' || c == '.';
+    };
+    for (size_t at = xmp.find(qname); at != std::string::npos; at = xmp.find(qname, at + 1)) {
+        size_t p = at + qname.size();
+        if (at == 0 || isName(xmp[at - 1]) || (p < xmp.size() && isName(xmp[p]))) continue; // another name
+        if (xmp[at - 1] == '/') continue;                                                   // </qname>
+        if (xmp[at - 1] == '<') {
+            p = xmp.find('>', p);
+            const size_t end = p == std::string::npos ? p : xmp.find('<', p);
+            if (end == std::string::npos || xmp[p - 1] == '/') continue;
+            const size_t from = xmp.find_first_not_of(kSpace, p + 1);
+            if (from >= end) continue; // empty, or its value is in elements of its own
+            return xmp.substr(from, xmp.find_last_not_of(kSpace, end - 1) + 1 - from);
+        }
+        p = xmp.find_first_not_of(kSpace, p);
+        if (p == std::string::npos || xmp[p] != '=') continue;
+        p = xmp.find_first_not_of(kSpace, p + 1);
+        if (p == std::string::npos || (xmp[p] != '"' && xmp[p] != '\'')) continue;
+        const size_t end = xmp.find(xmp[p], p + 1);
+        if (end != std::string::npos) return xmp.substr(p + 1, end - p - 1);
+    }
     return {};
 }
 } // namespace

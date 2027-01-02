@@ -11,9 +11,16 @@
 #include <webp/encode.h>
 #include <webp/mux.h>
 
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#endif
+
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <vector>
 
 using namespace fk;
 using fk::test::TempDir;
@@ -49,6 +56,27 @@ TEST_P(PngRoundTrip, ExactWithMetadata) {
     EXPECT_NEAR(ii.dpiX, 800, 0.05);
     EXPECT_EQ(ii.icc, o.icc);
     EXPECT_EQ(parseXmpIds(meta.sourceXmp).itemId, "item-7");
+}
+
+// ExifTool and some editors write the XMP packet behind the picture: the print's id was not found there.
+TEST(Png, TheXmpPacketIsFoundBehindThePicture) {
+    TempDir dir;
+    WriteOptions o;
+    o.format = FileFormat::png;
+    o.xmp = buildXmp(XmpIds{"p", "s", "item-7", "ev", "", 2, "P02", "image_area"});
+    ASSERT_TRUE(writeImage(dir / "a.png", fk::test::makePatternImage(97, 41, 3, 8, 11), o).ok());
+    std::ifstream in(dir / "a.png", std::ios::binary);
+    std::string b((std::istreambuf_iterator<char>(in)), {});
+    const auto byte = [&](size_t i) { return static_cast<uint32_t>(static_cast<unsigned char>(b[i])); };
+    const size_t at = b.find("iTXt") - 4;
+    const size_t n = (byte(at) << 24 | byte(at + 1) << 16 | byte(at + 2) << 8 | byte(at + 3)) + 12;
+    const std::string chunk = b.substr(at, n);
+    b.erase(at, n);
+    b.insert(b.size() - 12, chunk); // before IEND
+    std::ofstream(dir / "b.png", std::ios::binary) << b;
+    auto x = readXmpPacket(dir / "b.png");
+    ASSERT_TRUE(x.ok());
+    EXPECT_EQ(parseXmpIds(*x).itemId, "item-7");
 }
 
 INSTANTIATE_TEST_SUITE_P(Png, PngRoundTrip,
@@ -312,6 +340,54 @@ TEST(OpenScan, WebpScanWithProfileAndUnicodeName) {
     }
     WebPDataClear(&out);
 }
+
+#if defined(__APPLE__)
+// ImageIO gives the pixels as the sensor did: an upright phone photo stood on its side.
+TEST(OpenScan, AHeicPhotoIsTurnedAsItsOrientationSays) {
+    TempDir dir;
+    const int w = 64, h = 48;
+    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4, 255); // white, the left half black
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w / 2; ++x)
+            for (int c = 0; c < 3; ++c)
+                px[static_cast<size_t>(y * w + x) * 4 + c] = 0;
+    const auto p = dir / "photo.heic";
+    const std::string u8 = pathToUtf8(p);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(px.data(), w, h, 8, static_cast<size_t>(w) * 4, cs,
+                                             static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast));
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(u8.data()),
+                                                           static_cast<CFIndex>(u8.size()), false);
+    bool written = false;
+    if (CGImageDestinationRef to = CGImageDestinationCreateWithURL(url, CFSTR("public.heic"), 1, nullptr)) {
+        const int six = 6; // turned a quarter clockwise to be seen upright
+        CFNumberRef o = CFNumberCreate(nullptr, kCFNumberIntType, &six);
+        const void* keys[] = {kCGImagePropertyOrientation};
+        const void* values[] = {o};
+        CFDictionaryRef props = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                                   &kCFTypeDictionaryValueCallBacks);
+        CGImageDestinationAddImage(to, img, props);
+        written = CGImageDestinationFinalize(to);
+        CFRelease(props);
+        CFRelease(o);
+        CFRelease(to);
+    }
+    CFRelease(url);
+    CGImageRelease(img);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    if (!written) GTEST_SKIP() << "this Mac cannot write HEIC";
+    auto src = openScan(p);
+    ASSERT_TRUE(src.ok()) << src.error().message;
+    ASSERT_EQ((*src)->info().width, h);
+    ASSERT_EQ((*src)->info().height, w);
+    auto b = readImageFile(p);
+    ASSERT_TRUE(b.ok());
+    EXPECT_LT(b->sample16(h / 2, 8, 0), 8000) << "the left side is the top now";
+    EXPECT_GT(b->sample16(h / 2, w - 8, 0), 57000);
+}
+#endif
 
 TEST(OpenScan, HeicGoesThroughTheSystemDecoder) {
     TempDir dir;

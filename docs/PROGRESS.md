@@ -3,6 +3,11 @@
 Read this first after any interruption. Newest entry on top.
 
 ## Current state
+- 2027-01-02, reading of the export, color, metadata and image file code. A graded file whose XMP packet is damaged (a
+  value without its closing quote) ended the program: `findValue` searches by hand now, and reads values in single quotes too.
+  A PNG whose XMP packet stands behind the picture (ExifTool writes it there) lost its print's id for Relink: found now.
+  HEIC photos on macOS were shown as the sensor took them, upright phone photos on their side: turned as their orientation
+  says now, as JPEGs are. (Boundaries of a turned HEIC in an older project are off after this: detect again.)
 - 2027-01-02, damaged files: 200,000 pictures, 100,000 color profiles, 40,000 libraries, about 1,500 camera RAW files and
   several ten thousand projects and export records with random damage, opened (and the pictures exported) under address and undefined
   behavior checks. Found and corrected: a TIFF whose row needs more memory than there is closed a handle twice (crash); a

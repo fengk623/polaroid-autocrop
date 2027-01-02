@@ -225,6 +225,8 @@ are not built — the contract test runs under `core`, the app is tested by its 
   an error and no crash; a part that was never written is an error and not black; corners beyond every scan give no export
   size; a project's scans have no size below zero; a resolution in one direction only or beyond any picture is none,
   and such a picture can be exported to every format.
+- XMP packets other programs rewrote (`test_metadata`, `test_png_jpeg`): single quotes, elements, a missing closing quote, and a PNG's packet behind the picture.
+- macOS: a HEIC photo with an orientation is turned (`OpenScan.AHeicPhotoIsTurnedAsItsOrientationSays`, skipped where the system writes no HEIC).
 - Command line, `cli_allow_8bit`: a 16-bit scan exported as JPEG is refused without `--allow-8bit`, the message names that option, and with it the file is written.
 - Prints at an angle with the option off (U135, #115): `Detection.PrintsAtAnAngleAreAnnouncedWithoutThePerspectiveOption` wants `prints_at_an_angle: 3` for a phone
   photo that returns no print (`phone-wood-3p-a-2k`), and nothing with the option on or for a card seen straight on.

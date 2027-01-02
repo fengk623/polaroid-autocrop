@@ -33,7 +33,8 @@ template <class T> struct CfRef {
 };
 } // namespace
 
-Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInfo& info) {
+Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInfo& info, int& orientation) {
+    orientation = 1;
     const std::string u8 = pathToUtf8(path);
     CfRef<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(
         nullptr, reinterpret_cast<const UInt8*>(u8.data()), static_cast<CFIndex>(u8.size()), false)};
@@ -41,6 +42,13 @@ Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInf
     CfRef<CGImageSourceRef> src{CGImageSourceCreateWithURL(url.ref, nullptr)};
     if (!src.ref || CGImageSourceGetCount(src.ref) < 1)
         return makeError(Errc::damaged_file, "HEIC cannot be decoded", u8);
+    if (CfRef<CFDictionaryRef> props{CGImageSourceCopyPropertiesAtIndex(src.ref, 0, nullptr)}; props.ref) {
+        int o = 1;
+        const void* v = CFDictionaryGetValue(props.ref, kCGImagePropertyOrientation);
+        if (v && CFGetTypeID(v) == CFNumberGetTypeID() &&
+            CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberIntType, &o) && o >= 1 && o <= 8)
+            orientation = o;
+    }
     CfRef<CGImageRef> img{CGImageSourceCreateImageAtIndex(src.ref, 0, nullptr)};
     if (!img.ref) return makeError(Errc::damaged_file, "HEIC cannot be decoded", u8);
     const size_t w = CGImageGetWidth(img.ref), h = CGImageGetHeight(img.ref);
@@ -101,7 +109,8 @@ Error heifMissing() {
 }
 } // namespace
 
-Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInfo& info) {
+Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInfo& info, int& orientation) {
+    orientation = 1;
     ComInit com;
     ComPtr<IWICImagingFactory> factory;
     if (FAILED(
@@ -153,7 +162,8 @@ Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInf
 
 #else
 
-Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInfo&) {
+Result<ImageBuffer> decodeWithSystem(const std::filesystem::path& path, ImageInfo&, int& orientation) {
+    orientation = 1;
     return makeError(Errc::unsupported_format, "HEIC photos can be opened on macOS and Windows only",
                      pathToUtf8(path));
 }
