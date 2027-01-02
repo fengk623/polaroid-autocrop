@@ -4967,22 +4967,29 @@ void SelfTest::checkPrintViews(QQuickItem* canvas) {
         QMetaObject::invokeMethod(canvas, "fit");
         const double fit = canvas->property("zoomPercent").toDouble();
         QMetaObject::invokeMethod(canvas, "zoomTo", Q_ARG(double, fit * 3));
-        waitFor([&] { return nav->property("paintedWidth").toDouble() > 20; }, 10000);
-        settle();
-        // the picture has the shape of what the view fits, and the frame lies inside it
+        // the picture has the shape of what the view fits, and the frame lies inside it (it is read on the
+        // image loader thread: the one before it stays until then, seen on a busy macOS runner)
         const QRectF view = canvas->property("navigatorView").toRectF();
+        const double wanted = (canvas->width() / view.width()) / (canvas->height() / view.height());
+        waitFor(
+            [&] {
+                const double w = nav->property("paintedWidth").toDouble(),
+                             h = nav->property("paintedHeight").toDouble();
+                return w > 20 && h > 20 && std::abs(w / h / wanted - 1) < 0.05;
+            },
+            10000);
+        settle();
         const double pw = nav->property("paintedWidth").toDouble(),
                      ph = nav->property("paintedHeight").toDouble();
-        const double shape = (canvas->width() / view.width()) / (canvas->height() / view.height());
         const bool ok = nav->isVisible() && frame->isVisible() && pw > 20 && ph > 20 &&
-                        std::abs(pw / ph / shape - 1) < 0.05 && frame->width() > 5 &&
+                        std::abs(pw / ph / wanted - 1) < 0.05 && frame->width() > 5 &&
                         frame->width() < pw * 0.9;
         all = all && ok;
         seen << QStringLiteral("%1: %2 x %3, shape %4, frame %5")
                     .arg(QString::fromLatin1(mode))
                     .arg(pw)
                     .arg(ph)
-                    .arg(shape)
+                    .arg(wanted)
                     .arg(frame->width());
         snapshot(QStringLiteral("navigator-%1").arg(QString::fromLatin1(mode)));
     }
