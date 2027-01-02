@@ -3523,5 +3523,24 @@ Tried and left out: an edge search that ends inside the card's frame in small sc
 
 Left: in cuts of the mosaic scan saved at JPEG quality 76 to 82 the fourth print's lower side lies 1 to 3 mm out in its shade, at 0.80, before and after this commit (the scan itself does not show it). Prints on pale cloth at an angle need the perspective correction (the notice says so); a black card on a dark lid; 1 to 2 mm of shade around some prints in scans of 1000 px.
 
+### 3.88 Sides in the wide shade of a full-size JPEG (#145, U155), cloud Linux VM
+Machine as in §3.7, measured on 2027-01-02, perspective option off where nothing else is said. Before = U154 (§3.87). The eight prints of the two public mosaic scans (1200 and 800 dpi) have their paper's corners measured in the scans' pixels; every side of a box is compared with them. Cuts: 96 pieces of both scans saved at JPEG quality 72 to 82. Whole scans: 60 JPEG copies, quality 65 to 95, at full, half and quarter size.
+
+| | U154 | This commit |
+|---|---|---|
+| 96 cuts: sure (0.80 or more) with a side more than 1 mm out | 55 | 1 |
+| The same, 48 cuts, perspective option on | 32 | 0 |
+| 96 cuts: wrong type / unsure and more than 1 mm out | 13 / 19 | 13 / 19 |
+| Whole scan, 1200 dpi, JPEG quality 65 to 95: furthest side | 3.2 mm | 0.6 mm |
+| One cut, 1200 dpi (best of three) | 0.48 s | 0.55 s |
+| Whole scan, 1200 dpi, JPEG (best of three) | 0.71 s | 0.77 s |
+
+Everyday files of §3.87 (without and with a tag, 2686 prints in all nine sets): one print less is right (an unsure one on an off-white lid at 403 dpi, one side 1 % of the width further in); 218 full-size scans and crops: one differs, not clearly; 82 of them with the option on and 544 older files: none differs.
+
+- **Cause.** The shade beside a print on the lid is up to 3 mm wide at 1200 dpi and counts as a part of the print in the pass. The side starts at the shade's outer end, and the profiles that measure it reach 2 mm in: their inner end, which stands for the paper, lies in the shade. Some profiles find the paper's edge, the others the shade's own steps, and the side moves out to contain them all. The noise of the JPEG decides which; the TIFF was fine by luck.
+- **Change.** Such a side (`lookAgainInsideTheShade`) is measured once more, from 2 mm inside the innermost steps seen to 3.5 mm outside, where the lid is clean. 4 mm is as good, 3 mm is worse. The new line counts only when it is the better measurement.
+
+Left: whole scans saved at 200 to 400 dpi have sides 0.6 to 1.2 mm out (28 of 240 prints more than 1 mm); the line itself lies close to the paper there, and the shade and the containment move it out. One cut at 0.80 still has its lower side 2.2 mm out.
+
 ## 4. Time targets
 Set after the phase-2 baseline; recorded here with the measurement that justified them.

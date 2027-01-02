@@ -10,6 +10,7 @@ All notable changes. Versions follow `VERSION`; release notes with measurements 
   a print is no longer sure of its type when nothing but its outline speaks for it (#145).
 - Small scans: the shade around a print on a white lid is no longer taken for part of the print.
 - High-resolution scans: a print 1 to 2 mm from the scan's border no longer gets a side that lies out in its shade.
+- High-resolution scans saved as JPEG: a side of a print no longer lies 1 to 3 mm out in the wide shade beside it.
 - Small scans on a light background: an Instax Square beside an Instax Mini is no longer taken for a Polaroid 600, more
   prints are sure, and these files take about half the time (#201).
 - A cropped photo of several prints without the perspective correction: whole prints no longer lose their box when the

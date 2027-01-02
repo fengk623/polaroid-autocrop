@@ -2160,6 +2160,89 @@ double elapsed(std::chrono::steady_clock::time_point t0) {
 
 } // namespace
 
+/// U155: a scan's shade may be as wide as 3 mm and count as a part of the print in the pass. The profiles of
+/// such a side begin so far out that their inner end, which stands for the paper, hardly reaches it: a part
+/// of them finds the paper's edge, the others the shade's own steps, and the points spread. Such a side is
+/// measured once more, with profiles from 2 mm inside the innermost of those steps to 3.5 mm outside it,
+/// which is past any shade. What they see is taken over when it is the better measurement: most profiles see
+/// an edge, and their points lie closer together.
+Status lookAgainInsideTheShade(ImageSource& src, std::vector<DetectedItem>& items, double dpi, int proxyScale,
+                               double safetyPx, std::vector<detail::RefineStats>& stats,
+                               const std::vector<std::array<bool, 4>>& locked, const CancelToken& cancel) {
+    const double pxPerMm = dpi / 25.4;
+    if (4 * proxyScale + 16 > 1.5 * pxPerMm) return {}; // the first look reached past the shade
+    const auto sidesOf = [](const Quad& q) {
+        std::array<Line, 4> sides;
+        for (size_t s = 0; s < 4; ++s)
+            sides[s] = {q.p[s], normalized(q.p[(s + 1) % 4] - q.p[s])};
+        return sides;
+    };
+    const auto outlineOf = [](const std::array<Line, 4>& sides) -> std::optional<Shape> {
+        std::array<Vec2, 4> corners;
+        for (size_t s = 0; s < 4; ++s) {
+            const auto c = intersect(sides[(s + 3) % 4], sides[s]);
+            if (!c) return std::nullopt;
+            corners[s] = *c;
+        }
+        const Shape shape = Shape::fromQuad(normalizeQuad(corners));
+        return isValid(shape) ? std::optional(shape) : std::nullopt;
+    };
+    const auto spread = [&](const detail::RefineStats::Side& side) {
+        return side.beganFarOut >= 0.1 && (side.sigma > 0.15 * pxPerMm || side.shift > 0.3 * pxPerMm);
+    };
+    std::vector<size_t> which;
+    std::vector<DetectedItem> again;
+    std::vector<std::array<bool, 4>> notThese;
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto sides = sidesOf(items[i].outer.quad);
+        std::array<bool, 4> leave{true, true, true, true};
+        for (size_t s = 0; s < 4; ++s) {
+            const auto& side = stats[i].side[s];
+            if (locked[i][s] || !stats[i].sideMeasured[s] || !spread(side)) continue;
+            leave[s] = false;
+            sides[s] = {side.line.p + perp(side.line.d) * side.innerStep, side.line.d};
+        }
+        if (leave == std::array<bool, 4>{true, true, true, true}) continue;
+        const auto outline = outlineOf(sides);
+        if (!outline) continue;
+        which.push_back(i);
+        again.push_back(items[i]);
+        again.back().outer = *outline;
+        notThese.push_back(leave);
+    }
+    if (which.empty()) return {};
+    std::vector<detail::RefineStats> st(again.size());
+    const detail::ProfileSpanMm span{3.5, 2.0};
+    FK_TRY(detail::refineItems(src, again, std::vector<double>(again.size(), dpi), proxyScale, safetyPx, st,
+                               cancel, {}, &notThese, false, 0, false, false, &span));
+    for (size_t k = 0; k < which.size(); ++k) {
+        DetectedItem& item = items[which[k]];
+        detail::RefineStats& stat = stats[which[k]];
+        const auto was = sidesOf(item.outer.quad), found = sidesOf(again[k].outer.quad);
+        auto sides = was;
+        auto measured = stat.side;
+        for (size_t s = 0; s < 4; ++s) {
+            const auto &before = stat.side[s], &now = st[k].side[s];
+            if (notThese[k][s] || !st[k].sideMeasured[s] || now.seen < 0.8 || now.sigma > before.sigma ||
+                std::abs(cross(before.line.d, now.line.d)) > 0.05 || dot(was[s].d, found[s].d) < 0.9)
+                continue;
+            sides[s] = found[s];
+            measured[s] = now;
+        }
+        const auto outline = outlineOf(sides);
+        if (!outline) continue;
+        for (size_t s = 0; s < 4; ++s)
+            item.refineOffsetPx[s] -=
+                signedDistance(was[s], (outline->quad.p[s] + outline->quad.p[(s + 1) % 4]) * 0.5);
+        item.outer = *outline;
+        stat.side = measured;
+        stat.residualSigma = 0;
+        for (size_t s = 0; s < 4; ++s)
+            if (stat.sideMeasured[s]) stat.residualSigma = std::max(stat.residualSigma, stat.side[s].sigma);
+    }
+    return {};
+}
+
 namespace {
 /// How the ground was read: only one way, or the narrower of two ways, which may be the wrong one, or the
 /// wider one because much of the file's border stands out from the narrower (`wideForTheBorder`).
@@ -6054,6 +6137,8 @@ Result<DetectionResult> detectWithDpi(ImageSource& src, const Proxy& proxy, cons
         ProgressFn sub = [&](double f, std::string_view) { report(progress, 0.3 + 0.7 * f, "refine"); };
         FK_TRY(detail::refineItems(src, res.items, dpi, proxy.scale, params.safetyMarginPx, stats, cancel,
                                    sub, &locked));
+        FK_TRY(lookAgainInsideTheShade(src, res.items, dpi, proxy.scale, params.safetyMarginPx, stats, locked,
+                                       cancel));
         res.secondsRefine = elapsed(t1);
     } else {
         for (auto& it : res.items)

@@ -6640,6 +6640,29 @@ TEST(Detection, AShadedStripAtTheBorderDoesNotMoveThePrintsSide) {
     }
 }
 
+// U155: the same two cuts, saved as JPEG at quality 76. The print's shade on the lid is 3 mm wide below it
+// and counts as a part of the print in the pass, whose lower side lay so far out that its profiles hardly
+// reached the paper: the side was 3 mm out at 0.80. The paper's corners are measured in the scan's pixels.
+TEST(Detection, AWideShadeIsNotPartOfThePrintInAJpeg) {
+    for (const auto& [name, left] : {std::pair{"mosaic-0001-beside-the-border-1200dpi.jpg", 5180.0},
+                                     std::pair{"mosaic-0001-beside-the-border-1200dpi-2.jpg", 5230.0}}) {
+        const auto r = printsOfSample(name);
+        ASSERT_EQ(r.items.size(), 1u) << name;
+        ASSERT_EQ(r.items[0].outer.kind, ShapeKind::quad) << name;
+        const std::array<Vec2, 4> paper{Vec2{5293.3 - left, 270.0}, Vec2{9467.9 - left, 134.5},
+                                        Vec2{9602.8 - left, 5207.9}, Vec2{5433.1 - left, 5342.7}};
+        const Quad& q = r.items[0].outer.quad;
+        for (size_t s = 0; s < 4; ++s) {
+            const Line side{paper[s], normalized(paper[(s + 1) % 4] - paper[s])};
+            for (const Vec2& corner : {q.p[s], q.p[(s + 1) % 4]}) {
+                const double out = -signedDistance(side, corner) / 1200 * 25.4; // mm
+                EXPECT_GT(out, -0.1) << name << " side " << s;
+                EXPECT_LT(out, 0.6) << name << " side " << s;
+            }
+        }
+    }
+}
+
 // U154: white cards on an off-white lid. One of four was found, at 0.80, with a notice that three may be
 // missing: the search for cards at any angle sees them, and was not asked.
 TEST(Detection, PrintsThatMayBeMissingAreLookedForAsCards) {

@@ -158,6 +158,12 @@ outward until every accepted crossing is inside — **containment by constructio
 innermost fifth, which stands for the paper, and at most 3 mm inside the start), where most of the side agrees on the line (U154); isolated single-line outliers beyond 4σ + 2 px, and outliers
 beyond that gate inside the corner zones (the corner is contained by the two side lines; profiles there cross
 the neighbour side's shadow or the rounded corner). Corners = intersections.
+**A second look inside a wide shade (U155)**: a shade up to 3 mm wide counts as a part of the print in the pass, and the profiles of
+that side begin so far out that their inner end hardly reaches the paper. Where a tenth of a side's profiles find their edge more than
+1 mm inside the side the pass saw, and the points spread by more than 0.15 mm (σ) or moved the line out by more than 0.3 mm, the side is
+measured once more, with profiles from 2 mm inside the innermost sixth of its points to 3.5 mm outside it. The result counts only if at
+least 80 % of the profiles see an edge, σ is no larger than before and the line turned by less than 3°. Not done where the profiles of
+the first look already reach more than 1.5 mm out (files of low resolution).
 **Single-print scans**: a side whose line passes its own scan border (the paper leaves the scan there) becomes
 that border; clamping its corners instead turned the side and cut paper between them (owner's img001: 3–5 px).
 **Locked sides**: a side whose probes 1.5 mm outside are foreground in the stage-A mask (> 30 %) abuts a

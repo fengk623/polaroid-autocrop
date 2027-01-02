@@ -359,6 +359,15 @@ struct RefineStats {
     int sidesKept = 0;        ///< sides that could not be refined (proxy estimate kept)
     std::array<bool, 4> sideMeasured{}; ///< outer side s was fitted to measured edge points
     double innerValidFraction = 0;
+    /// An outer side that was measured: its fitted line, the spread of its points, the part of its profiles
+    /// that saw an edge, and the part that began so far out that they hardly reached the paper (U155).
+    struct Side {
+        Line line{};
+        double sigma = 0, seen = 0, beganFarOut = 0;
+        double shift = 0;     ///< how far out (px) points beyond the line moved the side
+        double innerStep = 0; ///< how far inside the line (px) the innermost sixth of the points begins
+    };
+    std::array<Side, 4> side{};
     Shape outside{}; ///< with `onTheEdge`: the outline outside all its edge points
 };
 
@@ -527,6 +536,11 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, double dp
                    bool keepUnmeasured = false, double reachMm = 0, bool onTheEdge = false,
                    bool picture = true);
 
+/// How far the profiles of the outer sides reach from where a side is thought to be (U155). Without it: a few
+/// pixels of the proxy to both sides, and 2 mm further in.
+struct ProfileSpanMm {
+    double out = 0, in = 0;
+};
 /// The same for items of different sizes in one photo (prints nearer to and further from a phone's camera):
 /// `dpiOfItem[i]` is the resolution of item i. One pass over the source, and each item's result is the one
 /// of a call with that item's resolution alone.
@@ -534,7 +548,8 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                    int proxyScale, double safetyPx, std::vector<RefineStats>& stats,
                    const CancelToken& cancel, const ProgressFn& progress,
                    const std::vector<std::array<bool, 4>>* locked = nullptr, bool keepUnmeasured = false,
-                   double reachMm = 0, bool onTheEdge = false, bool picture = true);
+                   double reachMm = 0, bool onTheEdge = false, bool picture = true,
+                   const ProfileSpanMm* span = nullptr);
 
 /// Tests: refineItems works as before U097. It finds the lines of an item's side by going through all lines,
 /// and analyses every outer line a second time. Off by default.

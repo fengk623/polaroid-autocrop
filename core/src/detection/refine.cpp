@@ -576,7 +576,7 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                    int proxyScale, double safetyPx, std::vector<RefineStats>& stats,
                    const CancelToken& cancel, const ProgressFn& progress,
                    const std::vector<std::array<bool, 4>>* locked, bool keepUnmeasured, double reachMm,
-                   bool onTheEdge, bool picture) {
+                   bool onTheEdge, bool picture, const ProfileSpanMm* span) {
     const ImageInfo& info = src.info();
     if (dpiOfItem.size() != items.size())
         return makeError(Errc::invalid_argument, "refineItems: one resolution per item is needed");
@@ -597,6 +597,10 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
         // The proxy estimate may include a scanner shadow (~1 mm) along the edge: outer profiles reach 2 mm
         // further inside so that their inner end is real paper.
         r.extraIn = static_cast<int>(std::lround(2.0 * r.pxPerMm));
+        if (span) {
+            r.half = std::max(6, static_cast<int>(std::lround(span->out * r.pxPerMm)));
+            r.extraIn = static_cast<int>(std::lround(span->in * r.pxPerMm)) - r.half;
+        }
     }
     stats.assign(items.size(), RefineStats{});
 
@@ -936,6 +940,19 @@ Status refineItems(ImageSource& src, std::vector<DetectedItem>& items, const std
                 }
             }
             st.sideMeasured[static_cast<size_t>(s)] = true;
+            const auto farOut = std::count_if(hits.begin(), hits.end(), [](const OuterHit& h) {
+                return h.tau > h.l->half + 0.5 * h.l->extraIn; // (no, for a NaN)
+            });
+            const auto all = static_cast<double>(hits.size());
+            std::vector<double> inward = outward;
+            const auto sixth = inward.begin() + static_cast<std::ptrdiff_t>(inward.size() / 6);
+            std::nth_element(inward.begin(), sixth, inward.end());
+            st.side[static_cast<size_t>(s)] = {L,
+                                               sig,
+                                               static_cast<double>(pts.size()) / all,
+                                               static_cast<double>(farOut) / all,
+                                               shift,
+                                               std::max(0.0, -*sixth)};
         }
         g_outerLines.fetch_add(outerLines, std::memory_order_relaxed);
         g_outerLinesAgain.fetch_add(again, std::memory_order_relaxed);
